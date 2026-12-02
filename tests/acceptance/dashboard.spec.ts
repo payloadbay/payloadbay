@@ -112,6 +112,11 @@ test("U62 dashboard hides projects outside inherited access", async ({ page }) =
 	await expect(page.getByText("Hidden project", { exact: true })).toHaveCount(0);
 	await expect(page.getByRole("button", { name: "Create workspace" })).toHaveCount(0);
 	await expect(page.getByRole("button", { name: "Create project" })).toHaveCount(0);
+
+	await page.goto("/projects/" + visible.id + "/members");
+	await expect(page.getByRole("alert").filter({ hasText: "You do not have permission to manage project members." })).toBeVisible();
+	await page.goto("/projects/00000000-0000-4000-8000-000000000000/members");
+	await expect(page.getByRole("alert").filter({ hasText: "Project unavailable." })).toBeVisible();
 });
 
 test("U63 member editing preserves presets and customized rights", async ({ page }) => {
