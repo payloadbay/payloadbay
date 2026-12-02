@@ -917,7 +917,7 @@ test("U307 route editor pauses and resumes delivery with versioned commands", as
 	expect(stored.paused).toBe(true);
 	expect(stored.version).toBe(2);
 	await page.getByRole("button", { name: "Resume delivery", exact: true }).click();
-	await expect(page.getByLabel("Delivery state", { exact: true })).toContainText("Delivery active");
+	await expect(page.getByLabel("Delivery state", { exact: true })).toContainText("Not receiving events until published");
 	await expect(page.getByRole("alertdialog", { name: "Script status", exact: true })).toContainText("Delivery resumed");
 	stored = await (await page.request.get("/api/v1/endpoints/" + route.id)).json();
 	expect(stored.paused).toBe(false);

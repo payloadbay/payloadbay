@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { Button, Checkbox, Chip, FieldError, Form, Input, Label, Table, TextField, Modal, Select, ListBox } from "@heroui/react";
-import { IconKeyOff } from "@tabler/icons-react";
+import { IconKey, IconKeyOff } from "@tabler/icons-react";
 
 import { useDashboard } from "@components/dashboard-shell";
 import { LoadingState } from "@components/loading-state";
+import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 import { permissions as allPermissions, type Permission } from "@contracts/permissions";
@@ -160,7 +161,7 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 	}
 
 	return (
-		<section className='flex min-w-0 flex-col gap-6'>
+		<section className='flex min-w-0 max-w-4xl flex-col gap-6'>
 			<header>
 				<h1 className='text-3xl font-semibold'>{type === "personal" ? "Personal API keys" : `${type[0].toUpperCase() + type.slice(1)} API keys`}</h1>
 				<p className='text-muted mt-2'>
@@ -177,9 +178,11 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 				<p>No scopes allow you to manage API keys. Ask an administrator for token-management permission.</p>
 			) : (
 				<>
-					<div className='flex flex-wrap items-end gap-3'>
-						<Button onPress={startCreate}>Create API key</Button>
-					</div>
+					{keys && keys.length > 0 && (
+						<div className='flex flex-wrap items-end gap-3'>
+							<Button onPress={startCreate}>Create API key</Button>
+						</div>
+					)}
 					{!keys && failedRequest !== requestKey ? (
 						<LoadingState label='Loading API keys…' />
 					) : !keys ? (
@@ -189,21 +192,26 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 								Try again
 							</Button>
 						</div>
+					) : keys.length === 0 ? (
+						<ResourceEmptyState className='border-border rounded-xl border border-dashed py-12' title={<>No API keys yet</>} description={<>{type === "personal" ? "Create a key to call the API as your account, optionally with reduced permissions." : "Create a key to call the API within this " + type + "."}</>} icon={<IconKey aria-hidden='true' />} action={<Button onPress={startCreate}>Create API key</Button>} />
 					) : (
 						<Table>
 							<Table.ScrollContainer>
-								<Table.Content aria-label='API keys' className='w-full min-w-[34rem]'>
+								<Table.Content aria-label='API keys' className='w-full min-w-[22rem] sm:min-w-[34rem]'>
 									<Table.Header>
 										<Table.Column isRowHeader>Name</Table.Column>
 										<Table.Column>Access</Table.Column>
-										<Table.Column>Expires</Table.Column>
+										<Table.Column className='hidden sm:table-cell'>Expires</Table.Column>
 										<Table.Column>Status</Table.Column>
 										<Table.Column className='text-right'>Actions</Table.Column>
 									</Table.Header>
 									<Table.Body>
 										{keys.map((key) => (
 											<Table.Row key={key.id} id={key.id}>
-												<Table.Cell>{key.name}</Table.Cell>
+												<Table.Cell>
+													{key.name}
+													<p className='text-muted text-xs sm:hidden'>Expires {new Date(key.expires_at).toLocaleDateString()}</p>
+												</Table.Cell>
 												<Table.Cell>
 													<p className='max-w-64 text-xs'>{key.permissions.join(", ") || "No permissions"}</p>
 													{key.workspace_ids && (
@@ -212,7 +220,7 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 														</p>
 													)}
 												</Table.Cell>
-												<Table.Cell>{new Date(key.expires_at).toLocaleDateString()}</Table.Cell>
+												<Table.Cell className='hidden sm:table-cell'>{new Date(key.expires_at).toLocaleDateString()}</Table.Cell>
 												<Table.Cell>
 													<Chip size='sm' color={key.revoked_at || key.expired ? "default" : "success"}>
 														{key.revoked_at ? "Revoked" : key.expired ? "Expired" : "Active"}
@@ -228,7 +236,6 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 									</Table.Body>
 								</Table.Content>
 							</Table.ScrollContainer>
-							{keys.length === 0 && <Table.Footer>No API keys {type === "personal" ? "in your account" : "in this " + type}.</Table.Footer>}
 						</Table>
 					)}
 				</>

@@ -130,10 +130,12 @@ export function NotificationRules({ projectId, workspaceId }: { projectId?: stri
 					<h1 className='text-3xl font-semibold'>Failure notification rules</h1>
 					<p className='text-muted mt-2'>No default failure alerts. Thresholds count distinct managed operations, not repeated retry attempts. {workspaceId && "Workspace rules count across all projects in this workspace."}</p>
 				</div>
-				<Button onPress={() => edit(null)}>
-					<IconPlus size={18} />
-					Create notification rule
-				</Button>
+				{rules.length > 0 && (
+					<Button onPress={() => edit(null)}>
+						<IconPlus size={18} />
+						Create notification rule
+					</Button>
+				)}
 			</header>
 			{open && (
 				<Modal
@@ -324,6 +326,12 @@ export function NotificationRules({ projectId, workspaceId }: { projectId?: stri
 						<>
 							<IconBell />
 						</>
+					}
+					action={
+						<Button onPress={() => edit(null)}>
+							<IconPlus size={18} />
+							Create notification rule
+						</Button>
 					}
 				/>
 			)}

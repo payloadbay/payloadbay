@@ -4,6 +4,8 @@ import { LoadingState } from "@components/loading-state";
 import { use, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import Image from "next/image";
+import type { ReactNode } from "react";
 import { Button, Card } from "@heroui/react";
 import { AuthPanel } from "@components/auth-panel";
 import { api, ApiFailure } from "@lib/api-client";
@@ -11,6 +13,19 @@ import { useFeedbackToast } from "@lib/feedback";
 import type { MeProfile } from "@types";
 
 type Invitation = { email: string; expiresAt: string; grants: { scope: { type: string; id: string }; role: string }[] };
+
+function InvitationShell({ children }: { children: ReactNode }) {
+	return (
+		<main className='mx-auto flex w-full max-w-md flex-1 flex-col justify-center gap-6 px-5 py-10 sm:py-16'>
+			<Card className='w-full gap-6 p-6 sm:p-8'>
+				<Link href='/' className='mx-auto block' aria-label='Payload Bay home'>
+					<Image src='/brand/payloadbay-logo-dark-transparent-padded.svg' alt='Payload Bay' width={240} height={53} priority />
+				</Link>
+				{children}
+			</Card>
+		</main>
+	);
+}
 
 export default function InvitationPage({ params }: { params: Promise<{ token: string }> }) {
 	const { token } = use(params);
@@ -42,11 +57,9 @@ export default function InvitationPage({ params }: { params: Promise<{ token: st
 						setMe(profile);
 					}
 				},
-				(cause) => {
-					if (active) {
-						setUnavailable(true);
-						setError(cause instanceof Error ? cause.message : "Invitation unavailable");
-					}
+				() => {
+					// The page explains this state inline; a toast would repeat it.
+					if (active) setUnavailable(true);
 				},
 			)
 			.finally(() => {
@@ -76,20 +89,22 @@ export default function InvitationPage({ params }: { params: Promise<{ token: st
 	if (loading) return <LoadingState label='Loading invitation…' size='screen' />;
 	if (unavailable || !invitation)
 		return (
-			<main className='mx-auto max-w-md p-8'>
-				<h1 className='text-2xl font-semibold'>Invitation unavailable</h1>
-				<p className='text-muted my-4'>It may have expired, been cancelled or already been accepted. Ask the sender for a new invitation.</p>
-				<Link href='/login' className='text-accent'>
+			<InvitationShell>
+				<Card.Header className='items-center gap-2 text-center'>
+					<h1 className='text-2xl font-semibold'>Invitation unavailable</h1>
+					<Card.Description>It may have expired, been cancelled or already been accepted. Ask the sender for a new invitation.</Card.Description>
+				</Card.Header>
+				<Link href='/login' className='text-accent text-center'>
 					Go to sign in
 				</Link>
-			</main>
+			</InvitationShell>
 		);
 	if (!me) return <AuthPanel initialEmail={invitation.email} returnTo={"/invitations/" + token} />;
 
 	return (
-		<main className='mx-auto w-full max-w-md px-5 py-10'>
-			<Card>
-				<Card.Header>
+		<InvitationShell>
+			<>
+				<Card.Header className='items-center gap-2 text-center'>
 					<h1 className='text-2xl font-semibold'>Join Payload Bay</h1>
 					<Card.Description>Invitation for {invitation.email}. Access is added only after you accept.</Card.Description>
 				</Card.Header>
@@ -117,7 +132,7 @@ export default function InvitationPage({ params }: { params: Promise<{ token: st
 						Use another account
 					</Button>
 				</Card.Footer>
-			</Card>
-		</main>
+			</>
+		</InvitationShell>
 	);
 }

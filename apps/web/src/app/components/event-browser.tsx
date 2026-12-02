@@ -3,6 +3,7 @@
 import { useLiveSubscription } from "@components/live-subscription";
 import { LoadingState } from "@components/loading-state";
 import { useState, useEffect, useCallback, useRef } from "react";
+import { useRouter } from "next/navigation";
 import { Button, Table, Label, Chip, Select, ListBox, Checkbox, Tabs, Modal, Dropdown } from "@heroui/react";
 import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 import { IconInbox, IconEye, IconRefresh, IconPlayerPlay } from "@tabler/icons-react";
@@ -100,6 +101,7 @@ function statusColor(state: string | null | undefined): "danger" | "success" | "
 export function EventBrowser({ projectId, endpointId, embedded = false }: { projectId?: string; endpointId?: string; embedded?: boolean }) {
 	const { subscribe, status: liveStatus } = useLiveSubscription();
 	const { projects, workspaces } = useDashboard();
+	const router = useRouter();
 
 	const [projectFilter, setProjectFilter] = useState("");
 	const [workspaceFilter, setWorkspaceFilter] = useState("");
@@ -368,6 +370,7 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 				}
 			/>
 		);
+	const filtered = Boolean(states.length || versionFilter || routeFilter || (!projectId && (projectFilter || workspaceFilter)));
 	const visible = page.items.filter(replayable);
 	const canReplay = projects.some((project) => project.permissions.includes("events.replay"));
 
@@ -642,11 +645,18 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 			) : (
 				<ResourceEmptyState
 					title={<>{states.length || versionFilter ? "No matching entries" : "No events yet"}</>}
-					description={<>Change the filters or send a webhook to a published ingress route.</>}
+					description={<>{filtered ? "Change the filters or send a webhook to a published ingress route." : "Publish an ingress route, then send it a webhook. Every request appears here with its delivery history."}</>}
 					icon={
 						<>
 							<IconInbox />
 						</>
+					}
+					action={
+						filtered ? undefined : (
+							<Button variant='secondary' onPress={() => router.push(endpointId && projectId ? "/projects/" + projectId + "/routes/" + endpointId : projectId ? "/projects/" + projectId : "/projects")}>
+								{endpointId ? "Open route" : projectId ? "Open project" : "Browse projects"}
+							</Button>
+						)
 					}
 				/>
 			)}

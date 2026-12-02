@@ -184,7 +184,7 @@ export default function AccountPage() {
 	const signInProviders = [...new Set([...providers, ...accounts.map((account) => account.providerId)])].filter((provider) => Object.hasOwn(oauthProviderNames, provider));
 
 	return (
-		<section className='flex max-w-xl flex-col gap-6'>
+		<section className='flex max-w-2xl flex-col gap-6'>
 			<header>
 				{me.passkeyEnrollmentRequired && <p className='text-warning'>Your organization requires a passkey. Add one to access its resources.</p>}
 				<h1 className='text-3xl font-semibold'>Account settings</h1>

@@ -546,8 +546,8 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 								<Chip color={route.activePublicationId ? "success" : "default"} size='sm'>
 									{route.activePublicationId ? "Published" : "Draft"}
 								</Chip>
-								<Chip color={route.paused ? "warning" : "success"} size='sm' aria-label='Delivery state'>
-									{route.paused ? "Delivery paused — ingress still accepts events." : "Delivery active."}
+								<Chip color={route.paused ? "warning" : route.activePublicationId ? "success" : "default"} size='sm' aria-label='Delivery state'>
+									{route.paused ? "Delivery paused — ingress still accepts events." : route.activePublicationId ? "Delivery active." : "Not receiving events until published."}
 								</Chip>
 							</div>
 						)}
