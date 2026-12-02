@@ -22,8 +22,10 @@ support and deprecation windows before the first stable release.
 ## Source and validation
 
 The maintainer approves the implementation PR and its exact commit checks before
-merge. Husky's full pre-push gate and GitHub CI retain their existing inventory,
-behavior and per-file coverage requirements. Do not lower those gates to release.
+merge. GitHub CI retains its existing inventory, behavior and per-file coverage
+requirements, and is the required merge gate. Husky's pre-push hook runs the quick
+static checks only; `bun run check:full` reproduces the complete gate locally. Do not
+lower the CI gates to release.
 
 Master CI owns append-only release SQL, including runtime database behavior.
 Never use development schema push or synthetic historical test fixtures as an

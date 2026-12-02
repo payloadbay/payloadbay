@@ -2,12 +2,15 @@ import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import { createServer } from "node:net";
 import { execFileSync, spawnSync } from "node:child_process";
-import { readFileSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { readFileSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { build } from "esbuild";
 import { runNodeCoverage } from "./coverage.ts";
 import { ensureNextBuild } from "./next-build.ts";
 import { inventory, registry } from "./inventory.ts";
 import { selectAffected, assertNonemptyRun, checkCoverage, testLanes } from "./policy.ts";
+import { changedPaths } from "./changes.ts";
+import { createImpactResolver, currentUiImpact } from "./impact.ts";
+import { parseFailures, rerunPlan, type Failure } from "./failures.ts";
 
 const args = process.argv.slice(2);
 const mode = args.shift() ?? "suite";
@@ -20,12 +23,43 @@ const sourceStatus = () => execFileSync("git", ["status", "--porcelain"], { enco
 
 const initiallyDirty = Boolean(sourceStatus().trim());
 const all = inventory();
+const failureRecord = "test-results/.last-failed.json";
+if (mode === "failed") {
+	// Rerun only what failed last time, then keep whatever still fails.
+	if (!existsSync(failureRecord)) {
+		console.log("No recorded test failures. Run tests first; failures are recorded automatically.");
+		process.exit(0);
+	}
+
+	const recorded = JSON.parse(readFileSync(failureRecord, "utf8")) as Failure[];
+	const remaining: Failure[] = [];
+	for (const { file, pattern } of rerunPlan(recorded)) {
+		console.log(`Rerunning ${file}${pattern ? " (" + pattern + ")" : ""}`);
+		const result = spawnSync("bun", ["scripts/tests/run.ts", "file", file, ...(pattern ? ["--name", pattern] : [])], { stdio: "inherit", env: { ...process.env, PAB_NO_FAILURE_RECORD: "1" } });
+		if (result.status !== 0) remaining.push(...recorded.filter((failure) => failure.file === file));
+	}
+
+	if (remaining.length) writeFileSync(failureRecord, JSON.stringify(remaining, null, 2));
+	else rmSync(failureRecord, { force: true });
+	process.exit(remaining.length ? 1 : 0);
+}
+
 let files = all;
 if (mode === "file") {
 	const file = args.shift();
 	if (!file || !all.includes(file)) throw Error("Unknown registered test file");
 	files = [file];
 } else if (mode === "affected") {
+	const list = args.includes("--list");
+	const sinceAt = args.indexOf("--since");
+	const since = sinceAt >= 0 ? args[sinceAt + 1] : undefined;
+	const explicit = args.filter((arg, index) => arg !== "--list" && arg !== "--since" && !(sinceAt >= 0 && index === sinceAt + 1));
+	const changed = explicit.length ? explicit : changedPaths(since);
+	if (!changed.length) {
+		console.log("No changed files; nothing to select.");
+		process.exit(0);
+	}
+
 	const dependencies: Record<string, string[]> = {};
 	try {
 		for (const file of all) {
@@ -46,7 +80,14 @@ if (mode === "file") {
 		console.error("Dependency analysis incomplete; selecting full inventory");
 	}
 
-	files = selectAffected(args, all, dependencies);
+	const browserSpecs = all.filter((file) => registry.owners[file] === "browser");
+	files = selectAffected(changed, all, dependencies, createImpactResolver(currentUiImpact(browserSpecs), browserSpecs));
+	console.log(`${changed.length} changed path(s) select ${files.length} of ${all.length} registered test files.`);
+	if (list || !files.length) {
+		for (const file of files) console.log(`  ${registry.owners[file]}\t${file}`);
+		if (!files.length) console.log("No registered test depends on these changes.");
+		process.exit(0);
+	}
 } else if (mode !== "suite" && mode !== "coverage" && !testLanes.some((lane) => lane === mode)) throw Error("Unknown test mode");
 if (testLanes.some((lane) => lane === mode)) files = all.filter((f) => registry.owners[f] === mode);
 if (!files.length) throw Error("Empty test selection");
@@ -117,8 +158,16 @@ for (const lane of lanes) {
 	process.stdout.write(result.stdout ?? "");
 	process.stderr.write(result.stderr ?? "");
 	if (result.error) throw result.error;
-	if (result.status !== 0) process.exit(result.status ?? 1);
 	const report = (result.stdout ?? "") + (result.stderr ?? "");
+	if (result.status !== 0) {
+		if (!process.env.PAB_NO_FAILURE_RECORD) {
+			mkdirSync("test-results", { recursive: true });
+			writeFileSync(failureRecord, JSON.stringify(parseFailures(lane, report, selected), null, 2));
+		}
+
+		process.exit(result.status ?? 1);
+	}
+
 	let lanePassed: number;
 	if (lane === "browser") {
 		const match = report.match(/(\d+) passed/);

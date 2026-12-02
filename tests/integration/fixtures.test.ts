@@ -90,7 +90,7 @@ test("late-imported fixture cleanup removes the last stack when the test process
 			await withFixtures(async fixture => console.log('fixture-network:' + fixture.network));
 		});
 	`;
-	const output = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", source], { encoding: "utf8", timeout: 120000 });
+	const output = execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "--eval", source], { encoding: "utf8", timeout: 120000, env: { ...process.env, PAB_TEST_KEEP_FIXTURES: "" } });
 	const network = [...output.matchAll(/fixture-network:(pab-test-[a-f0-9]+_default)/g)].at(-1)?.[1];
 	assert.ok(network, "The subprocess must actually create disposable infrastructure");
 	try {

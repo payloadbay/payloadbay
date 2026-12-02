@@ -12,7 +12,9 @@ type Fixture = {
 	containerDatabaseUrl: string;
 };
 
-const project = "pab-test-" + randomUUID().slice(0, 8);
+// Local runs may reuse one named stack between runs; CI always creates and removes its own.
+const keep = process.env.PAB_TEST_KEEP_FIXTURES === "1" && !process.env.CI;
+const project = keep ? "pab-test-keep" : "pab-test-" + randomUUID().slice(0, 8);
 
 const docker = (args: string[]) => execFileSync("docker", ["compose", "-f", "deploy/compose.dev.yml", "-p", project, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
 
@@ -53,6 +55,12 @@ async function start() {
 
 function removeInfrastructure() {
 	if (!infrastructure) return;
+	if (keep) {
+		infrastructure = undefined;
+
+		return;
+	}
+
 	// Synchronous teardown also works during Node's final exit event.
 	docker(["down", "--volumes", "--remove-orphans", "--timeout", "5"]);
 	infrastructure = undefined;

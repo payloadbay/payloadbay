@@ -11,6 +11,8 @@
 		"test": "bun scripts/tests/run.ts suite",
 		"test:file": "bun scripts/tests/run.ts file",
 		"test:affected": "bun scripts/tests/run.ts affected",
+		"test:failed": "bun scripts/tests/run.ts failed",
+		"test:fixtures:down": "docker compose -f deploy/compose.dev.yml -p pab-test-keep down --volumes --remove-orphans",
 		"test:unit": "bun scripts/tests/run.ts unit",
 		"test:integration": "bun scripts/tests/run.ts node",
 		"test:executor": "bun scripts/tests/run.ts executor",
@@ -33,7 +35,8 @@
 		"sdk:generate": "bun scripts/generate-sdk.ts",
 		"test:performance": "bun scripts/tests/run.ts performance",
 		"prepare": "node .husky/install.mjs",
-		"check:push": "bun run test:inventory && bun run typecheck && bun run lint && bun run format:check && bun scripts/tests/check-push.ts"
+		"check:push": "bun run test:inventory && bun run typecheck && bun run lint && bun run format:check",
+		"check:full": "bun run check:push && bun scripts/tests/check-push.ts"
 	},
 	"workspaces": [
 		"apps/*",
