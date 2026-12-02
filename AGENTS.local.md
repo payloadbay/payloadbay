@@ -99,11 +99,37 @@ cycles for work that was not implemented test-first.
 
 ## Push validation
 
-Husky runs `bun run check:push` before a push. Commit or stash changes first so
-validation covers the committed source. The gate includes merged source coverage,
-not only passing test exits. Fix failing checks; do not disable the
-hook to get a push through. Scoped local tests do not establish that CI is green:
-check the results for the pushed commit before reporting CI completion.
+Husky runs `bun run check:push` before a push: test inventory, type checks, lint and
+formatting. Commit or stash changes first so validation covers the committed source.
+Application test suites and merged source coverage run in the required GitHub CI
+gate, not in the hook. Fix failing checks; do not disable the hook to get a push
+through. Scoped local tests do not establish that CI is green: check the results for
+the pushed commit before reporting CI completion. `bun run check:full` reproduces the
+former complete local gate; use it for an explicit request, to reproduce a CI failure,
+or for changes to shared test execution whose impact cannot be bounded.
+
+## Test feedback loop
+
+- Keep TDD Red/Green cycles local. Do not push an intentionally failing test.
+- While developing, run only the changed behavior's owning test files without
+  coverage: `bun run test:file <file> --name <test>` for one test, or
+  `bun run test:affected` to select tests from the current changes. Use
+  `bun run test:failed` to rerun only what failed last time.
+- Follow callers, not only filenames. `test:affected` follows test imports; user
+  interface sources map to browser specs from the routes and interface text the specs
+  use (derived at run time by `scripts/tests/impact.ts`). Use `--list` to preview a
+  selection. When a changed interface source maps to nothing it selects every browser
+  spec, and an unplaced path selects every test, never silently nothing.
+- At a finished slice run the complete affected files and the relevant browser
+  journeys. Do not repeat unchanged successful checks without a reason.
+- Reserve full local suites and coverage for an explicit request, CI reproduction or
+  shared test-harness changes. CI remains the merge gate with unchanged thresholds.
+- Set `PAB_TEST_KEEP_FIXTURES=1` to reuse the disposable database, mail and HTTP
+  containers between local runs; `bun run test:fixtures:down` removes them. CI never
+  reuses fixtures.
+- Put new behavior at the lowest sufficient layer. Unit or integration tests cover
+  rules and combinations; keep browser journeys for rendered flows, keyboard and
+  recovery paths.
 
 ## Task-specific context
 

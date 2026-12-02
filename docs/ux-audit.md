@@ -133,7 +133,6 @@ back interception is not claimed by that hook.
 Verification is recorded after each actual run. Earlier acceptance counts above
 refer to the prior pushed baseline, not automatic approval of this working tree.
 
-
 ### Verification for this review pass
 
 - Full dashboard acceptance: 27 passed. A subsequent five-case rerun passed after
@@ -154,7 +153,6 @@ These are scoped runs, not a full release certification. Generated OpenAPI/Scala
 screen parity, published-image installation/upgrade, complete recovery/performance
 and optional host runsc release gates remain separate work. Preview verification
 is recorded with the pushed revision in Linear PAB-66.
-
 
 ## Second mobile review — 2026-10-16
 
@@ -239,7 +237,6 @@ one-line bound failed at40px, and the native-slot selector correction passes
 both geometry checks. The final two-flow run and mobile screenshot confirm
 single-line ellipses with navigable middle ancestors and real clipboard paste.
 
-
 ## Review follow-up — 2026-10-21
 
 - Event inspection now has consistent HTTP metadata and status chips. Processing
@@ -258,6 +255,6 @@ single-line ellipses with navigable middle ancestors and real clipboard paste.
   maintainer's clarified design. Project-wide script-triggered notifications and
   stage-specific helper libraries remain proposals, not implemented features.
 
-Registered regression checks exercise these flows. Exact-commit pre-push and CI
-results establish branch validation; published-release and deployed acceptance
+Registered regression checks exercise these flows. Exact-commit CI results
+establish branch validation; published-release and deployed acceptance
 remain separate gates.

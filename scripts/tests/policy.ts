@@ -12,13 +12,23 @@ export function validateInventory(files: string[], owners: Record<string, string
 	return files;
 }
 
-export function selectAffected(changed: string[], files: string[], dependencies: Record<string, string[]>) {
+/**
+ * Select the registered tests affected by changed paths. A path matches tests that
+ * are, or import, it. The optional resolver adds tests the import graph cannot see
+ * (for example browser specs for interface sources) or marks a path as affecting no
+ * test. A path nothing can place selects every test: unknown impact is never skipped.
+ * Without a resolver an empty change list or unplaced path selects the full inventory.
+ */
+export function selectAffected(changed: string[], files: string[], dependencies: Record<string, string[]>, resolve?: (path: string) => string[] | "none" | undefined) {
 	const selected = new Set<string>();
 	if (!changed.length) return files;
 	for (const path of changed) {
 		const matches = files.filter((file) => file === path || dependencies[file]?.includes(path));
-		if (!matches.length) return files;
-		for (const file of matches) selected.add(file);
+		const resolved = resolve?.(path);
+		if (resolved === "none" && !matches.length) continue;
+		const extra = Array.isArray(resolved) ? resolved.filter((file) => files.includes(file)) : [];
+		if (!matches.length && !extra.length) return files;
+		for (const file of [...matches, ...extra]) selected.add(file);
 	}
 
 	return files.filter((file) => selected.has(file));

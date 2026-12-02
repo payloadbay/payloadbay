@@ -9,11 +9,16 @@ adds the following preview testing guidance.
 Run `bun install --frozen-lockfile` after cloning. Its `prepare` lifecycle installs
 Husky's repository-local hooks. Commit or stash local changes before pushing so
 checks validate the committed source. Every push runs `bun run check:push`: test inventory,
-web/tooling type checks, lint, formatting and all registered test lanes, followed by the same per-file merged
-line/function coverage gate as CI. A failed
-check blocks the push; the hook does not rewrite files. The complete suite requires
+web/tooling type checks, lint and formatting. It takes about a minute and does not run
+application test suites. A failed check blocks the push; the hook does not rewrite files.
+
+Run the tests for the behavior you changed while developing: `bun run test:affected`
+selects them from your changes, and `bun run test:file <file> --name <test>` runs one
+test (see the feedback loop in `AGENTS.local.md`). The complete suite with the merged
+per-file line/function coverage gate is the required GitHub CI check. To reproduce it
+locally, for example to investigate a CI failure, run `bun run check:full`. It requires
 Docker, Node.js, Bun, ripgrep and Playwright Chromium (`bun x --no-install playwright
-install chromium`). Allow several minutes for builds and integration tests.
+install chromium`) and takes many minutes.
 
 Hook installation is skipped in CI, production and source archives without Git. CI remains the required merge
 gate, including coverage checks and clean dependency installation; local hooks
@@ -42,12 +47,12 @@ An operator may configure `PAYLOADBAY_LOGIN_HINT` as plain explanatory text on
 the email-entry step; there is no account dropdown or email prefill. All accounts
 use normal email-code login through Mailpit:
 
-| Account                                  | Access                                                                            |
-| ---------------------------------------- | --------------------------------------------------------------------------------- |
-| `reviewer@preview.payloadbay.test`       | Instance owner; all organizations, projects and instance administration.         |
-| `organization-owner@preview.payloadbay.test` | Owns Example customer only; its workspace, project, members, code and usage. |
-| `project-admin@preview.payloadbay.test`  | Administrator of Demo integrations only; no workspace or instance administration. |
-| `project-viewer@preview.payloadbay.test` | Read-only metadata for Demo integrations; no payload reading or mutations.        |
+| Account                                      | Access                                                                            |
+| -------------------------------------------- | --------------------------------------------------------------------------------- |
+| `reviewer@preview.payloadbay.test`           | Instance owner; all organizations, projects and instance administration.          |
+| `organization-owner@preview.payloadbay.test` | Owns Example customer only; its workspace, project, members, code and usage.      |
+| `project-admin@preview.payloadbay.test`      | Administrator of Demo integrations only; no workspace or instance administration. |
+| `project-viewer@preview.payloadbay.test`     | Read-only metadata for Demo integrations; no payload reading or mutations.        |
 
 An Admin-only example project is visible only to the instance owner. These shared
 accounts exercise real permission boundaries; they do not isolate public reviewers
