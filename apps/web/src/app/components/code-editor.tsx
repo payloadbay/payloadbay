@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { scriptFrame, formatScript, type ScriptStage } from "@lib/script-document";
 import { api } from "@lib/api-client";
 import { sdkDeclarations } from "@sdk/declarations.generated";
-import { Button } from "@heroui/react";
+import { Alert, Button } from "@heroui/react";
 import type { editor as MonacoEditor } from "monaco-editor";
 
 type CodeEditorProps = {
@@ -250,9 +250,12 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 	return (
 		<div className='min-w-0 w-full'>
 			{error && (
-				<p role='alert' className='text-danger'>
-					{error}
-				</p>
+				<Alert status='danger' role='alert' className='mb-2'>
+					<Alert.Indicator />
+					<Alert.Content>
+						<Alert.Description>{error}</Alert.Description>
+					</Alert.Content>
+				</Alert>
 			)}
 			{prefix && <p className='text-muted mb-2 text-xs'>The shaded signature stays fixed. Edit the code below; hover ctx to explore the available methods.</p>}
 			<div className='relative'>

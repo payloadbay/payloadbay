@@ -135,13 +135,13 @@ test("K01 personal settings creates a show-once API key and revokes it", async (
 	expect(remaining).toBeGreaterThan(6.9 * 86400000);
 	expect(remaining).toBeLessThanOrEqual(7 * 86400000);
 	await row.getByRole("button", { name: /^Revoke / }).click();
-	await page.getByRole("dialog", { name: "Revoke API key" }).getByRole("button", { name: "Cancel", exact: true }).click();
+	await page.getByRole("alertdialog", { name: "Revoke API key" }).getByRole("button", { name: "Cancel", exact: true }).click();
 	expect((await request.get("/api/v1/projects", { headers: { authorization: "Bearer " + secret } })).status()).toBe(200);
 	await row.getByRole("button", { name: /^Revoke / }).click();
 	await page.keyboard.press("Escape");
-	await expect(page.getByRole("dialog", { name: "Revoke API key" })).toHaveCount(0);
+	await expect(page.getByRole("alertdialog", { name: "Revoke API key" })).toHaveCount(0);
 	await row.getByRole("button", { name: /^Revoke / }).click();
-	await page.getByRole("dialog", { name: "Revoke API key" }).getByRole("button", { name: "Revoke key", exact: true }).click();
+	await page.getByRole("alertdialog", { name: "Revoke API key" }).getByRole("button", { name: "Revoke key", exact: true }).click();
 	await expect(row).toContainText("Revoked");
 	expect((await request.get("/api/v1/projects", { headers: { authorization: "Bearer " + secret } })).status()).toBe(401);
 	await page.setViewportSize({ width: 390, height: 844 });

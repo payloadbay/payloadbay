@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { Button, Checkbox, Chip, FieldError, Form, Input, Label, Table, TextField, Modal, Select, ListBox } from "@heroui/react";
+import { AlertDialog, Button, Checkbox, Chip, FieldError, Form, Input, Label, Table, TextField, Modal, Select, ListBox } from "@heroui/react";
 import { IconKey, IconKeyOff } from "@tabler/icons-react";
 
 import { useDashboard } from "@components/dashboard-shell";
@@ -358,34 +358,34 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 					</Modal.Container>
 				</Modal.Backdrop>
 			</Modal>
-			<Modal
+			<AlertDialog
 				isOpen={revoking !== null}
 				onOpenChange={(open) => {
 					if (!open && !busy) setRevoking(null);
 				}}
 			>
-				<Modal.Backdrop>
-					<Modal.Container placement='auto' size='lg'>
-						<Modal.Dialog className='max-h-[calc(100dvh-2rem)] w-full max-w-md'>
-							<Modal.CloseTrigger />
-							<Modal.Header>
-								<Modal.Heading>Revoke API key</Modal.Heading>
-							</Modal.Header>
-							<Modal.Body>
+				<AlertDialog.Backdrop isKeyboardDismissDisabled={false}>
+					<AlertDialog.Container placement='auto' size='lg'>
+						<AlertDialog.Dialog className='max-h-[calc(100dvh-2rem)] w-full max-w-md'>
+							<AlertDialog.Header>
+								<AlertDialog.Icon status='danger' />
+								<AlertDialog.Heading>Revoke API key</AlertDialog.Heading>
+							</AlertDialog.Header>
+							<AlertDialog.Body>
 								<p>Revoke {revoking?.name}? Requests using this key will stop working immediately.</p>
-							</Modal.Body>
-							<Modal.Footer>
+							</AlertDialog.Body>
+							<AlertDialog.Footer>
 								<Button variant='ghost' isDisabled={busy} onPress={() => setRevoking(null)}>
 									Cancel
 								</Button>
 								<Button variant='danger' isPending={busy} onPress={revoke}>
 									Revoke key
 								</Button>
-							</Modal.Footer>
-						</Modal.Dialog>
-					</Modal.Container>
-				</Modal.Backdrop>
-			</Modal>
+							</AlertDialog.Footer>
+						</AlertDialog.Dialog>
+					</AlertDialog.Container>
+				</AlertDialog.Backdrop>
+			</AlertDialog>
 		</section>
 	);
 }

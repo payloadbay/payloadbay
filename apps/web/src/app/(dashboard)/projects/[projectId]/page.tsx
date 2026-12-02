@@ -3,7 +3,7 @@
 import { LoadingState } from "@components/loading-state";
 import { useFeedbackToast } from "@lib/feedback";
 import { use, useState, useEffect, useCallback, type FormEvent } from "react";
-import { Button, Table, Form, TextField, Label, Input, FieldError, Modal, Tooltip, Chip } from "@heroui/react";
+import { AlertDialog, Button, Table, Form, TextField, Label, Input, FieldError, Modal, Tooltip, Chip } from "@heroui/react";
 import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 import { IconRoute, IconPlus, IconPlugConnected, IconPencil, IconChevronRight, IconTrash } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
@@ -411,34 +411,34 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 					/>
 				)}
 			</section>
-			<Modal
+			<AlertDialog
 				isOpen={deleting !== null}
 				onOpenChange={(next) => {
 					if (!next && !busy) setDeleting(null);
 				}}
 			>
-				<Modal.Backdrop>
-					<Modal.Container>
-						<Modal.Dialog>
-							<Modal.CloseTrigger />
-							<Modal.Header>
-								<Modal.Heading>Delete {deleting?.name}?</Modal.Heading>
-							</Modal.Header>
-							<Modal.Body>
+				<AlertDialog.Backdrop isKeyboardDismissDisabled={false}>
+					<AlertDialog.Container>
+						<AlertDialog.Dialog>
+							<AlertDialog.Header>
+								<AlertDialog.Icon status='danger' />
+								<AlertDialog.Heading>Delete {deleting?.name}?</AlertDialog.Heading>
+							</AlertDialog.Header>
+							<AlertDialog.Body>
 								<p>This removes unused configuration. Resources with saved history or related settings cannot be deleted.</p>
-							</Modal.Body>
-							<Modal.Footer>
+							</AlertDialog.Body>
+							<AlertDialog.Footer>
 								<Button variant='secondary' isDisabled={busy} onPress={() => setDeleting(null)}>
 									Cancel
 								</Button>
 								<Button variant='danger' isDisabled={busy} onPress={() => void removeResource()}>
 									Delete
 								</Button>
-							</Modal.Footer>
-						</Modal.Dialog>
-					</Modal.Container>
-				</Modal.Backdrop>
-			</Modal>
+							</AlertDialog.Footer>
+						</AlertDialog.Dialog>
+					</AlertDialog.Container>
+				</AlertDialog.Backdrop>
+			</AlertDialog>
 		</section>
 	);
 }

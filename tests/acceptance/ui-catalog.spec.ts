@@ -281,7 +281,7 @@ test("navigation guard preserves edits across links, commands, actions and reloa
 	await expect(result).toHaveText("/fixture/action");
 	await page.getByRole("button", { name: "Make unsaved edit", exact: true }).click();
 	await page.getByRole("button", { name: "Command navigation", exact: true }).click();
-	const dialog = page.getByRole("dialog", { name: "Discard unsaved changes?", exact: true });
+	const dialog = page.getByRole("alertdialog", { name: "Discard unsaved changes?", exact: true });
 	await expect(dialog).toBeVisible();
 	await page.getByRole("button", { name: "Keep editing", exact: true }).click();
 	await expect(dialog).toHaveCount(0);

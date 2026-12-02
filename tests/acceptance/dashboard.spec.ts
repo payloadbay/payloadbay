@@ -1180,7 +1180,7 @@ test("instance notification modules remain forkable while enterprise customizati
 	await page.screenshot({ path: test.info().outputPath("notification-type-hover-mobile.png") });
 	await page.keyboard.press("Escape");
 	await page.getByRole("list", { name: "Breadcrumbs" }).getByRole("link", { name: "Notification modules", exact: true }).click();
-	const discard = page.getByRole("dialog", { name: "Discard unsaved changes?" });
+	const discard = page.getByRole("alertdialog", { name: "Discard unsaved changes?" });
 	await expect(discard).toBeVisible();
 	await discard.getByRole("button", { name: "Keep editing" }).click();
 	await expect(discard).toHaveCount(0);
@@ -2045,15 +2045,15 @@ test("UX67 desktop resource actions, command shortcut and anchored notifications
 	await expect(page.getByRole("dialog", { name: "Edit destination", exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await page.getByRole("button", { name: "Delete destination Unused target", exact: true }).click();
-	await expect(page.getByRole("dialog", { name: "Delete Unused target?", exact: true })).toBeVisible();
+	await expect(page.getByRole("alertdialog", { name: "Delete Unused target?", exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");
-	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await expect(page.getByRole("alertdialog")).toHaveCount(0);
 	expect((await page.request.get("/api/v1/destinations/" + destination.id)).status()).toBe(200);
 	await page.getByRole("button", { name: "Delete destination Unused target", exact: true }).click();
-	await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
+	await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
 	await expect.poll(async () => (await page.request.get("/api/v1/destinations/" + destination.id)).status()).toBe(404);
 	await page.getByRole("button", { name: "Delete route Unused route", exact: true }).click();
-	await page.getByRole("dialog").getByRole("button", { name: "Delete", exact: true }).click();
+	await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
 	await expect.poll(async () => (await page.request.get("/api/v1/endpoints/" + route.id)).status()).toBe(404);
 	await page.getByRole("button", { name: "Notifications", exact: true }).click();
 	const notices = page.getByRole("dialog", { name: "Notifications", exact: true });
@@ -2320,7 +2320,7 @@ test.describe("mobile request protection", () => {
 		expect(Number(limited.headers()["retry-after"])).toBeGreaterThan(0);
 		await page.getByRole("button", { name: "Delete Block browser-like clients", exact: true }).click();
 		await page.getByRole("list", { name: "Breadcrumbs" }).getByRole("link", { name: "Protected endpoint", exact: true }).click();
-		await page.getByRole("dialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard changes", exact: true }).click();
+		await page.getByRole("alertdialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard changes", exact: true }).click();
 		await expect(page).not.toHaveURL(/protection$/);
 		await page.goto(path);
 		await expect(page.getByRole("grid", { name: "Request filter rules", exact: true })).toContainText("Block browser-like clients");

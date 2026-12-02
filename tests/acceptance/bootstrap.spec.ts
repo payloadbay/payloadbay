@@ -369,7 +369,7 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	await expect(page.getByRole("link", { name: "Route events", exact: true })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Toggle navigation" })).toBeVisible();
 	await page.getByRole("navigation", { name: "Breadcrumbs", exact: true }).getByRole("link", { name: "Playground", exact: true }).click();
-	await expect(page.getByRole("dialog", { name: "Discard unsaved changes?" })).toBeVisible();
+	await expect(page.getByRole("alertdialog", { name: "Discard unsaved changes?" })).toBeVisible();
 	await page.getByRole("button", { name: "Keep editing", exact: true }).click();
 	await expect(page.getByRole("grid", { name: "Secret inventory" })).toBeVisible();
 });

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { Button, Modal, SearchField } from "@heroui/react";
+import { Button, Kbd, Modal, SearchField } from "@heroui/react";
 import { IconSearch } from "@tabler/icons-react";
 import { Autocomplete, Menu, MenuItem, useFilter } from "react-aria-components";
 import { useReducedMotion } from "motion/react";
@@ -48,7 +48,18 @@ export function CommandSearch({ open, onOpenChange, items, onAction, hideLaunche
 			{!hideLauncher && (
 				<Button variant='secondary' className='w-full justify-start' onPress={() => setOpen(true)}>
 					<IconSearch size={18} />
-					Search pages and resources<span className='ml-auto text-xs text-muted'>⌘ / Ctrl K</span>
+					Search pages and resources
+					<span className='text-muted ml-auto flex items-center gap-1 text-xs'>
+						<Kbd>
+							<Kbd.Abbr keyValue='command' />
+							<Kbd.Content>K</Kbd.Content>
+						</Kbd>
+						/
+						<Kbd>
+							<Kbd.Content>Ctrl</Kbd.Content>
+							<Kbd.Content>K</Kbd.Content>
+						</Kbd>
+					</span>
 				</Button>
 			)}
 			<Modal.Backdrop

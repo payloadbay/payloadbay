@@ -6,7 +6,7 @@ import Link from "next/link";
 import Image from "next/image";
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from "react";
-import { Avatar, Button, Dropdown, Header, Label, Breadcrumbs, Accordion } from "@heroui/react";
+import { Accordion, Alert, Avatar, Breadcrumbs, Button, Dropdown, Header, Kbd, Label } from "@heroui/react";
 import { DashboardLayout } from "@components/ui/dashboard-layout";
 import { SidebarNavigation } from "@components/ui/sidebar-navigation";
 import { CommandSearch } from "@components/ui/command-search";
@@ -51,7 +51,10 @@ function NavigationSearch({ onSearch, collapsed }: { onSearch: () => void; colla
 			{!collapsed && (
 				<>
 					<span className='min-w-0 flex-1 truncate text-left'>Search…</span>
-					<kbd className='text-muted shrink-0 text-xs'>Ctrl K</kbd>
+					<Kbd className='shrink-0'>
+						<Kbd.Content>Ctrl</Kbd.Content>
+						<Kbd.Content>K</Kbd.Content>
+					</Kbd>
 				</>
 			)}
 		</Button>
@@ -176,7 +179,14 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 		return (
 			<main className='flex min-h-dvh flex-col items-center justify-center gap-4 p-8 text-center'>
 				{!error && <LoadingState label='Loading your dashboard…' />}
-				{error && <p role='status'>Could not load your dashboard.</p>}
+				{error && (
+					<Alert status='danger' role='status' className='max-w-md text-left'>
+						<Alert.Indicator />
+						<Alert.Content>
+							<Alert.Title>Could not load your dashboard.</Alert.Title>
+						</Alert.Content>
+					</Alert>
+				)}
 				{error && (
 					<>
 						<Button onPress={() => void load()}>Retry</Button>

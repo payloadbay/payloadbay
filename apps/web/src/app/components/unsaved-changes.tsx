@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Modal } from "@heroui/react";
+import { AlertDialog, Button } from "@heroui/react";
 
 /** Shared by route scripts and shared-code editors; never intercept in-page script tabs. */
 export function useUnsavedChanges(dirty: boolean) {
@@ -59,20 +59,21 @@ export function useUnsavedChanges(dirty: boolean) {
 	}, [dirty, router]);
 
 	const dialog = (
-		<Modal
+		<AlertDialog
 			isOpen={Boolean(pending)}
 			onOpenChange={(open) => {
 				if (!open) setPending(null);
 			}}
 		>
-			<Modal.Backdrop>
-				<Modal.Container size='sm'>
-					<Modal.Dialog>
-						<Modal.Header>
-							<Modal.Heading>Discard unsaved changes?</Modal.Heading>
-						</Modal.Header>
-						<Modal.Body>Your edits have not been saved. Stay here to save them, or discard them and continue.</Modal.Body>
-						<Modal.Footer>
+			<AlertDialog.Backdrop isKeyboardDismissDisabled={false}>
+				<AlertDialog.Container size='sm'>
+					<AlertDialog.Dialog>
+						<AlertDialog.Header>
+							<AlertDialog.Icon status='warning' />
+							<AlertDialog.Heading>Discard unsaved changes?</AlertDialog.Heading>
+						</AlertDialog.Header>
+						<AlertDialog.Body>Your edits have not been saved. Stay here to save them, or discard them and continue.</AlertDialog.Body>
+						<AlertDialog.Footer>
 							<Button variant='secondary' onPress={() => setPending(null)}>
 								Keep editing
 							</Button>
@@ -86,11 +87,11 @@ export function useUnsavedChanges(dirty: boolean) {
 							>
 								Discard changes
 							</Button>
-						</Modal.Footer>
-					</Modal.Dialog>
-				</Modal.Container>
-			</Modal.Backdrop>
-		</Modal>
+						</AlertDialog.Footer>
+					</AlertDialog.Dialog>
+				</AlertDialog.Container>
+			</AlertDialog.Backdrop>
+		</AlertDialog>
 	);
 
 	return { confirmDiscard, dialog };
