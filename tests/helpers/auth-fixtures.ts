@@ -1,3 +1,4 @@
+import type { SmtpConfig } from "../../packages/contracts/src/config.ts";
 import type { Pool, PoolClient } from "pg";
 import { database } from "../../packages/domain/src/db.ts";
 import { prepareDevelopmentDatabase as migrate } from "../../packages/domain/src/development.ts";
@@ -38,7 +39,7 @@ export async function identity(db: PoolClient, id: string, verified = true) {
 }
 
 export function fixtureConfig(f: { databaseUrl: string; smtpPort: number }) {
-	return readServerConfig({
+	const config = readServerConfig({
 		DATABASE_URL: f.databaseUrl,
 		PUBLIC_URL: "http://localhost:3000",
 		SMTP_HOST: "127.0.0.1",
@@ -50,4 +51,7 @@ export function fixtureConfig(f: { databaseUrl: string; smtpPort: number }) {
 		PAYLOADBAY_EXECUTOR_TOKEN: "fixture-executor-token-32-characters",
 		PAYLOADBAY_BROKER_SECRET: "fixture-broker-secret-32-characters",
 	});
+
+	// Fixtures always use SMTP against the local mail catcher.
+	return config as typeof config & { smtp: SmtpConfig };
 }

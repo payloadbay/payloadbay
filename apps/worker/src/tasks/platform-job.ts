@@ -1,10 +1,10 @@
 import type { Pool } from "pg";
 import { cleanupTask } from "./cleanup.ts";
 import { platformJobPriority } from "@payloadbay/domain/platform-jobs";
-import nodemailer from "nodemailer";
 import { transaction } from "../../../../packages/domain/src/db.ts";
 import { decryptPrivate } from "../../../../packages/domain/src/private-crypto.ts";
 import { renderEmailMessage } from "@payloadbay/domain/email-renderer";
+import { sendMail } from "../../../../packages/domain/src/mail.ts";
 import { defaultEmailBranding, type ChannelSnapshot } from "../../../../packages/domain/src/email-settings.ts";
 import { runNotificationChannel, type NotificationInput } from "../../../../packages/domain/src/notification-runtime.ts";
 import { actorPermissions } from "../../../../packages/domain/src/membership.ts";
@@ -157,24 +157,11 @@ export function platformJobTask(pool: Pool, config: ServerConfig) {
 			const current = await resolveMessage(pool, job, data, config);
 			if (!current) return finish("expired");
 			if (!(await pool.query("SELECT 1 FROM payloadbay.platform_job WHERE id=$1 AND generation=$2 AND state='running' AND lease_expiry>clock_timestamp()", [job.id, job.generation])).rowCount) return;
-			const transport = nodemailer.createTransport({
-				host: config.smtp.host,
-				port: config.smtp.port,
-				secure: config.smtp.secure,
-				auth: config.smtp.user ? { user: config.smtp.user, pass: config.smtp.password } : undefined,
-				requireTLS: Boolean(config.smtp.user) && !config.smtp.secure,
-				connectionTimeout: 5000,
-				socketTimeout: 10000,
-			});
-			try {
-				await transport.sendMail({ from: config.smtp.from, to: current.email, ...rendered });
-			} finally {
-				transport.close();
-			}
+			await sendMail(config, { to: current.email, ...rendered });
 
 			await finish("succeeded");
 		} catch {
-			await retry(job.kind === "event_retention" ? "Event retention failed; inspect database configuration" : "Notification delivery failed; inspect SMTP configuration and the published channel");
+			await retry(job.kind === "event_retention" ? "Event retention failed; inspect database configuration" : "Notification delivery failed; inspect the email configuration and the published channel");
 		}
 	};
 }

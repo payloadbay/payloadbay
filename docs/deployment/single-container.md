@@ -31,8 +31,14 @@ Set these as environment variables or in an env file kept outside Git.
 | `PUBLIC_URL` | External HTTPS origin used for links and sign-in |
 | `POSTGRES_PASSWORD` | Database password |
 | `BETTER_AUTH_SECRET`, `PAYLOADBAY_ENCRYPTION_KEY`, `PAYLOADBAY_BOOTSTRAP_SECRET` | Independent secrets of at least 32 characters. Keep the encryption key with your backups: stored target headers and secrets cannot be read without it |
-| `SMTP_HOST`, `SMTP_FROM` | Mail transport for passwordless sign-in |
-| `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD` | Optional, default port 587 |
+| `EMAIL_FROM` | Sender address, on a domain you control and have verified. `SMTP_FROM` is the older name and is still accepted |
+| `USESEND_BASE_URL`, `USESEND_API_KEY` | Send through a [useSend](https://usesend.com) server's HTTP API. Selected when the key is set, and takes precedence over SMTP |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD` | Send through any SMTP server instead. `SMTP_SECURE` is `true` for implicit TLS (usually port 465) and `false` for STARTTLS (usually port 587) |
+
+Configure exactly one email transport. Sign-in uses one-time codes sent by email,
+so mail delivery is required. The useSend path checks that the server is reachable
+but cannot check the key without sending a message; a wrong key shows up as a
+failed send. A complete, commented example is in [`.env.example`](../../.env.example).
 
 Generate each secret with `openssl rand -hex 24`.
 

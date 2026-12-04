@@ -152,7 +152,7 @@ test("U208 invalid SMTP TLS flag cannot silently downgrade", () => {
 test("U238 blank SMTP credentials are absent while partial auth fails", async () => {
 	const { readConfig } = await import("../../packages/domain/src/config.ts");
 	const base = { SMTP_HOST: "smtp.example.test", SMTP_PORT: "25", SMTP_FROM: "sender@example.test" };
-	expect(readConfig({ ...base, SMTP_USER: "", SMTP_PASSWORD: "" }).smtp.user).toBeUndefined();
+	expect(readConfig({ ...base, SMTP_USER: "", SMTP_PASSWORD: "" }).smtp?.user).toBeUndefined();
 	expect(() => readConfig({ ...base, SMTP_USER: "alice", SMTP_PASSWORD: "" })).toThrow("incomplete");
 });
 

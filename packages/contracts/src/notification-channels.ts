@@ -36,7 +36,7 @@ export const emailBranding = z
 			.string()
 			.regex(/^#[0-9a-fA-F]{6}$/)
 			.default("#156FDE"),
-		footer: z.string().max(500).default("Sent by your Payload Bay installation."),
+		footer: z.string().max(500).default("You're receiving this email because you registered with, or were invited to, this Payload Bay installation."),
 		logoUrl: httpUrl.nullable().default(null),
 	})
 	.strict();

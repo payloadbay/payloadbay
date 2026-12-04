@@ -1,25 +1,39 @@
 import { z } from "zod";
 import { installationPolicySettings } from "../../contracts/src/installation.ts";
 import type { OAuthClient } from "../../contracts/src/oauth.ts";
-import { smtpSchema } from "../../contracts/src/config.ts";
+import { smtpSchema, usesendSchema, type SmtpConfig, type UsesendConfig } from "../../contracts/src/config.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import { createHash } from "node:crypto";
 import { resolveBaseUrl } from "./base-url.ts";
 
+export type MailConfig = ({ transport: "usesend" } & UsesendConfig) | { transport: "smtp"; from: string };
+
+/**
+ * Mail is sent through the useSend HTTP API when USESEND_API_KEY is set, otherwise through SMTP. useSend wins when both are
+ * present so a hosted deployment cannot silently fall back to an unrelated SMTP account.
+ */
 export function readConfig(env: Record<string, string | undefined>) {
 	if (env.SMTP_SECURE !== undefined && !["true", "false"].includes(env.SMTP_SECURE)) throw Error("SMTP TLS configuration is invalid");
+	const from = env.EMAIL_FROM || env.SMTP_FROM;
+	const oauth: Record<string, OAuthClient> = {};
+	if (env.USESEND_API_KEY) {
+		const usesend = usesendSchema.safeParse({ baseUrl: env.USESEND_BASE_URL?.replace(/\/+$/, ""), apiKey: env.USESEND_API_KEY, from });
+		if (!usesend.success) throw new Error("useSend configuration is incomplete or invalid");
+
+		return { smtp: undefined as SmtpConfig | undefined, mail: { transport: "usesend", ...usesend.data } as MailConfig, oauth };
+	}
+
 	const smtp = smtpSchema.safeParse({
 		host: env.SMTP_HOST,
 		port: Number(env.SMTP_PORT),
 		secure: env.SMTP_SECURE === "true",
 		user: env.SMTP_USER || undefined,
 		password: env.SMTP_PASSWORD || undefined,
-		from: env.SMTP_FROM,
+		from,
 	});
 	if (!smtp.success) throw new Error("SMTP configuration is incomplete or invalid");
-	const oauth: Record<string, OAuthClient> = {};
 
-	return { smtp: smtp.data, oauth };
+	return { smtp: smtp.data as SmtpConfig | undefined, mail: { transport: "smtp", from: smtp.data.from } as MailConfig, oauth };
 }
 
 const httpUrl = z.string().refine((value) => {
