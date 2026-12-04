@@ -82,8 +82,13 @@ spawning in developer tooling; a root override to 7.1.2 removes it.
   AST factory), and 7.x no longer exports it. Staying on 5.9.3 until that module
   moves to another transpiler or a pinned 5.x compiler package.
 - `@types/node` stays on 22.x to match the Node 22.23.5 runtime image.
-- The release manifest and `deploy/Dockerfile.executor` carry the new pins,
-  including workerd 1.20261201.1.
+- **Held: workerd 1.20261201.1.** This version refuses to start unless it can load
+  system CA certificates ("TLS configuration: No CA certificates were loaded from
+  the system"), even though the executor uses no TLS, and the pinned Node slim
+  image has none. The executor supervisor then fails with
+  `runtime_startup_failed`. workerd stays on 1.20261013.1 until the image either
+  provides certificates or a workerd release no longer requires them.
+- The release manifest carries the updated package pins.
 
 These are scoped exposure assessments, not a claim of a vulnerability-free
 application. Re-run the audit before publishing the actual release candidate.

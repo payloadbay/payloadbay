@@ -66,7 +66,7 @@
 		"tsx": "4.23.15",
 		"typescript": "5.9.3",
 		"v8-to-istanbul": "9.3.0",
-		"workerd": "1.20261201.1"
+		"workerd": "1.20261013.1"
 	},
 	"type": "module",
 	"license": "AGPL-3.0-only",
