@@ -295,8 +295,64 @@ export const endpoint = domain.table(
 		priority: smallint("priority").notNull().default(0),
 		configVersion: integer("config_version").notNull().default(1),
 		deploymentMode: text("deployment_mode").notNull().default("self_hosted"),
+		forwardGroupId: uuid("forward_group_id").references((): AnyPgColumn => targetGroup.id),
 	},
 	(t) => [unique("endpoint_ingress_key").on(t.ingressKey), unique("endpoint_project_slug").on(t.projectId, t.slug), unique("endpoint_id_project").on(t.id, t.projectId), foreignKey({ name: "endpoint_active_publication", columns: [t.activePublicationId, t.id], foreignColumns: [publication.id as AnyPgColumn, publication.endpointId as AnyPgColumn] })],
+);
+
+/** A priority-ordered set of HTTP targets that share one stream of forwarded events. */
+export const targetGroup = domain.table(
+	"target_group",
+	{
+		id: id(),
+		projectId: uuid("project_id")
+			.notNull()
+			.references((): AnyPgColumn => project.id),
+		name: text("name").notNull(),
+		maxWaitSeconds: integer("max_wait_seconds").notNull().default(86400),
+		version: integer("version").notNull().default(1),
+		createdAt: time("created_at").notNull().defaultNow(),
+	},
+	(t) => [unique("target_group_project_name").on(t.projectId, t.name), unique("target_group_id_project").on(t.id, t.projectId), check("target_group_wait", sql`${t.maxWaitSeconds} BETWEEN 60 AND 2592000`)],
+);
+
+/** One delivery destination with its own health check. Headers are encrypted with the instance key. */
+export const target = domain.table(
+	"target",
+	{
+		id: id(),
+		groupId: uuid("group_id")
+			.notNull()
+			.references((): AnyPgColumn => targetGroup.id, { onDelete: "cascade" }),
+		name: text("name").notNull(),
+		position: integer("position").notNull(),
+		enabled: boolean("enabled").notNull().default(true),
+		deliveryUrl: text("delivery_url").notNull(),
+		deliveryHeaders: bytes("delivery_headers"),
+		healthUrl: text("health_url").notNull(),
+		healthHeaders: bytes("health_headers"),
+		healthIntervalSeconds: integer("health_interval_seconds").notNull().default(15),
+		healthTimeoutMs: integer("health_timeout_ms").notNull().default(5000),
+		deliveryTimeoutMs: integer("delivery_timeout_ms").notNull().default(15000),
+		healthy: boolean("healthy").notNull().default(false),
+		lastCheckedAt: time("last_checked_at"),
+		nextCheckAt: time("next_check_at").notNull().defaultNow(),
+		lastStatus: integer("last_status"),
+		lastError: text("last_error"),
+		consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+		healthChangedAt: time("health_changed_at").notNull().defaultNow(),
+		version: integer("version").notNull().default(1),
+	},
+	(t) => [
+		unique("target_group_name").on(t.groupId, t.name),
+		index("target_group_position").on(t.groupId, t.position),
+		index("target_due_check")
+			.on(t.nextCheckAt)
+			.where(sql`${t.enabled}`),
+		check("target_interval", sql`${t.healthIntervalSeconds} BETWEEN 2 AND 3600`),
+		check("target_health_timeout", sql`${t.healthTimeoutMs} BETWEEN 200 AND 30000`),
+		check("target_delivery_timeout", sql`${t.deliveryTimeoutMs} BETWEEN 1000 AND 60000`),
+	],
 );
 
 export const ingressPolicy = domain.table(
@@ -596,6 +652,8 @@ export const deliveryAttempt = domain.table(
 		responseDigest: text("response_digest"),
 		responseBody: bytes("response_body"),
 		durationMs: integer("duration_ms"),
+		targetId: uuid("target_id"),
+		targetName: text("target_name"),
 	},
 	(t) => [
 		foreignKey({ name: "delivery_operation", columns: [t.executionId, t.operationId], foreignColumns: [managedOperation.executionId as AnyPgColumn, managedOperation.operationId as AnyPgColumn] }),

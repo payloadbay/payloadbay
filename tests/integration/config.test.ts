@@ -195,3 +195,34 @@ test("U319 base URL follows Clipify Coolify runtime precedence", () => {
 	assert.equal(new URL(readServerConfig({ ...env, PUBLIC_URL: "localhost:4000" }).publicUrl).origin, "http://localhost:4000");
 	assert.equal(new URL(readServerConfig({ ...env, PUBLIC_URL: undefined, COOLIFY_URL: "preview.example.test:3000" }).publicUrl).origin, "https://preview.example.test");
 });
+
+test("EX01 a disabled executor needs no executor secrets and rejects script work with a clear error", async () => {
+	const { PAYLOADBAY_EXECUTOR_TOKEN: _token, PAYLOADBAY_BROKER_SECRET: _broker, ...withoutSecrets } = env;
+	assert.throws(() => readServerConfig(withoutSecrets), { code: "configuration_required" }, "an enabled executor still requires its secrets");
+	const config = readServerConfig({ ...withoutSecrets, PAYLOADBAY_EXECUTOR: "disabled" });
+	assert.equal(config.executorEnabled, false);
+	assert.match(config.executorToken, /^[0-9a-f]{64}$/);
+	assert.notEqual(config.executorToken, config.brokerSecret, "derived secrets are distinct");
+	assert.equal(readServerConfig({ ...withoutSecrets, PAYLOADBAY_EXECUTOR: "disabled" }).brokerSecret, config.brokerSecret, "derived secrets are stable across restarts");
+	assert.equal(readServerConfig(env).executorEnabled, true);
+	assert.equal(readServerConfig({ ...env, PAYLOADBAY_EXECUTOR: "enabled" }).executorEnabled, true);
+	assert.throws(() => readServerConfig({ ...env, PAYLOADBAY_EXECUTOR: "maybe" }), { code: "configuration_required" });
+	const { compileSource, executeSource } = await import("../../packages/domain/src/executor-client.ts");
+	await assert.rejects(compileSource(config, { stage: "ingress", body: "" }), { code: "executor_disabled" });
+	await assert.rejects(
+		executeSource({ ...config, executorEnabled: false }, {
+			stage: "processing",
+			bundle: "",
+			input: {},
+			brokerToken: "x",
+		} as never),
+		{ code: "executor_disabled" },
+	);
+	const { probeExecutor } = await import("../../packages/domain/src/installation.ts");
+	assert.deepEqual(await probeExecutor(config), {
+		state: "disabled",
+		runtime: null,
+		configuredMode: null,
+		hostAttestation: false,
+	});
+});

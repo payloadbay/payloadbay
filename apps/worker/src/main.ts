@@ -11,6 +11,7 @@ import { processEventTask } from "./tasks/process-event.ts";
 import { startRecovery } from "./recovery.ts";
 import { createBroker } from "./broker.ts";
 import { startRetentionProducer } from "./retention.ts";
+import { startTargetProber } from "./targets.ts";
 
 const config = readServerConfig(process.env);
 const pool = database(config.databaseUrl);
@@ -22,6 +23,7 @@ const currentConfig = async () => (await resolveInstallationConfiguration(pool, 
 const broker = createBroker(pool, config, currentConfig);
 let notificationProducer: ReturnType<typeof startNotificationProducer> | undefined;
 let retentionProducer: ReturnType<typeof startRetentionProducer> | undefined;
+let targetProber: ReturnType<typeof startTargetProber> | undefined;
 let closing = false;
 let health: ReturnType<typeof startWorkerHealth> | undefined;
 
@@ -36,6 +38,7 @@ async function shutdown(code: number) {
 	await recovery?.stop();
 	await notificationProducer?.stop();
 	await retentionProducer?.stop();
+	await targetProber?.stop();
 	await Promise.allSettled(runners.map((runner) => runner.stop()));
 	await pool.end();
 	clearTimeout(timer);
@@ -45,7 +48,7 @@ async function shutdown(code: number) {
 try {
 	await pool.query("SELECT max_attempts FROM payloadbay.execution LIMIT 0");
 	const executor = await probeExecutor(config);
-	if (executor.state !== "ready") throw Error("Executor compatibility/readiness unavailable");
+	if (executor.state !== "ready" && executor.state !== "disabled") throw Error("Executor compatibility/readiness unavailable");
 	recovery = startRecovery(pool);
 
 	const event = async (input: unknown) => processEventTask(pool, await currentConfig())(input);
@@ -70,6 +73,7 @@ try {
 	health = startWorkerHealth(pool);
 	notificationProducer = startNotificationProducer(pool, { encryptionKey: config.encryptionKey, publicUrl: config.publicUrl });
 	retentionProducer = startRetentionProducer(pool, config, { resolveConfig: currentConfig });
+	targetProber = startTargetProber(pool, config.encryptionKey);
 	broker.listen(Number(process.env.PORT ?? 8081), "0.0.0.0");
 	process.on("SIGTERM", () => void shutdown(0));
 	process.on("SIGINT", () => void shutdown(0));

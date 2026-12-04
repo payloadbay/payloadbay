@@ -4,6 +4,7 @@ import { snoozeNotificationInput } from "./notifications.ts";
 import { z } from "zod";
 import { resourceInput, tokenCreationInput, grantInput } from "./resources.ts";
 import { destinationInput } from "./destinations.ts";
+import { forwardEndpointInput, targetGroupInput, targetGroupUpdateInput, targetInput, targetUpdateInput } from "./forwarding.ts";
 import { sharedVersionInput, sharedCopyInput, middlewareBindingInput, middlewareUpdateInput, middlewareOrderInput } from "./code.ts";
 import { notificationChannelInput, notificationChannelUpdate, notificationChannelPreview, emailSettingsInput } from "./notification-channels.ts";
 import { notificationRuleInput, notificationRuleUpdateInput, notificationSubscriptionInput } from "./notifications.ts";
@@ -53,6 +54,11 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"put /api/v1/organizations/{organizationId}/policy": organizationPolicyInput.omit({ organizationId: true }),
 	"put /api/v1/destinations/{destinationId}": destinationInput,
 	"post /api/v1/projects/{projectId}/destinations": destinationInput,
+	"post /api/v1/projects/{projectId}/target-groups": targetGroupInput,
+	"post /api/v1/projects/{projectId}/forward-endpoints": forwardEndpointInput,
+	"patch /api/v1/target-groups/{groupId}": targetGroupUpdateInput,
+	"post /api/v1/target-groups/{groupId}/targets": targetInput,
+	"patch /api/v1/targets/{targetId}": targetUpdateInput,
 	"post /api/v1/projects/{projectId}/endpoints": endpointInput,
 	"post /api/v1/projects/{projectId}/notification-rules": notificationRuleInput,
 	"post /api/v1/projects": resourceInput,

@@ -11,6 +11,10 @@ preview schema-push service for the release migrator. The release checklist in
 [release readiness](../releases/readiness.md) distinguishes tested mechanisms from
 published installation evidence.
 
+For a smaller alpha setup that runs the app and worker in one container and builds
+from source, see [single-container deployment](single-container.md). It supports
+forwarding to health-checked targets but not scripted endpoints.
+
 ## Prebuilt image archive
 
 A release also supplies `images.tar.gz`, its SHA256 checksum, `images.local.env`

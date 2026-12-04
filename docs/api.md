@@ -149,6 +149,59 @@ checks as endpoint access before returning exact route-filtered traffic buckets
 and recent executions. Omitting endpointId retains the authorized all-project
 view. The filter never broadens access through an instance role.
 
+## Forwarding to healthy targets
+
+A forwarding route delivers each accepted request to exactly one currently healthy
+HTTP target. It suits an application that runs as several instances at once, such
+as a developer machine behind a tunnel plus preview deployments sharing one
+database, where instances come and go. Forwarding is native: no ingress or
+processing script runs, so it needs no executor.
+
+Configuration uses the `destinations.configure` permission; reading uses
+`metadata.read`.
+
+| Operation | Purpose |
+| --- | --- |
+| `POST /api/v1/projects/{projectId}/target-groups` | Create a group with an optional `maxWaitSeconds` (60 to 2,592,000, default 86,400). |
+| `GET /api/v1/projects/{projectId}/target-groups` | List groups with their targets and health state. |
+| `GET`/`PATCH`/`DELETE /api/v1/target-groups/{groupId}` | Read, rename or change the time limit of, and delete a group. A group that a route uses cannot be deleted. |
+| `POST /api/v1/target-groups/{groupId}/targets` | Add a target. |
+| `PATCH`/`DELETE /api/v1/targets/{targetId}` | Change or remove a target. |
+| `POST /api/v1/projects/{projectId}/forward-endpoints` | Create a route that forwards to a group. The response carries `ingressKey`, the stable ingress URL segment. |
+
+A target has a `deliveryUrl` (where events are sent), a `healthUrl` (checked with
+`GET`), optional `deliveryHeaders` and `healthHeaders` (for example an
+authorization header), `position` (priority, lowest first), `healthIntervalSeconds`
+(2 to 3600, default 15), `healthTimeoutMs` and `deliveryTimeoutMs`. Header values
+are encrypted at rest and never returned; responses only say whether headers
+exist. Changing a health check marks the target unhealthy until it passes again.
+
+**Ingress.** The request body bytes and headers are stored in one transaction
+before the provider receives `200`. Request protection policies still apply first.
+
+**Delivery.** The first healthy target by `position` receives the stored body
+bytes and request headers unchanged (hop-by-hop headers are dropped), so the
+receiving application verifies the provider's signature itself. Payload Bay adds
+`x-payloadbay-event-id`, `x-payloadbay-delivery-id` (stable for one execution) and
+`x-payloadbay-attempt`. Delivery is at least once; receivers deduplicate by the
+provider's event id.
+
+| Outcome of a delivery | Result |
+| --- | --- |
+| `2xx` | The event succeeds. |
+| Network error, timeout, `3xx`, `408`, `425`, `429` or `5xx` | The target is marked unhealthy and the next healthy target is tried. |
+| Any other `4xx` | The application refused the event. It fails as `target_rejected_<status>`, the target stays healthy and no other target is tried. |
+
+**Waiting.** With no healthy target the event stays queued and is retried every
+two to fifteen seconds without spending the execution attempt limit. It is
+delivered as soon as a health check passes. When `maxWaitSeconds` has passed since
+it was received, the execution fails with reason `delivery_time_limit`; the event
+itself is always kept.
+
+**Inspection and replay.** `GET /api/v1/events/{eventId}` lists every delivery
+attempt with its target, status and time, and
+`POST /api/v1/events/{eventId}/replay` replays the event through the same group.
+
 ## Installation configuration
 
 `GET /api/v1/installation/settings` returns public operational settings and a

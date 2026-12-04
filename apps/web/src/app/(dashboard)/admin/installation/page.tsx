@@ -146,8 +146,8 @@ export default function InstallationPage() {
 				{
 					id: "executor",
 					name: "Script executor",
-					label: data.health.executor.state === "ready" ? "Ready" : data.health.executor.state === "not_ready" ? "Not ready" : "Unavailable",
-					color: data.health.executor.state === "ready" ? ("success" as const) : ("warning" as const),
+					label: data.health.executor.state === "ready" ? "Ready" : data.health.executor.state === "not_ready" ? "Not ready" : data.health.executor.state === "disabled" ? "Disabled" : "Unavailable",
+					color: data.health.executor.state === "ready" ? ("success" as const) : data.health.executor.state === "disabled" ? ("default" as const) : ("warning" as const),
 				},
 				{
 					id: "worker",
@@ -332,7 +332,7 @@ export default function InstallationPage() {
 							<div>
 								<dt className='text-muted'>Executor reports</dt>
 								<dd>
-									{data.health.executor.runtime ?? "Unavailable"} / {data.health.executor.configuredMode ?? "Unknown mode"}
+									{data.health.executor.runtime ?? (data.health.executor.state === "disabled" ? "Disabled" : "Unavailable")} / {data.health.executor.configuredMode ?? "Unknown mode"}
 								</dd>
 							</div>
 						</dl>

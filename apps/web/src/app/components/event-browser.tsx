@@ -36,6 +36,7 @@ type Attempt = {
 	id: string;
 	execution_id: string;
 	operation_id: string;
+	target_name?: string | null;
 	status_code: number | null;
 	network_error: string | null;
 	started_at: string;
@@ -840,11 +841,11 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 													<Select.Popover>
 														<ListBox>
 															{[...detail.attempts].reverse().map((item, index) => (
-																<ListBox.Item key={item.id} id={item.id} textValue={"Attempt " + (index + 1) + " / " + (item.status_code ? "HTTP " + item.status_code : (item.network_error ?? "Pending")) + " / " + item.operation_id}>
+																<ListBox.Item key={item.id} id={item.id} textValue={"Attempt " + (index + 1) + " / " + (item.status_code ? "HTTP " + item.status_code : (item.network_error ?? "Pending")) + " / " + (item.target_name ?? item.operation_id)}>
 																	<div className='flex min-w-0 flex-col gap-1'>
 																		<div className='flex flex-wrap items-center gap-2'>
 																			<span>
-																				Attempt {index + 1} / {item.operation_id}
+																				Attempt {index + 1} / {item.target_name ?? item.operation_id}
 																			</span>
 																			<Chip size='sm' color={item.status_code ? (item.status_code >= 200 && item.status_code < 300 ? "success" : "danger") : "default"}>
 																				{item.status_code ? "HTTP " + item.status_code : (item.network_error ?? "Pending")}

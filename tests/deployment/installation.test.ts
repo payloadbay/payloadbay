@@ -767,3 +767,69 @@ test("HTTP email previews require platform settings authority and render without
 		assert.equal(messages.total, 0, "Preview must not deliver SMTP messages");
 	});
 });
+
+test("U261 forwarding API manages target groups, targets and forwarding endpoints", async () => {
+	await nextFixture(async (f) => {
+		const { seedScope } = await import("../helpers/domain-fixtures.ts");
+		const { permissions } = await import("../../packages/contracts/src/permissions.ts");
+		const { createToken } = await import("../../packages/domain/src/tokens.ts");
+		const scope = await seedScope(f.db);
+		await f.db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		await f.db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','organization',$1,'owner',$2)", [scope.organization, permissions]);
+		const token = await createToken(
+			f.pool,
+			{ userId: "fixture-owner" },
+			{
+				scope: { type: "project", id: scope.project },
+				name: "Forwarding test",
+				permissions: [...permissions],
+				expiresAt: new Date(Date.now() + 60000),
+			},
+		);
+		const headers = { authorization: "Bearer " + token.secret, "content-type": "application/json" };
+
+		const call = (path: string, method: string, body?: unknown) => fetch(f.url + "/api/v1" + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+
+		const groupResponse = await call("/projects/" + scope.project + "/target-groups", "POST", { name: "Primary group", maxWaitSeconds: 600 });
+		assert.equal(groupResponse.status, 200, "target group creation route must exist");
+		const group = await groupResponse.json();
+		assert.equal((await call("/projects/" + scope.project + "/target-groups", "POST", { name: "Primary group", unknown: true })).status, 400);
+
+		const targetResponse = await call("/target-groups/" + group.id + "/targets", "POST", {
+			name: "First target",
+			deliveryUrl: "https://hooks.example.test/receive",
+			healthUrl: "https://hooks.example.test/health",
+			deliveryHeaders: { authorization: "Bearer fixture-target-secret-not-returned" },
+		});
+		assert.equal(targetResponse.status, 200);
+		const target = await targetResponse.json();
+		assert.equal(JSON.stringify(target).includes("fixture-target-secret"), false, "stored target headers must not be returned");
+
+		const updated = await call("/targets/" + target.id, "PATCH", { enabled: false, healthIntervalSeconds: 5 });
+		assert.equal(updated.status, 200);
+		const fetched = await (await call("/target-groups/" + group.id, "GET")).json();
+		assert.equal(JSON.stringify(fetched).includes("fixture-target-secret"), false);
+		assert.equal(fetched.id, group.id);
+		const renamed = await call("/target-groups/" + group.id, "PATCH", { name: "Renamed group" });
+		assert.equal(renamed.status, 200);
+
+		const listed = await (await call("/projects/" + scope.project + "/target-groups", "GET")).json();
+		assert.deepEqual(
+			listed.map((row: { id: string }) => row.id),
+			[group.id],
+		);
+
+		const forward = await call("/projects/" + scope.project + "/forward-endpoints", "POST", { name: "Forwarding route", slug: "forwarding-route", groupId: group.id });
+		assert.equal(forward.status, 200);
+		assert.equal((await call("/projects/" + scope.project + "/forward-endpoints", "POST", { name: "Bad", slug: "Not A Slug", groupId: group.id })).status, 400);
+
+		const removed = await call("/targets/" + target.id, "DELETE");
+		assert.equal(removed.status, 200);
+		assert.deepEqual(await removed.json(), { deleted: true });
+		const unauthenticated = await fetch(f.url + "/api/v1/target-groups/" + group.id);
+		assert.equal(unauthenticated.status, 401);
+		const inUse = await call("/target-groups/" + group.id, "DELETE");
+		assert.equal(inUse.status, 409);
+		assert.equal((await inUse.json()).error.code, "group_in_use");
+	});
+});

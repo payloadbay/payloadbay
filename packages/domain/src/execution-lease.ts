@@ -94,6 +94,25 @@ export async function finishExecution(pool: Pool, authority: Authority, result: 
 	});
 }
 
+/**
+ * Put a claimed execution back in the queue without spending an attempt. Forwarding uses this while no
+ * target is healthy: waiting is bounded by the group's time limit, not by the attempt limit. The in-flight
+ * attempt row is removed so the next claim can reuse the same attempt number.
+ */
+export async function deferExecution(pool: Pool, authority: Authority, delayMs: number) {
+	if (!Number.isInteger(delayMs) || delayMs < 0 || delayMs > 3600000) throw Error("Invalid deferral delay");
+
+	return transaction(pool, async (client) => {
+		const execution = await assertAuthority(client, authority, true);
+		const updated = (await client.query(`UPDATE payloadbay.execution SET state='retry_wait',attempt_number=attempt_number-1,lease_owner=NULL,lease_expiry=NULL,dispatch_generation=dispatch_generation+1,due_at=clock_timestamp()+$2::int*interval '1 millisecond' WHERE id=$1 RETURNING *`, [execution.id, delayMs])).rows[0];
+		await client.query("DELETE FROM payloadbay.processing_attempt WHERE execution_id=$1 AND attempt_number=$2 AND generation=$3 AND ended_at IS NULL", [execution.id, execution.attempt_number, authority.generation]);
+		const endpoint = (await client.query("SELECT priority FROM payloadbay.endpoint WHERE id=$1", [execution.endpoint_id])).rows[0];
+		await scheduleDispatch(client, updated, endpoint.priority);
+
+		return updated;
+	});
+}
+
 export async function claimExecution(pool: Pool, executionId: string, generation: number, owner: string) {
 	return transaction(pool, async (db) => {
 		const scope = (await db.query("SELECT w.organization_id,p.id AS project_id FROM payloadbay.execution x JOIN payloadbay.endpoint e ON e.id=x.endpoint_id JOIN payloadbay.project p ON p.id=e.project_id JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE x.id=$1", [executionId])).rows[0];
