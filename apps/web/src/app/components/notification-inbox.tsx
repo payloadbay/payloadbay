@@ -141,7 +141,7 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 							<IconX size={18} />
 						</Button>
 					</header>
-					<div className='flex min-h-0 flex-col gap-4 overflow-y-auto'>
+					<div className='-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1 py-1'>
 						{loading ? (
 							<LoadingState label='Loading notifications…' />
 						) : error ? (
@@ -156,7 +156,7 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 						)}
 						{items.map((item) => (
 							<article key={item.id} className='border-border border-b pb-4 last:border-b-0 last:pb-0'>
-								<Button aria-label={item.subject} variant='ghost' className='h-auto w-full justify-start whitespace-normal px-0 py-2 text-left' onPress={() => setSelected(selected === item.id ? null : item.id)} aria-expanded={selected === item.id}>
+								<Button aria-label={item.subject} variant='ghost' className='h-auto w-full justify-start whitespace-normal px-2 py-2 text-left' onPress={() => setSelected(selected === item.id ? null : item.id)} aria-expanded={selected === item.id}>
 									<span className='flex min-w-0 flex-col gap-2'>
 										<span>{item.subject}</span>
 										<span className='flex flex-wrap items-center gap-2'>
