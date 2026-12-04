@@ -1,0 +1,485 @@
+import type { Pool, PoolClient } from "pg";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { transaction } from "./db.ts";
+import { requirePermission } from "./membership.ts";
+import type { Actor } from "./authorization.ts";
+import { AppError } from "../../contracts/src/errors.ts";
+import { decryptPrivate, encryptPrivate } from "./private-crypto.ts";
+import { assertAuthority, type Authority } from "./execution-lease.ts";
+import { appendChange } from "./changes.ts";
+
+/** Forwarding is native: the stored request is delivered as-is, with no sandbox script in the path. */
+
+const hopHeaders = new Set(["host", "content-length", "connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-authorization", "proxy-connection", "expect"]);
+const forwardMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export type TargetInput = {
+	name: string;
+	deliveryUrl: string;
+	healthUrl: string;
+	deliveryHeaders?: Record<string, string>;
+	healthHeaders?: Record<string, string>;
+	position?: number;
+	enabled?: boolean;
+	healthIntervalSeconds?: number;
+	healthTimeoutMs?: number;
+	deliveryTimeoutMs?: number;
+};
+
+function httpUrl(value: string, label: string) {
+	let url: URL;
+	try {
+		url = new URL(value);
+	} catch {
+		throw new AppError("invalid_target", 400, `Provide an HTTP or HTTPS ${label} URL`);
+	}
+
+	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new AppError("invalid_target", 400, `Provide an HTTP or HTTPS ${label} URL without embedded credentials`);
+
+	return url.toString();
+}
+
+function headerMap(value: Record<string, string> | undefined) {
+	if (!value || !Object.keys(value).length) return null;
+	let headers: Headers;
+	try {
+		headers = new Headers(value);
+	} catch {
+		throw new AppError("invalid_headers", 400, "Provide valid HTTP headers");
+	}
+
+	const normalized = Object.fromEntries(headers);
+	if (Buffer.byteLength(JSON.stringify(normalized)) > 8192) throw new AppError("invalid_headers", 400, "Headers exceed 8 KiB");
+
+	return normalized;
+}
+
+function bounded(value: number | undefined, fallback: number, min: number, max: number, label: string) {
+	const next = value ?? fallback;
+	if (!Number.isInteger(next) || next < min || next > max) throw new AppError("invalid_input", 400, `${label} must be a whole number from ${min} to ${max}`);
+
+	return next;
+}
+
+function targetView(row: Record<string, unknown>) {
+	return {
+		id: row.id as string,
+		groupId: row.group_id as string,
+		name: row.name as string,
+		position: row.position as number,
+		enabled: row.enabled as boolean,
+		deliveryUrl: row.delivery_url as string,
+		healthUrl: row.health_url as string,
+		hasDeliveryHeaders: row.delivery_headers !== null,
+		hasHealthHeaders: row.health_headers !== null,
+		healthIntervalSeconds: row.health_interval_seconds as number,
+		healthTimeoutMs: row.health_timeout_ms as number,
+		deliveryTimeoutMs: row.delivery_timeout_ms as number,
+		health: {
+			healthy: row.healthy as boolean,
+			lastCheckedAt: (row.last_checked_at as Date | null)?.toISOString() ?? null,
+			lastStatus: (row.last_status as number | null) ?? null,
+			lastError: (row.last_error as string | null) ?? null,
+			consecutiveFailures: row.consecutive_failures as number,
+			changedAt: (row.health_changed_at as Date).toISOString(),
+		},
+	};
+}
+
+async function groupFor(db: Pool | PoolClient, actor: Actor, groupId: string, permission: "metadata.read" | "destinations.configure") {
+	const group = (await db.query("SELECT * FROM payloadbay.target_group WHERE id=$1", [groupId])).rows[0];
+	if (!group) throw new AppError("not_found", 404, "Target group unavailable");
+	await requirePermission(db, actor, { type: "project", id: group.project_id }, permission);
+
+	return group;
+}
+
+export async function createTargetGroup(pool: Pool, actor: Actor, input: { projectId: string; name: string; maxWaitSeconds?: number }) {
+	if (!input.name.trim() || input.name.length > 100) throw new AppError("invalid_input", 400, "Provide a target group name");
+	const maxWaitSeconds = bounded(input.maxWaitSeconds, 86400, 60, 2592000, "Time limit");
+
+	return transaction(pool, async (db) => {
+		await requirePermission(db, actor, { type: "project", id: input.projectId }, "destinations.configure");
+		const group = (await db.query("INSERT INTO payloadbay.target_group(project_id,name,max_wait_seconds) VALUES($1,$2,$3) RETURNING id,project_id,name,max_wait_seconds,version", [input.projectId, input.name.trim(), maxWaitSeconds])).rows[0];
+		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target_group.created',$3)", [actor.userId, input.projectId, group.id]);
+
+		return {
+			id: group.id as string,
+			projectId: group.project_id as string,
+			name: group.name as string,
+			maxWaitSeconds: group.max_wait_seconds as number,
+			version: group.version as number,
+		};
+	}).catch((error) => {
+		if (error?.code === "23505") throw new AppError("name_conflict", 409, "A target group with this name already exists in the project");
+		throw error;
+	});
+}
+
+export async function listTargetGroups(pool: Pool, actor: Actor, projectId: string) {
+	await requirePermission(pool, actor, { type: "project", id: projectId }, "metadata.read");
+	const groups = (await pool.query("SELECT id,name,max_wait_seconds,version FROM payloadbay.target_group WHERE project_id=$1 ORDER BY name,id LIMIT 200", [projectId])).rows;
+	const targets = (await pool.query("SELECT t.* FROM payloadbay.target t JOIN payloadbay.target_group g ON g.id=t.group_id WHERE g.project_id=$1 ORDER BY t.group_id,t.position,t.id", [projectId])).rows;
+
+	return groups.map((group) => ({
+		id: group.id as string,
+		name: group.name as string,
+		maxWaitSeconds: group.max_wait_seconds as number,
+		version: group.version as number,
+		targets: targets.filter((t) => t.group_id === group.id).map(targetView),
+	}));
+}
+
+export async function getTargetGroup(pool: Pool, actor: Actor, groupId: string) {
+	const group = await groupFor(pool, actor, groupId, "metadata.read");
+	const targets = (await pool.query("SELECT * FROM payloadbay.target WHERE group_id=$1 ORDER BY position,id", [groupId])).rows;
+
+	return {
+		id: group.id as string,
+		projectId: group.project_id as string,
+		name: group.name as string,
+		maxWaitSeconds: group.max_wait_seconds as number,
+		version: group.version as number,
+		targets: targets.map(targetView),
+	};
+}
+
+export async function updateTargetGroup(pool: Pool, actor: Actor, input: { id: string; name?: string; maxWaitSeconds?: number }) {
+	return transaction(pool, async (db) => {
+		const group = await groupFor(db, actor, input.id, "destinations.configure");
+		const name = input.name === undefined ? group.name : input.name.trim();
+		if (!name || name.length > 100) throw new AppError("invalid_input", 400, "Provide a target group name");
+		const maxWaitSeconds = bounded(input.maxWaitSeconds, group.max_wait_seconds, 60, 2592000, "Time limit");
+		const updated = (await db.query("UPDATE payloadbay.target_group SET name=$2,max_wait_seconds=$3,version=version+1 WHERE id=$1 RETURNING id,name,max_wait_seconds,version", [input.id, name, maxWaitSeconds])).rows[0];
+		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target_group.updated',$3)", [actor.userId, group.project_id, group.id]);
+
+		return {
+			id: updated.id as string,
+			name: updated.name as string,
+			maxWaitSeconds: updated.max_wait_seconds as number,
+			version: updated.version as number,
+		};
+	}).catch((error) => {
+		if (error?.code === "23505") throw new AppError("name_conflict", 409, "A target group with this name already exists in the project");
+		throw error;
+	});
+}
+
+export async function deleteTargetGroup(pool: Pool, actor: Actor, groupId: string) {
+	await transaction(pool, async (db) => {
+		const group = await groupFor(db, actor, groupId, "destinations.configure");
+		if ((await db.query("SELECT 1 FROM payloadbay.endpoint WHERE forward_group_id=$1 LIMIT 1", [groupId])).rowCount) throw new AppError("group_in_use", 409, "Detach or delete the forwarding endpoints before deleting this group");
+		await db.query("DELETE FROM payloadbay.target_group WHERE id=$1", [groupId]);
+		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target_group.deleted',$3)", [actor.userId, group.project_id, groupId]);
+	});
+}
+
+export async function addTarget(pool: Pool, actor: Actor, encryptionKey: string, groupId: string, input: TargetInput) {
+	if (!input.name.trim() || input.name.length > 100) throw new AppError("invalid_input", 400, "Provide a target name");
+	const deliveryUrl = httpUrl(input.deliveryUrl, "delivery");
+	const healthUrl = httpUrl(input.healthUrl, "health check");
+	const delivery = headerMap(input.deliveryHeaders);
+	const health = headerMap(input.healthHeaders);
+	const interval = bounded(input.healthIntervalSeconds, 15, 2, 3600, "Health interval");
+	const healthTimeout = bounded(input.healthTimeoutMs, 5000, 200, 30000, "Health timeout");
+	const deliveryTimeout = bounded(input.deliveryTimeoutMs, 15000, 1000, 60000, "Delivery timeout");
+
+	return transaction(pool, async (db) => {
+		const group = await groupFor(db, actor, groupId, "destinations.configure");
+		await db.query("SELECT id FROM payloadbay.target_group WHERE id=$1 FOR UPDATE", [groupId]);
+		const position = input.position ?? ((await db.query("SELECT COALESCE(max(position),0)+1 AS next FROM payloadbay.target WHERE group_id=$1", [groupId])).rows[0].next as number);
+		if (!Number.isInteger(position) || position < 1 || position > 1000) throw new AppError("invalid_input", 400, "Position must be a whole number from 1 to 1000");
+		const row = (
+			await db.query(
+				`INSERT INTO payloadbay.target(group_id,name,position,enabled,delivery_url,delivery_headers,health_url,health_headers,health_interval_seconds,health_timeout_ms,delivery_timeout_ms)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING *`,
+				[groupId, input.name.trim(), position, input.enabled ?? true, deliveryUrl, delivery && encryptPrivate(delivery, encryptionKey), healthUrl, health && encryptPrivate(health, encryptionKey), interval, healthTimeout, deliveryTimeout],
+			)
+		).rows[0];
+		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target.created',$3)", [actor.userId, group.project_id, row.id]);
+
+		return targetView(row);
+	}).catch((error) => {
+		if (error?.code === "23505") throw new AppError("name_conflict", 409, "A target with this name already exists in the group");
+		throw error;
+	});
+}
+
+export async function updateTarget(pool: Pool, actor: Actor, encryptionKey: string, targetId: string, input: Partial<TargetInput>) {
+	return transaction(pool, async (db) => {
+		const current = (await db.query("SELECT * FROM payloadbay.target WHERE id=$1 FOR UPDATE", [targetId])).rows[0];
+		if (!current) throw new AppError("not_found", 404, "Target unavailable");
+		const group = await groupFor(db, actor, current.group_id, "destinations.configure");
+		const name = input.name === undefined ? current.name : input.name.trim();
+		if (!name || name.length > 100) throw new AppError("invalid_input", 400, "Provide a target name");
+		const deliveryUrl = input.deliveryUrl === undefined ? current.delivery_url : httpUrl(input.deliveryUrl, "delivery");
+		const healthUrl = input.healthUrl === undefined ? current.health_url : httpUrl(input.healthUrl, "health check");
+		// Supplying headers replaces them; an empty object removes them.
+		const deliveryHeaders = input.deliveryHeaders === undefined ? current.delivery_headers : ((headers) => headers && encryptPrivate(headers, encryptionKey))(headerMap(input.deliveryHeaders));
+		const healthHeaders = input.healthHeaders === undefined ? current.health_headers : ((headers) => headers && encryptPrivate(headers, encryptionKey))(headerMap(input.healthHeaders));
+		const interval = bounded(input.healthIntervalSeconds, current.health_interval_seconds, 2, 3600, "Health interval");
+		const healthTimeout = bounded(input.healthTimeoutMs, current.health_timeout_ms, 200, 30000, "Health timeout");
+		const deliveryTimeout = bounded(input.deliveryTimeoutMs, current.delivery_timeout_ms, 1000, 60000, "Delivery timeout");
+		const position = input.position ?? current.position;
+		if (!Number.isInteger(position) || position < 1 || position > 1000) throw new AppError("invalid_input", 400, "Position must be a whole number from 1 to 1000");
+		// A changed health definition invalidates the stored result, so the target must prove itself again.
+		const changedHealth = healthUrl !== current.health_url || input.healthHeaders !== undefined;
+		const row = (
+			await db.query(
+				`UPDATE payloadbay.target SET name=$2,position=$3,enabled=$4,delivery_url=$5,delivery_headers=$6,health_url=$7,health_headers=$8,health_interval_seconds=$9,health_timeout_ms=$10,delivery_timeout_ms=$11,
+ healthy=CASE WHEN $12 THEN false ELSE healthy END,next_check_at=CASE WHEN $12 THEN clock_timestamp() ELSE next_check_at END,version=version+1 WHERE id=$1 RETURNING *`,
+				[targetId, name, position, input.enabled ?? current.enabled, deliveryUrl, deliveryHeaders, healthUrl, healthHeaders, interval, healthTimeout, deliveryTimeout, changedHealth],
+			)
+		).rows[0];
+		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target.updated',$3)", [actor.userId, group.project_id, targetId]);
+
+		return targetView(row);
+	}).catch((error) => {
+		if (error?.code === "23505") throw new AppError("name_conflict", 409, "A target with this name already exists in the group");
+		throw error;
+	});
+}
+
+export async function removeTarget(pool: Pool, actor: Actor, targetId: string) {
+	await transaction(pool, async (db) => {
+		const current = (await db.query("SELECT group_id FROM payloadbay.target WHERE id=$1 FOR UPDATE", [targetId])).rows[0];
+		if (!current) throw new AppError("not_found", 404, "Target unavailable");
+		const group = await groupFor(db, actor, current.group_id, "destinations.configure");
+		await db.query("DELETE FROM payloadbay.target WHERE id=$1", [targetId]);
+		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target.deleted',$3)", [actor.userId, group.project_id, targetId]);
+	});
+}
+
+/**
+ * Create an endpoint whose events are forwarded to a target group. Publications are immutable and every event
+ * references one, so a forwarding endpoint gets a synthetic publication with no compiled scripts; ingress and
+ * delivery for it never enter the sandbox.
+ */
+export async function createForwardEndpoint(
+	pool: Pool,
+	actor: Actor,
+	input: {
+		projectId: string;
+		name: string;
+		slug: string;
+		groupId: string;
+		priority?: 0 | 50;
+	},
+) {
+	if (!input.name.trim() || input.name.length > 100 || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(input.slug)) throw new AppError("invalid_input", 400, "Provide a name and lowercase slug");
+
+	return transaction(pool, async (db) => {
+		await requirePermission(db, actor, { type: "project", id: input.projectId }, "endpoints.configure");
+		const group = (await db.query("SELECT id FROM payloadbay.target_group WHERE id=$1 AND project_id=$2", [input.groupId, input.projectId])).rows[0];
+		if (!group) throw new AppError("not_found", 404, "Target group unavailable");
+		const endpoint = (await db.query("INSERT INTO payloadbay.endpoint(project_id,name,slug,ingress_key,priority,forward_group_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,name,slug,ingress_key", [input.projectId, input.name.trim(), input.slug, randomBytes(24).toString("base64url"), input.priority ?? 0, input.groupId])).rows[0];
+		const body = "native-forward:" + input.groupId;
+		const digest = createHash("sha256").update(body).digest("hex");
+		const revisions: string[] = [];
+		for (const stage of ["ingress", "processing"]) {
+			revisions.push((await db.query("INSERT INTO payloadbay.stage_revision(stage,body,body_digest,sdk_version,bundle,bundle_digest,source_map) VALUES($1,$2,$3,'native',$2,$3,'{}'::jsonb) RETURNING id", [stage, body, digest])).rows[0].id);
+		}
+
+		const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,dependency_digest,created_by) VALUES($1,$2,$3,$4,$5) RETURNING id", [endpoint.id, revisions[0], revisions[1], digest, actor.userId])).rows[0];
+		await db.query("UPDATE payloadbay.endpoint SET active_publication_id=$1,config_version=config_version+1 WHERE id=$2", [publication.id, endpoint.id]);
+		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'endpoint.created',$3)", [actor.userId, input.projectId, endpoint.id]);
+		await appendChange(db, { scope: { type: "project", id: input.projectId }, kind: "configuration.changed", resourceId: endpoint.id });
+
+		return {
+			id: endpoint.id as string,
+			name: endpoint.name as string,
+			slug: endpoint.slug as string,
+			ingressKey: endpoint.ingress_key as string,
+			groupId: input.groupId,
+			publicationId: publication.id as string,
+		};
+	}).catch((error) => {
+		if (error?.code === "23505") throw new AppError("slug_conflict", 409, "This slug is already used in the project");
+		throw error;
+	});
+}
+
+export type ForwardOutcome = { kind: "complete" } | { kind: "fail"; reason: string } | { kind: "defer"; delayMs: number };
+
+type TargetRow = {
+	id: string;
+	name: string;
+	delivery_url: string;
+	delivery_headers: Buffer | null;
+	delivery_timeout_ms: number;
+	health_interval_seconds: number;
+};
+
+/** A delivery attempt either reached the application, was refused by it, or never got a usable answer. */
+function classify(status: number | undefined): "delivered" | "rejected" | "target_failure" {
+	if (status === undefined) return "target_failure";
+	if (status >= 200 && status < 300) return "delivered";
+	if (status === 408 || status === 425 || status === 429 || status >= 500 || status < 200 || (status >= 300 && status < 400)) return "target_failure";
+
+	return "rejected";
+}
+
+function forwardedHeaders(stored: Record<string, string>, overrides: Record<string, string> | null, ids: { eventId: string; executionId: string; attempt: number }) {
+	const headers = new Headers();
+	for (const [name, value] of Object.entries(stored)) {
+		if (hopHeaders.has(name.toLowerCase())) continue;
+		try {
+			headers.set(name, value);
+		} catch {
+			// A stored header that is not representable cannot be forwarded; the body and signature headers still are.
+		}
+	}
+
+	for (const [name, value] of Object.entries(overrides ?? {})) headers.set(name, value);
+	headers.set("x-payloadbay-event-id", ids.eventId);
+	headers.set("x-payloadbay-delivery-id", ids.executionId);
+	headers.set("x-payloadbay-attempt", String(ids.attempt));
+
+	return headers;
+}
+
+async function markUnhealthy(pool: Pool, targetId: string, status: number | undefined, error: string) {
+	await pool.query(
+		`UPDATE payloadbay.target SET healthy=false,last_status=$2,last_error=$3,consecutive_failures=consecutive_failures+1,
+ health_changed_at=CASE WHEN healthy THEN clock_timestamp() ELSE health_changed_at END,
+ next_check_at=LEAST(next_check_at,clock_timestamp()+health_interval_seconds*interval '1 second') WHERE id=$1`,
+		[targetId, status ?? null, error],
+	);
+}
+
+/**
+ * Deliver one stored event to the first healthy target in priority order. Failed targets are marked unhealthy and
+ * the next one is tried. With no healthy target the execution is deferred, not failed, until the group's time limit.
+ */
+export async function forwardEvent(
+	pool: Pool,
+	options: {
+		encryptionKey: string;
+		authority: Authority;
+		signal?: AbortSignal;
+		defaultDeferMs?: number;
+	},
+): Promise<ForwardOutcome> {
+	const { authority } = options;
+	const context = (
+		await pool.query(
+			`SELECT x.id AS execution_id,x.attempt_number,e.id AS event_id,e.original_body,e.headers,e.request_method,e.endpoint_id,
+ (clock_timestamp()-e.received_at)>make_interval(secs=>g.max_wait_seconds) AS expired,g.id AS group_id
+ FROM payloadbay.execution x JOIN payloadbay.event e ON e.id=x.event_id JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.target_group g ON g.id=ep.forward_group_id WHERE x.id=$1`,
+			[authority.executionId],
+		)
+	).rows[0];
+	if (!context) return { kind: "fail", reason: "forward_group_unavailable" };
+	if (context.expired) return { kind: "fail", reason: "delivery_time_limit" };
+	const targets = (await pool.query("SELECT id,name,delivery_url,delivery_headers,delivery_timeout_ms,health_interval_seconds,healthy FROM payloadbay.target WHERE group_id=$1 AND enabled ORDER BY position,id", [context.group_id])).rows as (TargetRow & { healthy: boolean })[];
+	const wait = Math.min(options.defaultDeferMs ?? 15000, Math.max(2000, Math.min(...targets.map((t) => t.health_interval_seconds * 1000), 15000)));
+	const method = forwardMethods.has(String(context.request_method).toUpperCase()) ? String(context.request_method).toUpperCase() : "POST";
+	const body = Buffer.from(context.original_body);
+
+	for (const target of targets.filter((t) => t.healthy)) {
+		const operationId = "target:" + target.id + ":" + randomUUID();
+		const attemptId = randomUUID();
+		const headers = forwardedHeaders(context.headers as Record<string, string>, target.delivery_headers ? decryptPrivate<Record<string, string>>(target.delivery_headers, options.encryptionKey) : null, {
+			eventId: context.event_id,
+			executionId: context.execution_id,
+			attempt: context.attempt_number,
+		});
+		await transaction(pool, async (db) => {
+			await assertAuthority(db, authority, true);
+			await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation,state) VALUES($1,$2,$3,$4,$5,'sending')", [authority.executionId, operationId, createHash("sha256").update(body).digest("hex"), JSON.stringify({ targetId: target.id, name: target.name }), authority.generation]);
+			await db.query("INSERT INTO payloadbay.delivery_attempt(id,execution_id,operation_id,execution_attempt,generation,target_id,target_name) VALUES($1,$2,$3,$4,$5,$6,$7)", [attemptId, authority.executionId, operationId, context.attempt_number, authority.generation, target.id, target.name]);
+		});
+
+		const started = performance.now();
+		let status: number | undefined;
+		let networkError: string | undefined;
+		const chunks: Buffer[] = [];
+		try {
+			const timeout = AbortSignal.timeout(target.delivery_timeout_ms);
+			const response = await fetch(target.delivery_url, {
+				method,
+				headers,
+				body,
+				redirect: "manual",
+				signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+			});
+			status = response.status;
+			let size = 0;
+			if (response.body)
+				for await (const chunk of response.body) {
+					size += chunk.byteLength;
+					if (size > 1048576) break;
+					chunks.push(Buffer.from(chunk));
+				}
+		} catch {
+			networkError = options.signal?.aborted ? "delivery_aborted" : "delivery_network_error";
+		}
+
+		const outcome = classify(status);
+		const response = Buffer.concat(chunks);
+		await transaction(pool, async (db) => {
+			await db.query("UPDATE payloadbay.delivery_attempt SET ended_at=clock_timestamp(),status_code=$2,network_error=$3,response_digest=$4,response_body=$5,duration_ms=$6 WHERE id=$1", [attemptId, status ?? null, networkError ?? null, createHash("sha256").update(response).digest("hex"), response.subarray(0, 65536), Math.round(performance.now() - started)]);
+			await db.query("UPDATE payloadbay.managed_operation SET state=$3,result=$4::jsonb,successful_attempt_id=$5 WHERE execution_id=$1 AND operation_id=$2", [authority.executionId, operationId, outcome === "delivered" ? "succeeded" : "failed", JSON.stringify({ ok: outcome === "delivered", status: status ?? null, networkError: networkError ?? null }), outcome === "delivered" ? attemptId : null]);
+		});
+		if (options.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+		if (outcome === "delivered") return { kind: "complete" };
+		if (outcome === "rejected") return { kind: "fail", reason: "target_rejected_" + status };
+		await markUnhealthy(pool, target.id, status, networkError ?? "http_" + status);
+	}
+
+	return { kind: "defer", delayMs: wait };
+}
+
+type ProbeRow = {
+	id: string;
+	health_url: string;
+	health_headers: Buffer | null;
+	health_timeout_ms: number;
+	health_interval_seconds: number;
+	healthy: boolean;
+};
+
+/** Probe every target whose check is due. Claiming is lease-based so several workers never probe the same target at once. */
+export async function probeDueTargets(pool: Pool, encryptionKey: string, options: { limit?: number; signal?: AbortSignal } = {}) {
+	const claimed = (
+		await pool.query(
+			`UPDATE payloadbay.target SET next_check_at=clock_timestamp()+make_interval(secs=>health_timeout_ms/1000.0+5)
+ WHERE id IN (SELECT id FROM payloadbay.target WHERE enabled AND next_check_at<=clock_timestamp() ORDER BY next_check_at LIMIT $1 FOR UPDATE SKIP LOCKED)
+ RETURNING id,health_url,health_headers,health_timeout_ms,health_interval_seconds,healthy`,
+			[options.limit ?? 20],
+		)
+	).rows as ProbeRow[];
+
+	await Promise.all(
+		claimed.map(async (target) => {
+			let status: number | undefined;
+			let error: string | null = null;
+			try {
+				const headers = target.health_headers ? decryptPrivate<Record<string, string>>(target.health_headers, encryptionKey) : {};
+				const timeout = AbortSignal.timeout(target.health_timeout_ms);
+				const response = await fetch(target.health_url, {
+					method: "GET",
+					headers,
+					redirect: "manual",
+					signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+				});
+				status = response.status;
+				await response.body?.cancel().catch(() => {});
+				if (status < 200 || status >= 300) error = "http_" + status;
+			} catch {
+				error = "unreachable";
+			}
+
+			const healthy = error === null;
+			await pool.query(
+				`UPDATE payloadbay.target SET healthy=$2,last_checked_at=clock_timestamp(),last_status=$3,last_error=$4,
+ consecutive_failures=CASE WHEN $2 THEN 0 ELSE consecutive_failures+1 END,
+ health_changed_at=CASE WHEN healthy<>$2 THEN clock_timestamp() ELSE health_changed_at END,
+ next_check_at=clock_timestamp()+health_interval_seconds*interval '1 second' WHERE id=$1`,
+				[target.id, healthy, status ?? null, error],
+			);
+		}),
+	);
+
+	return claimed.length;
+}

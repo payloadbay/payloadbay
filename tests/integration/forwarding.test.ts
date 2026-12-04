@@ -1,0 +1,419 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { createServer, type IncomingMessage, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import type { Pool, PoolClient } from "pg";
+import { authFixture, fixtureConfig } from "../helpers/auth-fixtures.ts";
+import { seedScope } from "../helpers/domain-fixtures.ts";
+import { permissions } from "../../packages/contracts/src/permissions.ts";
+import { receiveIngress } from "../../packages/domain/src/ingress.ts";
+import { processEventTask } from "../../apps/worker/src/tasks/process-event.ts";
+import { addTarget, createForwardEndpoint, createTargetGroup, deleteTargetGroup, getTargetGroup, listTargetGroups, probeDueTargets, removeTarget, updateTarget, updateTargetGroup } from "../../packages/domain/src/forwarding.ts";
+import { replayEvent } from "../../packages/domain/src/replay.ts";
+
+const owner = { userId: "fixture-owner" };
+const key = "fixture-encryption-key-32-characters";
+const signature = "t=1733000000,v1=" + createHmac("sha256", "provider-secret").update("payload").digest("hex");
+
+type Received = {
+	method: string;
+	url: string;
+	headers: IncomingMessage["headers"];
+	body: Buffer;
+};
+
+/** A controllable receiving application: a delivery route and a health route. */
+async function application(behaviour: { health?: number; delivery?: number } = {}) {
+	const state = {
+		health: behaviour.health ?? 200,
+		delivery: behaviour.delivery ?? 200,
+		received: [] as Received[],
+		healthChecks: [] as IncomingMessage["headers"][],
+	};
+	const server: Server = createServer((request, response) => {
+		const chunks: Buffer[] = [];
+		request.on("data", (chunk) => chunks.push(chunk));
+		request.on("end", () => {
+			if (request.url === "/health") {
+				state.healthChecks.push(request.headers);
+				response.writeHead(state.health).end("health");
+
+				return;
+			}
+
+			state.received.push({
+				method: request.method ?? "",
+				url: request.url ?? "",
+				headers: request.headers,
+				body: Buffer.concat(chunks),
+			});
+			response.writeHead(state.delivery).end("delivery");
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+
+	return { state, base, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+}
+
+type ForwardingFixture = {
+	pool: Pool;
+	db: PoolClient;
+	scope: Awaited<ReturnType<typeof seedScope>>;
+	config: ReturnType<typeof fixtureConfig>;
+	groupId: string;
+	endpoint: { id: string; ingressKey: string };
+};
+
+async function forwardingFixture(run: (f: ForwardingFixture) => Promise<void>) {
+	await authFixture(async (f) => {
+		const scope = await seedScope(f.db);
+		await f.db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		await f.db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','instance',$1,'owner',$2)", [scope.installation, permissions]);
+		await f.db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','organization',$1,'owner',$2)", [scope.organization, permissions]);
+		const group = await createTargetGroup(f.pool, owner, { projectId: scope.project, name: "app-instances" });
+		const endpoint = await createForwardEndpoint(f.pool, owner, {
+			projectId: scope.project,
+			name: "Payments",
+			slug: "payments",
+			groupId: group.id,
+		});
+		await run({
+			...f,
+			scope,
+			config: fixtureConfig(f),
+			groupId: group.id,
+			endpoint,
+		});
+	});
+}
+
+const noSandbox = async () => {
+	throw Error("forwarding must never enter the sandbox");
+};
+
+async function receive(pool: Pool, ingressKey: string, body: Buffer, headers: Record<string, string> = {}) {
+	return receiveIngress(
+		pool,
+		{
+			key: ingressKey,
+			body,
+			headers: { "content-type": "application/json", "x-provider-signature": signature, ...headers },
+			method: "POST",
+			url: "https://payloadbay.test/ingress/" + ingressKey,
+		},
+		{ encryptionKey: key, run: noSandbox },
+	);
+}
+
+async function process(pool: Pool, config: ReturnType<typeof fixtureConfig>, executionId?: string) {
+	const execution = (await pool.query("SELECT id,endpoint_id,dispatch_generation FROM payloadbay.execution WHERE ($1::uuid IS NULL OR id=$1) ORDER BY id DESC LIMIT 1", [executionId ?? null])).rows[0];
+	await processEventTask(pool, config)({ executionId: execution.id, endpointId: execution.endpoint_id, generation: execution.dispatch_generation });
+
+	return (await pool.query("SELECT * FROM payloadbay.execution WHERE id=$1", [execution.id])).rows[0];
+}
+
+const healthyNow = async (pool: Pool) => {
+	await pool.query("UPDATE payloadbay.target SET next_check_at=clock_timestamp()");
+	await probeDueTargets(pool, key);
+};
+
+test("F01 forwarding ingress stores the request bytes and answers without a sandbox", async () => {
+	await forwardingFixture(async ({ pool, db, endpoint }) => {
+		const body = Buffer.from([0, 255, 42, 128, 10]);
+		const response = await receive(pool, endpoint.ingressKey, body);
+		assert.equal(response.status, 200);
+		const event = (await db.query("SELECT * FROM payloadbay.event")).rows[0];
+		assert.deepEqual(event.original_body, body);
+		assert.equal(event.headers["x-provider-signature"], signature);
+		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.execution")).rows[0].n, 1);
+	});
+});
+
+test("F02 an event is delivered once to the first healthy target with bytes and signature unchanged", async () => {
+	const first = await application();
+	const second = await application();
+	try {
+		await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+			await addTarget(pool, owner, key, groupId, {
+				name: "dev",
+				deliveryUrl: first.base + "/webhooks/payments",
+				healthUrl: first.base + "/health",
+				healthHeaders: { authorization: "Bearer health-secret" },
+				deliveryHeaders: { "x-internal": "1" },
+			});
+			await addTarget(pool, owner, key, groupId, { name: "preview", deliveryUrl: second.base + "/webhooks/payments", healthUrl: second.base + "/health" });
+			await healthyNow(pool);
+			assert.equal(first.state.healthChecks[0].authorization, "Bearer health-secret", "health checks send the configured header");
+			const body = Buffer.from('{"id":"evt_1","type":"checkout.completed"}');
+			await receive(pool, endpoint.ingressKey, body);
+			const execution = await process(pool, config);
+			assert.equal(execution.state, "succeeded");
+			assert.equal(first.state.received.length, 1, "priority order picks the first healthy target");
+			assert.equal(second.state.received.length, 0, "exactly one target receives the event");
+			const received = first.state.received[0];
+			assert.equal(received.method, "POST");
+			assert.equal(received.url, "/webhooks/payments");
+			assert.deepEqual(received.body, body);
+			assert.equal(received.headers["x-provider-signature"], signature);
+			assert.equal(received.headers["x-internal"], "1");
+			assert.equal(received.headers["x-payloadbay-delivery-id"], execution.id);
+			const attempt = (await db.query("SELECT * FROM payloadbay.delivery_attempt")).rows[0];
+			assert.equal(attempt.target_name, "dev");
+			assert.equal(attempt.status_code, 200);
+		});
+	} finally {
+		await first.close();
+		await second.close();
+	}
+});
+
+test("F03 a failing target is marked unhealthy and the next healthy target receives the event", async () => {
+	const first = await application({ delivery: 503 });
+	const second = await application();
+	try {
+		await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+			await addTarget(pool, owner, key, groupId, { name: "dev", deliveryUrl: first.base + "/hook", healthUrl: first.base + "/health" });
+			await addTarget(pool, owner, key, groupId, { name: "preview", deliveryUrl: second.base + "/hook", healthUrl: second.base + "/health" });
+			await healthyNow(pool);
+			await receive(pool, endpoint.ingressKey, Buffer.from("event"));
+			const execution = await process(pool, config);
+			assert.equal(execution.state, "succeeded");
+			assert.equal(second.state.received.length, 1);
+			const targets = (await db.query("SELECT name,healthy,last_status,consecutive_failures FROM payloadbay.target ORDER BY position")).rows;
+			assert.deepEqual(
+				targets.map((t) => [t.name, t.healthy, t.last_status]),
+				[
+					["dev", false, 503],
+					["preview", true, 200],
+				],
+			);
+			const attempts = (await db.query("SELECT target_name,status_code FROM payloadbay.delivery_attempt ORDER BY started_at")).rows;
+			assert.deepEqual(
+				attempts.map((a) => [a.target_name, a.status_code]),
+				[
+					["dev", 503],
+					["preview", 200],
+				],
+			);
+		});
+	} finally {
+		await first.close();
+		await second.close();
+	}
+});
+
+test("F04 with no healthy target the event waits without spending attempts and is delivered after a passing check", async () => {
+	const app = await application({ health: 503 });
+	try {
+		await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+			await addTarget(pool, owner, key, groupId, { name: "dev", deliveryUrl: app.base + "/hook", healthUrl: app.base + "/health" });
+			await healthyNow(pool);
+			await receive(pool, endpoint.ingressKey, Buffer.from("queued"));
+			for (let round = 0; round < 3; round++) {
+				const waiting = await process(pool, config);
+				assert.equal(waiting.state, "retry_wait", "waiting is not a failure");
+				assert.equal(waiting.attempt_number, 0, "waiting does not consume attempts");
+				await db.query("UPDATE payloadbay.execution SET due_at=clock_timestamp()");
+			}
+
+			assert.equal(app.state.received.length, 0);
+			app.state.health = 200;
+			await healthyNow(pool);
+			const delivered = await process(pool, config);
+			assert.equal(delivered.state, "succeeded");
+			assert.equal(app.state.received.length, 1);
+			assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.processing_attempt")).rows[0].n, 1, "only the real attempt is recorded");
+		});
+	} finally {
+		await app.close();
+	}
+});
+
+test("F05 an undelivered event fails visibly after the time limit", async () => {
+	await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+		await updateTargetGroup(pool, owner, { id: groupId, maxWaitSeconds: 60 });
+		await receive(pool, endpoint.ingressKey, Buffer.from("old"));
+		// Events are immutable by trigger; age this one in the disposable test database only.
+		await db.query("ALTER TABLE payloadbay.event DISABLE TRIGGER USER");
+		await db.query("UPDATE payloadbay.event SET received_at=clock_timestamp()-interval '2 minutes'");
+		await db.query("ALTER TABLE payloadbay.event ENABLE TRIGGER USER");
+		const execution = await process(pool, config);
+		assert.equal(execution.state, "failed_terminal");
+		assert.equal(execution.final_result.reason, "delivery_time_limit");
+		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.event")).rows[0].n, 1, "the event is kept, not dropped");
+	});
+});
+
+test("F06 a refusal from the application fails the event and keeps the target healthy", async () => {
+	const app = await application({ delivery: 400 });
+	try {
+		await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+			await addTarget(pool, owner, key, groupId, { name: "dev", deliveryUrl: app.base + "/hook", healthUrl: app.base + "/health" });
+			await healthyNow(pool);
+			await receive(pool, endpoint.ingressKey, Buffer.from("bad signature"));
+			const execution = await process(pool, config);
+			assert.equal(execution.state, "failed_terminal");
+			assert.equal(execution.final_result.reason, "target_rejected_400");
+			assert.equal((await db.query("SELECT healthy FROM payloadbay.target")).rows[0].healthy, true);
+			assert.equal(app.state.received.length, 1, "a refusal is not retried on other targets");
+		});
+	} finally {
+		await app.close();
+	}
+});
+
+test("F07 a network failure marks the target unhealthy and queues the event", async () => {
+	const app = await application();
+	try {
+		await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+			await addTarget(pool, owner, key, groupId, { name: "dev", deliveryUrl: app.base + "/hook", healthUrl: app.base + "/health" });
+			await healthyNow(pool);
+			await app.close();
+			await receive(pool, endpoint.ingressKey, Buffer.from("laptop asleep"));
+			const execution = await process(pool, config);
+			assert.equal(execution.state, "retry_wait");
+			const target = (await db.query("SELECT healthy,last_error FROM payloadbay.target")).rows[0];
+			assert.equal(target.healthy, false);
+			assert.equal(target.last_error, "delivery_network_error");
+			assert.equal((await db.query("SELECT network_error FROM payloadbay.delivery_attempt")).rows[0].network_error, "delivery_network_error");
+		});
+	} finally {
+		await app.close().catch(() => {});
+	}
+});
+
+test("F08 the health prober records failures, recovery and unreachable targets", async () => {
+	const app = await application({ health: 500 });
+	try {
+		await forwardingFixture(async ({ pool, db, groupId }) => {
+			await addTarget(pool, owner, key, groupId, { name: "dev", deliveryUrl: app.base + "/hook", healthUrl: app.base + "/health" });
+			await addTarget(pool, owner, key, groupId, {
+				name: "gone",
+				deliveryUrl: "http://127.0.0.1:9/hook",
+				healthUrl: "http://127.0.0.1:9/health",
+				healthTimeoutMs: 500,
+			});
+			await db.query("UPDATE payloadbay.target SET next_check_at=clock_timestamp()");
+			assert.equal(await probeDueTargets(pool, key), 2);
+			assert.equal(await probeDueTargets(pool, key), 0, "a checked target is not due again before its interval");
+			const rows = (await db.query("SELECT name,healthy,last_error,consecutive_failures FROM payloadbay.target ORDER BY position")).rows;
+			assert.deepEqual(
+				rows.map((r) => [r.name, r.healthy, r.last_error, r.consecutive_failures]),
+				[
+					["dev", false, "http_500", 1],
+					["gone", false, "unreachable", 1],
+				],
+			);
+			app.state.health = 204;
+			await db.query("UPDATE payloadbay.target SET next_check_at=clock_timestamp() WHERE name='dev'");
+			await probeDueTargets(pool, key);
+			const recovered = (await db.query("SELECT healthy,last_error,consecutive_failures FROM payloadbay.target WHERE name='dev'")).rows[0];
+			assert.deepEqual([recovered.healthy, recovered.last_error, recovered.consecutive_failures], [true, null, 0]);
+		});
+	} finally {
+		await app.close();
+	}
+});
+
+test("F09 an event can be replayed and is delivered again with its attempts listed", async () => {
+	const app = await application();
+	try {
+		await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+			await addTarget(pool, owner, key, groupId, { name: "dev", deliveryUrl: app.base + "/hook", healthUrl: app.base + "/health" });
+			await healthyNow(pool);
+			await receive(pool, endpoint.ingressKey, Buffer.from("replay me"));
+			await process(pool, config);
+			const eventId = (await db.query("SELECT id FROM payloadbay.event")).rows[0].id;
+			await replayEvent(pool, owner, { eventId, key: "replay-1", publicationPolicy: "original" });
+			const replayed = (await db.query("SELECT id FROM payloadbay.execution WHERE state='queued'")).rows[0].id;
+			const execution = await process(pool, config, replayed);
+			assert.equal(execution.state, "succeeded");
+			assert.equal(app.state.received.length, 2);
+			assert.notEqual(app.state.received[0].headers["x-payloadbay-delivery-id"], app.state.received[1].headers["x-payloadbay-delivery-id"]);
+			assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt WHERE target_name='dev'")).rows[0].n, 2);
+		});
+	} finally {
+		await app.close();
+	}
+});
+
+test("F10 group and target management validates input, hides header values and protects groups in use", async () => {
+	await forwardingFixture(async ({ pool, db, groupId, scope }) => {
+		await assert.rejects(addTarget(pool, owner, key, groupId, { name: "x", deliveryUrl: "ftp://example.test/hook", healthUrl: "https://example.test/health" }), { code: "invalid_target" });
+		await assert.rejects(addTarget(pool, owner, key, groupId, { name: "x", deliveryUrl: "https://user:pass@example.test/hook", healthUrl: "https://example.test/health" }), { code: "invalid_target" });
+		await assert.rejects(
+			addTarget(pool, owner, key, groupId, {
+				name: "x",
+				deliveryUrl: "https://example.test/hook",
+				healthUrl: "https://example.test/health",
+				healthIntervalSeconds: 1,
+			}),
+			{ code: "invalid_input" },
+		);
+		await assert.rejects(
+			addTarget(pool, owner, key, groupId, {
+				name: "x",
+				deliveryUrl: "https://example.test/hook",
+				healthUrl: "https://example.test/health",
+				healthHeaders: { "bad header": "v" },
+			}),
+			{ code: "invalid_headers" },
+		);
+		const target = await addTarget(pool, owner, key, groupId, {
+			name: "secure",
+			deliveryUrl: "https://example.test/hook",
+			healthUrl: "https://example.test/health",
+			healthHeaders: { authorization: "Bearer very-secret" },
+		});
+		assert.equal(target.hasHealthHeaders, true);
+		assert.equal(JSON.stringify(await listTargetGroups(pool, owner, scope.project)).includes("very-secret"), false, "header values are never returned");
+		const raw = (await db.query("SELECT health_headers FROM payloadbay.target WHERE id=$1", [target.id])).rows[0].health_headers as Buffer;
+		assert.equal(raw.toString("utf8").includes("very-secret"), false, "header values are encrypted at rest");
+		await assert.rejects(addTarget(pool, owner, key, groupId, { name: "secure", deliveryUrl: "https://example.test/hook", healthUrl: "https://example.test/health" }), { code: "name_conflict" });
+
+		await db.query("UPDATE payloadbay.target SET healthy=true WHERE id=$1", [target.id]);
+		const changed = await updateTarget(pool, owner, key, target.id, { healthUrl: "https://example.test/other", position: 5 });
+		assert.equal(changed.health.healthy, false, "a changed health check must pass again");
+		assert.equal(changed.position, 5);
+		const cleared = await updateTarget(pool, owner, key, target.id, { healthHeaders: {}, enabled: false });
+		assert.equal(cleared.hasHealthHeaders, false);
+		assert.equal(cleared.enabled, false);
+		assert.equal((await getTargetGroup(pool, owner, groupId)).targets.length, 1);
+
+		await assert.rejects(deleteTargetGroup(pool, owner, groupId), { code: "group_in_use" });
+		await assert.rejects(
+			createForwardEndpoint(pool, owner, {
+				projectId: scope.project,
+				name: "Other",
+				slug: "payments",
+				groupId,
+			}),
+			{ code: "slug_conflict" },
+		);
+		await removeTarget(pool, owner, target.id);
+		await assert.rejects(removeTarget(pool, owner, target.id), { code: "not_found" });
+		await assert.rejects(updateTarget(pool, owner, key, target.id, { name: "gone" }), { code: "not_found" });
+		await assert.rejects(getTargetGroup(pool, owner, "00000000-0000-4000-8000-000000000000"), { code: "not_found" });
+		await assert.rejects(createTargetGroup(pool, owner, { projectId: scope.project, name: "app-instances" }), { code: "name_conflict" });
+		await assert.rejects(updateTargetGroup(pool, owner, { id: groupId, name: " " }), { code: "invalid_input" });
+	});
+});
+
+test("F11 callers without the destinations permission cannot manage targets", async () => {
+	await forwardingFixture(async ({ pool, groupId, scope }) => {
+		const stranger = { userId: "stranger" };
+		await assert.rejects(createTargetGroup(pool, stranger, { projectId: scope.project, name: "nope" }));
+		await assert.rejects(addTarget(pool, stranger, key, groupId, { name: "x", deliveryUrl: "https://example.test/h", healthUrl: "https://example.test/h" }));
+		await assert.rejects(listTargetGroups(pool, stranger, scope.project));
+		await assert.rejects(
+			createForwardEndpoint(pool, stranger, {
+				projectId: scope.project,
+				name: "x",
+				slug: "x",
+				groupId,
+			}),
+		);
+	});
+});

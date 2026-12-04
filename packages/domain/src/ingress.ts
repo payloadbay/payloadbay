@@ -49,7 +49,7 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 	if (/^Bearer pb_[A-Za-z0-9_-]{43}$/i.test(headers.authorization ?? "")) delete headers.authorization;
 	const route = (
 		await pool.query(
-			`SELECT e.id,e.project_id,e.priority,w.organization_id,p.id AS publication_id,p.shared_versions,p.effective_bindings,r.bundle FROM payloadbay.endpoint e JOIN payloadbay.project pr ON pr.id=e.project_id JOIN payloadbay.workspace w ON w.id=pr.workspace_id JOIN payloadbay.organization o ON o.id=w.organization_id AND o.installation_id=w.installation_id JOIN payloadbay.publication p ON p.id=e.active_publication_id JOIN payloadbay.stage_revision r ON r.id=p.ingress_revision_id WHERE e.ingress_key=$1 AND pr.archived_at IS NULL AND w.archived_at IS NULL AND o.archived_at IS NULL`,
+			`SELECT e.id,e.project_id,e.priority,e.forward_group_id,w.organization_id,p.id AS publication_id,p.shared_versions,p.effective_bindings,r.bundle FROM payloadbay.endpoint e JOIN payloadbay.project pr ON pr.id=e.project_id JOIN payloadbay.workspace w ON w.id=pr.workspace_id JOIN payloadbay.organization o ON o.id=w.organization_id AND o.installation_id=w.installation_id JOIN payloadbay.publication p ON p.id=e.active_publication_id JOIN payloadbay.stage_revision r ON r.id=p.ingress_revision_id WHERE e.ingress_key=$1 AND pr.archived_at IS NULL AND w.archived_at IS NULL AND o.archived_at IS NULL`,
 			[input.key],
 		)
 	).rows[0];
@@ -71,6 +71,13 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 		if (protection) {
 			protectionReason = protection.reason;
 			decision = { kind: "reject", response: { status: protection.status, body: protection.status === 429 ? "Too many requests" : "Request blocked", headers: { "content-type": "text/plain", ...(protection.retryAfter ? { "retry-after": String(protection.retryAfter) } : {}) } } };
+		} else if (route.forward_group_id) {
+			// Forwarding endpoints store the request untouched and acknowledge it without running a script.
+			decision = ingressDecision.parse({
+				kind: "accept",
+				event: { body: input.body, contentType: headers["content-type"] ?? "application/octet-stream" },
+				response: { status: 200, body: "ok", headers: { "content-type": "text/plain" } },
+			});
 		} else {
 			await assertExecutionDependencies(pool, route.project_id, "ingress", route.shared_versions.ingress ?? {}, route.effective_bindings ?? []);
 			const secrets = await resolvePinnedSecrets(pool, route.project_id, route.shared_versions.ingress?.secrets ?? {}, options.encryptionKey);
