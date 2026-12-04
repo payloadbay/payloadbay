@@ -22,6 +22,7 @@
 		"tests/deployment/installation.test.ts": "deployment",
 		"tests/unit/policy.test.ts": "unit",
 		"tests/integration/authorization.test.ts": "node",
+		"tests/integration/deployment-modes.test.ts": "node",
 		"tests/acceptance/dashboard.spec.ts": "browser",
 		"tests/integration/publication.test.ts": "node",
 		"tests/executor/compiler.test.ts": "executor",
