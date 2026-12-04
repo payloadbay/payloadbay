@@ -1,4 +1,8 @@
 import { readdirSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 const expectedMigrationCount = readdirSync(new URL("../fixtures/schema-history/", import.meta.url)).filter((name) => name.endsWith(".sql")).length;
 import test from "node:test";
@@ -365,5 +369,12 @@ test("U281 db push installs developer schema without release generation", async 
 });
 
 test("U282 missing release artifacts fail before any database connection", async () => {
-	await assert.rejects(migrateRelease("postgres://unavailable.invalid/never-connect"), { code: "release_migrations_unavailable" });
+	const missing = new URL("../fixtures/no-such-release-migrations/", import.meta.url);
+	await assert.rejects(migrateRelease("postgres://unavailable.invalid/never-connect", { directory: missing }), { code: "release_migrations_unavailable" });
+	const empty = await mkdtemp(join(tmpdir(), "payloadbay-empty-migrations-"));
+	try {
+		await assert.rejects(migrateRelease("postgres://unavailable.invalid/never-connect", { directory: pathToFileURL(empty + "/") }), { code: "release_migrations_unavailable" });
+	} finally {
+		await rm(empty, { recursive: true, force: true });
+	}
 });
