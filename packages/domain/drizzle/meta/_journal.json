@@ -15,6 +15,13 @@
       "when": 1796401097823,
       "tag": "0001_third_wolf_cub",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796426095324,
+      "tag": "0002_cold_mulholland_black",
+      "breakpoints": true
     }
   ]
 }
