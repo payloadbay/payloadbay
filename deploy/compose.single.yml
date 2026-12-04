@@ -50,6 +50,7 @@ services:
     environment:
       <<: *runtime
       NODE_ENV: development
+      PAYLOADBAY_SCHEMA_MODE: initialize-only
     command: ["node", "--import", "tsx", "scripts/database/push.ts"]
     depends_on:
       postgres: {condition: service_healthy}

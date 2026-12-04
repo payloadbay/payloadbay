@@ -3,7 +3,7 @@ import { pgSchema, uuid, text, integer, boolean, timestamp, jsonb, bigint, custo
 import { sql } from "drizzle-orm";
 import { primaryKey, foreignKey, unique, uniqueIndex, index, check, type AnyPgColumn } from "drizzle-orm/pg-core";
 
-const domain = pgSchema("payloadbay");
+export const domain = pgSchema("payloadbay");
 const bytes = customType<{
 	data: Buffer;
 	driverData: Buffer;
