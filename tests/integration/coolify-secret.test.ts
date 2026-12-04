@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { setCoolifyEnv, upsertEnvLine } from "../../scripts/deploy/coolify-set-secret.ts";
+import { generateSecret, setCoolifyEnv, upsertEnvLine } from "../../scripts/deploy/coolify-set-secret.ts";
 
 test("S1 upsertEnvLine replaces an existing variable, appends a missing one and quotes unsafe values", () => {
 	assert.equal(upsertEnvLine("", "USESEND_API_KEY", "abc_123"), "USESEND_API_KEY=abc_123\n");
@@ -87,4 +87,10 @@ test("S4 Coolify errors report only the status and never the value, token or res
 			await assert.rejects(call(baseUrl), (error: Error) => /HTTP (401|422)/.test(error.message) && !error.message.includes("fixture-secret-value") && !error.message.includes("fixture-token") && !error.message.includes("echoing"));
 		});
 	}
+});
+
+test("S5 generateSecret returns a fresh 48-character hex secret each time", () => {
+	const first = generateSecret();
+	assert.match(first, /^[0-9a-f]{48}$/);
+	assert.notEqual(first, generateSecret());
 });
