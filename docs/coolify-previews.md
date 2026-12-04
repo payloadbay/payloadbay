@@ -106,7 +106,7 @@ Available synthetic accounts:
 
 | Identity                                     | Access                                                      |
 | -------------------------------------------- | ----------------------------------------------------------- |
-| `reviewer@preview.payloadbay.test`           | Instance owner, all organizations/projects                  |
+| `reviewer@preview.payloadbay.test`           | Instance owner; self-hosted mode cascades to all customers  |
 | `organization-owner@preview.payloadbay.test` | Example customer organization and its own workspace/project |
 | `project-admin@preview.payloadbay.test`      | Demo integrations project administrator                     |
 | `project-viewer@preview.payloadbay.test`     | Demo integrations project viewer                            |
