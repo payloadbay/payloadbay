@@ -95,6 +95,8 @@ export const apiOperations = [
 	["post", "/api/v1/target-groups/{groupId}/targets"],
 	["patch", "/api/v1/targets/{targetId}"],
 	["delete", "/api/v1/targets/{targetId}"],
+	["post", "/api/v1/targets/{targetId}/runner"],
+	["delete", "/api/v1/targets/{targetId}/runner"],
 	["post", "/api/v1/projects/{projectId}/destinations"],
 	["get", "/api/v1/projects/{projectId}/endpoints"],
 	["post", "/api/v1/projects/{projectId}/endpoints"],

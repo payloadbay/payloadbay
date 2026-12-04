@@ -37,6 +37,7 @@ type Attempt = {
 	execution_id: string;
 	operation_id: string;
 	target_name?: string | null;
+	target_kind?: "http" | "runner" | null;
 	status_code: number | null;
 	network_error: string | null;
 	started_at: string;
@@ -846,6 +847,7 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 																		<div className='flex flex-wrap items-center gap-2'>
 																			<span>
 																				Attempt {index + 1} / {item.target_name ?? item.operation_id}
+																				{item.target_kind === "runner" ? " (Runner)" : ""}
 																			</span>
 																			<Chip size='sm' color={item.status_code ? (item.status_code >= 200 && item.status_code < 300 ? "success" : "danger") : "default"}>
 																				{item.status_code ? "HTTP " + item.status_code : (item.network_error ?? "Pending")}
