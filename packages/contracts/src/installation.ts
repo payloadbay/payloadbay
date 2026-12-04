@@ -26,7 +26,7 @@ export const installationHealthSchema = z.object({
 	checkedAt: z.iso.datetime(),
 	database: z.literal("available"),
 	executor: z.object({
-		state: z.enum(["ready", "not_ready", "unavailable"]),
+		state: z.enum(["ready", "not_ready", "unavailable", "disabled"]),
 		runtime: z.literal("workerd").nullable(),
 		configuredMode: z.enum(["runc", "runsc"]).nullable(),
 		hostAttestation: z.literal(false),

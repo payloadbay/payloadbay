@@ -48,7 +48,7 @@ async function shutdown(code: number) {
 try {
 	await pool.query("SELECT max_attempts FROM payloadbay.execution LIMIT 0");
 	const executor = await probeExecutor(config);
-	if (executor.state !== "ready") throw Error("Executor compatibility/readiness unavailable");
+	if (executor.state !== "ready" && executor.state !== "disabled") throw Error("Executor compatibility/readiness unavailable");
 	recovery = startRecovery(pool);
 
 	const event = async (input: unknown) => processEventTask(pool, await currentConfig())(input);

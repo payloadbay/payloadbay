@@ -1,0 +1,75 @@
+# Single-container alpha deployment, built from source: one application container (web server and worker, no script
+# executor) plus PostgreSQL. Suitable for Coolify or any Docker host.
+#
+# This is an alpha path. The schema is applied with the development push on every deploy because release migrations are
+# not published yet; review schema changes before upgrading an instance that holds data, and back up the volume first.
+# Registration is invitation-only by default. Script features need the executor and are unavailable in this mode;
+# forwarding to health-checked targets does not.
+x-restricted: &restricted
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=134217728,mode=1777"]
+  pids_limit: 256
+  mem_limit: 1g
+  restart: unless-stopped
+
+x-runtime: &runtime
+  DATABASE_URL: postgres://payloadbay:${POSTGRES_PASSWORD:?}@${SERVICE_NAME_POSTGRES:-postgres}:5432/payloadbay
+  PUBLIC_URL: ${PUBLIC_URL:?Set the public HTTPS URL}
+  BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?}
+  PAYLOADBAY_ENCRYPTION_KEY: ${PAYLOADBAY_ENCRYPTION_KEY:?}
+  PAYLOADBAY_BOOTSTRAP_SECRET: ${PAYLOADBAY_BOOTSTRAP_SECRET:?}
+  PAYLOADBAY_EXECUTOR: disabled
+  SMTP_HOST: ${SMTP_HOST:?}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_SECURE: ${SMTP_SECURE:-false}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:?}
+
+services:
+  postgres:
+    image: postgres:17.12-bookworm@sha256:40865bc877a289da75963d97d72b59633f639fc5af7a4e856bfa3714cae5b536
+    environment:
+      POSTGRES_USER: payloadbay
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: payloadbay
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payloadbay -d payloadbay"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+  schema:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.app
+      target: preview-schema
+    environment:
+      <<: *runtime
+      NODE_ENV: development
+    command: ["node", "--import", "tsx", "scripts/database/push.ts"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: "no"
+  payload-bay:
+    <<: *restricted
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.single
+      target: single
+    environment: *runtime
+    expose: ["3000"]
+    depends_on:
+      schema: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  postgres:

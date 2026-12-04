@@ -16,7 +16,15 @@ export async function readInstallationSettings(pool: Pool, actor: Actor, install
 	});
 }
 
-export async function probeExecutor(config: Pick<ServerConfig, "executorUrl">): Promise<InstallationHealth["executor"]> {
+export async function probeExecutor(config: Pick<ServerConfig, "executorUrl"> & { executorEnabled?: boolean }): Promise<InstallationHealth["executor"]> {
+	if (config.executorEnabled === false)
+		return {
+			state: "disabled",
+			runtime: null,
+			configuredMode: null,
+			hostAttestation: false,
+		};
+
 	try {
 		const response = await fetch(new URL("/health", config.executorUrl), { signal: AbortSignal.timeout(3000), redirect: "error" });
 		const reader = response.body?.getReader();
