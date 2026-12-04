@@ -4,6 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { previewReviewerEmail } from "./preview.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import { permissions, type Permission } from "../../contracts/src/permissions.ts";
+import { readDeploymentMode } from "./config.ts";
 import { effectivePermissions, assertGrantSubset, rolePermissions, type ScopeRef, type Actor } from "./authorization.ts";
 
 export async function scopeAncestry(db: Pool | PoolClient, scope: ScopeRef): Promise<ScopeRef[]> {
@@ -41,11 +42,16 @@ export async function dataAncestry(db: Pool | PoolClient, scope: ScopeRef): Prom
 	return scope.type === "instance" ? ancestry : ancestry.filter((parent) => parent.type !== "instance");
 }
 
+/** Whether instance-scope grants reach organizations, workspaces and projects (self-hosted only). */
+export function instanceCascades() {
+	return readDeploymentMode(process.env) === "self-hosted";
+}
+
 export async function actorPermissions(db: Pool | PoolClient, actor: Actor, scope: ScopeRef) {
 	const ancestry = await scopeAncestry(db, scope);
 	const active = await db.query("SELECT 1 FROM payloadbay.admission a WHERE a.installation_id=$1 AND a.user_id=$2 AND a.active", [ancestry[0].id, actor.userId]);
 	if (!active.rowCount) throw new AppError("unauthenticated", 401, "Authentication required");
-	const authorizationAncestry = scope.type !== "instance" ? ancestry.filter((parent) => parent.type !== "instance") : ancestry;
+	const authorizationAncestry = scope.type !== "instance" && !instanceCascades() ? ancestry.filter((parent) => parent.type !== "instance") : ancestry;
 	const rows = (await db.query("SELECT scope_type,scope_id,permissions FROM payloadbay.grant_record WHERE user_id=$1", [actor.userId])).rows;
 	let result = effectivePermissions(
 		rows.map((row) => ({ scopeType: row.scope_type, scopeId: row.scope_id, permissions: row.permissions })),
@@ -118,4 +124,42 @@ export async function setGrant(
 
 		return result.rows[0] as { id: string; version: number };
 	});
+}
+
+/** Instance listings never enumerate people holding no instance grant in hosted mode; those are customers. */
+export async function listMembers(pool: Pool, actor: Actor, scope: ScopeRef) {
+	await requirePermission(pool, actor, scope, "members.manage");
+	const ancestry = await scopeAncestry(pool, scope);
+	const cascade = instanceCascades();
+	const authorizedAncestry = cascade ? ancestry : await dataAncestry(pool, scope);
+	const parents = authorizedAncestry.slice(0, -1);
+	const members = (
+		await pool.query(
+			`
+SELECT u.id AS user_id,u.name,u.email,COALESCE(g.role_preset,$4) AS role_preset,
+       COALESCE(g.permissions,ARRAY[]::text[]) AS permissions,g.version
+FROM payloadbay.admission a JOIN auth."user" u ON u.id=a.user_id
+LEFT JOIN payloadbay.grant_record g ON g.user_id=u.id AND g.scope_type=$1 AND g.scope_id=$2
+WHERE a.installation_id=$3 AND a.active
+  AND (($1='instance' AND ($6::boolean OR g.user_id IS NOT NULL)) OR ($1<>'instance' AND EXISTS (
+    SELECT 1 FROM payloadbay.grant_record inherited,
+      jsonb_to_recordset($5::jsonb) AS parent(type text,id uuid)
+    WHERE inherited.user_id=u.id AND inherited.scope_type=parent.type AND inherited.scope_id=parent.id
+  )))
+ORDER BY u.name,u.id LIMIT 200`,
+			[scope.type, scope.id, ancestry[0].id, scope.type === "instance" ? "member" : "inherited", JSON.stringify(authorizedAncestry), cascade],
+		)
+	).rows;
+
+	for (const member of members) {
+		const grants = (await pool.query("SELECT scope_type,scope_id,permissions FROM payloadbay.grant_record WHERE user_id=$1", [member.user_id])).rows;
+		member.inherited_permissions = [
+			...effectivePermissions(
+				grants.map((row) => ({ scopeType: row.scope_type, scopeId: row.scope_id, permissions: row.permissions })),
+				parents,
+			),
+		];
+	}
+
+	return members;
 }
