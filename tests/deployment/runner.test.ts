@@ -136,3 +136,44 @@ test("Runner real Next APIs deliver private bytes, reject ambient authority and 
 		assert.equal((await fetch(setupPath, { method: "DELETE", headers: { authorization: "Bearer " + ownerKey.secret } })).status, 200);
 	});
 });
+
+test("Runner target real Next APIs issue a target credential, show connectivity as health and revoke it", async () => {
+	await nextFixture(async (f) => {
+		const scope = await seedScope(f.db);
+		await f.db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		await f.db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','organization',$1,'owner',$2)", [scope.organization, permissions]);
+		const key = await createToken(
+			f.pool,
+			{ userId: "fixture-owner" },
+			{
+				scope: { type: "project", id: scope.project },
+				name: "Runner target setup",
+				permissions: ["destinations.configure", "payload.read", "metadata.read"],
+				expiresAt: new Date(Date.now() + 60000),
+			},
+		);
+		const authorization = "Bearer " + key.secret;
+		const json = { authorization, "content-type": "application/json" };
+		const group = await (await fetch(f.url + "/api/v1/projects/" + scope.project + "/target-groups", { method: "POST", headers: json, body: JSON.stringify({ name: "private-apps" }) })).json();
+		const created = await fetch(f.url + "/api/v1/target-groups/" + group.id + "/targets", { method: "POST", headers: json, body: JSON.stringify({ kind: "runner", name: "laptop" }) });
+		assert.equal(created.status, 200);
+		const target = await created.json();
+		assert.equal(target.kind, "runner");
+		assert.equal(target.runner.state, "never_connected");
+		assert.equal((await fetch(f.url + "/api/v1/target-groups/" + group.id + "/targets", { method: "POST", headers: json, body: JSON.stringify({ kind: "runner", name: "bad", deliveryUrl: "http://127.0.0.1/hook" }) })).status, 400);
+
+		const setup = f.url + "/api/v1/targets/" + target.id + "/runner";
+		const issued = await fetch(setup, { method: "POST", headers: { authorization } });
+		assert.equal(issued.status, 200);
+		assert.equal(issued.headers.get("cache-control"), "no-store");
+		const credential = await issued.json();
+		const runner = { authorization: "Bearer " + credential.token };
+		assert.equal((await fetch(f.url + "/api/v1/runner/claim", { method: "POST", headers: runner })).status, 204, "an idle poll is the heartbeat");
+		const listed = await (await fetch(f.url + "/api/v1/target-groups/" + group.id, { headers: { authorization } })).json();
+		assert.equal(listed.targets[0].health.healthy, true);
+		assert.equal(listed.targets[0].runner.state, "connected");
+
+		assert.equal((await fetch(setup, { method: "DELETE", headers: { authorization } })).status, 200);
+		assert.equal((await fetch(f.url + "/api/v1/runner/claim", { method: "POST", headers: runner })).status, 401);
+	});
+});

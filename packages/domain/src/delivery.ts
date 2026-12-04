@@ -127,7 +127,7 @@ export async function managedSend(pool: Pool, authority: Authority, target: Dest
 				authority,
 				{
 					attemptId: prepared.attemptId!,
-					destinationId: prepared.destinationId!,
+					scope: { destinationId: prepared.destinationId! },
 					operationId: input.operationId,
 					method: prepared.method!,
 					headers: prepared.headers!,

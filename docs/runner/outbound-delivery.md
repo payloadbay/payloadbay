@@ -4,6 +4,10 @@ Core issue [#18](https://github.com/payloadbay/payloadbay/issues/18) tracks this
 separate product. This branch adds the Core transport; the agent is maintained
 in [payloadbay/runner](https://github.com/payloadbay/runner). Neither is a published release yet.
 
+This page covers a Runner used by a configured destination. For the agent
+settings and protocol see the [Runner guide](README.md); to use a Runner as a
+target in a forwarding group see [Runner as a forwarding target](forwarding-target.md).
+
 Payload Bay remains the public receiving endpoint. A local agent polls outbound,
 then delivers to a fixed local HTTP(S) URL chosen by its operator. Your local app
 needs no public port. This is durable webhook delivery, not a general-purpose

@@ -13,22 +13,43 @@ export const targetGroupInput = z
 
 export const targetGroupUpdateInput = targetGroupInput.partial();
 
-export const targetInput = z
+const targetCommon = {
+	name,
+	deliveryHeaders: headers.optional(),
+	position: z.number().int().min(1).max(1000).optional(),
+	enabled: z.boolean().optional(),
+	healthIntervalSeconds: z.number().int().min(2).max(3600).optional(),
+	deliveryTimeoutMs: z.number().int().min(1000).max(60000).optional(),
+};
+
+/** An application reached over HTTP, with a health check the prober runs. */
+export const httpTargetInput = z
 	.object({
-		name,
+		...targetCommon,
+		kind: z.literal("http").optional(),
 		deliveryUrl: url,
 		healthUrl: url,
-		deliveryHeaders: headers.optional(),
 		healthHeaders: headers.optional(),
-		position: z.number().int().min(1).max(1000).optional(),
-		enabled: z.boolean().optional(),
-		healthIntervalSeconds: z.number().int().min(2).max(3600).optional(),
 		healthTimeoutMs: z.number().int().min(200).max(30000).optional(),
-		deliveryTimeoutMs: z.number().int().min(1000).max(60000).optional(),
 	})
 	.strict();
 
-export const targetUpdateInput = targetInput.partial();
+/**
+ * A private receiver reached through a Runner. It has no URL: the Runner holds the local address, and the target is
+ * healthy while that Runner is connected. `healthIntervalSeconds` is how long the target is held out of rotation after
+ * a failed delivery.
+ */
+export const runnerTargetInput = z
+	.object({
+		...targetCommon,
+		kind: z.literal("runner"),
+	})
+	.strict();
+
+export const targetInput = z.union([httpTargetInput, runnerTargetInput]);
+
+/** The kind of a target cannot change; a Runner target accepts only the fields it has. */
+export const targetUpdateInput = httpTargetInput.omit({ kind: true }).partial();
 
 export const forwardEndpointInput = z
 	.object({
