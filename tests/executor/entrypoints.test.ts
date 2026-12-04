@@ -191,10 +191,16 @@ test("RX04 executor source HTTP entrypoint enforces auth, contracts and byte-pre
 test("RX06 executor refuses an unknown runtime and a hosted deployment on ordinary Docker before serving", () => {
 	const start = (extra: Record<string, string>) =>
 		spawnSync(process.execPath, ["--import", "tsx", "apps/executor/src/server.ts"], {
-			env: { PATH: process.env.PATH, PORT: "0", PAYLOADBAY_EXECUTOR_TOKEN: "fixture-executor-token-32-characters", ...extra },
+			env: {
+				PATH: process.env.PATH,
+				PORT: "0",
+				PAYLOADBAY_EXECUTOR_TOKEN: "fixture-executor-token-32-characters",
+				...extra,
+			},
 			encoding: "utf8",
 			timeout: 20000,
 		});
+
 	const unknown = start({ PAYLOADBAY_EXECUTOR_RUNTIME: "gvisor" });
 	assert.notEqual(unknown.status, 0);
 	assert.match(unknown.stderr, /ZodError|invalid_value|Invalid option/);
