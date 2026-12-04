@@ -8,6 +8,13 @@
       "when": 1796398329516,
       "tag": "0000_concerned_northstar",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796401097823,
+      "tag": "0001_third_wolf_cub",
+      "breakpoints": true
     }
   ]
 }
