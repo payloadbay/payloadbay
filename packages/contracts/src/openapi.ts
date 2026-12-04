@@ -48,6 +48,8 @@ const names: Record<string, string> = {
 	overview: "Traffic overview",
 	projects: "Projects",
 	secrets: "Secrets",
+	"target-groups": "Target groups",
+	targets: "Targets",
 	"shared-code": "Shared helpers",
 	tokens: "API tokens",
 	workspaces: "Workspaces",
