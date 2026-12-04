@@ -6,10 +6,17 @@
  *
  * The secret (and the Coolify token, unless COOLIFY_TOKEN is already set) is read from a hidden prompt on a real terminal.
  * Nothing is accepted on the command line or from a pipe, because both can leak into history or process listings.
+ *
+ * To create fresh random secrets instead (nothing to type, nothing shown, nothing written to disk), name them:
+ *
+ *   bun scripts/deploy/coolify-set-secret.ts --generate BETTER_AUTH_SECRET,PAYLOADBAY_ENCRYPTION_KEY --app <uuid> --url <url>
+ *
+ * Generated values exist only in Coolify. Back up PAYLOADBAY_ENCRYPTION_KEY from there: stored target headers cannot be read without it.
  */
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 /** Replaces `NAME=...` in .env text, or appends it. Values with spaces or shell-significant characters are double-quoted. */
@@ -108,7 +115,37 @@ function argument(name: string) {
 	return index === -1 ? undefined : process.argv[index + 1];
 }
 
+/** Creates a 48-character hex secret, the same shape as `openssl rand -hex 24`. */
+export function generateSecret() {
+	return randomBytes(24).toString("hex");
+}
+
+async function generate(names: string[], applicationUuid: string, baseUrl: string) {
+	for (const name of names) if (!/^[A-Z][A-Z0-9_]*$/.test(name)) throw Error("Invalid variable name");
+	const token = process.env.COOLIFY_TOKEN || (await hiddenPrompt("Coolify API token (hidden): "));
+	if (!token) throw Error("No Coolify token provided");
+	for (const name of names) {
+		const result = await setCoolifyEnv({
+			baseUrl,
+			applicationUuid,
+			token,
+			name,
+			value: generateSecret(),
+		});
+		console.error(`${result === "created" ? "Created" : "Set"} ${name} (generated, value not shown).`);
+	}
+}
+
 async function main() {
+	const generated = argument("generate");
+	if (generated) {
+		const app = argument("app");
+		const url = argument("url") ?? process.env.COOLIFY_URL;
+		if (!app || !url || !/^https?:\/\//.test(url)) throw Error("Usage: coolify-set-secret.ts --generate NAME[,NAME] --app <application-uuid> --url <coolify-url>");
+
+		return generate(generated.split(",").filter(Boolean), app, url);
+	}
+
 	const name = argument("name") ?? "USESEND_API_KEY";
 	const applicationUuid = argument("app");
 	const baseUrl = argument("url") ?? process.env.COOLIFY_URL;
