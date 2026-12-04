@@ -15,6 +15,9 @@ For a smaller alpha setup that runs the app and worker in one container and buil
 from source, see [single-container deployment](single-container.md). It supports
 forwarding to health-checked targets but not scripted endpoints.
 
+To expose an instance publicly with invitation-only sign-up, follow the
+[public instance checklist](public-instance.md).
+
 ## Prebuilt image archive
 
 A release also supplies `images.tar.gz`, its SHA256 checksum, `images.local.env`
