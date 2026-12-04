@@ -1,0 +1,12 @@
+{
+	"name": "@payloadbay/worker",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"dependencies": {
+		"graphile-worker": "0.18.1",
+		"pg": "8.23.1",
+		"nodemailer": "10.6.3",
+		"@payloadbay/domain": "workspace:*"
+	}
+}
