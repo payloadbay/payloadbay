@@ -4,9 +4,9 @@
 	"private": true,
 	"type": "module",
 	"dependencies": {
-		"graphile-worker": "0.18.0",
+		"graphile-worker": "0.18.1",
 		"pg": "8.23.1",
-		"nodemailer": "10.1.4",
+		"nodemailer": "10.6.3",
 		"@payloadbay/domain": "workspace:*"
 	}
 }

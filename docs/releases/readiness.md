@@ -63,6 +63,33 @@ Four lower-severity findings remain visible, without an audit-ignore rule:
 | [glob 13.0.6](https://github.com/advisories/GHSA-3g3m-2fjr-6pw4) | Moderate severity; c8/test-exclude uses repository-controlled paths in the coverage process. No customer request or script supplies its patterns or cancellation signal. | Adopt the upstream coverage dependency update; avoid an unverified major override. |
 | [minimatch 10.2.6](https://github.com/advisories/GHSA-g3hv-75wg-m249) | Moderate severity; coverage and TypeScript lint tooling consume developer-controlled repository globs. Customer input does not reach these patterns. | Adopt compatible upstream tooling updates; re-evaluate if this becomes a runtime matcher. |
 
+### Dependency update (2026-12-02)
+
+All pinned dependencies were refreshed to their latest releases except the items
+below. `bun audit` went from 13 advisories (1 critical) to 5 moderate ones, all in
+the table above. The critical `cross-spawn` advisory affected only Windows batch
+spawning in developer tooling; a root override to 7.1.2 removes it.
+
+- ESLint is on 10. ESLint 10 resolves the nearest config per file, so the nested
+  `apps/web/eslint.config.mjs` (a re-export of the root config) made the root
+  `files` patterns for `apps/web` match nothing and dropped the 22 Next.js rules
+  without any error. The nested file is removed; the lint result matches ESLint 9.
+- `tailwind-variants` is pinned to 4.0.2 to match the single copy HeroUI 3.2.8
+  installs. Nothing in the application imports it directly.
+- `@types/bun` 1.4 and `@types/nodemailer` 8 are adopted; typecheck passes.
+- **Blocked: TypeScript 7.** `packages/domain/src/shared-code.ts` uses the
+  TypeScript compiler API at run time (`transpileModule`, `createSourceFile`, the
+  AST factory), and 7.x no longer exports it. Staying on 5.9.3 until that module
+  moves to another transpiler or a pinned 5.x compiler package.
+- `@types/node` stays on 22.x to match the Node 22.23.5 runtime image.
+- **Held: workerd 1.20261201.1.** This version refuses to start unless it can load
+  system CA certificates ("TLS configuration: No CA certificates were loaded from
+  the system"), even though the executor uses no TLS, and the pinned Node slim
+  image has none. The executor supervisor then fails with
+  `runtime_startup_failed`. workerd stays on 1.20261013.1 until the image either
+  provides certificates or a workerd release no longer requires them.
+- The release manifest carries the updated package pins.
+
 These are scoped exposure assessments, not a claim of a vulnerability-free
 application. Re-run the audit before publishing the actual release candidate.
 
