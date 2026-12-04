@@ -4,7 +4,7 @@
   "autolinks": [
     {
       "key_prefix": "PAB-",
-      "url_template": "https://linear.app/thedannicraft/issue/PAB-<num>",
+      "url_template": "https://issues.example.test/issue/PAB-<num>",
       "is_alphanumeric": false
     }
   ],
