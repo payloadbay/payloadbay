@@ -188,6 +188,23 @@ test("RX04 executor source HTTP entrypoint enforces auth, contracts and byte-pre
 	assert.equal(child.exitCode, 0, errors);
 });
 
+test("RX06 executor refuses an unknown runtime and a hosted deployment on ordinary Docker before serving", () => {
+	const start = (extra: Record<string, string>) =>
+		spawnSync(process.execPath, ["--import", "tsx", "apps/executor/src/server.ts"], {
+			env: { PATH: process.env.PATH, PORT: "0", PAYLOADBAY_EXECUTOR_TOKEN: "fixture-executor-token-32-characters", ...extra },
+			encoding: "utf8",
+			timeout: 20000,
+		});
+	const unknown = start({ PAYLOADBAY_EXECUTOR_RUNTIME: "gvisor" });
+	assert.notEqual(unknown.status, 0);
+	assert.match(unknown.stderr, /ZodError|invalid_value|Invalid option/);
+	const hosted = start({ PAYLOADBAY_DEPLOYMENT_MODE: "hosted" });
+	assert.notEqual(hosted.status, 0);
+	assert.match(hosted.stderr, /hosted deployment requires PAYLOADBAY_EXECUTOR_RUNTIME=runsc or kata/);
+	const explicit = start({ PAYLOADBAY_DEPLOYMENT_MODE: "hosted", PAYLOADBAY_EXECUTOR_RUNTIME: "runc" });
+	assert.match(explicit.stderr, /hosted deployment requires/);
+});
+
 test("RX05 compiler RPC rejects malformed, excessive and cancelled child output with bounded admission", async () => {
 	const { compileIsolated } = await import("../../apps/executor/src/compile-rpc.ts");
 	const { mkdtemp, writeFile, rm } = await import("node:fs/promises");

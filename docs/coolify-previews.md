@@ -51,6 +51,9 @@ readiness. Production continues to require CI-owned release migrations; preview
 startup does not generate or commit release migration files. PostgreSQL storage
 is scoped to the Compose project; no fixed container or volume names are used.
 Mailpit collects synthetic preview email internally and has no public port mapping.
+Previews are self-hosted mode with ordinary Docker (`runc`) containment and hold only
+synthetic data; they must never receive customer scripts. Hardened executor runtimes
+for a hosted instance are described in [executor modes](deployment/executor.md).
 
 Source builds use public dependencies and need no HeroUI installer credential or
 UI build secret. Runtime secrets remain separate from production credentials in

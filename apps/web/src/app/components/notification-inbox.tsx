@@ -19,6 +19,17 @@ type Notice = {
 	data: Record<string, unknown>;
 };
 
+const runtimeNames: Record<string, string> = { runc: "ordinary Docker (runc)", runsc: "gVisor (runsc)", kata: "Kata Containers (kata)" };
+
+function containmentSummary(data: Record<string, unknown>) {
+	const mode = typeof data.configuredMode === "string" ? data.configuredMode : "runc";
+	const name = runtimeNames[mode] ?? mode;
+	if (data.isolation === "hardened") return `Configured mode: ${name}. Script execution has container and resource limits plus a hardened runtime. This is configuration, not host attestation.`;
+	if (data.isolation === "degraded") return `Configured mode: ${name}. This hosted instance requires a hardened runtime, so script execution is refused until one is configured.`;
+
+	return `Configured mode: ${name}. Script execution has container and resource limits; additional host isolation is optional.`;
+}
+
 export function NotificationInbox({ scope, label = "Notifications" }: { scope?: Scope; label?: string }) {
 	const descriptionId = useId();
 
@@ -169,7 +180,7 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 								</Button>
 								{selected === item.id && item.kind === "executor.containment-advice" && (
 									<>
-										<p className='text-muted mt-2 text-sm'>Configured mode: ordinary Docker (runc). Script execution has container and resource limits; additional host isolation is optional.</p>
+										<p className='text-muted mt-2 text-sm'>{containmentSummary(item.data)}</p>
 										<p className='mt-3 text-sm'>{typeof item.data.instructions === "string" ? item.data.instructions : ""}</p>
 									</>
 								)}

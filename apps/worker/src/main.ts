@@ -48,6 +48,7 @@ async function shutdown(code: number) {
 try {
 	await pool.query("SELECT max_attempts FROM payloadbay.execution LIMIT 0");
 	const executor = await probeExecutor(config);
+	if (executor.state === "degraded") throw Error("Hosted deployment requires a hardened executor runtime (PAYLOADBAY_EXECUTOR_RUNTIME=runsc or kata)");
 	if (executor.state !== "ready" && executor.state !== "disabled") throw Error("Executor compatibility/readiness unavailable");
 	recovery = startRecovery(pool);
 
@@ -78,6 +79,6 @@ try {
 	process.on("SIGTERM", () => void shutdown(0));
 	process.on("SIGINT", () => void shutdown(0));
 } catch {
-	console.error("Worker startup failed; check database migration, executor compatibility/readiness and server configuration");
+	console.error("Worker startup failed; check database migration, executor compatibility/readiness, hosted executor runtime and server configuration");
 	await shutdown(1);
 }

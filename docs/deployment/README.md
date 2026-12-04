@@ -111,7 +111,10 @@ an arbitrary old image supports a new schema. At-least-once delivery and receive
 deduplication still apply after replay or restore.
 
 See [database recovery](backup.md), [executor modes](executor.md) and
-[retention](retention.md). Optional `PAYLOADBAY_EXECUTOR_RUNTIME=runsc` needs a
-host-installed Docker runtime and container recreation. Selecting it on an
-unsupported host fails container creation; the default remains ordinary
-restricted Docker. Configured mode is not host isolation attestation.
+[retention](retention.md). `PAYLOADBAY_EXECUTOR_RUNTIME` is `runc` (default),
+`runsc` (gVisor) or `kata`; the hardened two need a host-installed Docker runtime
+and container recreation. Selecting one on an unsupported host fails container
+creation. A hosted instance (`PAYLOADBAY_DEPLOYMENT_MODE=hosted`) requires a
+hardened runtime and refuses to run scripts on `runc`. Configured mode is not
+host isolation attestation. Installation steps and the Coolify options are in
+[executor modes](executor.md).
