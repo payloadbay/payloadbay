@@ -165,8 +165,8 @@ The review confirms contextual desktop/mobile navigation, a real published-route
 playground separated from synthetic tests, aggregate authorized events with
 workspace/project/state filters, named HTTP-method ingress scripts, helper/secret
 tables, pending invitations with verified acceptance, workspace-wide rules,
-personal SMTP preferences and passkeys. See [the UX review](../../docs/ux-audit.md)
-and [navigation](../../docs/dashboard-navigation.md) for implemented interactions.
+personal SMTP preferences and passkeys. See [the UX review](../../docs/internal/ux-audit.md)
+and [navigation](../../docs/internal/dashboard-navigation.md) for implemented interactions.
 This supersedes the body-only ingress editor description in earlier planning.
 Version alerts and endpoint health checks remain deferred.
 
@@ -175,7 +175,7 @@ Version alerts and endpoint health checks remain deferred.
 The authenticated home is an operational overview, not the project inventory.
 Show authorized ingress/acceptance outcomes, processing and outgoing attempt
 metrics with recent activity. Apply project UI/UX principles in
-`docs/ui-ux-rules.md`: separate global/resource navigation, contextual task groups,
+`docs/contributing/ui-ux-rules.md`: separate global/resource navigation, contextual task groups,
 search across accessible resources/settings, ancestor breadcrumbs, mobile drawer
 hierarchy browsing, collection tables and context-preserving bounded dialogs.
 

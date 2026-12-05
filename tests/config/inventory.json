@@ -54,6 +54,7 @@
 		"tests/integration/migration-cli.test.ts": "node",
 		"tests/deployment/release-policy.test.ts": "deployment",
 		"tests/deployment/single-image-policy.test.ts": "deployment",
+		"tests/deployment/docs-updated.test.ts": "deployment",
 		"tests/acceptance/settings-recovery.spec.ts": "browser",
 		"tests/integration/request-contracts.test.ts": "node",
 		"tests/acceptance/ui-catalog.spec.ts": "browser",

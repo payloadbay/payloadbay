@@ -2,7 +2,15 @@
 
 These are reusable composition principles, not a feature checklist or a claim
 that the current app satisfies them. The concrete dashboard findings remain in
-`ux-audit.md`; the navigation direction below was approved by the maintainer.
+`../internal/ux-audit.md`; the navigation direction below was approved by the maintainer.
+
+## UI copy
+
+Never explain technical internals in end-user UI. Do not show environment
+variable names, container, runtime, queue or executor jargon, or implementation
+details. Copy states what the user can do and what happened. Technical detail
+belongs in the documentation under `docs/`, and the UI links to it where help is
+useful. Errors name the outcome and the next step, not the failing component.
 
 ## Context and hierarchy
 

@@ -340,12 +340,12 @@ Tracked in Linear PAB-66; this is a continuation of the alpha, not a release.
 - [x] Add scoped hourly overview aggregates and recent execution data; verify metadata isolation and individual outgoing-attempt counts in PostgreSQL.
 - [x] Retain valid rejected/response-only ingress outcomes without queued delivery work; verify response-only replay is refused.
 - [x] Verify the revised dashboard hierarchy/search/breadcrumbs, collection/modals, playground and mobile editor/dialog flow against production browser acceptance. Full dashboard 27 passed; mobile/editor/bootstrap 8 passed; final five-case dialog/navigation rerun passed.
-- [x] Refresh scoped delivery/live/seed integration coverage after the history changes and record remaining limits accurately. Delivery/replay 15, live API 18 and preview seed/runtime 3 passed. See docs/ux-audit.md for history limits.
+- [x] Refresh scoped delivery/live/seed integration coverage after the history changes and record remaining limits accurately. Delivery/replay 15, live API 18 and preview seed/runtime 3 passed. See docs/internal/ux-audit.md for history limits.
 - [x] Deliver verified review changes through existing alpha PR #13; keep the alpha draft and unreleased. Remote deployment evidence is tracked in Linear PAB-66.
 
 ## Second maintainer mobile review — 2026-10-16
 
-Reference: docs/ux-review-2026-10-16.md. Concrete fixes and the proposed larger
+Reference: docs/internal/ux-review-2026-10-16.md. Concrete fixes and the proposed larger
 navigation/editor redesign are tracked separately; preserve the requirement to
 review refreshed Coolify findings before applying that structural redesign.
 
@@ -369,7 +369,7 @@ review refreshed Coolify findings before applying that structural redesign.
 
 These additions extend the dashboard review; they do not mark the original alpha
 release gates complete. Track actual verification in `tdd/cycle-log.md` and
-`docs/ux-review-2026-10-16.md`.
+`docs/internal/ux-review-2026-10-16.md`.
 
 - [x] R01 Finish and verify shared centered loading states, helper-import modal,
   unified event inspector, publication picker, filtered/bulk replay and scoped
@@ -453,7 +453,7 @@ do not establish it. Retain the independent alpha release gates.
 - [x] K03 Prove server-side scope restrictions, current-rights intersection,
   foreign-workspace rejection, revocation and secret-safe metadata in owning tests.
 - [x] K04 Verify personal/organization mobile flows and exact deployed revision;
-  reconcile chat feedback in docs/ux-review-2026-10-17.md and Linear. Existing
+  reconcile chat feedback in docs/internal/ux-review-2026-10-17.md and Linear. Existing
   user-issued keys are not independent organization service accounts.
 
 - [x] R08 Audit bounded create/edit/confirmation overlays: centered desktop dialogs,
