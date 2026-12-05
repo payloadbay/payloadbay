@@ -168,7 +168,7 @@ same generated migration. Applied release history stays immutable.
 not operator release migrations.
 
 Import the centrally managed ESLint and Prettier presets from `.github/tooling/`.
-They match Clipify's settings: tabs, JSX single quotes, printWidth 500.
+They match the maintainer's reference project settings: tabs, JSX single quotes, printWidth 500.
 Keep schema object declarations multiline for readability. Run `bun run lint`,
 `bun run typecheck` and `bun run format:check`; do not disable rules to hide
 findings. `bun run format` regenerates the SDK declaration snapshot afterward.

@@ -142,7 +142,7 @@ palette distinction were approved for persistence on 2026-10-16. Exact screen
 structure and feature behavior belong in the relevant specification. Generalize new review findings here only when they
 apply beyond one feature; keep individual fixes in the audit backlog.
 
-Linear mirror: [Payload Bay UI/UX principles](https://linear.app/thedannicraft/document/payload-bay-uiux-principles-2d0a0ebce882). Keep general principles here; keep screen-specific acceptance criteria in the feature specification and audit.
+Keep general principles here; keep screen-specific acceptance criteria in the feature specification and audit.
 
 ## Loading feedback
 
