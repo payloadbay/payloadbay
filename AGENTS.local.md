@@ -79,8 +79,9 @@ work into this repository without an explicit decision.
 ## Documentation
 
 `docs/` is the single source of truth for user-facing documentation. The public
-documentation site pulls it automatically from this repository; `docs/internal/`
-and `docs/contributing/` are excluded from that site. Follow the structure rules
+documentation site rebuilds from it on a schedule (changes appear within about
+half an hour; no token or dispatch is involved); `docs/internal/` and
+`docs/contributing/` are excluded from that site. Follow the structure rules
 in `docs/README.md` (one H1, then a one-sentence summary, no front matter).
 
 Any change to behavior, API, configuration, deployment or permissions must update
