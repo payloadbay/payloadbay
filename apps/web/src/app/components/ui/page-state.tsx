@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import { Button, Spinner } from "@heroui/react";
 import { IconAlertTriangle, IconLock } from "@tabler/icons-react";
+import { Loader } from "@components/ui/loader";
 import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 
 export type PageStateSize = "panel" | "page" | "screen";
@@ -14,11 +15,11 @@ export type LoadingStateProps = {
 	size?: PageStateSize;
 };
 
-/** Spinner with a status label. `screen` fills the viewport, `page` the working area, `panel` a card body. */
+/** Loading indicator with a status label. `screen` and `page` use the calmer Loader; `panel` keeps the compact Spinner. */
 export function LoadingState({ label = "Loading…", size = "panel" }: LoadingStateProps) {
 	return (
 		<div role='status' aria-live='polite' className={`flex w-full flex-col items-center justify-center gap-3 p-6 text-center ${heights[size]}`}>
-			<Spinner aria-hidden='true' className='motion-reduce:animate-none' />
+			{size === "panel" ? <Spinner aria-hidden='true' className='motion-reduce:animate-none' /> : <Loader aria-hidden='true' variant='dots' size='lg' />}
 			<p className='text-muted text-sm'>{label}</p>
 		</div>
 	);

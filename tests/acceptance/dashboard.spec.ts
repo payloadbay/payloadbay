@@ -2191,7 +2191,7 @@ test("UX78 saved assertion scripts can be restored and run against the current h
 	await expect(page.getByRole("list", { name: "Test checks" })).not.toContainText("undefined");
 	await page.screenshot({ path: "/tmp/pab-audit-saved-tests-desktop.png", fullPage: true, animations: "disabled" });
 	await page.getByRole("button", { name: "Delete saved test", exact: true }).click();
-	await page.getByRole("dialog", { name: "Delete saved test?" }).getByRole("button", { name: "Delete test", exact: true }).click();
+	await page.getByRole("alertdialog", { name: "Delete saved test?" }).getByRole("button", { name: "Delete test", exact: true }).click();
 	await expect(page.getByLabel("Test name", { exact: true })).toHaveValue("");
 	await page.getByLabel("Test name", { exact: true }).fill("New browser-created test");
 	await page.getByRole("button", { name: "Save test", exact: true }).click();

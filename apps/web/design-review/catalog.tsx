@@ -13,6 +13,7 @@ import { IconFolder, IconWebhook, IconBell } from "@tabler/icons-react";
 import { AreaChart, BarChart, ChartTooltip, ChartTooltipRow, ComposedChart, LineChart, PieChart, RadarChart, RadialChart } from "@components/ui/charts";
 import { CellColorPicker, CellSelect, CellSlider, CellSwitch, CheckboxButtonGroup, InlineSelect, NativeSelect, NumberStepper, RadioButtonGroup } from "@components/ui/cell-controls";
 import { ItemCard, ItemCardGroup, KPI, KPIGroup, ListView, Timeline, Widget } from "@components/ui/display";
+import { Loader, loaderColors, loaderSizes, type LoaderVariant } from "@components/ui/loader";
 import { NumberValue, PressableFeedback, TextShimmer, TrendChip } from "@components/ui/feedback";
 import { CodeBlock, Markdown } from "@components/ui/content";
 import { RichTextEditor } from "@components/ui/rich-text-editor";
@@ -255,6 +256,20 @@ function Example({ id, variant = "default" }: { id: string; variant?: string }) 
 				break;
 			case "text-shimmer":
 				body = <TextShimmer>Preparing your delivery report…</TextShimmer>;
+				break;
+			case "loader":
+				body = (
+					<div className='flex flex-col gap-4'>
+						{loaderSizes.map((size) => (
+							<div key={size} className='flex flex-wrap items-center gap-6'>
+								<span className='text-muted w-8 text-sm'>{size}</span>
+								{loaderColors.map((color) => (
+									<Loader key={color} variant={variant as LoaderVariant} size={size} color={color} label={`Loading ${variant} ${size} ${color}`} />
+								))}
+							</div>
+						))}
+					</div>
+				);
 				break;
 			case "number-value":
 				body = <NumberValue value={variant === "percent" ? 0.1234 : 12345.67} format={formatVariant(variant)} locales='en-US' className='text-4xl font-semibold' />;

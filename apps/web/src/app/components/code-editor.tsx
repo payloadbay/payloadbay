@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from "react";
 import { scriptFrame, formatScript, type ScriptStage } from "@lib/script-document";
 import { api } from "@lib/api-client";
 import { sdkDeclarations } from "@sdk/declarations.generated";
-import { Alert, Button } from "@heroui/react";
+import { Alert, Button, Disclosure } from "@heroui/react";
 import type { editor as MonacoEditor } from "monaco-editor";
 
 type CodeEditorProps = {
@@ -268,26 +268,35 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 			</div>
 			{listedProblems.length > 0 && (
 				<section aria-label='Code problems'>
-					<details className='mt-3 rounded-lg border border-border p-3' open>
-						<summary className='cursor-pointer font-medium'>Problems ({listedProblems.length})</summary>
-						<ul className='mt-2 flex flex-col gap-2'>
-							{listedProblems.map((problem, index) => (
-								<li key={index}>
-									<Button
-										variant='ghost'
-										className='h-auto w-full justify-start whitespace-normal text-left text-sm'
-										onPress={() => {
-											editor.current?.setPosition({ lineNumber: problem.line, column: problem.column });
-											editor.current?.revealLineInCenter(problem.line);
-											editor.current?.focus();
-										}}
-									>
-										Line {problem.line}: {problem.message}
-									</Button>
-								</li>
-							))}
-						</ul>
-					</details>
+					<Disclosure defaultExpanded className='mt-3 rounded-lg border border-border p-3'>
+						<Disclosure.Heading>
+							<Disclosure.Trigger className='font-medium'>
+								Problems ({listedProblems.length})
+								<Disclosure.Indicator />
+							</Disclosure.Trigger>
+						</Disclosure.Heading>
+						<Disclosure.Content>
+							<Disclosure.Body>
+								<ul className='mt-2 flex flex-col gap-2'>
+									{listedProblems.map((problem, index) => (
+										<li key={index}>
+											<Button
+												variant='ghost'
+												className='h-auto w-full justify-start whitespace-normal text-left text-sm'
+												onPress={() => {
+													editor.current?.setPosition({ lineNumber: problem.line, column: problem.column });
+													editor.current?.revealLineInCenter(problem.line);
+													editor.current?.focus();
+												}}
+											>
+												Line {problem.line}: {problem.message}
+											</Button>
+										</li>
+									))}
+								</ul>
+							</Disclosure.Body>
+						</Disclosure.Content>
+					</Disclosure>
 				</section>
 			)}
 		</div>

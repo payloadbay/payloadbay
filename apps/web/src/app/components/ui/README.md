@@ -87,7 +87,7 @@ an item id, not a trusted URL. Render only items the current user may access.
 
 ## Extended component library
 
-The requested selection now has **52 review entries**, including existing shared
+The requested selection has **52 review entries** plus the original `Loader` (53 gallery entries), including existing shared
 components and the public HeroUI Tooltip. Kanban is excluded. Each entry has a
 licensed reference and an independent/public implementation in the live gallery.
 These are functional local implementations for review; advanced Pro feature/API
@@ -106,6 +106,7 @@ parity and production adoption are separate acceptance steps.
 | `hover-card`                | HoverCard                                                                                                                             | Delayed pointer/focus disclosure, interactive content, close delay, keyboard/click access and public-popover dismissal.                                                                                             |
 | `display`                   | ItemCard, ItemCardGroup, KPI, KPIGroup, ListView, Timeline, Widget                                                                    | Resource rows and actions; formatted values, gradient sparklines, trends/progress; selectable keyboard lists; timestamped timeline; public Card composition.                                                        |
 | `content`                   | CodeBlock, Markdown                                                                                                                   | Escaped Shiki highlighting, copy feedback, optional line numbers; GFM Markdown with raw HTML disabled and safe default URL handling.                                                                                |
+| `loader`                    | Loader                                                                                                                                | Original indeterminate indicator: ring, dots, pulse, wave, classic and scan variants; sm/md/lg; Spinner color set plus muted default. `role="status"` with a label; still frame under reduced motion.               |
 | `feedback`                  | TextShimmer, NumberValue, PressableFeedback, TrendChip                                                                                | Theme-aware shimmer, localized number formatting, press ripple and cancellable hold confirmation, semantic trend states.                                                                                            |
 | `resizable`                 | Resizable                                                                                                                             | Installed react-resizable-panels engine, keyboard/touch/pointer handles and native panel sizing props.                                                                                                              |
 | `cell-controls`             | CellColorPicker, CellSelect, CellSlider, CellSwitch, CheckboxButtonGroup, InlineSelect, NativeSelect, NumberStepper, RadioButtonGroup | Public HeroUI controls and compact compositions; labelled state, selection, bounds and disabled behavior. NativeSelect is the explicitly requested native browser control.                                          |
@@ -137,6 +138,26 @@ import { AreaChart } from "@components/ui/charts";
 Do not confuse a shared primitive with an application subsystem. The agenda does
 not persist bookings, the rich editor does not send email, and the grid does not
 fetch or authorize rows. Callers supply those behaviors. The grid supports measured pinned columns, tree rows, virtualization and reorder callbacks; callers persist the resulting changes. The agenda reports created, moved and resized instants through `onEventCreate`, `onEventMove` and `onEventResize`; callers own persistence.
+
+## Public HeroUI components first
+
+These public `@heroui/react` components are used directly; the catalog does not
+wrap them because their own API is stable. Kept local choices state the reason.
+
+| Component             | Decision | Where / reason                                                                                                                                                                                                |
+| --------------------- | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AlertDialog           | Used     | Every destructive or discard confirmation (delete project item, revoke key, delete saved test, remove sign-in provider, unsaved changes). A confirmation step inside an edit form stays in that form's Modal. |
+| Alert                 | Used     | Preview notice banner and code-editor errors. `ErrorState` stays a centered empty-style panel with a retry action, which Alert does not offer.                                                                |
+| Badge                 | Used     | Notification count on the bell button.                                                                                                                                                                        |
+| Disclosure            | Used     | Code problems list and request-condition expression preview (replaces native `details`).                                                                                                                      |
+| ScrollShadow          | Used     | Notification list and scrolling response, decision and log blocks.                                                                                                                                            |
+| Kbd                   | Used     | Search shortcut hints in the navigation and command search.                                                                                                                                                   |
+| Skeleton              | Kept out | Loading states are labelled status messages (`LoadingState`); no page has a stable placeholder layout to mirror.                                                                                              |
+| Pagination            | Kept out | Lists use cursor-based "Load more"; there is no total or page index to paginate.                                                                                                                              |
+| DateRangePicker       | Kept out | No screen filters by date range. The Agenda navigates a calendar period, which is a different interaction.                                                                                                    |
+| TagGroup              | Kept out | Chips are read-only status labels; no screen edits a removable tag list.                                                                                                                                      |
+| Meter, ProgressCircle | Kept out | No bounded quantity or determinate circular progress exists. Usage counts are not measured against the acceptance limit's window. KPI progress keeps `ProgressBar`.                                           |
+| Spinner               | Used     | Compact loading (`LoadingState` panel size, buttons). `Loader` is used for page and screen loading.                                                                                                           |
 
 ## Evidence and motion
 

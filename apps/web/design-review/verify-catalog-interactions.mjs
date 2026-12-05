@@ -285,6 +285,31 @@ export async function verifyCatalogInteractions(page, origin = "http://localhost
 		await page.emulateMedia({ reducedMotion: "no-preference" });
 		expect(await page.locator(".pb-text-shimmer").evaluate((element) => getComputedStyle(element).animationName)).toBe("pb-shimmer");
 	});
+	await check("loader", async () => {
+		await show("loader");
+		const section = page.locator('[data-review-component="loader"]');
+		const loaders = section.getByRole("status");
+		await expect(loaders).toHaveCount(18);
+		await expect(section.getByRole("status", { name: "Loading ring sm accent", exact: true })).toBeVisible();
+		await expect(section.getByRole("status", { name: "Loading ring lg danger", exact: true })).toBeVisible();
+
+		const width = (name) => section.getByRole("status", { name }).evaluate((element) => element.getBoundingClientRect().width);
+
+		expect(await width("Loading ring sm accent")).toBe(16);
+		expect(await width("Loading ring md accent")).toBe(24);
+		expect(await width("Loading ring lg accent")).toBe(40);
+		const part = loaders.first().locator(".pb-loader-part").first();
+		await page.emulateMedia({ reducedMotion: "reduce" });
+		expect(await part.evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+		await page.emulateMedia({ reducedMotion: "no-preference" });
+		expect(await part.evaluate((element) => getComputedStyle(element).animationName)).toBe("pb-loader-spin");
+		for (const variant of ["dots", "pulse", "wave", "classic", "scan"]) {
+			await section.getByRole("button", { name: /Loader example/ }).click();
+			await page.getByRole("option", { name: variant[0].toUpperCase() + variant.slice(1), exact: true }).click();
+			await expect(section.getByRole("status", { name: `Loading ${variant} md success`, exact: true })).toBeVisible();
+			expect(await section.locator(`.pb-loader[data-variant="${variant}"]`).count()).toBe(18);
+		}
+	});
 	expect(errors).toEqual([]);
 	expect(findings).toEqual([]);
 

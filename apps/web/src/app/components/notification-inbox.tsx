@@ -4,7 +4,7 @@ import { useLiveSubscription } from "@components/live-subscription";
 import { LoadingState } from "@components/ui/page-state";
 import { useFeedbackToast } from "@lib/feedback";
 import { useEffect, useState, useCallback, useId } from "react";
-import { Button, Popover, Chip, Dropdown, Label, Tooltip } from "@heroui/react";
+import { Badge, Button, Popover, ScrollShadow, Chip, Dropdown, Label, Tooltip } from "@heroui/react";
 
 import { IconBell, IconAlertTriangle, IconAlertOctagon, IconCheck, IconX, IconClockPause } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
@@ -136,12 +136,14 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 				<span id={descriptionId} className='sr-only'>
 					{description}
 				</span>
-				<Icon size={20} aria-hidden='true' />
-				{items.length > 0 && (
-					<span aria-label='Active notification count' className='bg-accent text-accent-foreground absolute -right-1 -top-1 min-w-4 rounded-full px-1 text-[10px]'>
-						{items.length}
-					</span>
-				)}
+				<Badge.Anchor>
+					<Icon size={20} aria-hidden='true' />
+					{items.length > 0 && (
+						<Badge size='sm' color='accent' aria-label='Active notification count'>
+							{items.length}
+						</Badge>
+					)}
+				</Badge.Anchor>
 			</Button>
 
 			<Popover.Content placement='bottom end' className='w-[calc(100vw-2rem)] max-w-md'>
@@ -152,7 +154,7 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 							<IconX size={18} />
 						</Button>
 					</header>
-					<div className='-mx-1 flex min-h-0 flex-col gap-4 overflow-y-auto px-1 py-1'>
+					<ScrollShadow className='-mx-1 flex min-h-0 flex-col gap-4 px-1 py-1'>
 						{loading ? (
 							<LoadingState label='Loading notifications…' />
 						) : error ? (
@@ -213,7 +215,7 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 								</div>
 							</article>
 						))}
-					</div>
+					</ScrollShadow>
 				</Popover.Dialog>
 			</Popover.Content>
 		</Popover>

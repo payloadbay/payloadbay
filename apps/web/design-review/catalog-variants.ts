@@ -14,6 +14,7 @@ export const catalogVariants: Record<string, readonly string[]> = {
 	"drop-zone": ["default", "disabled"],
 	"rich-text-editor": ["default", "slash-commands", "read-only"],
 	navbar: ["default", "floating"],
+	loader: ["ring", "dots", "pulse", "wave", "classic", "scan"],
 };
 
 export function variantLabel(value: string) {
