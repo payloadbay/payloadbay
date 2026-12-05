@@ -61,8 +61,9 @@ An archive cannot undo HTTP effects already performed after it was taken. Restor
 pending work may repeat delivery; receivers must deduplicate. An application image
 rollback is not a destructive database downgrade. After a schema change, use only
 an explicitly tested compatible image or recover the complete earlier database
-snapshot into a separate target. Published upgrade/rollback compatibility is not
-established by the historical migration fixtures.
+snapshot into a separate target. The [upgrade procedure](upgrades.md) describes the
+forward-only migrator and this restore-based rollback. Published upgrade/rollback
+compatibility across releases is not established by the historical migration fixtures.
 
 PostgreSQL's [pg_dumpall notes](https://www.postgresql.org/docs/17/app-pg-dumpall.html#APP-PG-DUMPALL-NOTES)
 document the bootstrap-role duplicate. Payload Bay's fresh-cluster test checks

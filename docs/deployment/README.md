@@ -110,7 +110,7 @@ release migrator, then verify readiness before reopening traffic. Do not assume
 an arbitrary old image supports a new schema. At-least-once delivery and receiver
 deduplication still apply after replay or restore.
 
-See [database recovery](backup.md), [executor modes](executor.md) and
+See [upgrading an existing installation](upgrades.md), [database recovery](backup.md), [executor modes](executor.md) and
 [retention](retention.md). `PAYLOADBAY_EXECUTOR_RUNTIME` is `runc` (default),
 `runsc` (gVisor) or `kata`; the hardened two need a host-installed Docker runtime
 and container recreation. Selecting one on an unsupported host fails container
