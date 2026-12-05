@@ -17,8 +17,31 @@ test("U60 setup explains service errors and retry recovers", async ({ page }) =>
 	unavailable = false;
 	await page.getByRole("button", { name: "Retry setup check" }).click();
 	await expect(page.getByLabel("Your name")).toBeVisible();
-	await expect(page.getByLabel("Setup secret")).toBeVisible();
+	await expect(page.getByLabel("Setup secret")).toHaveCount(0);
 	await expect(page.getByRole("alertdialog", { name: "Setup unavailable", exact: true })).toHaveCount(0);
+});
+
+test("U60b setup walks name, secret and email one step at a time and returns to the secret on rejection", async ({ page }) => {
+	await page.route("**/api/v1/bootstrap", async (route) => {
+		if (route.request().method() === "POST") await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: { code: "invalid_setup_secret", message: "Setup credentials are invalid", correlationId: "c1" } }) });
+		else await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ configured: false }) });
+	});
+	await page.goto("/setup");
+	await expect(page.getByLabel("Setup secret")).toHaveCount(0);
+	await expect(page.getByLabel("Email address")).toHaveCount(0);
+	await page.getByLabel("Your name").fill("Browser owner");
+	await page.getByRole("button", { name: "Continue", exact: true }).click();
+	await expect(page.getByLabel("Your name")).toHaveCount(0);
+	await page.getByRole("button", { name: "Back", exact: true }).click();
+	await expect(page.getByLabel("Your name")).toHaveValue("Browser owner");
+	await page.getByRole("button", { name: "Continue", exact: true }).click();
+	await page.getByLabel("Setup secret").fill("wrong");
+	await page.getByRole("button", { name: "Continue", exact: true }).click();
+	await page.getByLabel("Email address").fill("browser@example.test");
+	await page.getByRole("button", { name: "Send sign-in code", exact: true }).click();
+	await expect(page.getByLabel("Setup secret")).toBeVisible();
+	await expect(page.getByText("Setup credentials are invalid")).toBeVisible();
+	await expect(page.getByRole("alertdialog")).toHaveCount(0);
 });
 
 test("U61 setup and login use real SMTP codes", async ({ page, request }) => {
@@ -45,7 +68,9 @@ test("U61 setup and login use real SMTP codes", async ({ page, request }) => {
 
 	await page.goto("/setup");
 	await page.getByLabel("Your name").fill("Browser owner");
+	await page.getByRole("button", { name: "Continue", exact: true }).click();
 	await page.getByLabel("Setup secret").fill(process.env.PAYLOADBAY_BOOTSTRAP_SECRET!);
+	await page.getByRole("button", { name: "Continue", exact: true }).click();
 	await page.getByLabel("Email address").fill("browser@example.test");
 	await page.getByRole("button", { name: "Send sign-in code", exact: true }).click();
 	await expect(page.getByRole("button", { name: /Resend in \d+s/ })).toBeDisabled();
