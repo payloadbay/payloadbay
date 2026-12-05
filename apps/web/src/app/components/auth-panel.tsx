@@ -51,7 +51,10 @@ export function AuthPanel({ setup = false, loginHint, initialEmail, returnTo = "
 	const [name, setName] = useState("");
 	const [secret, setSecret] = useState("");
 	const [otp, setOtp] = useState("");
-	const [sent, setSent] = useState(false);
+	const [stage, setStage] = useState<"name" | "secret" | "email" | "code">(setup ? "name" : "email");
+
+	const sent = stage === "code";
+
 	const [busy, setBusy] = useState(setup);
 	const [error, setError] = useState("");
 	const [available, setAvailable] = useState(!setup);
@@ -79,7 +82,7 @@ export function AuthPanel({ setup = false, loginHint, initialEmail, returnTo = "
 		window.dispatchEvent(new Event("payloadbay:login-code-cooldown"));
 	}
 
-	useFeedbackToast(error, "", { error: setup ? "Setup unavailable" : "Could not sign in" });
+	useFeedbackToast(stage === "secret" ? "" : error, "", { error: setup ? "Setup unavailable" : "Could not sign in" });
 
 	useEffect(() => {
 		if (setup) return;
@@ -169,7 +172,7 @@ export function AuthPanel({ setup = false, loginHint, initialEmail, returnTo = "
 		}
 
 		startCooldown(LOGIN_CODE_COOLDOWN_SECONDS);
-		setSent(true);
+		setStage("code");
 		setOtp("");
 	}
 
@@ -193,6 +196,12 @@ export function AuthPanel({ setup = false, loginHint, initialEmail, returnTo = "
 		setBusy(true);
 		setError("");
 		try {
+			if (stage === "name" || stage === "secret") {
+				setStage(stage === "name" ? "secret" : "email");
+
+				return;
+			}
+
 			if (!sent) {
 				await requestCode();
 
@@ -212,6 +221,7 @@ export function AuthPanel({ setup = false, loginHint, initialEmail, returnTo = "
 			router.push(returnTo.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\") ? returnTo : "/");
 			router.refresh();
 		} catch (cause) {
+			if (setup && cause instanceof ApiFailure && cause.code === "invalid_setup_secret") setStage("secret");
 			setError(cause instanceof ApiFailure || cause instanceof Error ? cause.message : "Please try again.");
 		} finally {
 			setBusy(false);
@@ -221,7 +231,7 @@ export function AuthPanel({ setup = false, loginHint, initialEmail, returnTo = "
 	return (
 		<>
 			<Card.Header className='items-center gap-2 text-center'>
-				<h1 className='text-2xl font-semibold'>{sent ? "Check your email" : setup ? "Set up Payload Bay" : registrationEnabled ? "Welcome to Payload Bay" : "Welcome back"}</h1>
+				<h1 className='text-2xl font-semibold'>{sent ? "Check your email" : setup ? (stage === "name" ? "Set up Payload Bay" : stage === "secret" ? "Confirm this installation" : "Where should we send your code?") : registrationEnabled ? "Welcome to Payload Bay" : "Welcome back"}</h1>
 				<Card.Description>
 					{sent ? (
 						<>
@@ -230,7 +240,13 @@ export function AuthPanel({ setup = false, loginHint, initialEmail, returnTo = "
 							<span className='mt-1 block'>The code expires in five minutes.</span>
 						</>
 					) : setup ? (
-						"Create the first instance owner with your installation setup secret."
+						stage === "name" ? (
+							"Create the first instance owner. What should we call you?"
+						) : stage === "secret" ? (
+							"Enter the setup secret from your server configuration."
+						) : (
+							"We will email a six-digit code to verify the owner account."
+						)
 					) : registrationEnabled ? (
 						"Sign in or create your organization with a code sent to your email. No password required."
 					) : (
@@ -239,7 +255,7 @@ export function AuthPanel({ setup = false, loginHint, initialEmail, returnTo = "
 				</Card.Description>
 			</Card.Header>
 			<Card.Content className='flex flex-col gap-6'>
-				{setup && <SetupSteps currentStep={sent ? 1 : 0} items={["Owner identity", "Verify email"]} />}
+				{setup && <SetupSteps currentStep={["name", "secret", "email", "code"].indexOf(stage)} items={["Your name", "Setup secret", "Email", "Verify"]} />}
 
 				{configured ? (
 					<p>
@@ -264,26 +280,26 @@ export function AuthPanel({ setup = false, loginHint, initialEmail, returnTo = "
 					</Button>
 				) : (
 					<Form className='flex w-full flex-col items-stretch gap-5' onSubmit={submit}>
-						{setup && !sent && (
-							<>
-								<TextField name='name' value={name} onChange={setName} isRequired maxLength={100}>
-									<Label>Your name</Label>
-									<Input variant='secondary' autoComplete='name' />
-									<FieldError />
-								</TextField>
-								<TextField name='setup-secret' type='password' value={secret} onChange={setSecret} isRequired maxLength={512}>
-									<Label>Setup secret</Label>
-									<Input variant='secondary' autoComplete='off' />
-									<FieldError />
-								</TextField>
-							</>
+						{stage === "name" && (
+							<TextField name='name' value={name} onChange={setName} isRequired maxLength={100} autoFocus>
+								<Label>Your name</Label>
+								<Input variant='secondary' autoComplete='name' />
+								<FieldError />
+							</TextField>
+						)}
+						{stage === "secret" && (
+							<TextField name='setup-secret' type='password' value={secret} onChange={setSecret} isRequired maxLength={512} autoFocus isInvalid={Boolean(error)}>
+								<Label>Setup secret</Label>
+								<Input variant='secondary' autoComplete='off' />
+								<FieldError>{error}</FieldError>
+							</TextField>
 						)}
 						{!setup && !sent && loginHint?.trim() && (
 							<Card variant='transparent' role='note' aria-label='Sign-in information' className='border-warning/30 bg-warning-soft border shadow-none'>
 								<Card.Content className='text-warning-soft-foreground text-sm whitespace-pre-line wrap-anywhere'>{loginHint.trim()}</Card.Content>
 							</Card>
 						)}
-						{!sent && (
+						{stage === "email" && (
 							<TextField name='email' type='email' value={email} onChange={setEmail} isRequired maxLength={254}>
 								<Label>Email address</Label>
 								<Input variant='secondary' autoComplete='email' />
@@ -309,10 +325,23 @@ export function AuthPanel({ setup = false, loginHint, initialEmail, returnTo = "
 							</div>
 						)}
 
-						<Button type='submit' fullWidth className='w-full justify-center' isDisabled={busy || (sent ? otp.length !== 6 : cooldownSeconds > 0)} isPending={busy}>
-							{busy ? "Please wait…" : sent ? (setup ? "Create owner and continue" : "Sign in") : cooldownSeconds > 0 ? `Send code in ${cooldownSeconds}s` : "Send sign-in code"}
-							{busy ? <Spinner size='sm' color='current' /> : !sent && <IconMail aria-hidden='true' size={18} />}
+						<Button type='submit' fullWidth className='w-full justify-center' isDisabled={busy || (sent ? otp.length !== 6 : stage === "email" && cooldownSeconds > 0)} isPending={busy}>
+							{busy ? "Please wait…" : stage === "name" || stage === "secret" ? "Continue" : sent ? (setup ? "Create owner and continue" : "Sign in") : cooldownSeconds > 0 ? `Send code in ${cooldownSeconds}s` : "Send sign-in code"}
+							{busy ? <Spinner size='sm' color='current' /> : stage === "email" && <IconMail aria-hidden='true' size={18} />}
 						</Button>
+						{setup && (stage === "secret" || stage === "email") && (
+							<Button
+								size='sm'
+								variant='ghost'
+								isDisabled={busy}
+								onPress={() => {
+									setStage(stage === "secret" ? "name" : "secret");
+									setError("");
+								}}
+							>
+								Back
+							</Button>
+						)}
 						{!setup && !sent && (
 							<>
 								{oauthProviders.map((provider) => (
@@ -349,7 +378,7 @@ export function AuthPanel({ setup = false, loginHint, initialEmail, returnTo = "
 									variant='ghost'
 									isDisabled={busy}
 									onPress={() => {
-										setSent(false);
+										setStage("email");
 										setOtp("");
 										setError("");
 									}}
