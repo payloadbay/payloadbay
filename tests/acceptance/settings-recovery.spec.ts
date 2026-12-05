@@ -1,7 +1,7 @@
 import { chooseOption } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
-import { ensureBrowserOwner } from "../helpers/browser-auth.ts";
-import { resetBrowserData } from "../helpers/browser-data.ts";
+import { ensureBrowserOwner, signInBrowser } from "../helpers/browser-auth.ts";
+import { clearLoginCooldown, resetBrowserData } from "../helpers/browser-data.ts";
 
 test.beforeEach(resetBrowserData);
 
@@ -669,4 +669,127 @@ test("UX85 installation editing persists policy, changes public onboarding and c
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	await page.screenshot({ path: "/tmp/pab-settings-desktop-edit.png", animations: "disabled" });
 	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
+test("UX91 signing out of other devices asks first, keeps this device and recovers from a failure", async ({ page, browser }) => {
+	await ensureBrowserOwner(page);
+	const other = await browser.newContext({ baseURL: String(test.info().project.use.baseURL) });
+	try {
+		const otherPage = await other.newPage();
+		await clearLoginCooldown();
+		await signInBrowser(otherPage, "browser@example.test");
+		expect((await otherPage.request.get("/api/v1/me")).status()).toBe(200);
+		let failing = true;
+		await page.route("**/api/auth/revoke-other-sessions", async (route) => {
+			if (failing) await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ message: "Synthetic outage" }) });
+			else await route.continue();
+		});
+		await page.goto("/account");
+		await expect(page.getByRole("heading", { name: "Sessions", exact: true })).toBeVisible();
+		await page.getByRole("button", { name: "Sign out of all other devices", exact: true }).click();
+		const dialog = page.getByRole("alertdialog", { name: "Sign out of all other devices?" });
+		await expect(dialog).toBeVisible();
+		await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+		expect((await otherPage.request.get("/api/v1/me")).status()).toBe(200);
+		await page.getByRole("button", { name: "Sign out of all other devices", exact: true }).click();
+		await dialog.getByRole("button", { name: "Sign out other devices", exact: true }).click();
+		await expect(page.getByText("Your other devices are still signed in. Please try again.", { exact: true })).toBeVisible();
+		await expect(dialog).toBeVisible();
+		expect((await otherPage.request.get("/api/v1/me")).status()).toBe(200);
+		failing = false;
+		await dialog.getByRole("button", { name: "Sign out other devices", exact: true }).click();
+		await expect(page.getByText("Your other devices are signed out. You are still signed in here.", { exact: true })).toBeVisible();
+		await expect(dialog).toHaveCount(0);
+		expect((await otherPage.request.get("/api/v1/me")).status()).toBe(401);
+		expect((await page.request.get("/api/v1/me")).status()).toBe(200);
+		await expect(page.getByRole("heading", { name: "Account settings", exact: true })).toBeVisible();
+	} finally {
+		await other.close();
+	}
+});
+
+test("UX92 signing out everywhere ends this session and returns to sign-in", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	await page.goto("/account");
+	await page.getByRole("button", { name: "Sign out everywhere", exact: true }).click();
+	const dialog = page.getByRole("alertdialog", { name: "Sign out everywhere?" });
+	await expect(dialog).toBeVisible();
+	await dialog.getByRole("button", { name: "Sign out everywhere", exact: true }).click();
+	await expect(page).toHaveURL(/\/login/);
+	expect((await page.request.get("/api/v1/me")).status()).toBe(401);
+});
+
+test("UX93 usage shows used of limit for finite limits only, warns near the limit and keeps unlimited as text", async ({ page }) => {
+	const { browserOrganization } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	const id = await browserOrganization(page);
+	const metrics = Object.fromEntries(["ingress.recorded", "ingress.accepted", "execution.created", "execution.replayed", "processing.attempt.started", "delivery.attempt.started", "execution.succeeded", "execution.failed"].map((metric) => [metric, { lifetime: "0", window: "0" }]));
+	const window = { from: "2026-01-01T00:00:00.000Z", to: "2026-02-01T00:00:00.000Z" };
+	let limits: { workspaces: number | null; projects: number | null; admission: unknown } = { workspaces: 5, projects: 2, admission: { limit: 100, ...window } };
+	await page.route("**/api/v1/organizations/" + id + "/usage?*", async (route) => {
+		await route.fulfill({
+			contentType: "application/json",
+			body: JSON.stringify({
+				organizationId: id,
+				from: window.from,
+				to: window.to,
+				metrics,
+				resources: { workspaces: 4, projects: 2 },
+				admission: { ...window, used: "10" },
+			}),
+		});
+	});
+	await page.route("**/api/v1/organizations/" + id + "/policy", async (route) => {
+		await route.fulfill({
+			contentType: "application/json",
+			body: JSON.stringify({
+				organizationId: id,
+				deploymentMode: "self_hosted",
+				version: 1,
+				limits,
+				processingConcurrency: 4,
+			}),
+		});
+	});
+	await page.goto("/organizations/" + id + "/usage");
+	const workspaces = page.getByRole("meter", { name: "Workspaces" });
+	await expect(workspaces).toHaveAttribute("aria-valuenow", "4");
+	await expect(workspaces).toHaveAttribute("aria-valuemax", "5");
+	await expect(workspaces).toHaveAttribute("aria-valuetext", "4 of 5 workspaces, close to the limit");
+	await expect(workspaces).toHaveClass(/meter--warning/);
+	const projects = page.getByRole("meter", { name: "Projects" });
+	await expect(projects).toHaveAttribute("aria-valuetext", "2 of 2 projects, limit reached");
+	await expect(projects).toHaveClass(/meter--danger/);
+	const accepted = page.getByRole("meter", { name: "Accepted requests in the configured window" });
+	await expect(accepted).toHaveAttribute("aria-valuetext", "10 of 100 accepted requests");
+	await expect(accepted).toHaveClass(/meter--accent/);
+	await expect(page.getByText("4 of 5", { exact: true })).toBeVisible();
+	limits = { workspaces: null, projects: null, admission: null };
+	await page.getByRole("button", { name: "Refresh", exact: true }).click();
+	await expect(page.getByText("Unlimited", { exact: true })).toHaveCount(3);
+	await expect(page.getByRole("meter")).toHaveCount(0);
+});
+
+test("UX94 table loading shows a labelled placeholder that stays still for reduced motion", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	await page.emulateMedia({ reducedMotion: "reduce" });
+
+	let release: () => void = () => {};
+
+	const gate = new Promise<void>((resolve) => (release = resolve));
+	await page.route("**/api/v1/events?*", async (route) => {
+		await gate;
+		await route.continue();
+	});
+	await page.goto("/events");
+	const status = page.getByRole("status").filter({ hasText: "Loading events…" });
+	await expect(status).toBeVisible();
+	await expect(status).toHaveAttribute("aria-busy", "true");
+	const skeleton = status.locator(".skeleton").first();
+	await expect(skeleton).toBeVisible();
+	expect(await skeleton.evaluate((element) => getComputedStyle(element, "::after").animationName)).toBe("none");
+	release();
+	await expect(status).toHaveCount(0);
+	await expect(page.getByRole("heading", { name: "Events", exact: true })).toBeVisible();
 });

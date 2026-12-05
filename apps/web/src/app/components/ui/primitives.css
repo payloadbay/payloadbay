@@ -455,3 +455,12 @@
 .pb-steps[data-orientation="vertical"] .pb-step-fill {
 	transform-origin: top;
 }
+
+/* HeroUI skeletons animate a shimmer and a pulse; keep the placeholder still for people who prefer less motion. */
+@media (prefers-reduced-motion: reduce) {
+	.pb-skeleton .skeleton,
+	.pb-skeleton .skeleton::before,
+	.pb-skeleton .skeleton::after {
+		animation: none;
+	}
+}

@@ -2,7 +2,7 @@
 
 import { useLiveSubscription } from "@components/live-subscription";
 import { Page } from "@components/ui/page-header";
-import { EmptyState, ErrorState, LoadingState } from "@components/ui/page-state";
+import { EmptyState, ErrorState, LoadingState, TableSkeleton } from "@components/ui/page-state";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Table, Label, Chip, Select, ListBox, Checkbox, Tabs, Modal, Dropdown } from "@heroui/react";
@@ -382,7 +382,7 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 		}
 	}
 
-	if (loading) return <LoadingState label='Loading events…' size={embedded ? "panel" : "page"} />;
+	if (loading) return <TableSkeleton label='Loading events…' rows={embedded ? 4 : 8} columns={4} />;
 	if (error && !page.items.length) return <ErrorState title='Events unavailable' description='Your events could not be loaded. Retry to reconnect.' retryLabel='Retry loading events' onRetry={() => void load()} />;
 	const filtered = Boolean(states.length || versionFilter || routeFilter || (!projectId && (projectFilter || workspaceFilter)));
 	const visible = page.items.filter(replayable);

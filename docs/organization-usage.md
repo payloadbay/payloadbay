@@ -16,9 +16,14 @@ organization's aggregate usage.
 ending in `Z`, and the end must follow the start. The start is included and the
 end is excluded. No implicit billing period is selected by the API.
 
-The response includes `organizationId`, `from`, `to` and `metrics`. Each metric
-has `window` and `lifetime` decimal strings so JavaScript does not lose integer
-precision. Missing activity is represented by zero, not a missing metric.
+The response includes `organizationId`, `from`, `to`, `metrics`, `resources` and
+`admission`. Each metric has `window` and `lifetime` decimal strings so
+JavaScript does not lose integer precision. Missing activity is represented by
+zero, not a missing metric. `resources` holds the current number of workspaces
+and projects that are not archived, the same counts that the limits below are
+checked against. `admission` is `null` without a configured acceptance window;
+otherwise it repeats the window's `from` and `to` and gives `used`, a decimal
+string with the accepted requests counted in that window.
 
 | Metric | Meaning |
 | --- | --- |
@@ -36,6 +41,12 @@ operation does not create another HTTP attempt. A recorded attempt cannot prove
 remote receipt across a network or process crash. Route scripts cannot use direct `fetch`; outgoing requests must use configured
 destinations and are tracked as managed delivery attempts. Older event history is not automatically
 backfilled into a verified usage ledger.
+
+On the **Usage and limits** page, every finite limit (workspaces, projects and
+the acceptance window) is shown as a meter with "used of limit". The meter turns
+to a warning colour from 80% and to an error colour once the limit is reached;
+the text states the same, so colour is never the only signal. A limit that is
+unlimited stays plain text without a meter.
 
 ## Local limits
 

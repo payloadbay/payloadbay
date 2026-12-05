@@ -643,6 +643,68 @@ test("U235 request authentication denies anonymous and inactive sessions", async
 	});
 });
 
+test("U236 revoking other sessions keeps the current one and revoking all sessions rejects every device", async () => {
+	const { authenticateRequest } = await import("../../packages/domain/src/principal.ts");
+	const { requestContext } = await import("../../packages/domain/src/request-context.ts");
+	await authFixture(async (f) => {
+		const config = fixtureConfig(f);
+		const service = createAuth(f.pool, config);
+		const origin = new URL(config.publicUrl).origin;
+		try {
+			await identity(f.db, "operator");
+			await bootstrapOwner(f.pool, { userId: "operator", providedSecret: setupSecret, expectedSecret: setupSecret });
+
+			async function signIn() {
+				await service.api.sendVerificationOTP({ body: { email: "operator@example.test", type: "sign-in" } });
+				const job = (await f.db.query("SELECT encrypted_payload FROM payloadbay.platform_job ORDER BY created_at DESC LIMIT 1")).rows[0];
+				const mail = decryptPrivate<{ otp: string }>(job.encrypted_payload, config.encryptionKey);
+				const signed = await service.handler(new Request(config.publicUrl + "/api/auth/sign-in/email-otp", { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify({ email: "operator@example.test", otp: mail.otp }) }));
+				assert.equal(signed.status, 200);
+
+				return {
+					cookie: signed.headers
+						.getSetCookie()
+						.map((cookie) => cookie.split(";")[0])
+						.join("; "),
+				};
+			}
+
+			const options = { origin, authenticate: (request: Request) => authenticateRequest(f.pool, service, request) };
+
+			const status = async (device: { cookie: string }) => {
+				try {
+					await requestContext(new Request(config.publicUrl + "/api/v1/me", { headers: device }), options);
+
+					return 200;
+				} catch (error) {
+					return (error as { status: number }).status;
+				}
+			};
+
+			const revoke = (path: string, device: { cookie: string }) => service.handler(new Request(config.publicUrl + "/api/auth/" + path, { method: "POST", headers: { origin, "content-type": "application/json", ...device }, body: "{}" }));
+
+			const deviceA = await signIn();
+			const deviceB = await signIn();
+			assert.equal((await f.db.query('SELECT count(*)::int AS n FROM auth.session WHERE "userId"=$1', ["operator"])).rows[0].n, 2);
+			assert.equal(await status(deviceA), 200);
+			assert.equal(await status(deviceB), 200);
+			assert.equal((await revoke("revoke-other-sessions", deviceA)).status, 200);
+			assert.equal(await status(deviceA), 200);
+			assert.equal(await status(deviceB), 401);
+			assert.equal((await f.db.query('SELECT count(*)::int AS n FROM auth.session WHERE "userId"=$1', ["operator"])).rows[0].n, 1);
+			const deviceC = await signIn();
+			assert.equal(await status(deviceC), 200);
+			assert.equal((await revoke("revoke-sessions", deviceA)).status, 200);
+			assert.equal(await status(deviceA), 401);
+			assert.equal(await status(deviceC), 401);
+			assert.equal((await f.db.query('SELECT count(*)::int AS n FROM auth.session WHERE "userId"=$1', ["operator"])).rows[0].n, 0);
+			assert.equal((await service.handler(new Request(config.publicUrl + "/api/auth/revoke-other-sessions", { method: "POST", headers: { origin: "https://attacker.example.test", "content-type": "application/json", ...deviceA }, body: "{}" }))).status, 403);
+		} finally {
+			await service.close();
+		}
+	});
+});
+
 test("invitations keep project access pending until verified acceptance and support cancellation", async () => {
 	const { seedScope } = await import("../helpers/domain-fixtures.ts");
 	const { rolePermissions } = await import("../../packages/domain/src/authorization.ts");
