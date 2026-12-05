@@ -69,6 +69,7 @@ services:
     environment:
       PAYLOADBAY_EXECUTOR_TOKEN: ${PAYLOADBAY_EXECUTOR_TOKEN:?}
       PAYLOADBAY_EXECUTOR_RUNTIME: ${PAYLOADBAY_EXECUTOR_RUNTIME:-runc}
+      PAYLOADBAY_DEPLOYMENT_MODE: self-hosted
       PAYLOADBAY_BROKER_URL: http://${SERVICE_NAME_WORKER:-worker}:8081/broker
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]

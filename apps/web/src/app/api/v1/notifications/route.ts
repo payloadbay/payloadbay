@@ -14,7 +14,7 @@ export async function GET(request: Request) {
 		const query = new URL(request.url).searchParams;
 		if (query.get("account") === "true") {
 			const installation = (await pool.query("SELECT id FROM payloadbay.installation WHERE singleton")).rows[0];
-			if (installation && (!actor.token || actor.token.personal || actor.token.scope.type === "instance") && (await actorPermissions(pool, actor, { type: "instance", id: installation.id })).has("settings.manage")) await reconcileRuntimeNotice(pool, installation.id, config.executorMode);
+			if (installation && (!actor.token || actor.token.personal || actor.token.scope.type === "instance") && (await actorPermissions(pool, actor, { type: "instance", id: installation.id })).has("settings.manage")) await reconcileRuntimeNotice(pool, installation.id, config.executorMode, config.deploymentMode);
 
 			return listAccountNotifications(pool, actor);
 		}
@@ -23,7 +23,7 @@ export async function GET(request: Request) {
 		if (type !== "instance" && type !== "workspace" && type !== "project") throw new AppError("invalid_scope", 400, "Choose a notification scope");
 		const scope: ScopeRef = { type, id: uuid(query.get("scopeId") ?? "") };
 		await requirePermission(pool, actor, scope, "notifications.read");
-		if (type === "instance" && (await actorPermissions(pool, actor, scope)).has("settings.manage")) await reconcileRuntimeNotice(pool, scope.id, config.executorMode);
+		if (type === "instance" && (await actorPermissions(pool, actor, scope)).has("settings.manage")) await reconcileRuntimeNotice(pool, scope.id, config.executorMode, config.deploymentMode);
 
 		return listNotifications(pool, actor, scope);
 	});

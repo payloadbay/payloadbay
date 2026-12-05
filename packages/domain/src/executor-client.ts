@@ -1,11 +1,19 @@
-import type { ServerConfig } from "./config.ts";
+import { executorIsolation, type ServerConfig } from "./config.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import { CompilationError } from "../../contracts/src/compilation.ts";
 import { compiledStageSchema, diagnosticSchema } from "../../contracts/src/executor.ts";
 import { z } from "zod";
 
-export async function compileSource(config: Pick<ServerConfig, "executorUrl" | "executorToken"> & { executorEnabled?: boolean }, input: unknown, signal?: AbortSignal) {
+type ExecutorTarget = Pick<ServerConfig, "executorUrl" | "executorToken"> & { executorEnabled?: boolean; deploymentMode?: ServerConfig["deploymentMode"]; executorMode?: ServerConfig["executorMode"] };
+
+/** Hosted instances never hand customer scripts to an executor that is not configured with a hardened runtime. */
+function requireExecutor(config: ExecutorTarget) {
 	if (config.executorEnabled === false) throw new AppError("executor_disabled", 503, "This installation runs without the script executor");
+	if (config.executorMode && executorIsolation(config) === "degraded") throw new AppError("executor_isolation_required", 503, "Script execution is disabled until a hardened executor runtime is configured");
+}
+
+export async function compileSource(config: ExecutorTarget, input: unknown, signal?: AbortSignal) {
+	requireExecutor(config);
 	const response = await fetch(new URL("/compile", config.executorUrl), {
 		method: "POST",
 		headers: { authorization: "Bearer " + config.executorToken, "content-type": "application/json" },
@@ -50,8 +58,8 @@ import { packWire, unpackWire } from "../../contracts/src/wire.ts";
 import type { ExecuteOptions, ExecutionResult } from "../../../apps/executor/src/supervisor.ts";
 import { validateDecision } from "../../contracts/src/lifecycle.ts";
 
-export async function executeSource(config: Pick<ServerConfig, "executorUrl" | "executorToken"> & { executorEnabled?: boolean }, options: Omit<ExecuteOptions, "broker"> & { brokerToken?: string; dryRun?: boolean }): Promise<ExecutionResult> {
-	if (config.executorEnabled === false) throw new AppError("executor_disabled", 503, "This installation runs without the script executor");
+export async function executeSource(config: ExecutorTarget, options: Omit<ExecuteOptions, "broker"> & { brokerToken?: string; dryRun?: boolean }): Promise<ExecutionResult> {
+	requireExecutor(config);
 	const controller = AbortSignal.timeout((options.deadlineMs ?? (options.stage.startsWith("ingress") ? 2000 : 30000)) + 2000);
 	const signal = options.signal ? AbortSignal.any([options.signal, controller]) : controller;
 	const response = await fetch(new URL("/execute", config.executorUrl), {

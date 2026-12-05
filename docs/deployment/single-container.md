@@ -20,7 +20,10 @@ This is an alpha path. Read the limits before using it.
 | Outbound runner and fan-out | Not available yet |
 
 Scripted endpoints need the full [operator installation](README.md), which adds
-the executor. Forwarding endpoints do not use it.
+the executor. Forwarding endpoints do not use it. Because no executor runs here,
+there is no script runtime to harden; an instance that must run customer scripts
+needs the separate executor service with a hardened runtime, see
+[executor modes](executor.md#hosted-deployment-on-coolify).
 
 ## Configure
 
