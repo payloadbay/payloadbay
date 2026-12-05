@@ -28,7 +28,10 @@ export function fixtureEnvironment(
 		PAYLOADBAY_BOOTSTRAP_SECRET: setupSecret,
 		PAYLOADBAY_EXECUTOR_TOKEN: "fixture-executor-token-32-characters",
 		PAYLOADBAY_BROKER_SECRET: "fixture-broker-secret-32-characters",
-		PAYLOADBAY_DEPLOYMENT_MODE: "self-hosted",
+		// Hosted is the real default and the mode that owner-isolation tests assert. The fixture executor is a throwaway container, so the
+		// hardened runtime is only declared here to keep script fixtures usable under the hosted fail-closed rule.
+		PAYLOADBAY_DEPLOYMENT_MODE: "hosted",
+		PAYLOADBAY_EXECUTOR_RUNTIME: "runsc",
 		PAB_TEST_MAIL_URL: f.mailUrl,
 		PAB_TEST_HTTP_URL: f.httpUrl,
 	};

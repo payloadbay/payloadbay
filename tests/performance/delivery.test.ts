@@ -102,7 +102,7 @@ test("PF01 real HTTP ingress and critical delivery meet fixture latency targets 
 				env.EXECUTOR_URL = "http://executor:8080";
 				env.SMTP_HOST = "smtp";
 				env.SMTP_PORT = "1025";
-				const keys = ["DATABASE_URL", "PUBLIC_URL", "SMTP_HOST", "SMTP_PORT", "SMTP_FROM", "SMTP_SECURE", "BETTER_AUTH_SECRET", "PAYLOADBAY_ENCRYPTION_KEY", "PAYLOADBAY_BOOTSTRAP_SECRET", "PAYLOADBAY_EXECUTOR_TOKEN", "PAYLOADBAY_BROKER_SECRET", "PAYLOADBAY_DEPLOYMENT_MODE", "EXECUTOR_URL"];
+				const keys = ["DATABASE_URL", "PUBLIC_URL", "SMTP_HOST", "SMTP_PORT", "SMTP_FROM", "SMTP_SECURE", "BETTER_AUTH_SECRET", "PAYLOADBAY_ENCRYPTION_KEY", "PAYLOADBAY_BOOTSTRAP_SECRET", "PAYLOADBAY_EXECUTOR_TOKEN", "PAYLOADBAY_BROKER_SECRET", "PAYLOADBAY_DEPLOYMENT_MODE", "PAYLOADBAY_EXECUTOR_RUNTIME", "EXECUTOR_URL"];
 				const names = { app: "pab-latency-app-" + suffix, worker: "pab-latency-worker-" + suffix };
 				for (const role of ["app", "worker"] as const) {
 					docker(["run", "--rm", "-d", "--name", names[role], "--network", fixture.network, "--network-alias", role, "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--pids-limit", "128", "--memory", "512m", "--cpus", "1", "--tmpfs", "/tmp:size=67108864,mode=1777", ...(role === "app" ? ["-p", "127.0.0.1::3000"] : []), ...keys.flatMap((name) => ["-e", name + "=" + env[name]]), role === "app" ? appImage : workerImage]);
