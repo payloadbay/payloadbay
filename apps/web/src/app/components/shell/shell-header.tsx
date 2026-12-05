@@ -44,7 +44,7 @@ export function ShellHeader({ me, preview, onToggleNavigation }: { me: MeProfile
 	}
 
 	return (
-		<div className='bg-background'>
+		<div className='bg-background w-full'>
 			{preview && <PreviewNotice />}
 			<div className='bg-background border-border flex min-h-16 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-6'>
 				<div className='flex min-w-0 items-center gap-2'>

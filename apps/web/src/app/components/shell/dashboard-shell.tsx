@@ -122,7 +122,7 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 	return (
 		<RouterProvider navigate={navigate}>
 			<DashboardLayout
-				className='dashboard-app-layout'
+				pageScroll
 				brand='Payload Bay'
 				navigationLabel='Dashboard navigation'
 				width={256}
