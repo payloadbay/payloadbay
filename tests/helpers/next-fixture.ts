@@ -56,7 +56,7 @@ export async function nextFixture(
 			let ready = false;
 			for (let i = 0; i < 200; i++) {
 				try {
-					await fetch(url + "/api/auth/get-session");
+					await fetch(url + "/api/auth/get-session", { signal: AbortSignal.timeout(2000) });
 					ready = true;
 					break;
 				} catch {
@@ -72,10 +72,17 @@ export async function nextFixture(
 				executorUrl: executor.url,
 			});
 		} finally {
-			if (child.exitCode === null) {
+			if (child.exitCode === null && child.signalCode === null) {
 				const exited = once(child, "exit");
+				// Next drains connections on SIGTERM, so a request still in flight keeps it alive indefinitely.
+				// Allow a graceful exit (coverage flush), then end the isolated server so the test cannot hang.
 				child.kill("SIGTERM");
-				await exited;
+				const grace = setTimeout(() => child.kill("SIGKILL"), 10_000);
+				try {
+					await exited;
+				} finally {
+					clearTimeout(grace);
+				}
 			}
 
 			await workerPool?.end();
