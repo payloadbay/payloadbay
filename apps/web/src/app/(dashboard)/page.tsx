@@ -1,14 +1,16 @@
 "use client";
 
 import { useLiveSubscription } from "@components/live-subscription";
-import { LoadingState } from "@components/loading-state";
+import { LoadingState, ErrorState, EmptyState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { PageSection } from "@components/ui/page-section";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Button, Card, Table } from "@heroui/react";
-import { IconChevronRight } from "@tabler/icons-react";
+import { Card, Table } from "@heroui/react";
+import { IconActivity, IconChevronRight, IconFolderPlus } from "@tabler/icons-react";
 import { TrafficChart } from "@components/traffic-chart";
 import type { TrafficSnapshot as Overview } from "@types";
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 
@@ -27,7 +29,8 @@ export default function DashboardPage() {
 	const [overview, setOverview] = useState<Overview | null>(null);
 	const [error, setError] = useState("");
 
-	useFeedbackToast(error, "", { error: "Overview unavailable" });
+	// The page explains a failed first load itself; a toast only covers failed refreshes.
+	useFeedbackToast(overview ? error : "", "", { error: "Overview unavailable" });
 
 	const load = useCallback(async () => {
 		try {
@@ -61,26 +64,21 @@ export default function DashboardPage() {
 	}, [load, subscribe]);
 
 	return (
-		<section className='flex flex-col gap-6'>
-			<header className='flex flex-wrap items-center justify-between gap-3'>
-				<div>
-					<h1 className='text-3xl font-semibold'>Overview</h1>
-					<p className='text-muted mt-2'>Traffic and processing across your accessible projects / last 24 hourly buckets, UTC.</p>
-				</div>
+		<Page
+			title='Overview'
+			description='Traffic and processing across your accessible projects / last 24 hourly buckets, UTC.'
+			actions={
 				<Link href='/projects' className='button button--secondary'>
 					Browse projects
 				</Link>
-			</header>
+			}
+		>
 			{!overview ? (
-				<div className='flex min-h-[50dvh] items-center justify-center'>
-					{error ? (
-						<Button variant='secondary' onPress={() => void load()}>
-							Retry loading overview
-						</Button>
-					) : (
-						<LoadingState label='Loading traffic…' />
-					)}
-				</div>
+				error ? (
+					<ErrorState size='page' title='Overview unavailable' description={error} retryLabel='Retry loading overview' onRetry={() => void load()} />
+				) : (
+					<LoadingState size='page' label='Loading traffic…' />
+				)
 			) : (
 				<>
 					<div className='grid gap-4 sm:grid-cols-3'>
@@ -99,8 +97,7 @@ export default function DashboardPage() {
 						))}
 					</div>
 					<TrafficChart overview={overview} />
-					<section>
-						<h2 className='mb-3 text-xl font-semibold'>Recent executions</h2>
+					<PageSection title='Recent executions'>
 						{overview.recent.length ? (
 							<Table>
 								<Table.ScrollContainer>
@@ -133,18 +130,19 @@ export default function DashboardPage() {
 								</Table.ScrollContainer>
 							</Table>
 						) : (
-							<p className='text-muted'>No processing executions yet. Open a project to publish a route and send a test request.</p>
+							<EmptyState title='No executions yet' description='Open a project to publish a route and send a test request.' icon={<IconActivity />} />
 						)}
-					</section>
+					</PageSection>
 				</>
 			)}
-			<section>
-				<div className='mb-3 flex items-center justify-between gap-3'>
-					<h2 className='text-xl font-semibold'>Your projects</h2>
+			<PageSection
+				title='Your projects'
+				actions={
 					<Link href='/projects' className='text-accent text-sm'>
 						View all
 					</Link>
-				</div>
+				}
+			>
 				{projects.length ? (
 					<Table>
 						<Table.ScrollContainer>
@@ -171,15 +169,18 @@ export default function DashboardPage() {
 						</Table.ScrollContainer>
 					</Table>
 				) : (
-					<p className='text-muted'>
-						No projects yet.{" "}
-						<Link href='/projects' className='text-accent'>
-							Create your first project
-						</Link>
-						.
-					</p>
+					<EmptyState
+						title='No projects yet'
+						description='Projects hold the routes that receive and forward requests.'
+						icon={<IconFolderPlus />}
+						action={
+							<Link href='/projects' className='button button--secondary'>
+								Create your first project
+							</Link>
+						}
+					/>
 				)}
-			</section>
-		</section>
+			</PageSection>
+		</Page>
 	);
 }

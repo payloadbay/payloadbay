@@ -3,9 +3,10 @@
 import { useFeedbackToast } from "@lib/feedback";
 import { useState, type FormEvent } from "react";
 import { Button, Form, TextField, Label, Input, FieldError, Table, Modal, Select, ListBox } from "@heroui/react";
-import { ResourceEmptyState } from "@components/ui/resource-empty-state";
+import { EmptyState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
 import { IconFolderPlus, IconChevronRight } from "@tabler/icons-react";
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 import { api } from "@lib/api-client";
 
 export default function DashboardPage() {
@@ -55,13 +56,11 @@ export default function DashboardPage() {
 	}
 
 	return (
-		<section className='flex flex-col gap-6'>
-			<header className='flex flex-wrap items-start justify-between gap-4'>
-				<div>
-					<h1 className='text-3xl font-semibold'>Projects</h1>
-					<p className='text-muted mt-2'>Choose a project to manage its routes and events.</p>
-				</div>
-				<div className='flex flex-wrap gap-2'>
+		<Page
+			title='Projects'
+			description='Choose a project to manage its routes and events.'
+			actions={
+				<>
 					{canWorkspace && (
 						<Button variant='secondary' onPress={() => open("workspace")}>
 							Create workspace
@@ -73,8 +72,9 @@ export default function DashboardPage() {
 							Create project
 						</Button>
 					)}
-				</div>
-			</header>
+				</>
+			}
+		>
 			<TextField aria-label='Search projects' value={query} onChange={setQuery} className='max-w-sm'>
 				<Input variant='secondary' placeholder='Search projects…' />
 			</TextField>
@@ -222,17 +222,8 @@ export default function DashboardPage() {
 					</Table.ScrollContainer>
 				</Table>
 			) : (
-				<ResourceEmptyState
-					className='border-border rounded-xl border border-dashed py-12'
-					title={<>No projects here yet</>}
-					description={<>{owned.length ? "Create a project to configure your first ingress route." : "Ask your administrator to give you access to a project."}</>}
-					icon={
-						<>
-							<IconFolderPlus aria-hidden='true' />
-						</>
-					}
-				/>
+				<EmptyState title='No projects here yet' description={owned.length ? "Create a project to configure your first ingress route." : "Ask your administrator to give you access to a project."} icon={<IconFolderPlus aria-hidden='true' />} />
 			)}
-		</section>
+		</Page>
 	);
 }

@@ -2,7 +2,7 @@
 
 import { use } from "react";
 import { MemberManager } from "@components/member-manager";
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 
 export default function OrganizationMembersPage({ params }: { params: Promise<{ organizationId: string }> }) {
 	const { organizationId } = use(params);

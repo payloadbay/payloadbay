@@ -4,10 +4,11 @@ import { useEffect, useState } from "react";
 import { Button, Card, Chip, Table } from "@heroui/react";
 import { LineChart } from "@components/ui/charts";
 import { IconRefresh } from "@tabler/icons-react";
-import { useDashboard } from "@components/dashboard-shell";
-import { LoadingState } from "@components/loading-state";
+import { useDashboard } from "@components/shell/dashboard-context";
+import { LoadingState, ErrorState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { PageSection } from "@components/ui/page-section";
 import { api } from "@lib/api-client";
-import { useFeedbackToast } from "@lib/feedback";
 import type { JobAdministration } from "@contracts/jobs";
 
 const states = {
@@ -29,8 +30,6 @@ export default function JobsPage() {
 
 	const data = authorized && result?.revision === revision ? result.data : null;
 	const error = failure?.revision === revision ? failure.message : "";
-
-	useFeedbackToast(error, "", { error: "Jobs could not be loaded" });
 
 	useEffect(() => {
 		if (!authorized) return;
@@ -57,24 +56,18 @@ export default function JobsPage() {
 		);
 
 	return (
-		<section className='flex min-w-0 flex-col gap-6'>
-			<header className='flex flex-wrap items-start justify-between gap-4'>
-				<div>
-					<h1 className='text-3xl font-semibold'>Jobs and queues</h1>
-					<p className='text-muted mt-2'>Operational health across the installation. Customer content stays in its own scope.</p>
-				</div>
+		<Page
+			title='Jobs and queues'
+			description='Operational health across the installation. Customer content stays in its own scope.'
+			actions={
 				<Button variant='secondary' onPress={() => setRevision((value) => value + 1)}>
 					<IconRefresh aria-hidden='true' size={18} />
 					Refresh
 				</Button>
-			</header>
+			}
+		>
 			{error ? (
-				<div>
-					<p>Job status is unavailable.</p>
-					<Button className='mt-3' variant='secondary' onPress={() => setRevision((value) => value + 1)}>
-						Retry
-					</Button>
-				</div>
+				<ErrorState title='Job status is unavailable.' description={error} onRetry={() => setRevision((value) => value + 1)} />
 			) : !data ? (
 				<LoadingState label='Loading jobs and queues' />
 			) : (
@@ -112,9 +105,7 @@ export default function JobsPage() {
 							</LineChart>
 						</Card.Content>
 					</Card>
-					<section className='flex min-w-0 flex-col gap-3'>
-						<h2 className='text-xl font-semibold'>Due delivery backlog</h2>
-						<p className='text-muted text-sm'>Deliveries ready to run, grouped by priority. Paused routes are excluded.</p>
+					<PageSection title='Due delivery backlog' description='Deliveries ready to run, grouped by priority. Paused routes are excluded.' className='min-w-0'>
 						<Table>
 							<Table.ScrollContainer>
 								<Table.Content aria-label='Due delivery backlog' className='w-full min-w-128'>
@@ -137,11 +128,9 @@ export default function JobsPage() {
 								</Table.Content>
 							</Table.ScrollContainer>
 						</Table>
-						<p className='text-muted text-sm'>Provider acknowledgement latency is not measured.</p>
-					</section>
-					<section className='flex min-w-0 flex-col gap-3'>
-						<h2 className='text-xl font-semibold'>Platform jobs</h2>
-						<p className='text-muted text-sm'>Recent background jobs, with active work first. Customer payloads, secrets and error contents are never shown here.</p>
+						<p className='text-muted mt-3 text-sm'>Provider acknowledgement latency is not measured.</p>
+					</PageSection>
+					<PageSection title='Platform jobs' description='Recent background jobs, with active work first. Customer payloads, secrets and error contents are never shown here.' className='min-w-0'>
 						<Table>
 							<Table.ScrollContainer>
 								<Table.Content aria-label='Platform jobs' className='w-full min-w-160'>
@@ -175,9 +164,9 @@ export default function JobsPage() {
 								</Table.Content>
 							</Table.ScrollContainer>
 						</Table>
-					</section>
+					</PageSection>
 				</>
 			)}
-		</section>
+		</Page>
 	);
 }

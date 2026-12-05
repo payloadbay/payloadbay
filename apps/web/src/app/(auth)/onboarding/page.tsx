@@ -2,10 +2,10 @@
 
 import { useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Card, Form, TextField, Input, Label, FieldError } from "@heroui/react";
+import { Card, Form, Button, TextField, Input, Label, FieldError } from "@heroui/react";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
-import { LoadingState } from "@components/loading-state";
+import { LoadingState, ErrorState } from "@components/ui/page-state";
 
 type OnboardingStatus = {
 	authenticated: boolean;
@@ -23,7 +23,8 @@ export default function OnboardingPage() {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState("");
 
-	useFeedbackToast(error, "", { error: "Organization setup could not be completed" });
+	// A failed status check is explained by the page itself; only a failed create needs a toast.
+	useFeedbackToast(ready ? error : "", "", { error: "Organization setup could not be completed" });
 
 	useEffect(() => {
 		let active = true;
@@ -58,53 +59,45 @@ export default function OnboardingPage() {
 		}
 	}
 
-	if (!ready && error)
-		return (
-			<main className='flex min-h-dvh flex-col items-center justify-center gap-4 p-4'>
-				<h1 className='text-xl font-semibold'>Organization setup unavailable</h1>
-				<Button onPress={() => window.location.reload()}>Retry setup</Button>
-			</main>
-		);
-	if (!ready) return <LoadingState label='Preparing organization setup…' size='screen' />;
+	if (!ready && error) return <ErrorState title='Organization setup unavailable' description={error} retryLabel='Retry setup' onRetry={() => window.location.reload()} />;
+	if (!ready) return <LoadingState label='Preparing organization setup…' />;
 
 	return (
-		<main className='flex min-h-dvh items-center justify-center p-4'>
-			<Card className='w-full max-w-lg'>
-				<Card.Header>
-					<Card.Title>Create your organization</Card.Title>
-					<Card.Description>Your organization owns its workspaces and projects. You can invite collaborators after setup.</Card.Description>
-				</Card.Header>
-				<Card.Content>
-					<Form onSubmit={create} className='flex flex-col gap-4'>
-						<TextField
-							isRequired
-							value={name}
-							onChange={(next) => {
-								setName(next);
-								setSlug(
-									next
-										.toLowerCase()
-										.replace(/[^a-z0-9]+/g, "-")
-										.replace(/^-|-$/g, ""),
-								);
-							}}
-							maxLength={100}
-						>
-							<Label>Organization name</Label>
-							<Input variant='secondary' autoFocus />
-							<FieldError />
-						</TextField>
-						<TextField isRequired value={slug} onChange={setSlug} pattern='[a-z0-9][a-z0-9-]*' maxLength={63}>
-							<Label>Slug</Label>
-							<Input variant='secondary' />
-							<FieldError />
-						</TextField>
-						<Button type='submit' isPending={busy} isDisabled={busy}>
-							Create organization and continue
-						</Button>
-					</Form>
-				</Card.Content>
-			</Card>
-		</main>
+		<>
+			<Card.Header>
+				<Card.Title>Create your organization</Card.Title>
+				<Card.Description>Your organization owns its workspaces and projects. You can invite collaborators after setup.</Card.Description>
+			</Card.Header>
+			<Card.Content>
+				<Form onSubmit={create} className='flex flex-col gap-4'>
+					<TextField
+						isRequired
+						value={name}
+						onChange={(next) => {
+							setName(next);
+							setSlug(
+								next
+									.toLowerCase()
+									.replace(/[^a-z0-9]+/g, "-")
+									.replace(/^-|-$/g, ""),
+							);
+						}}
+						maxLength={100}
+					>
+						<Label>Organization name</Label>
+						<Input variant='secondary' autoFocus />
+						<FieldError />
+					</TextField>
+					<TextField isRequired value={slug} onChange={setSlug} pattern='[a-z0-9][a-z0-9-]*' maxLength={63}>
+						<Label>Slug</Label>
+						<Input variant='secondary' />
+						<FieldError />
+					</TextField>
+					<Button type='submit' isPending={busy} isDisabled={busy}>
+						Create organization and continue
+					</Button>
+				</Form>
+			</Card.Content>
+		</>
 	);
 }

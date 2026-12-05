@@ -3,7 +3,7 @@
 import type { CompilationDiagnostic } from "@contracts/compilation";
 import { scriptTestContextDeclaration } from "@contracts/script-test";
 import { helperModuleBindings } from "@lib/helper-resolution";
-import { LoadingState } from "@components/loading-state";
+import { LoadingState } from "@components/ui/page-state";
 import { useEffect, useRef, useState } from "react";
 import { scriptFrame, formatScript, type ScriptStage } from "@lib/script-document";
 import { api } from "@lib/api-client";

@@ -3,7 +3,7 @@
 import { use, useEffect, useState } from "react";
 import { Button, Label, Table, Select, ListBox } from "@heroui/react";
 
-import { LoadingState } from "@components/loading-state";
+import { LoadingState } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 import { usageMetrics, type UsageMetric, type UsageReport } from "@contracts/usage";

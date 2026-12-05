@@ -1,7 +1,7 @@
 "use client";
 
 import { useLiveSubscription } from "@components/live-subscription";
-import { LoadingState } from "@components/loading-state";
+import { LoadingState } from "@components/ui/page-state";
 import { useFeedbackToast } from "@lib/feedback";
 import { useEffect, useState, useCallback, useId } from "react";
 import { Button, Popover, Chip, Dropdown, Label, Tooltip } from "@heroui/react";

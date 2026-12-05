@@ -1,0 +1,111 @@
+"use client";
+
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useRouter, usePathname } from "next/navigation";
+import { LoadingState, ErrorState } from "@components/ui/page-state";
+import { LiveSubscription } from "@components/live-subscription";
+import { useFeedbackToast } from "@lib/feedback";
+import { api, ApiFailure } from "@lib/api-client";
+import type { MeProfile, OrganizationSummary, WorkspaceSummary, ProjectSummary } from "@types";
+
+export type DashboardState = {
+	me: MeProfile;
+	organizations: OrganizationSummary[];
+	workspaces: WorkspaceSummary[];
+	projects: ProjectSummary[];
+	reload: () => Promise<void>;
+	/** Routes a failed request: a 401 sends the user to sign-in or onboarding, anything else is reported. */
+	fail: (cause: unknown) => void;
+};
+
+const Context = createContext<DashboardState | null>(null);
+
+export function useDashboard() {
+	const state = useContext(Context);
+
+	if (!state) throw Error("Dashboard context is unavailable");
+
+	return state;
+}
+
+async function fetchData() {
+	const [me, organizations, workspaces, projects] = await Promise.all([api<MeProfile>("/me"), api<OrganizationSummary[]>("/organizations"), api<WorkspaceSummary[]>("/workspaces"), api<ProjectSummary[]>("/projects")]);
+
+	return {
+		me,
+		organizations,
+		workspaces,
+		projects,
+	};
+}
+
+type Loaded = Omit<DashboardState, "reload" | "fail">;
+
+/**
+ * Loads the signed-in user and the resources they can see once per layout, refreshes on
+ * navigation and live reconnects, and keeps one credentialed live stream for every page below.
+ */
+export function DashboardProvider({ children }: { children: ReactNode }) {
+	const router = useRouter();
+
+	const pathname = usePathname();
+
+	const [data, setData] = useState<Loaded | null>(null);
+	const [error, setError] = useState("");
+
+	// A failed reload keeps the page; only a failed first load replaces it with ErrorState.
+	useFeedbackToast(data ? error : "", "", { error: "Dashboard error" });
+
+	const failed = useCallback(
+		(cause: unknown) => {
+			if (cause instanceof ApiFailure && cause.status === 401) {
+				setData(null);
+				void api<{ needsOrganization: boolean }>("/onboarding")
+					.then((status) => router.replace(status.needsOrganization ? "/onboarding" : "/login"))
+					.catch(() => router.replace("/login"));
+			} else setError(cause instanceof Error ? cause.message : "Dashboard unavailable");
+		},
+		[router],
+	);
+
+	const receive = useCallback((next: Loaded) => {
+		setData(next);
+		setError("");
+	}, []);
+
+	const load = useCallback(async () => {
+		try {
+			receive(await fetchData());
+		} catch (cause) {
+			failed(cause);
+		}
+	}, [receive, failed]);
+
+	useEffect(() => {
+		let active = true;
+		fetchData().then(
+			(next) => {
+				if (active) receive(next);
+			},
+			(cause) => {
+				if (active) failed(cause);
+			},
+		);
+
+		return () => {
+			active = false;
+		};
+	}, [receive, failed, pathname]);
+
+	const value = useMemo(() => (data ? { ...data, reload: load, fail: failed } : null), [data, load, failed]);
+
+	if (!value) return <main className='flex min-h-dvh flex-col items-center justify-center'>{error ? <ErrorState size='screen' title='Could not load your dashboard.' description={error} onRetry={() => void load()} /> : <LoadingState label='Loading your dashboard…' size='screen' />}</main>;
+
+	return (
+		<Context.Provider value={value}>
+			<LiveSubscription instanceId={value.me.instanceId} onReconnect={load}>
+				{children}
+			</LiveSubscription>
+		</Context.Provider>
+	);
+}

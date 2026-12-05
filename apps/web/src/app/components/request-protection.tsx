@@ -8,7 +8,7 @@ import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 import { useUnsavedChanges } from "@components/unsaved-changes";
 import { AppSection } from "@components/ui/app-section";
-import { LoadingState } from "@components/loading-state";
+import { LoadingState } from "@components/ui/page-state";
 import { ConditionBuilder, RuleNumber, RuleSelect } from "@components/request-condition-builder";
 import { useTableReorder } from "@components/ui/use-table-reorder";
 import { ingressPolicy, ingressRule, ingressRateRule, filterTemplates, formatCondition, newConditionGroup, protectionTestInput, type IngressPolicy, type IngressRule, type IngressRateRule, type ProtectionScope } from "@contracts/ingress-policy";

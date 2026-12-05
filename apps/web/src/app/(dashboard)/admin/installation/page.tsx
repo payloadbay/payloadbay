@@ -6,8 +6,8 @@ import { installationPolicySettings, type InstallationPolicy } from "@contracts/
 import { useEffect, useState } from "react";
 import { Button, Chip, Table, Modal, TextField, Input, Label, Select, ListBox, NumberField, Description, FieldError } from "@heroui/react";
 import { IconPlus, IconPencil, IconTrash, IconRefresh } from "@tabler/icons-react";
-import { useDashboard } from "@components/dashboard-shell";
-import { LoadingState } from "@components/loading-state";
+import { useDashboard } from "@components/shell/dashboard-context";
+import { LoadingState } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 import type { ConfiguredInstallationSettings as InstallationSettings, InstallationHealth } from "@contracts/installation";
