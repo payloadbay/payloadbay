@@ -316,7 +316,11 @@ export const targetGroup = domain.table(
 	(t) => [unique("target_group_project_name").on(t.projectId, t.name), unique("target_group_id_project").on(t.id, t.projectId), check("target_group_wait", sql`${t.maxWaitSeconds} BETWEEN 60 AND 2592000`)],
 );
 
-/** One delivery destination with its own health check. Headers are encrypted with the instance key. */
+/**
+ * One delivery destination of a target group. An HTTP target carries delivery and health URLs and is probed by the
+ * prober. A Runner target has no URL: the Runner is the connection, and its health is derived from Runner polling.
+ * Headers are encrypted with the instance key.
+ */
 export const target = domain.table(
 	"target",
 	{
@@ -327,10 +331,13 @@ export const target = domain.table(
 		name: text("name").notNull(),
 		position: integer("position").notNull(),
 		enabled: boolean("enabled").notNull().default(true),
-		deliveryUrl: text("delivery_url").notNull(),
+		kind: text("kind").notNull().default("http"),
+		deliveryUrl: text("delivery_url"),
 		deliveryHeaders: bytes("delivery_headers"),
-		healthUrl: text("health_url").notNull(),
+		healthUrl: text("health_url"),
 		healthHeaders: bytes("health_headers"),
+		runnerSeenAt: time("runner_seen_at"),
+		runnerHoldUntil: time("runner_hold_until"),
 		healthIntervalSeconds: integer("health_interval_seconds").notNull().default(15),
 		healthTimeoutMs: integer("health_timeout_ms").notNull().default(5000),
 		deliveryTimeoutMs: integer("delivery_timeout_ms").notNull().default(15000),
@@ -349,6 +356,8 @@ export const target = domain.table(
 		index("target_due_check")
 			.on(t.nextCheckAt)
 			.where(sql`${t.enabled}`),
+		check("target_kind", sql`${t.kind} IN ('http','runner')`),
+		check("target_urls", sql`${t.kind}='runner' OR (${t.deliveryUrl} IS NOT NULL AND ${t.healthUrl} IS NOT NULL)`),
 		check("target_interval", sql`${t.healthIntervalSeconds} BETWEEN 2 AND 3600`),
 		check("target_health_timeout", sql`${t.healthTimeoutMs} BETWEEN 200 AND 30000`),
 		check("target_delivery_timeout", sql`${t.deliveryTimeoutMs} BETWEEN 1000 AND 60000`),
@@ -654,6 +663,7 @@ export const deliveryAttempt = domain.table(
 		durationMs: integer("duration_ms"),
 		targetId: uuid("target_id"),
 		targetName: text("target_name"),
+		targetKind: text("target_kind"),
 	},
 	(t) => [
 		foreignKey({ name: "delivery_operation", columns: [t.executionId, t.operationId], foreignColumns: [managedOperation.executionId as AnyPgColumn, managedOperation.operationId as AnyPgColumn] }),
@@ -924,6 +934,45 @@ export const organizationSecurity = domain.table("organization_security", {
 	requirePasskey: boolean("require_passkey").notNull().default(false),
 	version: integer("version").notNull().default(1),
 });
+
+/** A Runner credential is scoped to exactly one destination or one Runner target. */
+export const runnerCredential = domain.table(
+	"runner_credential",
+	{
+		id: id(),
+		destinationId: uuid("destination_id").references(() => destination.id, { onDelete: "cascade" }),
+		targetId: uuid("target_id").references((): AnyPgColumn => target.id, { onDelete: "cascade" }),
+		tokenDigest: text("token_digest").notNull().unique(),
+		parentToken: jsonb("parent_token"),
+		createdBy: text("created_by").notNull(),
+		createdAt: time("created_at").notNull().defaultNow(),
+		revokedAt: time("revoked_at"),
+	},
+	(t) => [check("runner_credential_scope", sql`num_nonnulls(${t.destinationId},${t.targetId})=1`)],
+);
+
+export const runnerDelivery = domain.table(
+	"runner_delivery",
+	{
+		id: uuid("id")
+			.primaryKey()
+			.references(() => deliveryAttempt.id, { onDelete: "cascade" }),
+		destinationId: uuid("destination_id").references(() => destination.id, { onDelete: "cascade" }),
+		targetId: uuid("target_id").references((): AnyPgColumn => target.id, { onDelete: "cascade" }),
+		payload: bytes("payload"),
+		expiresAt: time("expires_at").notNull(),
+		leaseDigest: text("lease_digest"),
+		result: jsonb("result"),
+	},
+	(t) => [
+		check("runner_delivery_scope", sql`num_nonnulls(${t.destinationId},${t.targetId})=1`),
+		index("runner_delivery_destination").on(t.destinationId, t.expiresAt),
+		index("runner_delivery_target").on(t.targetId, t.expiresAt),
+		index("runner_delivery_expiry")
+			.on(t.expiresAt)
+			.where(sql`${t.payload} IS NOT NULL OR ${t.result} IS NOT NULL`),
+	],
+);
 
 export const ingressDiagnosticBudget = domain.table("ingress_diagnostic_budget", {
 	organizationId: uuid("organization_id")
