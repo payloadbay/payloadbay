@@ -3,12 +3,12 @@
 Configured on 2026-10-14. This records deployment configuration, not a successful
 preview deployment.
 
-- Instance: `https://cloud.thedannicraft.de`
-- Private management destination: `100.72.180.95`, preserving the instance
+- Instance: `https://coolify.example.test`
+- Private management destination: `100.64.0.10`, preserving the instance
   hostname and HTTPS certificate verification.
 - Project: `Payload Bay`, UUID `vye2znf0fmih1sqoz8roy3eb`.
 - Environment: `previews`, UUID `dzp1ufe9glyg6uchd47wxnzq`.
-- Server: `hel1-node1`, UUID `xsgws8k884so8ksw4o848c8k`.
+- Server: `preview-node1`, UUID `xsgws8k884so8ksw4o848c8k`.
 - GitHub source: `paylaodbay`, UUID `tfsut6qcaterwk5iwphos86i`, installed
   in the `payloadbay` organization with access to `payloadbay/payloadbay`.
 - Application: `Payload Bay PR previews`, UUID `hn6zpt6p4zq5y87ngm0skgyw`.
@@ -41,7 +41,7 @@ PR previews build application, worker and executor images directly from the
 checked-out PR branch. Coolify v4.4.6 separately loads
 `deploy/compose.preview.yml` from master, so the bootstrap Compose file must exist
 on master; Dockerfiles and application code remain in the PR checkout. No published Payload
-Bay images are required. Clipify's separate preview Dockerfile
+Bay images are required. An existing Next.js/Coolify project's separate preview Dockerfile
 uses the same source-build approach. Prebuilt images remain the operator release
 interface, not a preview prerequisite.
 
@@ -57,9 +57,9 @@ UI build secret. Runtime secrets remain separate from production credentials in
 this dedicated preview application. Additional PRs use the application's preview
 settings; this is not a claim of a fresh key per PR.
 
-The intended app domain is `https://payloadbay-preview.cloud.thedannicraft.de:3000`,
+The intended app domain is `https://payloadbay-preview.preview.example.test:3000`,
 with the saved PR URL template. Both the base hostname and
-`42.payloadbay-preview.cloud.thedannicraft.de` resolved to the deployment host.
+`42.payloadbay-preview.preview.example.test` resolved to the deployment host.
 Coolify must load the branch Compose definition before accepting the service domain
 mapping. PUBLIC_URL references the generated service URL for authentication links.
 
@@ -76,7 +76,7 @@ unfinished work.
 
 ## Preview base URL
 
-`packages/domain/src/base-url.ts` reuses Clipify's runtime precedence: when
+`packages/domain/src/base-url.ts` reuses the runtime precedence of an existing Next.js/Coolify project: when
 Coolify runtime metadata exists, the first `COOLIFY_URL` wins over a stale
 configured URL and is normalized to an HTTPS hostname without the internal
 container port or path. Both Next.js authentication/origin checks and worker
@@ -106,7 +106,7 @@ Available synthetic accounts:
 
 | Identity                                     | Access                                                      |
 | -------------------------------------------- | ----------------------------------------------------------- |
-| `reviewer@preview.payloadbay.test`           | Instance owner, all organizations/projects                  |
+| `reviewer@preview.payloadbay.test`           | Instance owner; self-hosted mode cascades to all customers  |
 | `organization-owner@preview.payloadbay.test` | Example customer organization and its own workspace/project |
 | `project-admin@preview.payloadbay.test`      | Demo integrations project administrator                     |
 | `project-viewer@preview.payloadbay.test`     | Demo integrations project viewer                            |
@@ -128,7 +128,7 @@ is no authentication bypass for the demo.
 
 Mailpit exposes HTTP port 8025 through the proxy, without authentication, for
 reviewers to inspect synthetic login emails. Its PR URL is
-`https://13.payloadbay-mail.cloud.thedannicraft.de/` (replace 13 for other PRs).
+`https://13.payloadbay-mail.preview.example.test/` (replace 13 for other PRs).
 The disposable preview is shared: never submit real credentials, customer data
 or production webhooks. Production SMTP configuration is unaffected.
 

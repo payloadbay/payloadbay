@@ -1,6 +1,6 @@
 type Environment = Record<string, string | undefined>;
 
-/** Adapted from Clipify's src/app/lib/baseUrl.ts; read only deployment configuration. */
+/** Adapted from the maintainer's reference Next.js/Coolify project's base URL helper; read only deployment configuration. */
 export function resolveBaseUrl(env: Environment = process.env): URL {
 	const configured = env.PUBLIC_URL || env.NEXT_PUBLIC_BASE_URL;
 	const coolifyRuntime = Boolean(env.COOLIFY_RESOURCE_UUID || env.COOLIFY_CONTAINER_NAME);

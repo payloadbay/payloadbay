@@ -6,6 +6,23 @@ import { AppError } from "../../contracts/src/errors.ts";
 import { createHash } from "node:crypto";
 import { resolveBaseUrl } from "./base-url.ts";
 
+export const deploymentModes = ["hosted", "self-hosted"] as const;
+
+export type DeploymentMode = (typeof deploymentModes)[number];
+
+/**
+ * Who operates the instance relative to its organizations. `hosted` (the default, so a missing setting can never widen access) keeps
+ * instance operators out of customer organizations and customer-identifying data. `self-hosted` lets instance grants cascade to
+ * every organization, workspace and project. Anything else is a configuration error rather than a silent fallback.
+ */
+export function readDeploymentMode(env: Record<string, string | undefined>): DeploymentMode {
+	const value = env.PAYLOADBAY_DEPLOYMENT_MODE?.trim();
+	if (!value) return "hosted";
+	if (!(deploymentModes as readonly string[]).includes(value)) throw new AppError("configuration_required", 503, "Server configuration requires attention");
+
+	return value as DeploymentMode;
+}
+
 export type MailConfig = ({ transport: "usesend" } & UsesendConfig) | { transport: "smtp"; from: string };
 
 /**
@@ -61,6 +78,7 @@ const serverSchema = z
 		executorUrl: httpUrl,
 		executorMode: z.enum(["runc", "runsc"]),
 		executorEnabled: z.boolean(),
+		deploymentMode: z.enum(deploymentModes),
 	})
 	.extend(installationPolicySettings.shape);
 
@@ -90,6 +108,7 @@ export function readServerConfig(env: Record<string, string | undefined>) {
 		executorUrl: env.EXECUTOR_URL ?? "http://executor:8080",
 		executorMode: env.PAYLOADBAY_EXECUTOR_RUNTIME || "runc",
 		executorEnabled,
+		deploymentMode: readDeploymentMode(env),
 	});
 	if (!parsed.success) throw new AppError("configuration_required", 503, "Server configuration requires attention");
 

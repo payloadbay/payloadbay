@@ -12,14 +12,11 @@ meaningful test-first cycles, scoped development feedback and complete applicabl
 final validation. It uses SpecKit's composition mechanism instead of copying
 core commands. It introduces no runtime dependency or application test framework.
 
-Clippify's configuration informed this policy:
-
-- [Test-first governance preset v1.3.0](https://github.com/TheDanniCraft/clipify/blob/master/.specify/presets/test-first-governance/preset.yml)
-- [TDD extension v1.1.2](https://github.com/TheDanniCraft/clipify/blob/master/.specify/extensions/tdd/extension.yml)
-- [Current scoped and full validation policy](https://github.com/TheDanniCraft/clipify/blob/master/.specify/memory/tdd-profile.md)
+The maintainer's reference project configuration (test-first governance preset,
+TDD extension and scoped/full validation policy) informed this policy.
 
 The Payload Bay preset is authored here, rather than a fork of those packages.
-It adopts the testing principles without Clippify's Jest, Next.js, browser, native
+It adopts the testing principles without the reference project's Jest, Next.js, browser, native
 runner, historical timing or report contracts. Project-specific test stacks and
 commands must be verified locally.
 
@@ -105,7 +102,7 @@ Confirm the known upstream source when SpecKit prompts. Use the packaged release
 not the repository source ZIP, which contains a symlink rejected by SpecKit.
 Run `speckit-tdd-setup` to verify the project's actual commands, then use
 `speckit-tdd-plan`, `speckit-tdd-run` and `speckit-tdd-verify` for behavior work.
-Inspect `.specify/extensions.yml`: hook enablement is project-owned. Clippify
+Inspect `.specify/extensions.yml`: hook enablement is project-owned. the reference project
 currently disables its automatic TDD hooks and supplies explicit workflow policy;
 that configuration is not copied here. This preset remains usable without the
 extension, with the same test-first evidence obligations.

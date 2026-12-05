@@ -1889,7 +1889,7 @@ A5 transport Green correction: the web TypeScript lib set lacked DOM.AsyncIterab
 - red: `bun run test:file tests/integration/database.test.ts --name U279 development bootstrap installs current source with no release artifacts` -> `development source must install current tables`; actual exit 1.
 
 - U279 Green continuation: repeated development preparation exposed non-idempotent enqueue/change function declarations. Replaced those declarations with CREATE OR REPLACE while preserving signatures, behavior and privileges. Full database owning suite passed 14 tests, 0 failed; artifact `test-results/cycle-U279.txt`. Historical upgrade fixtures are explicitly test-only; ordinary release files are CI-owned.
-- User-directed source organization/formatting refactor: page-specific screens moved into client `page.tsx` files; reusable controls remain in components. Clipify Prettier tabs/JSX quote/width and editor settings adopted. ESLint findings fixed without disabling effect rules. Dashboard browser suite passed 12 tests (`test-results/format-browser.txt`); unit suite passed 39 tests (`test-results/format-unit.txt`); ESLint, TypeScript and format gates passed at that revision.
+- User-directed source organization/formatting refactor: page-specific screens moved into client `page.tsx` files; reusable controls remain in components. reference-project Prettier tabs/JSX quote/width and editor settings adopted. ESLint findings fixed without disabling effect rules. Dashboard browser suite passed 12 tests (`test-results/format-browser.txt`); unit suite passed 39 tests (`test-results/format-unit.txt`); ESLint, TypeScript and format gates passed at that revision.
 
 ## Cycle U280: U280 migration generation belongs to master CI only
 
@@ -2349,11 +2349,11 @@ A5 transport Green correction: the web TypeScript lib set lacked DOM.AsyncIterab
 - Quality checks: ESLint, TypeScript and Prettier passed before publication; no release migration generated.
 - Limit: the parser and image tests do not prove a clean licensed app build or a healthy remote Coolify PR deployment; those require the configured HeroUI build credential and a deployment run.
 
-## Cycle U319: Clipify preview URL resolution
+## Cycle U319: Preview URL resolution
 
-- Test: `tests/unit/contracts.test.ts::U319 base URL follows Clipify Coolify runtime precedence`.
+- Test: `tests/unit/contracts.test.ts::U319 base URL follows Coolify runtime precedence`.
 - Red: current configuration selected `https://stale.example.test` instead of the configured Coolify runtime preview hostname.
-- Implementation: shared domain base URL resolver adapted from Clipify `src/app/lib/baseUrl.ts`, with Payload Bay's explicit PUBLIC_URL override and local fallback. App and worker read the same resolver. Preview Compose passes Coolify runtime metadata; no request Host headers are trusted.
+- Implementation: shared domain base URL resolver adapted from a reference project's base URL helper, with Payload Bay's explicit PUBLIC_URL override and local fallback. App and worker read the same resolver. Preview Compose passes Coolify runtime metadata; no request Host headers are trusted.
 - Verification: the first whole-file run without required subprocess access timed out in unrelated esbuild compiler tests; rerun with the established execution permissions. This infrastructure failure is not a behavior Red.
 - Green: owning contracts file 26 passed; preview Compose file 1 passed. ESLint, TypeScript and Prettier passed. The URL rules are locally verified; the remote preview is still blocked on failure-log access.
 

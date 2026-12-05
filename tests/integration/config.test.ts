@@ -181,7 +181,7 @@ test("UX83 installation policy has one versioned database source across web and 
 	});
 });
 
-test("U319 base URL follows Clipify Coolify runtime precedence", () => {
+test("U319 base URL follows Coolify runtime precedence", () => {
 	const deploymentEnv = {
 		...env,
 		PUBLIC_URL: "https://stale.example.test",

@@ -73,7 +73,7 @@ Retention defaults to keeping history indefinitely. Request limits, deadlines,
 default retries and sign-in request limits use the same database source. Changes
 apply to new requests and worker attempts; retention is checked every minute.
 SMTP, database connections, encryption/signing keys, service credentials and
-runtime selection remain deployment environment settings. `PAYLOADBAY_LOGIN_HINT`
+runtime selection remain deployment environment settings. `PAYLOADBAY_DEPLOYMENT_MODE` (`hosted` or `self-hosted`) decides whether the instance owner can see customer organizations; the provided Compose files set `self-hosted`, an unset value means `hosted`, and web and worker must share it (see `docs/permissions.md`). `PAYLOADBAY_LOGIN_HINT`
 is optional plain sign-in information and grants no privileges or bypass.
 
 ## Startup and access
