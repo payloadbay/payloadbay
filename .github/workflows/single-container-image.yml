@@ -81,6 +81,8 @@ jobs:
           PAYLOADBAY_BOOTSTRAP_SECRET="$(openssl rand -hex 24)"
           export POSTGRES_PASSWORD BETTER_AUTH_SECRET PAYLOADBAY_ENCRYPTION_KEY PAYLOADBAY_BOOTSTRAP_SECRET
           export PUBLIC_URL=http://127.0.0.1:3000
+          # Mail configuration is required at startup. Nothing is sent: the smoke test never signs in.
+          export EMAIL_FROM=noreply@example.test SMTP_HOST=mail.example.test
           cat > "$RUNNER_TEMP/compose.ci.yml" <<'YAML'
           services:
             payload-bay:
