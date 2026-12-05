@@ -489,7 +489,7 @@ test("U276 administrator opens and personally dismisses runtime advice", async (
 	await expect(page.getByRole("button", { name: "Notifications", exact: true }), "Notification inbox must be available").toBeVisible();
 	await page.getByRole("button", { name: "Notifications", exact: true }).click();
 	await page.getByRole("button", { name: "Scripts run under gVisor (runsc) containment", exact: true }).click();
-	await expect(page.getByText(/PAYLOADBAY_EXECUTOR_RUNTIME=runsc/)).toBeVisible();
+	await expect(page.getByText(/configured to start with a hardened container runtime/)).toBeVisible();
 	await page.getByRole("button", { name: "Dismiss notification Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await expect(page.getByRole("dialog", { name: "Notifications", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
 	await page.reload();
