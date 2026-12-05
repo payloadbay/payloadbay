@@ -80,4 +80,4 @@ the executor sandbox, preview outbound network restrictions and resource limits.
 No anonymous hostile-tenant security claim is made by the current version.
 
 For deployment details and the observed verification limits, see
-[Coolify previews](docs/coolify-previews.md).
+[Coolify previews](docs/internal/coolify-previews.md).

@@ -2404,7 +2404,7 @@ claim that every new screen was implemented through a strict test-first cycle.
 
 This pass combines source review and post-change regression tests; it does not
 claim fabricated test-first Red cycles. General principles live in
-`docs/ui-ux-rules.md`; individual acceptance findings live in `docs/ux-audit.md`.
+`docs/contributing/ui-ux-rules.md`; individual acceptance findings live in `docs/internal/ux-audit.md`.
 
 - `bun run test:file tests/acceptance/dashboard.spec.ts`: 27 passed.
 - `bun run test:file tests/acceptance/dashboard.spec.ts --name 'U261|U292|U116|U305|overview and mobile'`: 5 passed after final accessible dialog headings.
@@ -3556,7 +3556,7 @@ UX75 was strengthened red for code-only custom grants (`Missing expected
 rejection`), then passed with the corrected protection predicate and concurrent
 key-removal checks. Browser findings corrected saved-test control placement and
 native hidden-input locators. Current detailed commands/results are in
-`docs/review-2026-10-18.md`; published-release gates remain independent.
+`docs/internal/review-2026-10-18.md`; published-release gates remain independent.
 
 U3 now follows the approved single-source OAuth decision: environment values
 cannot enable clients. The older env-completeness Red above remains historical;
