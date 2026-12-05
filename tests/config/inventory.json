@@ -53,6 +53,7 @@
 		"tests/integration/runtime-logins.test.ts": "node",
 		"tests/executor/entrypoints.test.ts": "executor",
 		"tests/integration/migration-cli.test.ts": "node",
+		"tests/integration/upgrade.test.ts": "node",
 		"tests/deployment/release-policy.test.ts": "deployment",
 		"tests/deployment/single-image-policy.test.ts": "deployment",
 		"tests/deployment/docs-updated.test.ts": "deployment",

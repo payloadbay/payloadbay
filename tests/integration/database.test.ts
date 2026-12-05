@@ -60,7 +60,7 @@ test("U8 concurrent migrations serialize under migration lock", async () => {
 	await withFixtures(async (f) => {
 		const blocker = new Client({ connectionString: f.databaseUrl });
 		await blocker.connect();
-		let migration: Promise<void> | undefined;
+		let migration: Promise<unknown> | undefined;
 		try {
 			await blocker.query("SELECT pg_advisory_lock(hashtext('payloadbay:migrations:v1'))");
 			migration = migrate(f.databaseUrl);

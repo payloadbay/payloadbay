@@ -1,8 +1,10 @@
 # Single-container alpha deployment, built from source: one application container (web server and worker, no script
 # executor) plus PostgreSQL. Suitable for Coolify or any Docker host.
 #
-# This is an alpha path. The schema is applied with the development push on every deploy because release migrations are
-# not published yet; review schema changes before upgrading an instance that holds data, and back up the volume first.
+# This is an alpha path. The one-shot `schema` service applies the reviewed release migrations (the same migrator the
+# operator stack uses) on every deploy: fresh databases are created, existing ones are upgraded in order, and a database
+# that is newer than the image or has an inconsistent history is refused. Back up the volume before upgrading; see
+# docs/deployment/upgrades.md.
 # Registration is invitation-only by default. Script features need the executor and are unavailable in this mode;
 # forwarding to health-checked targets does not.
 x-restricted: &restricted
@@ -51,13 +53,11 @@ services:
   schema:
     build:
       context: ..
-      dockerfile: deploy/Dockerfile.app
-      target: preview-schema
+      dockerfile: deploy/Dockerfile.migrator
     environment:
-      <<: *runtime
-      NODE_ENV: development
-      PAYLOADBAY_SCHEMA_MODE: initialize-only
-    command: ["node", "--import", "tsx", "scripts/database/push.ts"]
+      MIGRATION_DATABASE_URL: postgres://payloadbay:${POSTGRES_PASSWORD:?}@${SERVICE_NAME_POSTGRES:-postgres}:5432/payloadbay
+      # Only for a database that an earlier build initialized without migration history; see docs/deployment/upgrades.md.
+      PAYLOADBAY_MIGRATION_BASELINE: ${PAYLOADBAY_MIGRATION_BASELINE:-}
     depends_on:
       postgres: {condition: service_healthy}
     restart: "no"
