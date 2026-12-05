@@ -1,5 +1,6 @@
 import { chooseOption } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
+import type { Page } from "@playwright/test";
 import { ensureBrowserOwner, signInBrowser } from "../helpers/browser-auth.ts";
 import { clearLoginCooldown, resetBrowserData } from "../helpers/browser-data.ts";
 
@@ -571,6 +572,14 @@ test("UX77 OAuth providers are edited in the dashboard while SMTP stays deployme
 	await expect(page.getByText("No sign-in providers added.", { exact: true })).toBeVisible();
 });
 
+// The save button is also disabled while the request is in flight, so only the completed PUT proves the policy was stored.
+async function saveSecurityPolicy(page: Page, organizationId: string) {
+	const stored = page.waitForResponse((response) => response.url().endsWith("/api/v1/organizations/" + organizationId + "/security") && response.request().method() === "PUT");
+	await page.getByRole("button", { name: "Save security policy", exact: true }).click();
+	expect((await stored).ok()).toBe(true);
+	await expect(page.getByRole("button", { name: "Save security policy", exact: true })).toBeDisabled();
+}
+
 test("UX79 organization owner can require passkeys after enrolling their device", async ({ page, context }) => {
 	const { commandHeaders } = await import("../helpers/browser-auth.ts");
 	await ensureBrowserOwner(page);
@@ -608,8 +617,7 @@ test("UX79 organization owner can require passkeys after enrolling their device"
 	expect(switchBox!.x).toBeGreaterThan(labelBox!.x + labelBox!.width);
 	expect(Math.abs(switchBox!.y + switchBox!.height / 2 - (labelBox!.y + labelBox!.height / 2))).toBeLessThan(3);
 	await page.getByText("Require a registered passkey", { exact: true }).click();
-	await page.getByRole("button", { name: "Save security policy", exact: true }).click();
-	await expect(page.getByRole("button", { name: "Save security policy", exact: true })).toBeDisabled();
+	await saveSecurityPolicy(page, organization.id);
 	const saved = await (await page.request.get("/api/v1/organizations/" + organization.id + "/security")).json();
 	expect(saved.requirePasskey).toBe(true);
 	await page.screenshot({ path: "/tmp/pab-audit-passkey-mobile.png", fullPage: true, animations: "disabled" });
@@ -623,8 +631,7 @@ test("UX79 organization owner can require passkeys after enrolling their device"
 	const still = await (await page.request.get("/api/auth/passkey/list-user-passkeys")).json();
 	expect(still).toHaveLength(1);
 	await page.getByText("Require a registered passkey", { exact: true }).click();
-	await page.getByRole("button", { name: "Save security policy", exact: true }).click();
-	await expect(page.getByRole("button", { name: "Save security policy", exact: true })).toBeDisabled();
+	await saveSecurityPolicy(page, organization.id);
 });
 
 test("UX85 installation editing persists policy, changes public onboarding and confirms retention", async ({ page }) => {
