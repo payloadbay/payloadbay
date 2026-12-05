@@ -14,7 +14,7 @@ for (const width of [390, 850]) {
 		const frames = [];
 		for (let i = 0; i < 6; i++) {
 			await new Promise((r) => setTimeout(r, 55));
-			const t = getComputedStyle(document.querySelector(".pb-step-fill")).transform;
+			const t = getComputedStyle(document.querySelector("[data-step-fill]")).transform;
 			frames.push(t === "none" ? 1 : new DOMMatrix(t).a);
 		}
 
@@ -25,10 +25,10 @@ for (const width of [390, 850]) {
 	await p.getByRole("button", { name: /Motion/ }).click();
 	await p.getByRole("option", { name: "Reduced motion", exact: true }).click();
 	await expect(p.locator('[data-slot="select-popover"]')).toHaveCount(0);
-	expect(await p.locator(".pb-step-fill").evaluate((e) => getComputedStyle(e).transitionDuration)).toBe("0.3s");
+	expect(await p.locator("[data-step-fill]").evaluate((e) => getComputedStyle(e).transitionDuration)).toBe("0.3s");
 	await p.getByRole("button", { name: /Accent/ }).click();
 	await p.getByRole("option", { name: "Success green", exact: true }).click();
-	const color = await p.locator(".pb-step-fill").evaluate((e) => getComputedStyle(e).backgroundColor);
+	const color = await p.locator("[data-step-fill]").evaluate((e) => getComputedStyle(e).backgroundColor);
 	const expectedColor = await p.evaluate(() => {
 		const swatch = document.createElement("span");
 		swatch.style.background = "var(--success)";
@@ -59,7 +59,7 @@ for (const width of [390, 850]) {
 		await p.setViewportSize({ width, height: 1000 });
 	} else {
 		await expect(p.getByRole("button", { name: "Open navigation" })).not.toBeVisible();
-		await expect(p.locator(".pb-desktop-sidebar")).toBeVisible();
+		await expect(p.locator("[data-side] > aside")).toBeVisible();
 	}
 
 	for (const side of ["pro", "replacement"]) {

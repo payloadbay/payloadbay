@@ -50,7 +50,7 @@ expect(Math.abs(rect.x + rect.width - 700)).toBeLessThan(1);
 expect(Math.abs(rect.width - 500)).toBeLessThan(1);
 await panel.getByRole("button", { name: "Back to workspace menu" }).click();
 await expect(panel.getByRole("link", { name: "Workspace members", exact: true })).toBeVisible();
-await expect(page.locator(".pb-layout-page").getByText("Overview", { exact: true })).toBeVisible();
+await expect(page.locator("[data-side] > div").last().getByText("Overview", { exact: true })).toBeVisible();
 await panel.getByRole("button", { name: "Open project menu" }).click();
 await panel.getByRole("link", { name: "Members", exact: true }).click();
 await expect(panel).toHaveCount(0);
@@ -59,13 +59,13 @@ await expect(page.getByRole("button", { name: "Open navigation" })).toBeFocused(
 
 await page.setViewportSize({ width: 1024, height: 1000 });
 await page.keyboard.press("Control+b");
-const rail = page.locator(".pb-desktop-sidebar");
-await expect(page.locator(".pb-layout")).toHaveClass(/collapsed/);
-expect(await page.locator(".pb-layout").evaluate((element) => getComputedStyle(element).transitionDuration)).toBe("0s");
+const rail = page.locator("[data-side] > aside");
+await expect(page.locator("[data-side]")).toHaveAttribute("data-collapsed", "true");
+expect(await page.locator("[data-side]").evaluate((element) => getComputedStyle(element).transitionDuration)).toBe("0s");
 const icons = [];
 for (const name of ["Overview", "Destinations", "Ingress routes", "Members", "Shared code", "Event log"]) {
 	const link = rail.getByRole("link", { name, exact: true });
-	await expect(link.locator(".pb-navigation-label")).not.toBeVisible();
+	await expect(link.locator("span")).not.toBeVisible();
 	await expect(link.locator("svg")).toBeVisible();
 	icons.push(await link.locator("svg").getAttribute("class"));
 	await link.hover();
@@ -98,7 +98,7 @@ for (const accent of ["brand", "success", "warning"]) {
 	await page.goto(`http://localhost:4173/replacement.html?accent=${accent}&motion=reduced`);
 	await page.getByRole("button", { name: "Continue", exact: true }).click();
 	const contrast = await page
-		.locator(".pb-step-indicator")
+		.locator("[data-step-indicator]")
 		.first()
 		.evaluate((element) => {
 			const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
@@ -134,9 +134,9 @@ for (const [name, labels] of [
 	const chart = fixture.locator(".recharts-wrapper");
 	const box = await chart.boundingBox();
 	await page.mouse.move(box.x + box.width * 0.55, box.y + box.height * 0.4);
-	const tooltip = fixture.locator(".pb-traffic-tooltip");
+	const tooltip = fixture.locator("[data-traffic-tooltip]");
 	await expect(tooltip).toBeVisible();
-	await expect(tooltip.locator(".pb-traffic-tooltip-row")).toHaveCount(labels.length);
+	await expect(tooltip.locator("[data-traffic-tooltip-row]")).toHaveCount(labels.length);
 	for (const label of labels) await expect(tooltip.getByText(label, { exact: true })).toBeVisible();
 	for (const tick of await fixture.locator(".recharts-yAxis .recharts-cartesian-axis-tick-value").allTextContents()) expect(tick).not.toMatch(/\d[.,]\d/);
 }
@@ -181,9 +181,9 @@ expect(
 for (const deviceMotion of ["reduce", "no-preference"]) {
 	const follow = await browser.newPage({ viewport: { width: 1000, height: 1000 }, reducedMotion: deviceMotion });
 	await follow.goto("http://localhost:4173/replacement.html?motion=system");
-	await expect(follow.locator(".pb-steps")).toHaveAttribute("data-motion", deviceMotion === "reduce" ? "reduced" : "enabled");
+	await expect(follow.getByRole("list", { name: "Setup progress" })).toHaveAttribute("data-motion", deviceMotion === "reduce" ? "reduced" : "enabled");
 	await follow.keyboard.press("Control+b");
-	expect(await follow.locator(".pb-layout").evaluate((element) => getComputedStyle(element).transitionDuration)).toBe(deviceMotion === "reduce" ? "0s" : "0.2s");
+	expect(await follow.locator("[data-side]").evaluate((element) => getComputedStyle(element).transitionDuration)).toBe(deviceMotion === "reduce" ? "0s" : "0.2s");
 	await follow.close();
 }
 

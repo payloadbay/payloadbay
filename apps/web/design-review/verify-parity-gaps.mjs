@@ -18,7 +18,7 @@ export async function verifyParityGaps(page, origin = "http://localhost:4173", w
 	let target = await fixture("carousel");
 	await target.getByRole("button", { name: "Preview slide 3" }).click();
 	await expect(target.getByRole("button", { name: "Preview slide 3" })).toHaveAttribute("aria-current", "true");
-	await target.locator(".pb-carousel").focus();
+	await target.locator("[aria-roledescription=carousel]").focus();
 	await page.keyboard.press("ArrowRight");
 	await expect(target.getByRole("button", { name: "Preview slide 2" })).toHaveAttribute("aria-current", "true");
 	console.log("PASS thumbnail selection and RTL keyboard navigation");
@@ -27,7 +27,10 @@ export async function verifyParityGaps(page, origin = "http://localhost:4173", w
 	await target.getByRole("button", { name: "Go to step 3" }).focus();
 	await page.keyboard.press("Enter");
 	await expect(target.locator('[aria-current="step"]')).toContainText("Deliver");
-	const steps = await target.locator(".pb-step").evaluateAll((items) => items.map((item) => item.getBoundingClientRect().y));
+	const steps = await target
+		.getByRole("list", { name: "Setup progress" })
+		.getByRole("listitem")
+		.evaluateAll((items) => items.map((item) => item.getBoundingClientRect().y));
 	expect(steps[0]).toBeLessThan(steps[1]);
 	expect(steps[1]).toBeLessThan(steps[2]);
 	console.log("PASS vertical steps, descriptions and keyboard selection");
@@ -131,7 +134,7 @@ export async function verifyParityGaps(page, origin = "http://localhost:4173", w
 	target = await fixture("pressable-feedback");
 	await target.getByRole("button", { name: "Click to confirm", exact: true }).click();
 	await page.waitForTimeout(160);
-	const intermediate = await target.locator(".pb-hold-progress").evaluate((node) => new DOMMatrix(getComputedStyle(node).transform).m22);
+	const intermediate = await target.locator("[data-hold-progress]").evaluate((node) => new DOMMatrix(getComputedStyle(node).transform).m22);
 	expect(intermediate).toBeGreaterThan(0);
 	expect(intermediate).toBeLessThan(1);
 	await expect(target.getByRole("status")).toHaveText("Completed");
@@ -172,11 +175,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
 			const session = await touch.newCDPSession(mobile);
 			await session.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2 }] });
 			await mobile.waitForTimeout(60);
-			await expect(button.locator(".pb-press-ripple")).toHaveCount(0);
+			await expect(button.locator("[data-ripple]")).toHaveCount(0);
 			await mobile.waitForTimeout(150);
-			await expect(button.locator(".pb-press-ripple")).toHaveCount(1);
+			await expect(button.locator("[data-ripple]")).toHaveCount(1);
 			await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-			await expect(button.locator(".pb-press-ripple")).toHaveCount(0);
+			await expect(button.locator("[data-ripple]")).toHaveCount(0);
 			console.log("PASS delayed touch ripple and release lifecycle");
 		} finally {
 			await touch.close();

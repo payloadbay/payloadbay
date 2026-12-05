@@ -48,7 +48,7 @@ export function useReviewOptions() {
 	const style = {
 		"--pb-step-accent": options.accent === "brand" ? "var(--accent)" : `var(--${options.accent})`,
 		"--pb-step-foreground": options.accent === "brand" ? "var(--accent-foreground)" : `var(--${options.accent}-foreground)`,
-		"--pb-navigation-background": `var(--${options.surface})`,
+		"--navigation-background": `var(--${options.surface})`,
 	} as CSSProperties;
 
 	useEffect(() => {
@@ -59,7 +59,7 @@ export function useReviewOptions() {
 	}, [options]);
 
 	useEffect(() => {
-		document.documentElement.style.setProperty("--pb-navigation-background", `var(--${options.surface})`);
+		document.documentElement.style.setProperty("--navigation-background", `var(--${options.surface})`);
 	}, [options.surface]);
 
 	useEffect(() => {

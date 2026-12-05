@@ -27,7 +27,7 @@ try {
 					});
 					observer.observe(document.body, { childList: true, subtree: true });
 				},
-				side === "catalog-pro" ? "[data-slot=emoji-picker-popover]" : ".pb-emoji-popover",
+				side === "catalog-pro" ? "[data-slot=emoji-picker-popover]" : "[role=dialog]:has([aria-label='Emoji grid'])",
 			);
 			await page.getByRole("button", { name: "Choose emoji" }).click();
 			await expect.poll(() => page.evaluate(() => window.emojiFrames.length)).toBeGreaterThan(10);

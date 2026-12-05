@@ -10,7 +10,6 @@ import { CommandSearch, type CommandSearchProps } from "@components/ui/command-s
 import { DashboardLayout, type DashboardLayoutProps } from "@components/ui/dashboard-layout";
 import { MetricLineChart } from "@components/ui/metric-line-chart";
 import { ResourceEmptyState } from "@components/ui/resource-empty-state";
-import "./replacement.css";
 import { ReviewControls, useReviewOptions } from "./review-options";
 import { Gallery, destinations, steps, chartFixtures, EmptyFixtures, ChartLegend } from "./shared";
 

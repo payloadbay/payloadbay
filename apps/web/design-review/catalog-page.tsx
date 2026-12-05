@@ -60,12 +60,12 @@ export function CatalogPage({ Example, reference }: { Example: ComponentType<{ i
 	return (
 		<main className='mx-auto max-w-4xl p-4 sm:p-6'>
 			{ids.map((id) => (
-				<section key={id} id={`review-${id}`} data-review-component={id} className='pb-review-section' style={{ paddingBottom: 48 }}>
+				<section key={id} id={`review-${id}`} data-review-component={id} className='pb-12'>
 					<header className='mb-6'>
 						<p className='text-xs text-muted'>{reference ? "Licensed HeroUI Pro reference" : "Public HeroUI + independent compositions"}</p>
 						<h1 className='mt-1 text-xl font-semibold'>{componentName(id)}</h1>
 					</header>
-					<div className='relative isolate rounded-2xl border border-border bg-surface p-4 sm:p-6' style={{ transform: "translateZ(0)" }}>
+					<div className='relative isolate transform-gpu rounded-2xl border border-border bg-surface p-4 sm:p-6'>
 						{catalogVariants[id] && (
 							<div className='mb-5 flex items-end justify-between gap-3 border-b border-border pb-4'>
 								<Select

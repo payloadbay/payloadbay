@@ -14,7 +14,7 @@ try {
 		await page.getByPlaceholder("Search emoji…").fill("thumbs up");
 		await expect(categories.getByRole("radio", { name: "All emoji", exact: true })).toBeChecked();
 		await expect(page.getByRole("option", { name: "👍", exact: true })).toBeVisible();
-		await page.locator(".pb-emoji-tone").click();
+		await page.getByRole("button", { name: "Select skin tone", exact: true }).click();
 		await page.getByRole("radio", { name: "Medium dark skin tone", exact: true }).click();
 		await page.getByRole("option", { name: "👍🏾", exact: true }).click();
 		await expect(page.getByRole("button", { name: "Choose emoji", exact: true })).toContainText("👍🏾");

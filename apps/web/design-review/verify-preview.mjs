@@ -19,7 +19,7 @@ const positions = await replacement.locator("body").evaluate(async () => {
 	const samples = [];
 	for (let index = 0; index < 10; index++) {
 		await new Promise((resolve) => setTimeout(resolve, 35));
-		samples.push(document.querySelector(".pb-navigation-dialog").getBoundingClientRect().x);
+		samples.push(document.querySelector('[data-slot="drawer-dialog"]').getBoundingClientRect().x);
 	}
 
 	return samples;
@@ -32,7 +32,7 @@ const closePositions = await replacement.locator("body").evaluate(async () => {
 	const samples = [];
 	for (let index = 0; index < 10; index++) {
 		await new Promise((resolve) => setTimeout(resolve, 35));
-		const dialog = document.querySelector(".pb-navigation-dialog");
+		const dialog = document.querySelector('[data-slot="drawer-dialog"]');
 		samples.push(dialog ? dialog.getBoundingClientRect().x : null);
 	}
 
@@ -43,7 +43,7 @@ await expect(replacement.getByRole("dialog")).not.toBeVisible();
 await page.getByRole("button", { name: "Desktop 1024 × 768" }).click();
 await expect(replacement.getByRole("button", { name: "Open navigation" })).not.toBeVisible();
 expect(await replacement.locator("body").evaluate(() => [innerWidth, innerHeight])).toEqual([1024, 768]);
-await expect(replacement.locator(".pb-desktop-sidebar")).toBeVisible();
+await expect(replacement.locator("[data-side] > aside")).toBeVisible();
 await page.screenshot({ path: "/tmp/pab-preview-desktop.png" });
 await page.getByRole("button", { name: "Components", exact: true }).click();
 await expect(replacement.getByRole("button", { name: /Search pages/ })).toBeVisible();
@@ -52,7 +52,7 @@ const opacities = await replacement.locator("body").evaluate(async () => {
 	const samples = [];
 	for (let index = 0; index < 8; index++) {
 		await new Promise((resolve) => setTimeout(resolve, 30));
-		samples.push(Number(getComputedStyle(document.querySelector(".pb-command-container")).opacity));
+		samples.push(Number(getComputedStyle(document.querySelector(".modal__container")).opacity));
 	}
 
 	return samples;

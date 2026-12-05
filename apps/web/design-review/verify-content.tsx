@@ -14,7 +14,7 @@ assert(code.includes("&lt;script&gt;"));
 assert(code.includes('aria-hidden="true">1</span>'));
 
 const fenced = renderToStaticMarkup(<Markdown>{'```typescript\nconst safe = "<script>";\n```\n\nfirst line\nsecond line'}</Markdown>);
-assert(fenced.includes('class="pb-code-block"'));
+assert(fenced.includes("<figure"));
 assert(fenced.includes('aria-label="Copy code"'));
 assert(fenced.includes("<br"));
 assert(!fenced.includes("<script>"));
@@ -55,7 +55,7 @@ const events = [
 	},
 ];
 const agenda = renderToStaticMarkup(<Agenda events={events} date={at(9)} view='day' />);
-const geometry = [...agenda.matchAll(/class="pb-agenda-event"[^>]*style="([^"]+)"/g)].map((match) => {
+const geometry = [...agenda.matchAll(/data-slot="agenda-event"[^>]*style="([^"]+)"/g)].map((match) => {
 	const leftMatch = match[1].match(/left:calc\(([^%]+)%/);
 	assert(leftMatch);
 	const left = Number(leftMatch[1]);

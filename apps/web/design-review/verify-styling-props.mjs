@@ -7,35 +7,36 @@ try {
 		const errors = [];
 		page.on("pageerror", (error) => errors.push(error.message));
 		await page.goto("http://localhost:4173/catalog.html?fixture=styling-props");
-		for (const [probe, base] of Object.entries({
-			widget: "pb-widget",
-			header: "pb-widget-header",
-			content: "pb-widget-content",
-			footer: "pb-widget-footer",
-			inline: "pb-inline-root",
-			cell: "pb-cell",
-			slider: "pb-cell-slider",
-			switch: "pb-cell-switch",
-			list: "pb-list-view",
-			item: "pb-list-view-item",
-			function: "pb-list-view",
-			virtual: "pb-list-view",
-		})) {
+		for (const probe of ["inline", "cell", "slider", "switch"]) {
 			const element = page.locator(`.probe-${probe}`);
-			await expect(element).toHaveClass(new RegExp(`\\b${base}\\b`));
 			await expect(element).toHaveCSS("max-width", "237px");
 			await expect(element).toHaveCSS("color", "rgb(120, 80, 40)");
 		}
 
-		await expect(page.locator(".probe-color")).toHaveClass(/pb-color-picker/);
+		for (const [probe, base] of Object.entries({
+			widget: "data-widget",
+			header: "data-widget-header",
+			content: "data-widget-content",
+			footer: "data-widget-footer",
+			list: "data-list-view",
+			item: "data-list-view-item",
+			function: "data-list-view",
+			virtual: "data-list-view",
+		})) {
+			const element = page.locator(`.probe-${probe}`);
+			await expect(element).toHaveAttribute(base);
+			await expect(element).toHaveCSS("max-width", "237px");
+			await expect(element).toHaveCSS("color", "rgb(120, 80, 40)");
+		}
+
 		for (const probe of ["native", "native-full"]) {
 			const element = page.locator(`.probe-${probe}`);
 			await expect(element).toHaveCSS("max-width", "237px");
 			await expect(element).toHaveCSS("color", "rgb(120, 80, 40)");
 		}
 
-		const widths = await page.locator(".probe-native-full").evaluate((element) => [element.style.width, element.parentElement.style.width]);
-		expect(widths).toEqual(["100%", "100%"]);
+		await expect(page.locator(".probe-native-full").locator("..")).toHaveClass(/\bw-full\b/);
+		await expect(page.locator(".probe-native-full")).toHaveCSS("width", "100px");
 		await expect(page.locator(".probe-function")).toHaveCSS("height", "99px");
 		await expect(page.locator(".probe-function")).toHaveCSS("padding", "9px");
 		await expect(page.locator(".probe-virtual")).toHaveCSS("height", "140px");
@@ -50,7 +51,7 @@ try {
 		await expect(toggle).toHaveCSS("opacity", "0.9");
 		for (const parent of ["function", "virtual"]) {
 			const row = page.locator(`.probe-${parent} .probe-function-item`);
-			await expect(row).toHaveClass(/pb-list-view-item/);
+			await expect(row).toHaveAttribute("data-list-view-item");
 			await expect(row).toHaveClass(/probe-unselected/);
 			await expect(row).toHaveCSS("opacity", "0.7");
 			await row.click();

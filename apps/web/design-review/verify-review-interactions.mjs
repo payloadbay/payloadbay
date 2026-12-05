@@ -53,7 +53,7 @@ try {
 				}
 
 				if (id === "navbar") {
-					const button = page.locator(side === "catalog-pro" ? "[data-slot=navbar-menu-toggle]" : ".pb-navbar-toggle");
+					const button = page.locator(side === "catalog-pro" ? "[data-slot=navbar-menu-toggle]" : "button[aria-controls]:is([aria-label='Open menu'],[aria-label='Close menu'])");
 					await button.click();
 					await expect(button).toHaveAttribute(side === "catalog-pro" ? "aria-pressed" : "aria-expanded", "true");
 					const link = page.getByRole("link", { name: "Projects", exact: true }).last();

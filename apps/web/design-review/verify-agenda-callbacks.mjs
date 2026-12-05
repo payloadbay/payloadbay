@@ -21,7 +21,7 @@ try {
 		start: "2026-10-20T09:15:00.000Z",
 		end: "2026-10-20T10:15:00.000Z",
 	});
-	const grip = event.locator(".pb-agenda-resize");
+	const grip = event.locator("[data-slot=agenda-resize]");
 	await grip.hover();
 	const box = await grip.boundingBox();
 	await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
@@ -45,8 +45,8 @@ try {
 		{ kind: "delete", id: "review" },
 		{ kind: "select", id: null },
 	]);
-	await expect(page.locator(".pb-agenda-now")).toHaveCSS("height", "2px");
-	await expect(page.locator(".pb-agenda-now")).toHaveCSS("width", await page.locator(".pb-agenda-day").evaluate((node) => `${node.clientWidth}px`));
+	await expect(page.locator("[data-slot=agenda-now]")).toHaveCSS("height", "2px");
+	await expect(page.locator("[data-slot=agenda-now]")).toHaveCSS("width", await page.locator("[data-slot=agenda-day-column]").evaluate((node) => `${node.clientWidth}px`));
 	console.log("PASS caller-owned selection, create, move, resize, delete with zoned timestamps and no built-in editor");
 } finally {
 	await browser.close();

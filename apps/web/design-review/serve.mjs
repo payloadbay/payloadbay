@@ -80,9 +80,7 @@ async function rebuild() {
 			const styled = await postcss([tailwind({ base: source })]).process(css, { from: path.join(source, `${side}.css`) });
 			const withFonts = styled.css.replace(/url\(([^)]*inter-[^/)]*\.woff2)\)/g, (_, url) => `url(./files/${path.basename(url.replace(/["']/g, ""))})`);
 			await writeFile(path.join(staging, `${side}.css`), withFonts);
-			const independentCss = (await readFile(path.join(components, "primitives.css"), "utf8")) + "\n" + (await readFile(path.join(components, "catalog.css"), "utf8"));
-			await writeFile(path.join(staging, `${side}-composition.css`), independentCss + (["replacement", "page-layouts"].includes(side) ? "\n" + (await readFile(path.join(source, `${side}.css`), "utf8")) : ""));
-			await writeFile(path.join(staging, `${side}.html`), `<!doctype html><html lang="en" data-theme="dark"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${side} comparison</title><link rel="stylesheet" href="./${side}.css"><link rel="stylesheet" href="./${side}-composition.css"><div id="root"></div><script type="module" src="./${side}.js"></script>${reload}</html>`);
+			await writeFile(path.join(staging, `${side}.html`), `<!doctype html><html lang="en" data-theme="dark"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${side} comparison</title><link rel="stylesheet" href="./${side}.css"><div id="root"></div><script type="module" src="./${side}.js"></script>${reload}</html>`);
 		}
 
 		await cp(path.join(source, "../public/brand/payloadbay-logo-dark-transparent.svg"), path.join(staging, "layout-brand.svg"));
