@@ -2,9 +2,16 @@
 
 Payload Bay admits users to an instance separately from granting resource access. Admission by itself grants no global role. Every API request checks current admission and the relevant grants; neither session caching nor a token snapshot preserves removed rights.
 
-Instance grants stop at the platform boundary in both self-hosted and hosted installations. Customer/department authority starts with an explicit organization, workspace or project grant. Organization grants inherit into its workspaces/projects; workspace grants inherit into its projects. There is no child deny rule: use separate owners and scoped memberships for departments that must be private from each other. An organization owner intentionally has organization-wide authority. Instance administration alone grants no customer resource visibility, self-membership, secret access or customer audit access. Customer invitations may explicitly grant staff ordinary scoped membership; acceptance and later revocation are enforced normally. An account holding both platform and organization ownership retains the latter authority independently. Setup explicitly creates both memberships for the first owner; transfer organization ownership and remove that membership when separating infrastructure operators from business owners.
+## Deployment modes
 
-Instance-scoped API keys are for instance operations, not customer APIs. Personal keys can target an explicitly authorized organization, workspace or project. Resource lists, direct IDs, membership lists, live updates and tokens use the same current customer boundary. Instance audit contains platform actions only. A customer audit query requires audit.read on its requested organization, workspace or project and includes only its descendants; private diffs and event/secret content are excluded.
+`PAYLOADBAY_DEPLOYMENT_MODE` selects who the instance owner is relative to organizations. Valid values are `hosted` and `self-hosted`; any other value is a configuration error. When unset the mode is `hosted`, the least-privileged choice, so a missing setting can never widen access. The provided operator Compose files (`deploy/compose.yml`, `deploy/compose.single.yml`) and the preview Compose file set `self-hosted` explicitly; override with `PAYLOADBAY_DEPLOYMENT_MODE=hosted` for a multi-customer service. Web and worker processes must receive the same value.
+
+- **hosted**: instance grants stop at the platform boundary. Instance administration alone grants no customer resource visibility, self-membership, secret access or customer audit access, and customer-identifying data (customer emails, organization, workspace and project names, member lists, audit rows of customer scopes, invitations) is never returned to instance-level reads. Instance member lists contain only people holding an instance grant. Instance audit contains platform actions only. Instance job administration returns platform job metadata and aggregate queue figures only. Customer authority starts with an explicit organization, workspace or project grant.
+- **self-hosted**: the instance owner is the operator of the whole installation. Instance grants cascade to every organization, workspace and project, so the owner can list and manage them, read events, members, invitations and notifications, and the instance audit includes every scope. A grant is still limited to the permissions it contains, and API tokens stay capped by their stored permissions.
+
+In both modes organization grants inherit into its workspaces/projects, and workspace grants inherit into its projects. There is no child deny rule: use separate owners and scoped memberships for departments that must be private from each other. An organization owner intentionally has organization-wide authority. Customer invitations may explicitly grant staff ordinary scoped membership; acceptance and later revocation are enforced normally. An account holding both platform and organization ownership retains the latter authority independently. Setup explicitly creates both memberships for the first owner; in hosted mode, transfer organization ownership and remove that membership when separating infrastructure operators from business owners.
+
+Instance-scoped API keys are for instance operations, not customer APIs. Personal keys can target an explicitly authorized organization, workspace or project. Resource lists, direct IDs, membership lists, live updates and tokens use the same current boundary for the active deployment mode. In hosted mode instance audit contains platform actions only. A customer audit query requires audit.read on its requested organization, workspace or project and includes only its descendants; private diffs and event/secret content are excluded.
 
 Configured customer middleware and helper/secret dependencies start at the organization boundary. Instance middleware is not executed for customer events, including old snapshots. Old compiled helpers outside that boundary block execution until the customer owner republishes; no immutable history is rewritten. Old instance-secret bindings must be replaced with customer-scoped secrets before republishing. Pending work and event history are retained.
 
@@ -26,13 +33,13 @@ security review and deployment network/sandbox validation. Self-hosted setup
 creates one person with two explicit roles; those roles must be separated when
 that person should administer infrastructure without customer access.
 
-| Preset | Default permissions |
-|---|---|
-| Owner | All permissions, including ownership transfer |
-| Admin | All permissions except ownership transfer |
+| Preset   | Default permissions                                                            |
+| -------- | ------------------------------------------------------------------------------ |
+| Owner    | All permissions, including ownership transfer                                  |
+| Admin    | All permissions except ownership transfer                                      |
 | Operator | Metadata, payloads, replay, pause, code read and test, job read, notifications |
-| Viewer | Metadata and notifications |
-| Custom | Explicit selected permissions |
+| Viewer   | Metadata and notifications                                                     |
+| Custom   | Explicit selected permissions                                                  |
 
 Preset selection supplies initial permissions; saved permissions are authoritative. Owners retain all permissions so a nominal owner cannot accidentally lose the ability to maintain ownership. Reading metadata does not imply reading payloads, code, secrets, or job details. Testing code does not imply permission to enable real effects.
 
@@ -63,7 +70,6 @@ Organization administrators with `members.admit` can invite a new identity to
 their authorized scope. Existing inactive instance admission cannot be restored
 by invitation. Invitations grant no resource access until verified acceptance;
 project-only invitees are not forced to create another organization.
-
 
 ## Optional sign-in information
 

@@ -40,10 +40,10 @@ queued deliveries pin the version they were created with.
 
 ## Shared email body
 
-Clipify's `src/server/notifications/templates/layout.tsx` uses React Email for a
+The maintainer's reference project's notification email layout template uses React Email for a
 shared branded wrapper with subject/preheader/title/content/code/action slots,
 a plain-text alternative, email-safe inline styles and dark-mode treatment.
-Reuse that approach with Payload Bay's own brand tokens and assets, not Clipify's
+Reuse that approach with Payload Bay's own brand tokens and assets, not the reference project's
 purple visual identity.
 
 Shared structure: responsive single-column card (maximum 600px), compact brand

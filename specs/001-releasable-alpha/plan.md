@@ -335,7 +335,7 @@ Additional owner: tests/integration/notifications.test.ts owns incident reconcil
 - Page-specific interactive screens live in client `page.tsx` modules. Components
   are reusable controls/layout; server/client boundaries are separate modules
   only when genuine server-only work requires them.
-- Match Clipify Prettier tabs/JSX single quotes/500-column width and local editor
+- Match the reference project's Prettier tabs/JSX single quotes/500-column width and local editor
   preferences; schema properties remain multiline. ESLint plus tsc are gates.
 - Drizzle source is authoritative for table structure. Development uses db:push;
   release migration generation belongs exclusively to master CI after merge,

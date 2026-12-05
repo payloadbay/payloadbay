@@ -210,8 +210,8 @@ build does not mean the finished demo must be maintainer-only.
 
 ## References
 
-- Clipify source: src/app/lib/baseUrl.ts and Dockerfile-preview, reused for runtime
-  preview URL handling and PR source-build strategy.
+- An existing Next.js/Coolify reference project: its base URL helper and preview
+  Dockerfile, reused for runtime preview URL handling and PR source-build strategy.
 - [gVisor Docker setup](https://gvisor.dev/docs/user_guide/quick_start/docker/)
 - [gVisor networking](https://gvisor.dev/docs/architecture_guide/networking/):
   sandbox networking preserves application reachability; it is not an egress allowlist.

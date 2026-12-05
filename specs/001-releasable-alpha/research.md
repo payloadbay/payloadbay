@@ -50,7 +50,7 @@ Sources: https://github.com/cloudflare/workerd , https://developers.cloudflare.c
 Decision: Better Auth SMTP email OTP default, signup/passwords disabled, bootstrap secret + verified email, admitted scoped invitations, database-managed supported OAuth (updated by the approved 2026-10-18 follow-up); SMTP remains environment-only. Customer grants inherit organization/workspace/project; instance authority stops at the platform boundary, and tokens intersect current permissions.
 Rationale: requested passwordless experience and small role presets with customizable permissions; owner/membership/auth identity are distinct.
 Alternatives: blanket Community global-admin behavior and automatic domain isolation by auth library rejected. No unverified-email account linking. Magic links/password toggles and broad enterprise identity integrations later.
-Sources: https://better-auth.com/docs/plugins/email-otp , https://better-auth.com/docs/plugins/organization , https://nodemailer.com/smtp . Clipify source config.ts, mcp-options.ts, permissions.ts and organization-access.ts verified the scoped permission/OAuth pattern; do not copy provider/billing roles.
+Sources: https://better-auth.com/docs/plugins/email-otp , https://better-auth.com/docs/plugins/organization , https://nodemailer.com/smtp . A reference project's auth config, MCP options, permissions and organization-access modules verified the scoped permission/OAuth pattern; do not copy provider/billing roles.
 
 ## R8. Brand, public UI and delivery packaging
 
@@ -67,7 +67,7 @@ Historical comparison evidence is in apps/web/design-review/REFERENCE-AUDIT.md.
 ## R9. Testing and version evidence
 
 Decision: Bun unit/component candidate; real Node/Postgres/executor/image/browser lanes, scoped whole-file inner loop, affected feedback, single final execution owner and reusable coverage/report artifacts. Verify actual runner before TDD profile.
-Rationale: avoid Clipify's redundant suite/report work while preserving complete inventory and meaningful Red evidence. Bun docs describe unenforced statement threshold and LCOV-only gate pitfalls; do not falsely promise all coverage metrics enforced.
+Rationale: avoid the reference project's redundant suite/report work while preserving complete inventory and meaningful Red evidence. Bun docs describe unenforced statement threshold and LCOV-only gate pitfalls; do not falsely promise all coverage metrics enforced.
 Alternatives: second reporting framework merely for terminology and Bun-only production compatibility claims rejected.
 Source: https://bun.com/docs/test/code-coverage . No performance comparison or product tests currently run.
 

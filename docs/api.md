@@ -151,8 +151,9 @@ view. The filter never broadens access through an instance role.
 
 ## Forwarding to healthy targets
 
-A forwarding route delivers each accepted request to exactly one currently healthy
-HTTP target. It suits an application that runs as several instances at once, such
+By default (`mode` `single`) a forwarding route delivers each accepted request to
+exactly one currently healthy target, which is either an HTTP target or a [Runner target](runner/forwarding-target.md)
+for a private receiver. It suits an application that runs as several instances at once, such
 as a developer machine behind a tunnel plus preview deployments sharing one
 database, where instances come and go. Forwarding is native: no ingress or
 processing script runs, so it needs no executor.
@@ -162,19 +163,28 @@ Configuration uses the `destinations.configure` permission; reading uses
 
 | Operation | Purpose |
 | --- | --- |
-| `POST /api/v1/projects/{projectId}/target-groups` | Create a group with an optional `maxWaitSeconds` (60 to 2,592,000, default 86,400). |
+| `POST /api/v1/projects/{projectId}/target-groups` | Create a group with an optional `maxWaitSeconds` (60 to 2,592,000, default 86,400) and `mode` (`single`, the default, or `broadcast`). |
 | `GET /api/v1/projects/{projectId}/target-groups` | List groups with their targets and health state. |
-| `GET`/`PATCH`/`DELETE /api/v1/target-groups/{groupId}` | Read, rename or change the time limit of, and delete a group. A group that a route uses cannot be deleted. |
-| `POST /api/v1/target-groups/{groupId}/targets` | Add a target. |
-| `PATCH`/`DELETE /api/v1/targets/{targetId}` | Change or remove a target. |
+| `GET`/`PATCH`/`DELETE /api/v1/target-groups/{groupId}` | Read, rename or change the time limit or `mode` of, and delete a group. A group that a route uses cannot be deleted. |
+| `POST /api/v1/target-groups/{groupId}/targets` | Add a target. `kind` is `http` (the default) or `runner`. |
+| `PATCH`/`DELETE /api/v1/targets/{targetId}` | Change or remove a target. A target's kind cannot change. |
+| `POST`/`DELETE /api/v1/targets/{targetId}/runner` | Create (or rotate) and revoke the credential of a Runner target. The token is returned once. |
 | `POST /api/v1/projects/{projectId}/forward-endpoints` | Create a route that forwards to a group. The response carries `ingressKey`, the stable ingress URL segment. |
 
-A target has a `deliveryUrl` (where events are sent), a `healthUrl` (checked with
+An HTTP target has a `deliveryUrl` (where events are sent), a `healthUrl` (checked with
 `GET`), optional `deliveryHeaders` and `healthHeaders` (for example an
 authorization header), `position` (priority, lowest first), `healthIntervalSeconds`
 (2 to 3600, default 15), `healthTimeoutMs` and `deliveryTimeoutMs`. Header values
 are encrypted at rest and never returned; responses only say whether headers
 exist. Changing a health check marks the target unhealthy until it passes again.
+
+A Runner target (`"kind": "runner"`) has no URLs and no health check to configure.
+It takes `name`, `position`, `enabled`, `deliveryHeaders`, `deliveryTimeoutMs` and
+`healthIntervalSeconds`, which for this kind is how long the target stays out of
+rotation after a failed delivery. Its health is derived from whether its Runner is
+connected; every target in `GET` responses carries its `kind`, and a Runner target
+adds `runner.state`, `runner.lastSeenAt` and `runner.hasCredential`. See
+[Runner as a forwarding target](runner/forwarding-target.md).
 
 **Ingress.** The request body bytes and headers are stored in one transaction
 before the provider receives `200`. Request protection policies still apply first.
@@ -189,7 +199,7 @@ provider's event id.
 | Outcome of a delivery | Result |
 | --- | --- |
 | `2xx` | The event succeeds. |
-| Network error, timeout, `3xx`, `408`, `425`, `429` or `5xx` | The target is marked unhealthy and the next healthy target is tried. |
+| Network error, timeout (for a Runner target: no Runner took the delivery, or it dropped before reporting), `3xx`, `408`, `425`, `429` or `5xx` | The target is marked unhealthy and the next healthy target is tried. |
 | Any other `4xx` | The application refused the event. It fails as `target_rejected_<status>`, the target stays healthy and no other target is tried. |
 
 **Waiting.** With no healthy target the event stays queued and is retried every
@@ -199,8 +209,56 @@ it was received, the execution fails with reason `delivery_time_limit`; the even
 itself is always kept.
 
 **Inspection and replay.** `GET /api/v1/events/{eventId}` lists every delivery
-attempt with its target, status and time, and
+attempt with its target (name, id and `target_kind`), status and time, and
 `POST /api/v1/events/{eventId}/replay` replays the event through the same group.
+
+### Broadcast mode
+
+A group with `"mode": "broadcast"` delivers every accepted request to **every
+enabled target** of the group instead of one, so one provider event can feed, for
+example, a staging receiver, a production receiver and a private receiver behind a
+Runner. HTTP and Runner targets can be mixed. The default `single` mode is
+unchanged.
+
+Each target is its own state machine for the execution, kept in a per-target row
+that is created the first time the execution runs (targets added later do not join
+an execution already started):
+
+| Target state | Meaning |
+| --- | --- |
+| `pending` | Not attempted yet, or waiting for the target to be healthy (an HTTP health check passing, or its Runner connected). |
+| `retry_wait` | An attempt failed; the target is retried after an exponential backoff (1 s, 2 s, 4 s, up to 60 s) and once healthy again. |
+| `delivered` | The target answered `2xx`. It is never sent this execution's event again. |
+| `failed` | Final. `final_reason` is `target_rejected_<status>` (a `4xx` other than `408`, `425` or `429`, never retried), `attempts_exhausted` (the execution's attempt limit, counted per target), `delivery_time_limit` (`maxWaitSeconds` passed) or `target_removed`. |
+
+Targets are attempted concurrently and retried independently: a failing target
+never causes a target that already succeeded to receive the event again, and it
+does not delay them. While any target is open, the execution waits (as in single
+mode, without spending its processing attempts). The event-level result is
+aggregated from the targets:
+
+| Event status | When |
+| --- | --- |
+| `delivered` | Every target was delivered. The execution is `succeeded`. |
+| `partial` | Some targets were delivered and the rest failed. The execution is `failed_terminal` with reason `partial_delivery`. |
+| `failed` | No target was delivered. The execution is `failed_terminal` with reason `delivery_failed`. |
+| `pending` | At least one target is still open. |
+
+`GET /api/v1/events/{eventId}` adds `deliveryTargets` (one entry per execution and
+target, with `state`, `attempts`, `last_status`, `last_error` and `final_reason`) and
+`delivery` (`mode`, `status` and target counts for the latest execution; `null`
+for single-mode events). Event list items report the aggregate as `deliveryState`
+(`delivered`, `partial`, `failed` or `pending`). Every attempt is still listed in
+`attempts`, tagged with its target.
+
+**Replay.** `POST /api/v1/events/{eventId}/replay` creates a new execution with
+fresh per-target state, so the event is sent to every target again, including
+targets that had already received it; the original execution's result is kept.
+Replay of only the failed targets is not available. Delivery remains at least
+once, so each receiver must deduplicate, for example by the provider's event id.
+
+Changing a group's `mode` applies to executions that start afterwards; an execution
+that already kept per-target state finishes in broadcast mode.
 
 ## Installation configuration
 

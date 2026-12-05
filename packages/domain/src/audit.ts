@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import { z } from "zod";
 import type { Actor, ScopeRef } from "./authorization.ts";
-import { requirePermission } from "./membership.ts";
+import { instanceCascades, requirePermission } from "./membership.ts";
 import { transaction } from "./db.ts";
 import { pageQuery } from "../../contracts/src/api.ts";
 import { AppError } from "../../contracts/src/errors.ts";
@@ -29,13 +29,14 @@ export async function listAudit(pool: Pool, actor: Actor, target: string | Scope
 				`SELECT a.id,a.actor,a.operation,a.scope_type,a.scope_id,a.resource_id,a.redacted_diff->>'resourceName' AS recorded_resource_name,
  to_char(a.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
  FROM payloadbay.audit a WHERE (
- (a.scope_type=$5 AND a.scope_id=$1)
+ ($6::boolean AND $5='instance')
+ OR (a.scope_type=$5 AND a.scope_id=$1)
  OR ($5='organization' AND a.scope_type='workspace' AND EXISTS(SELECT 1 FROM payloadbay.workspace w WHERE w.id=a.scope_id AND w.organization_id=$1))
  OR ($5 IN ('organization','workspace') AND a.scope_type='project' AND EXISTS(SELECT 1 FROM payloadbay.project p JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE p.id=a.scope_id AND (($5='workspace' AND w.id=$1) OR ($5='organization' AND w.organization_id=$1))))
  OR ($5 IN ('organization','workspace','project') AND a.scope_type='endpoint' AND EXISTS(SELECT 1 FROM payloadbay.endpoint ep JOIN payloadbay.project p ON p.id=ep.project_id JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE ep.id=a.scope_id AND (($5='project' AND p.id=$1) OR ($5='workspace' AND w.id=$1) OR ($5='organization' AND w.organization_id=$1))))
  ) AND ($2::timestamptz IS NULL OR (a.created_at,a.id)<($2::timestamptz,$3::uuid))
  ORDER BY a.created_at DESC,a.id DESC LIMIT $4`,
-				[scope.id, cursor?.at ?? null, cursor?.id ?? null, page.limit + 1, scope.type],
+				[scope.id, cursor?.at ?? null, cursor?.id ?? null, page.limit + 1, scope.type, instanceCascades()],
 			)
 		).rows;
 		const users = (await db.query('SELECT id,name FROM auth."user" WHERE id=ANY($1::text[])', [[...new Set(rows.map((row) => row.actor))]])).rows;

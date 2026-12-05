@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
 import { transaction } from "./db.ts";
-import { requirePermission, actorPermissions } from "./membership.ts";
+import { requirePermission, actorPermissions, instanceCascades } from "./membership.ts";
 import type { Actor, ScopeRef } from "./authorization.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import { appendChange } from "./changes.ts";
@@ -106,15 +106,15 @@ export async function listAccountNotifications(pool: Pool, actor: Actor) {
  AND EXISTS(SELECT 1 FROM payloadbay.admission a WHERE a.user_id=$1 AND a.installation_id=i.id AND a.active)
  AND EXISTS(SELECT 1 FROM payloadbay.grant_record g WHERE g.user_id=$1 AND 'notifications.read'=ANY(g.permissions) AND (
  (n.scope_type='instance' AND n.scope_id=i.id AND g.scope_type='instance' AND g.scope_id=i.id)
- OR (n.scope_type<>'instance' AND o.id IS NOT NULL AND ((g.scope_type='organization' AND g.scope_id=o.id) OR (g.scope_type='workspace' AND g.scope_id=w.id) OR (g.scope_type='project' AND g.scope_id=p.id)))))
+ OR (n.scope_type<>'instance' AND o.id IS NOT NULL AND (($3::boolean AND g.scope_type='instance' AND g.scope_id=i.id) OR (g.scope_type='organization' AND g.scope_id=o.id) OR (g.scope_type='workspace' AND g.scope_id=w.id) OR (g.scope_type='project' AND g.scope_id=p.id)))))
  AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM payloadbay.api_token t WHERE t.id=$2 AND t.user_id=$1
  AND t.revoked_at IS NULL AND t.expires_at>clock_timestamp() AND 'notifications.read'=ANY(t.permissions)
  AND (t.personal OR (n.scope_type='instance' AND t.scope_type='instance' AND t.scope_id=i.id)
- OR (n.scope_type<>'instance' AND ((t.scope_type='organization' AND t.scope_id=o.id) OR (t.scope_type='workspace' AND t.scope_id=w.id) OR (t.scope_type='project' AND t.scope_id=p.id))))
+ OR (n.scope_type<>'instance' AND (($3::boolean AND t.scope_type='instance' AND t.scope_id=i.id) OR (t.scope_type='organization' AND t.scope_id=o.id) OR (t.scope_type='workspace' AND t.scope_id=w.id) OR (t.scope_type='project' AND t.scope_id=p.id))))
  AND (t.workspace_ids IS NULL OR w.id=ANY(t.workspace_ids))
  AND (n.kind<>'executor.containment-advice' OR 'settings.manage'=ANY(t.permissions))))
  ORDER BY n.first_seen DESC,n.id DESC LIMIT 200`,
-			[actor.userId, actor.token?.id ?? null],
+			[actor.userId, actor.token?.id ?? null, instanceCascades()],
 		)
 	).rows;
 	const rights = new Map<string, Awaited<ReturnType<typeof actorPermissions>>>();
