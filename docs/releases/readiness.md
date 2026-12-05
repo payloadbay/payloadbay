@@ -90,10 +90,14 @@ spawning in developer tooling; a root override to 7.1.2 removes it.
   image has none. The executor supervisor then fails with
   `runtime_startup_failed`. workerd stays on 1.20261013.1 until the image either
   provides certificates or a workerd release no longer requires them.
-- 2026-12-04 refresh: Bun 1.4.5, TypeScript 6.0.3, Motion 15, GitHub Action pins and
+- 2026-12-04 refresh: TypeScript 6.0.3, Motion 15, GitHub Action pins and
   the Node, PostgreSQL 17.12 and Mailpit image digests. PostgreSQL 18, Node 24 and
   `@types/node` 24+ are not adopted because the supported runtime stays on Node 22
   and PostgreSQL 17.
+- **Held: Bun 1.4.5.** Bun 1.4 reports more functions per file, so the unit lane's
+  per-file 0.8 function-coverage gate fails (for example `api-query-schemas.ts` 0/3)
+  although all 69 tests pass. Bun stays on 1.3.14 until those files gain direct
+  tests; the gate is not lowered.
 - The release manifest carries the updated package pins.
 
 These are scoped exposure assessments, not a claim of a vulnerability-free
