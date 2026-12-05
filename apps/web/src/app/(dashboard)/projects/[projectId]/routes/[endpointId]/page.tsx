@@ -4,7 +4,9 @@ import { exampleAssertionSource, type SavedScriptTestDefinition } from "@contrac
 import { TrafficChart } from "@components/traffic-chart";
 import type { TrafficSnapshot } from "@types";
 import { useLiveSubscription } from "@components/live-subscription";
-import { LoadingState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { PageSection } from "@components/ui/page-section";
+import { EmptyState, ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
 import { useFeedbackToast } from "@lib/feedback";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -12,7 +14,7 @@ import { EventBrowser } from "@components/event-browser";
 import { useUnsavedChanges } from "@components/unsaved-changes";
 import { ScriptingGuide } from "@components/scripting-guide";
 import { use, useState, useEffect, useCallback } from "react";
-import { Button, Card, Tabs, Checkbox, Label, Input, Chip, Table, Modal, ComboBox, TextField, Select, ListBox } from "@heroui/react";
+import { Button, Tabs, Checkbox, Label, Input, Chip, Table, Modal, ComboBox, TextField, Select, ListBox } from "@heroui/react";
 import { IconCheck, IconUpload, IconPlayerPause, IconPlayerPlay, IconCopy, IconInfoCircle, IconPlayerTrackNext, IconArchive, IconArchiveOff, IconTrash } from "@tabler/icons-react";
 
 import { formatScript, formatScriptForDisplay, scriptDocument } from "@lib/script-document";
@@ -87,9 +89,10 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 	const [activityError, setActivityError] = useState("");
 	const [activityRetry, setActivityRetry] = useState(0);
 
-	useFeedbackToast(activityError, "", { error: "Traffic unavailable" });
-
 	const activity = activityResult?.id === endpointId ? activityResult.data : null;
+
+	// A failed first traffic load is explained inline with a retry; the toast covers a failed refresh.
+	useFeedbackToast(activity ? activityError : "", "", { error: "Traffic unavailable" });
 
 	useEffect(() => {
 		if (section !== "overview") return;
@@ -144,7 +147,8 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 	const [notice, setNotice] = useState("");
 	const [diagnostics, setDiagnostics] = useState<CompilationDiagnostic[]>([]);
 
-	useFeedbackToast(error, notice, { error: "Script configuration error", success: "Script status" });
+	// A failed first load is explained inline with a retry; the toast covers later action failures.
+	useFeedbackToast(route ? error : "", notice, { error: "Script configuration error", success: "Script status" });
 
 	const [testBody, setTestBody] = useState('{"type":"purchase.completed","data":{"orderId":"demo-001","amount":4900,"currency":"EUR"}}');
 	const [requestMethod, setRequestMethod] = useState("POST");
@@ -512,59 +516,57 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 	}
 
 	if (loading) return <LoadingState label='Loading route configuration…' size='page' />;
-	if (!route)
-		return (
-			<section>
-				<h1 className='text-2xl font-semibold'>Route unavailable</h1>
-
-				<Button onPress={() => void load()}>Retry</Button>
-			</section>
-		);
+	if (!route) return <ErrorState size='page' title='Route unavailable' description={error || undefined} onRetry={() => void load()} />;
 	const editable = route.permissions.includes("code.edit");
 	const publishable = route.permissions.includes("code.publish");
 
+	if (section === "events")
+		return (
+			<>
+				{unsavedDialog}
+				<EventBrowser projectId={projectId} endpointId={endpointId} embedded />
+			</>
+		);
+
 	return (
-		<section className='flex min-w-0 flex-col gap-6'>
-			{unsavedDialog}
-			{section !== "events" && (
-				<header className='flex flex-wrap items-start justify-between gap-4'>
-					<div>
-						{section === "overview" && <p className='text-muted text-sm'>Ingress route</p>}
-						<h1 className='text-3xl font-semibold'>
-							{section === "overview"
-								? route.name
-								: ({
-										code: "Scripts",
-										secrets: "Secrets",
-										playground: "Playground",
-										test: "Script test",
-										history: "Publication history",
-									}[section] ?? "Route")}
-						</h1>
-						{section === "overview" && (
-							<div className='mt-3 flex flex-wrap items-center gap-2' aria-label='Route status'>
-								<Chip color={route.activePublicationId ? "success" : "default"} size='sm'>
-									{route.activePublicationId ? "Published" : "Draft"}
-								</Chip>
-								<Chip color={route.paused ? "warning" : route.activePublicationId ? "success" : "default"} size='sm' aria-label='Delivery state'>
-									{route.paused ? "Delivery paused — ingress still accepts events." : route.activePublicationId ? "Delivery active." : "Not receiving events until published."}
-								</Chip>
-							</div>
-						)}
+		<Page
+			eyebrow={section === "overview" ? "Ingress route" : undefined}
+			title={
+				section === "overview"
+					? route.name
+					: ({
+							code: "Scripts",
+							secrets: "Secrets",
+							playground: "Playground",
+							test: "Script test",
+							history: "Publication history",
+						}[section] ?? "Route")
+			}
+			meta={
+				section === "overview" && (
+					<div className='flex flex-wrap items-center gap-2' role='group' aria-label='Route status'>
+						<Chip color={route.activePublicationId ? "success" : "default"} size='sm'>
+							{route.activePublicationId ? "Published" : "Draft"}
+						</Chip>
+						<Chip color={route.paused ? "warning" : route.activePublicationId ? "success" : "default"} size='sm' aria-label='Delivery state'>
+							{route.paused ? "Delivery paused — ingress still accepts events." : route.activePublicationId ? "Delivery active." : "Not receiving events until published."}
+						</Chip>
 					</div>
-					{section === "overview" && route.permissions.includes("endpoints.pause") && (
-						<Button variant='secondary' isDisabled={busy} onPress={() => void toggleDelivery()}>
-							{route.paused ? <IconPlayerPlay size={18} /> : <IconPlayerPause size={18} />} {route.paused ? "Resume delivery" : "Pause delivery"}
-						</Button>
-					)}
-				</header>
-			)}
+				)
+			}
+			actions={
+				section === "overview" &&
+				route.permissions.includes("endpoints.pause") && (
+					<Button variant='secondary' isDisabled={busy} onPress={() => void toggleDelivery()}>
+						{route.paused ? <IconPlayerPlay size={18} /> : <IconPlayerPause size={18} />} {route.paused ? "Resume delivery" : "Pause delivery"}
+					</Button>
+				)
+			}
+		>
+			{unsavedDialog}
 			{section === "overview" && route.ingressUrl && (
-				<Card>
-					<Card.Header>
-						<Card.Description>Receiving URL</Card.Description>
-					</Card.Header>
-					<Card.Content className='flex min-w-0 flex-row items-center gap-3 pb-4'>
+				<PageSection card title='Receiving URL'>
+					<div className='flex min-w-0 flex-row items-center gap-3'>
 						<div className='min-w-0 flex-1 overflow-hidden'>
 							<code aria-label='Receiving URL' className='bg-field block overflow-x-auto whitespace-nowrap rounded-lg px-3 py-2 text-sm'>
 								{route.ingressUrl}
@@ -586,8 +588,8 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 							<IconCopy size={16} />
 							Copy URL
 						</Button>
-					</Card.Content>
-				</Card>
+					</div>
+				</PageSection>
 			)}
 			{section === "overview" && (
 				<div className='flex flex-wrap gap-3'>
@@ -604,20 +606,11 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 					</Link>
 				</div>
 			)}
-			{section === "overview" &&
-				!activity &&
-				(activityError ? (
-					<Button variant='secondary' onPress={() => setActivityRetry((value) => value + 1)}>
-						Retry loading route traffic
-					</Button>
-				) : (
-					<LoadingState label='Loading route traffic…' />
-				))}
+			{section === "overview" && !activity && (activityError ? <ErrorState title='Route traffic is unavailable.' description={activityError} retryLabel='Retry loading route traffic' onRetry={() => setActivityRetry((value) => value + 1)} /> : <LoadingState label='Loading route traffic…' />)}
 			{section === "overview" && activity && (
 				<>
 					<TrafficChart overview={activity} />
-					<section className='flex flex-col gap-3'>
-						<h2 className='text-xl font-semibold'>Recent executions</h2>
+					<PageSection title='Recent executions'>
 						<Table>
 							<Table.ScrollContainer>
 								<Table.Content aria-label='Route recent executions' className='w-full'>
@@ -643,7 +636,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 							</Table.ScrollContainer>
 							{!activity.recent.length && <Table.Footer>No executions yet.</Table.Footer>}
 						</Table>
-					</section>
+					</PageSection>
 				</>
 			)}
 
@@ -782,7 +775,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 					))}
 				</Tabs>
 			) : !drafts && section === "code" ? (
-				<p className='text-muted'>You need code-reading permission to inspect these scripts.</p>
+				<NoAccessState title='Scripts are restricted' description='You need code-reading permission to inspect these scripts.' />
 			) : null}
 			{section === "secrets" && drafts && (
 				<>
@@ -811,15 +804,10 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 				</>
 			)}
 
-			{section === "events" && <EventBrowser projectId={projectId} endpointId={endpointId} embedded />}
 			{section === "playground" && (
-				<section aria-label='Webhook request client' className='bg-surface border-border flex min-w-0 flex-col overflow-hidden rounded-xl border'>
-					<header className='bg-surface border-border flex flex-col gap-3 border-b p-4'>
-						<h2 className='text-xl font-semibold'>Webhook playground</h2>
-						<p className='text-muted text-sm'>Send a real request to the published route. Accepted events enter the queue; all received requests remain inspectable. Use synthetic data.</p>
-					</header>
-					<div className='grid min-w-0 divide-y lg:grid-cols-2 lg:divide-x lg:divide-y-0'>
-						<div className='min-w-0 p-4'>
+				<PageSection card title='Webhook playground' description='Send a real request to the published route and inspect the response. Use synthetic data.'>
+					<div className='grid min-w-0 gap-6 lg:grid-cols-2'>
+						<div className='min-w-0'>
 							<HttpRequestEditor
 								body={testBody}
 								headers={requestHeaders}
@@ -838,7 +826,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 								}
 							/>
 						</div>
-						<section aria-label='HTTP response' className='flex min-w-0 flex-col gap-4 p-4'>
+						<section aria-label='HTTP response' className='flex min-w-0 flex-col gap-4'>
 							<div className='flex flex-wrap items-center justify-between gap-2'>
 								<h3 className='font-semibold'>Response</h3>
 								{requestResult && <Chip color={requestResult.status < 400 ? "success" : "danger"}>HTTP {requestResult.status}</Chip>}
@@ -875,15 +863,16 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 							)}
 						</section>
 					</div>
-					{!route.activePublicationId && <p className='text-muted p-4 text-sm'>Publish the scripts first to enable this receiving URL.</p>}
-				</section>
+					{!route.activePublicationId && <p className='text-muted text-sm'>Publish the scripts first to enable this receiving URL.</p>}
+				</PageSection>
 			)}
 
 			{section === "test" && drafts && route.permissions.includes("code.test") && (
-				<Card>
-					<Card.Header>
-						<h2 className='text-lg font-semibold'>Synthetic script test</h2>
-						<Card.Description>Try the current handler with sample input.</Card.Description>
+				<PageSection
+					card
+					title='Synthetic script test'
+					description='Try the current handler with sample input.'
+					actions={
 						<Modal>
 							<Button variant='ghost' size='sm'>
 								<IconInfoCircle size={18} aria-hidden='true' />
@@ -908,8 +897,9 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 								</Modal.Container>
 							</Modal.Backdrop>
 						</Modal>
-					</Card.Header>
-					<Card.Content className='flex flex-col gap-4'>
+					}
+				>
+					<div className='flex flex-col gap-4'>
 						<div className='flex flex-col gap-3 sm:flex-row sm:items-end'>
 							<Select className='min-w-0 flex-1' variant='secondary' aria-label='Saved test' value={selectedTest?.id ?? ""} onChange={(key) => confirmDiscard(() => chooseSavedTest(String(key ?? "")))}>
 								<Label>Saved test</Label>
@@ -1212,84 +1202,78 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 								)}
 							</section>
 						)}
-					</Card.Content>
-				</Card>
+					</div>
+				</PageSection>
 			)}
-			{section === "history" && drafts && history.length === 0 && <p className='text-muted'>Nothing published yet. Save and publish both scripts to activate this route.</p>}
+			{section === "history" && drafts && history.length === 0 && <EmptyState title='Nothing published yet' description='Save and publish both scripts to activate this route.' icon={<IconUpload aria-hidden='true' />} />}
 			{section === "history" && drafts && history.length > 0 && (
-				<Card>
-					<Card.Header>
-						<h2 className='text-lg font-semibold'>Publication history</h2>
-						<Card.Description>Rollback changes new events; queued events retain their original publication.</Card.Description>
-					</Card.Header>
-					<Card.Content>
-						<Table>
-							<Table.ScrollContainer>
-								<Table.Content aria-label='Publication history'>
-									<Table.Header>
-										<Table.Column isRowHeader>Version</Table.Column>
-										<Table.Column>Status</Table.Column>
-										<Table.Column>Published</Table.Column>
-										<Table.Column className='text-right'>Actions</Table.Column>
-									</Table.Header>
-									<Table.Body>
-										{history.map((publication, index) => (
-											<Table.Row key={publication.id} id={publication.id}>
-												<Table.Cell>v{publication.version_number}</Table.Cell>
-												<Table.Cell>
-													<div className='flex flex-wrap gap-2'>
-														{publication.id === route.activePublicationId && (
-															<Chip size='sm' color='success'>
-																Active
-															</Chip>
-														)}
-														{index === 0 && <Chip size='sm'>Latest</Chip>}
-														{publication.archived && (
-															<Chip size='sm' color='warning'>
-																Archived
-															</Chip>
-														)}
-													</div>
-												</Table.Cell>
-												<Table.Cell>{new Date(publication.created_at).toLocaleString()}</Table.Cell>
-												<Table.Cell className='text-right [&>div]:justify-end'>
-													<div className='flex gap-2'>
-														<Button
-															variant='secondary'
-															size='sm'
-															isIconOnly
-															aria-label={"Activate publication v" + publication.version_number}
-															aria-description={publication.id === route.activePublicationId ? "This version is already active" : publication.archived ? "Restore this version before activating it" : !publishable ? "Publishing permission is required" : "Activate this version for new events"}
-															isDisabled={busy || !publishable || publication.archived || publication.id === route.activePublicationId}
-															onPress={() => void rollback(publication.id)}
-														>
-															<IconPlayerTrackNext size={18} aria-hidden='true' />
-														</Button>
-														<Button
-															variant='secondary'
-															size='sm'
-															isIconOnly
-															aria-label={(publication.archived ? "Restore" : "Archive") + " publication v" + publication.version_number}
-															aria-description={publication.id === route.activePublicationId || index === 0 ? "Active and latest publications must remain available" : publication.archived ? "Restore this version to allow activation" : "Archive this version without changing stored events"}
-															isDisabled={busy || !publishable || (!publication.archived && (publication.id === route.activePublicationId || index === 0))}
-															onPress={() => void archive(publication)}
-														>
-															{publication.archived ? <IconArchiveOff size={16} aria-hidden='true' /> : <IconArchive size={16} aria-hidden='true' />}
-														</Button>
-														<Button variant='danger-soft' size='sm' isIconOnly aria-label={"Delete publication v" + publication.version_number} aria-description='Published versions are immutable and retained for event recovery. Archive an inactive version instead.' isDisabled>
-															<IconTrash size={16} aria-hidden='true' />
-														</Button>
-													</div>
-												</Table.Cell>
-											</Table.Row>
-										))}
-									</Table.Body>
-								</Table.Content>
-							</Table.ScrollContainer>
-						</Table>
-					</Card.Content>
-				</Card>
+				<PageSection card title='Publication history' description='Rolling back changes new events; events already received keep their original publication.'>
+					<Table>
+						<Table.ScrollContainer>
+							<Table.Content aria-label='Publication history'>
+								<Table.Header>
+									<Table.Column isRowHeader>Version</Table.Column>
+									<Table.Column>Status</Table.Column>
+									<Table.Column>Published</Table.Column>
+									<Table.Column className='text-right'>Actions</Table.Column>
+								</Table.Header>
+								<Table.Body>
+									{history.map((publication, index) => (
+										<Table.Row key={publication.id} id={publication.id}>
+											<Table.Cell>v{publication.version_number}</Table.Cell>
+											<Table.Cell>
+												<div className='flex flex-wrap gap-2'>
+													{publication.id === route.activePublicationId && (
+														<Chip size='sm' color='success'>
+															Active
+														</Chip>
+													)}
+													{index === 0 && <Chip size='sm'>Latest</Chip>}
+													{publication.archived && (
+														<Chip size='sm' color='warning'>
+															Archived
+														</Chip>
+													)}
+												</div>
+											</Table.Cell>
+											<Table.Cell>{new Date(publication.created_at).toLocaleString()}</Table.Cell>
+											<Table.Cell className='text-right [&>div]:justify-end'>
+												<div className='flex gap-2'>
+													<Button
+														variant='secondary'
+														size='sm'
+														isIconOnly
+														aria-label={"Activate publication v" + publication.version_number}
+														aria-description={publication.id === route.activePublicationId ? "This version is already active" : publication.archived ? "Restore this version before activating it" : !publishable ? "Publishing permission is required" : "Activate this version for new events"}
+														isDisabled={busy || !publishable || publication.archived || publication.id === route.activePublicationId}
+														onPress={() => void rollback(publication.id)}
+													>
+														<IconPlayerTrackNext size={18} aria-hidden='true' />
+													</Button>
+													<Button
+														variant='secondary'
+														size='sm'
+														isIconOnly
+														aria-label={(publication.archived ? "Restore" : "Archive") + " publication v" + publication.version_number}
+														aria-description={publication.id === route.activePublicationId || index === 0 ? "Active and latest publications must remain available" : publication.archived ? "Restore this version to allow activation" : "Archive this version without changing stored events"}
+														isDisabled={busy || !publishable || (!publication.archived && (publication.id === route.activePublicationId || index === 0))}
+														onPress={() => void archive(publication)}
+													>
+														{publication.archived ? <IconArchiveOff size={16} aria-hidden='true' /> : <IconArchive size={16} aria-hidden='true' />}
+													</Button>
+													<Button variant='danger-soft' size='sm' isIconOnly aria-label={"Delete publication v" + publication.version_number} aria-description='Published versions are immutable and retained for event recovery. Archive an inactive version instead.' isDisabled>
+														<IconTrash size={16} aria-hidden='true' />
+													</Button>
+												</div>
+											</Table.Cell>
+										</Table.Row>
+									))}
+								</Table.Body>
+							</Table.Content>
+						</Table.ScrollContainer>
+					</Table>
+				</PageSection>
 			)}
-		</section>
+		</Page>
 	);
 }

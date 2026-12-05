@@ -1,11 +1,11 @@
 "use client";
 
 import { useLiveSubscription } from "@components/live-subscription";
-import { LoadingState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { EmptyState, ErrorState, LoadingState } from "@components/ui/page-state";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Table, Label, Chip, Select, ListBox, Checkbox, Tabs, Modal, Dropdown } from "@heroui/react";
-import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 import { IconInbox, IconEye, IconRefresh, IconPlayerPlay } from "@tabler/icons-react";
 import { useFeedbackToast } from "@lib/feedback";
 import { useDashboard } from "@components/shell/dashboard-context";
@@ -164,7 +164,8 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 	const activeProject = projectId ?? projectFilter;
 	const activeRoute = endpointId ?? routeFilter;
 
-	useFeedbackToast(error, notice, { error: "Events error", success: "Replay status" });
+	// A failed first load replaces the page with an inline retry; the toast covers later action failures.
+	useFeedbackToast(page.items.length ? error : "", notice, { error: "Events error", success: "Replay status" });
 
 	const query = useCallback(
 		(cursor?: string) => {
@@ -382,42 +383,30 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 	}
 
 	if (loading) return <LoadingState label='Loading events…' size={embedded ? "panel" : "page"} />;
-	if (error && !page.items.length)
-		return (
-			<ResourceEmptyState
-				title={<>Events unavailable</>}
-				description={<>Your events could not be loaded. Retry to reconnect.</>}
-				action={
-					<>
-						<Button variant='secondary' onPress={() => void load()}>
-							Retry loading events
-						</Button>
-					</>
-				}
-			/>
-		);
+	if (error && !page.items.length) return <ErrorState title='Events unavailable' description='Your events could not be loaded. Retry to reconnect.' retryLabel='Retry loading events' onRetry={() => void load()} />;
 	const filtered = Boolean(states.length || versionFilter || routeFilter || (!projectId && (projectFilter || workspaceFilter)));
 	const visible = page.items.filter(replayable);
 	const canReplay = projects.some((project) => project.permissions.includes("events.replay"));
 
 	return (
-		<section className='flex flex-col gap-6'>
-			<header className='flex flex-wrap items-start justify-between gap-4'>
-				<div>
-					<h1 className='text-3xl font-semibold'>{embedded ? "Route events" : "Events"}</h1>
-					<p className='text-muted mt-2'>One received event, with its ingress outcome, processing executions and outgoing attempts.</p>
-					<p role='status' className='text-muted mt-2 text-sm'>
-						Live updates:
-						<Chip size='sm' variant='soft' color={liveStatus === "connected" ? "success" : "warning"}>
-							{liveStatus === "connected" ? "Connected" : liveStatus === "connecting" ? "Connecting" : "Reconnecting"}
-						</Chip>
-					</p>
-				</div>
+		<Page
+			title={embedded ? "Route events" : "Events"}
+			description='One received event, with its ingress outcome, processing executions and outgoing attempts.'
+			meta={
+				<p role='status' className='text-muted flex items-center gap-2 text-sm'>
+					Live updates:
+					<Chip size='sm' variant='soft' color={liveStatus === "connected" ? "success" : "warning"}>
+						{liveStatus === "connected" ? "Connected" : liveStatus === "connecting" ? "Connecting" : "Reconnecting"}
+					</Chip>
+				</p>
+			}
+			actions={
 				<Button variant='secondary' onPress={() => void load()}>
 					<IconRefresh size={18} />
 					Refresh events
 				</Button>
-			</header>
+			}
+		>
 			<div className='grid gap-3 sm:grid-cols-2 lg:grid-cols-4'>
 				{!projectId && (
 					<>
@@ -669,14 +658,10 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 					</Table.ScrollContainer>
 				</Table>
 			) : (
-				<ResourceEmptyState
-					title={<>{states.length || versionFilter ? "No matching entries" : "No events yet"}</>}
-					description={<>{filtered ? "Change the filters or send a webhook to a published ingress route." : "Publish an ingress route, then send it a webhook. Every request appears here with its delivery history."}</>}
-					icon={
-						<>
-							<IconInbox />
-						</>
-					}
+				<EmptyState
+					title={states.length || versionFilter ? "No matching entries" : "No events yet"}
+					description={filtered ? "Change the filters or send a webhook to a published ingress route." : "Publish an ingress route, then send it a webhook. Every request appears here with its delivery history."}
+					icon={<IconInbox />}
 					action={
 						filtered ? undefined : (
 							<Button variant='secondary' onPress={() => router.push(endpointId && projectId ? "/projects/" + projectId + "/routes/" + endpointId : projectId ? "/projects/" + projectId : "/projects")}>
@@ -1096,6 +1081,6 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 					</Modal.Container>
 				</Modal.Backdrop>
 			</Modal>
-		</section>
+		</Page>
 	);
 }

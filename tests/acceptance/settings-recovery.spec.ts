@@ -40,6 +40,22 @@ test("UX41 organization creation preserves edits after a conflict and collection
 	await expect(collection.getByRole("link", { name: "Review organization", exact: true })).toBeVisible();
 });
 
+test("UX42b notification modules recover from an unavailable list and explain the failure once", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	let unavailable = true;
+	await page.route("**/api/v1/notification-channels", async (route) => {
+		if (unavailable) await route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "unavailable", message: "Synthetic module outage" } }) });
+		else await route.continue();
+	});
+	await page.goto("/admin/notification-channels");
+	await expect(page.getByText("Notification modules are unavailable.", { exact: true })).toBeVisible();
+	await expect(page.getByRole("alertdialog")).toHaveCount(0);
+	unavailable = false;
+	await page.getByRole("button", { name: "Retry", exact: true }).click();
+	await expect(page.getByRole("grid", { name: "Notification modules", exact: true })).toBeVisible();
+	await expect(page.getByText("Notification modules are unavailable.", { exact: true })).toHaveCount(0);
+});
+
 test("UX42 notification settings recover an unavailable channel catalog without changing subscriptions", async ({ page }) => {
 	await ensureBrowserOwner(page);
 	let unavailable = true;

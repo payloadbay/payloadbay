@@ -1,10 +1,11 @@
 "use client";
 
-import { LoadingState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { PageSection } from "@components/ui/page-section";
+import { EmptyState, ErrorState, LoadingState } from "@components/ui/page-state";
 import { useFeedbackToast } from "@lib/feedback";
 import { useEffect, useState, useCallback, type FormEvent } from "react";
 import { Button, Form, Checkbox, Table, TextField, Label, Input, FieldError, Modal, Select, ListBox } from "@heroui/react";
-import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 import { IconUsers, IconPencil, IconUserPlus, IconX } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { api } from "@lib/api-client";
@@ -66,6 +67,8 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 	const [members, setMembers] = useState<Member[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");
+	// A failed load is explained inline with a retry; only action failures raise a toast.
+	const [loadError, setLoadError] = useState("");
 	const [editing, setEditing] = useState<Member | null>(null);
 	const [role, setRole] = useState("viewer");
 	const [selected, setSelected] = useState<Permission[]>([]);
@@ -96,11 +99,11 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 					if (active) {
 						setInvitations(pending);
 						setMembers(rows);
-						setError("");
+						setLoadError("");
 					}
 				},
 				(cause) => {
-					if (active) setError(cause instanceof Error ? cause.message : "Members unavailable");
+					if (active) setLoadError(cause instanceof Error ? cause.message : "Members unavailable");
 				},
 			)
 			.finally(() => {
@@ -114,13 +117,13 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 
 	async function retry() {
 		setLoading(true);
-		setError("");
+		setLoadError("");
 		try {
 			const data = await read();
 			setMembers(data.rows);
 			setInvitations(data.pending);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Members unavailable");
+			setLoadError(cause instanceof Error ? cause.message : "Members unavailable");
 		} finally {
 			setLoading(false);
 		}
@@ -193,32 +196,20 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 	}
 
 	return (
-		<section className='flex flex-col gap-6'>
-			<header className='flex flex-wrap items-start justify-between gap-4'>
-				<div>
-					<h1 className='text-3xl font-semibold'>{scope.type === "instance" ? "Instance members" : scope.type === "organization" ? "Organization members" : scope.type === "workspace" ? "Workspace members" : "Project members"}</h1>
-					<p className='text-muted mt-2'>Permissions apply to this scope and its children. Inherited access continues to apply.</p>
-				</div>
+		<Page
+			title={scope.type === "instance" ? "Instance members" : scope.type === "organization" ? "Organization members" : scope.type === "workspace" ? "Workspace members" : "Project members"}
+			description='Permissions apply to this scope and its children. Inherited access continues to apply.'
+			actions={
 				<Button onPress={invite}>
 					<IconUserPlus size={18} aria-hidden='true' />
 					Invite someone
 				</Button>
-			</header>
-
+			}
+		>
 			{loading ? (
 				<LoadingState label='Loading members…' />
-			) : error && members.length === 0 ? (
-				<ResourceEmptyState
-					title={<>Members unavailable</>}
-					description={<>Membership information could not be loaded.</>}
-					action={
-						<>
-							<Button variant='secondary' onPress={() => void retry()}>
-								Retry loading members
-							</Button>
-						</>
-					}
-				/>
+			) : loadError && members.length === 0 ? (
+				<ErrorState title='Members unavailable' description='Membership information could not be loaded.' retryLabel='Retry loading members' onRetry={() => void retry()} />
 			) : members.length ? (
 				<Table>
 					<Table.ScrollContainer>
@@ -252,19 +243,10 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 					</Table.ScrollContainer>
 				</Table>
 			) : (
-				<ResourceEmptyState
-					title={<>No local members</>}
-					description={<>Users may still have inherited access from a parent scope.</>}
-					icon={
-						<>
-							<IconUsers aria-hidden='true' />
-						</>
-					}
-				/>
+				<EmptyState title='No local members' description='Users may still have inherited access from a parent scope.' icon={<IconUsers aria-hidden='true' />} />
 			)}
 			{invitations.length > 0 && (
-				<section className='flex flex-col gap-3'>
-					<h2 className='text-xl font-semibold'>Pending invitations</h2>
+				<PageSection title='Pending invitations'>
 					<Table>
 						<Table.ScrollContainer>
 							<Table.Content aria-label='Pending invitations'>
@@ -299,7 +281,7 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 							</Table.Content>
 						</Table.ScrollContainer>
 					</Table>
-				</section>
+				</PageSection>
 			)}
 			<Modal
 				isOpen={Boolean(editing) || inviting}
@@ -461,6 +443,6 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 					</Modal.Container>
 				</Modal.Backdrop>
 			</Modal>
-		</section>
+		</Page>
 	);
 }

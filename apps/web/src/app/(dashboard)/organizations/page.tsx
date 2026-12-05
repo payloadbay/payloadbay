@@ -1,11 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { IconChevronRight } from "@tabler/icons-react";
+import { IconBuilding, IconChevronRight } from "@tabler/icons-react";
 import { useState, type FormEvent } from "react";
 import { Button, Form, TextField, Input, Label, FieldError, Table, Modal } from "@heroui/react";
 
 import { useDashboard } from "@components/shell/dashboard-context";
+import { Page } from "@components/ui/page-header";
+import { EmptyState } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 
@@ -41,46 +43,41 @@ export default function OrganizationsPage() {
 	}
 
 	return (
-		<section className='flex flex-col gap-6'>
-			<header>
-				<h1 className='text-3xl font-semibold'>Organizations</h1>
-				<p className='text-muted mt-2'>Choose an organization to manage its workspaces, members and shared code.</p>
-			</header>
-			<div className='flex flex-wrap items-end gap-3'>
-				<TextField aria-label='Search organizations' value={query} onChange={setQuery} className='min-w-0 flex-1'>
-					<Input variant='secondary' placeholder='Search organizations…' />
-				</TextField>
-				{canCreate && <Button onPress={() => setOpen(true)}>Create organization</Button>}
-			</div>
-			<Table>
-				<Table.ScrollContainer>
-					<Table.Content aria-label='Organizations' className='w-full'>
-						<Table.Header>
-							<Table.Column isRowHeader>Organization</Table.Column>
-							<Table.Column>Accessible workspaces</Table.Column>
-							<Table.Column aria-label='Open resource' className='w-12 text-right' />
-						</Table.Header>
-						<Table.Body>
-							{organizations
-								.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()))
-								.map((item) => (
-									<Table.Row id={item.id} key={item.id} href={"/organizations/" + item.id}>
-										<Table.Cell>
-											<Link href={"/organizations/" + item.id} className='flex items-center justify-between gap-3 font-medium'>
-												{item.name}
-											</Link>
-										</Table.Cell>
-										<Table.Cell>{workspaces.filter((workspace) => workspace.organization_id === item.id).length}</Table.Cell>
-										<Table.Cell className='w-12 text-right'>
-											<IconChevronRight size={18} aria-hidden='true' className='text-muted ml-auto' />
-										</Table.Cell>
-									</Table.Row>
-								))}
-						</Table.Body>
-					</Table.Content>
-				</Table.ScrollContainer>
-			</Table>
-			{!organizations.length && <p className='text-muted'>No organizations available. Workspace-only or project-only access does not grant organization access.</p>}
+		<Page title='Organizations' description='Choose an organization to manage its workspaces, members and shared code.' actions={canCreate && <Button onPress={() => setOpen(true)}>Create organization</Button>}>
+			<TextField aria-label='Search organizations' value={query} onChange={setQuery} className='max-w-sm'>
+				<Input variant='secondary' placeholder='Search organizations…' />
+			</TextField>
+			{organizations.length > 0 && (
+				<Table>
+					<Table.ScrollContainer>
+						<Table.Content aria-label='Organizations' className='w-full'>
+							<Table.Header>
+								<Table.Column isRowHeader>Organization</Table.Column>
+								<Table.Column>Accessible workspaces</Table.Column>
+								<Table.Column aria-label='Open resource' className='w-12 text-right' />
+							</Table.Header>
+							<Table.Body>
+								{organizations
+									.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()))
+									.map((item) => (
+										<Table.Row id={item.id} key={item.id} href={"/organizations/" + item.id}>
+											<Table.Cell>
+												<Link href={"/organizations/" + item.id} className='flex items-center justify-between gap-3 font-medium'>
+													{item.name}
+												</Link>
+											</Table.Cell>
+											<Table.Cell>{workspaces.filter((workspace) => workspace.organization_id === item.id).length}</Table.Cell>
+											<Table.Cell className='w-12 text-right'>
+												<IconChevronRight size={18} aria-hidden='true' className='text-muted ml-auto' />
+											</Table.Cell>
+										</Table.Row>
+									))}
+							</Table.Body>
+						</Table.Content>
+					</Table.ScrollContainer>
+				</Table>
+			)}
+			{!organizations.length && <EmptyState title='No organizations available' description='Workspace-only or project-only access does not grant organization access.' icon={<IconBuilding aria-hidden='true' />} />}
 			<Modal
 				isOpen={open}
 				onOpenChange={(next) => {
@@ -133,6 +130,6 @@ export default function OrganizationsPage() {
 					</Modal.Container>
 				</Modal.Backdrop>
 			</Modal>
-		</section>
+		</Page>
 	);
 }

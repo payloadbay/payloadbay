@@ -1,12 +1,12 @@
 "use client";
 
-import { LoadingState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { EmptyState, ErrorState, LoadingState } from "@components/ui/page-state";
 import { useFeedbackToast } from "@lib/feedback";
 import { use, useEffect, useCallback, useState, useRef, type PointerEvent, type FormEvent } from "react";
 import { notFound } from "next/navigation";
 import { useDragAndDrop } from "react-aria-components";
 import { Button, Form, TextField, Label, Input, FieldError, Tabs, NumberField, Checkbox, Table, Modal, Select, ListBox } from "@heroui/react";
-import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 import { IconCode, IconPlus, IconCopy, IconLock, IconCheck, IconGripVertical, IconArrowUp, IconArrowDown, IconPencil, IconInfoCircle } from "@tabler/icons-react";
 import { formatScript, formatScriptForDisplay, scriptDocument } from "@lib/script-document";
 import { useUnsavedChanges } from "@components/unsaved-changes";
@@ -110,7 +110,10 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 
 	const { dialog: unsavedDialog, confirmDiscard } = useUnsavedChanges(open && Boolean(savedEditor) && editorSnapshot !== savedEditor);
 
-	useFeedbackToast(error, notice, { error: "Code error", success: "Code status" });
+	const [loaded, setLoaded] = useState(false);
+
+	// A failed first load is explained inline with a retry; the toast covers later action failures.
+	useFeedbackToast(loaded ? error : "", notice, { error: "Code error", success: "Code status" });
 
 	const rights = selectedScope?.permissions ?? endpointScope?.permissions ?? [];
 	const canEdit = rights.includes("code.edit");
@@ -127,6 +130,7 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 		setModules(nextModules);
 		setBindings(nextBindings);
 		setEndpointScope(endpoint);
+		setLoaded(true);
 		setLoading(false);
 	}, []);
 
@@ -414,22 +418,34 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 
 	if (!valid) notFound();
 	if (loading) return <LoadingState label='Loading code…' size='page' />;
+	if (!loaded)
+		return (
+			<ErrorState
+				size='page'
+				title='Code is unavailable.'
+				description={error || undefined}
+				onRetry={() => {
+					setLoading(true);
+					void load();
+				}}
+			/>
+		);
 
 	return (
-		<section className='flex flex-col gap-6'>
-			{unsavedDialog}
-			<header className='flex flex-wrap items-start justify-between gap-4'>
-				<div>
-					<h1 className='text-3xl font-semibold'>Code and middleware</h1>
-					<p className='text-muted mt-2'>Manage shared helpers and middleware.</p>
-				</div>
-				{canEdit && ((tab === "modules" && scopeType !== "endpoint") || (tab === "middleware" && canPublish)) && (
+		<Page
+			title='Code and middleware'
+			description='Manage shared helpers and middleware.'
+			actions={
+				canEdit &&
+				((tab === "modules" && scopeType !== "endpoint") || (tab === "middleware" && canPublish)) && (
 					<Button onPress={start}>
 						<IconPlus size={18} />
 						{tab === "modules" ? "Create helper" : "Create middleware"}
 					</Button>
-				)}
-			</header>
+				)
+			}
+		>
+			{unsavedDialog}
 
 			{scopeType !== "endpoint" && (
 				<Tabs selectedKey={tab} onSelectionChange={(key) => setTab(key as "modules" | "middleware")}>
@@ -491,16 +507,7 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 						</Table.ScrollContainer>
 					</Table>
 				) : (
-					<ResourceEmptyState
-						className='border-border rounded-xl border border-dashed py-12'
-						title={<>No helpers available here</>}
-						description={<>Helpers from this organization and its parent customer scopes appear here. Create a helper, then import its version in a script.</>}
-						icon={
-							<>
-								<IconCode />
-							</>
-						}
-					/>
+					<EmptyState title='No helpers available here' description='Helpers from this organization and its parent scopes appear here. Create a helper, then import it in a script.' icon={<IconCode />} />
 				)
 			) : (
 				<div className='flex flex-col gap-3'>
@@ -613,7 +620,7 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 							</div>
 						</Table>
 					) : (
-						<ResourceEmptyState className='border-border rounded-xl border border-dashed py-12' title={<>No middleware yet</>} description={<>Add lifecycle code at this scope. Routes pin the effective chain when published.</>} />
+						<EmptyState title='No middleware yet' description='Add code that runs for every route at this level. A route uses the middleware that is in place when it is published.' icon={<IconCode />} />
 					)}
 				</div>
 			)}
@@ -815,6 +822,6 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 					</Modal.Container>
 				</Modal.Backdrop>
 			</Modal>
-		</section>
+		</Page>
 	);
 }

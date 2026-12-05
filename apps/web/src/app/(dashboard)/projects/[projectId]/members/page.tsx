@@ -1,20 +1,10 @@
 "use client";
 
 import { use } from "react";
-import { Alert } from "@heroui/react";
 import { MemberManager } from "@components/member-manager";
 import { useDashboard } from "@components/shell/dashboard-context";
-
-function UnavailableAlert({ message }: { message: string }) {
-	return (
-		<Alert status='danger' role='alert'>
-			<Alert.Indicator />
-			<Alert.Content>
-				<Alert.Description>{message}</Alert.Description>
-			</Alert.Content>
-		</Alert>
-	);
-}
+import { Page } from "@components/ui/page-header";
+import { ErrorState, NoAccessState } from "@components/ui/page-state";
 
 export default function ProjectMembersPage({ params }: { params: Promise<{ projectId: string }> }) {
 	const { projectId } = use(params);
@@ -22,8 +12,13 @@ export default function ProjectMembersPage({ params }: { params: Promise<{ proje
 	const { projects } = useDashboard();
 
 	const project = projects.find((project) => project.id === projectId);
-	if (!project) return <UnavailableAlert message='Project unavailable.' />;
-	if (!project.permissions.includes("members.manage")) return <UnavailableAlert message='You do not have permission to manage project members.' />;
+	if (!project) return <ErrorState title='Project unavailable.' description='It may have been removed, or you may no longer have access to it.' />;
+	if (!project.permissions.includes("members.manage"))
+		return (
+			<Page title='Project members'>
+				<NoAccessState title='You do not have permission to manage project members.' description='Ask a project administrator for access.' />
+			</Page>
+		);
 
 	return <MemberManager scope={{ type: "project", id: projectId }} held={project.permissions} />;
 }

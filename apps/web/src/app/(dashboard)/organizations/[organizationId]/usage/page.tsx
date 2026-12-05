@@ -3,9 +3,10 @@
 import { use, useEffect, useState } from "react";
 import { Button, Label, Table, Select, ListBox } from "@heroui/react";
 
-import { LoadingState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { PageSection } from "@components/ui/page-section";
+import { ErrorState, LoadingState } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
-import { useFeedbackToast } from "@lib/feedback";
 import { usageMetrics, type UsageMetric, type UsageReport } from "@contracts/usage";
 import type { OrganizationPolicy } from "@contracts/organization-policy";
 
@@ -32,8 +33,6 @@ export default function OrganizationUsagePage({ params }: { params: Promise<{ or
 	const error = failure?.key === requestKey ? failure.message : "";
 	const data = result?.key === requestKey ? result : null;
 
-	useFeedbackToast(error, "", { error: "Usage could not be loaded" });
-
 	useEffect(() => {
 		let active = true;
 		const to = new Date();
@@ -53,46 +52,42 @@ export default function OrganizationUsagePage({ params }: { params: Promise<{ or
 	}, [organizationId, hours, requestKey]);
 
 	return (
-		<section className='flex flex-col gap-6'>
-			<header>
-				<h1 className='text-3xl font-semibold'>Usage and limits</h1>
-				<p className='text-muted mt-2'>Operational counts for this organization. Retries count as attempts; a replay creates a new execution. Counts are stored locally.</p>
-			</header>
-			<div className='flex flex-wrap items-end gap-3'>
-				<Select className='w-full sm:w-56' variant='secondary' id='usage-window' aria-label='Usage window' value={hours} onChange={(key) => setHours(String(key ?? ""))}>
-					<Label htmlFor='usage-window'>Usage window</Label>
-					<Select.Trigger>
-						<Select.Value />
-						<Select.Indicator />
-					</Select.Trigger>
-					<Select.Popover>
-						<ListBox>
-							<ListBox.Item id='24'>
-								Last 24 hours
-								<ListBox.ItemIndicator />
-							</ListBox.Item>
-							<ListBox.Item id='168'>
-								Last 7 days
-								<ListBox.ItemIndicator />
-							</ListBox.Item>
-							<ListBox.Item id='720'>
-								Last 30 days
-								<ListBox.ItemIndicator />
-							</ListBox.Item>
-						</ListBox>
-					</Select.Popover>
-				</Select>
+		<Page
+			title='Usage and limits'
+			description='Operational counts for this organization. Retries count as attempts; a replay creates a new execution.'
+			actions={
 				<Button variant='secondary' onPress={() => setAttempt((value) => value + 1)}>
 					Refresh
 				</Button>
-			</div>
+			}
+		>
+			<Select className='w-full sm:w-56' variant='secondary' id='usage-window' aria-label='Usage window' value={hours} onChange={(key) => setHours(String(key ?? ""))}>
+				<Label htmlFor='usage-window'>Usage window</Label>
+				<Select.Trigger>
+					<Select.Value />
+					<Select.Indicator />
+				</Select.Trigger>
+				<Select.Popover>
+					<ListBox>
+						<ListBox.Item id='24'>
+							Last 24 hours
+							<ListBox.ItemIndicator />
+						</ListBox.Item>
+						<ListBox.Item id='168'>
+							Last 7 days
+							<ListBox.ItemIndicator />
+						</ListBox.Item>
+						<ListBox.Item id='720'>
+							Last 30 days
+							<ListBox.ItemIndicator />
+						</ListBox.Item>
+					</ListBox>
+				</Select.Popover>
+			</Select>
 			{!data && !error ? (
 				<LoadingState label='Loading usage…' size='page' />
 			) : !data ? (
-				<div className='flex min-h-48 flex-col items-center justify-center gap-3 text-center'>
-					<p>Usage is unavailable.</p>
-					<Button onPress={() => setAttempt((value) => value + 1)}>Try again</Button>
-				</div>
+				<ErrorState title='Usage is unavailable.' description={error} retryLabel='Try again' onRetry={() => setAttempt((value) => value + 1)} size='page' />
 			) : (
 				<>
 					<p className='text-muted text-sm'>
@@ -118,11 +113,7 @@ export default function OrganizationUsagePage({ params }: { params: Promise<{ or
 							</Table.Content>
 						</Table.ScrollContainer>
 					</Table>
-					<section className='flex flex-col gap-3'>
-						<h2 className='text-xl font-semibold'>Current limits</h2>
-						<p className='text-muted text-sm'>
-							{data.policy.deploymentMode === "self_hosted" ? "Self-hosted instance" : "Hosted instance"} / Policy {data.policy.version === 0 ? "defaults" : `revision ${data.policy.version}`}. Instance operators manage these limits. Already accepted work is retained.
-						</p>
+					<PageSection title='Current limits' description='Instance operators manage these limits. Work that was already accepted is kept.'>
 						<Table>
 							<Table.ScrollContainer>
 								<Table.Content aria-label='Organization limits' className='w-full'>
@@ -156,9 +147,9 @@ export default function OrganizationUsagePage({ params }: { params: Promise<{ or
 								Acceptance window (UTC): {data.policy.limits.admission.from} – {data.policy.limits.admission.to}. This window does not reset automatically.
 							</p>
 						)}
-					</section>
+					</PageSection>
 				</>
 			)}
-		</section>
+		</Page>
 	);
 }

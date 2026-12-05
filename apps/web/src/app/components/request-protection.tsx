@@ -7,8 +7,9 @@ import { IconShield, IconFilter, IconGauge, IconArrowDown, IconArrowUp, IconArro
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 import { useUnsavedChanges } from "@components/unsaved-changes";
-import { AppSection } from "@components/ui/app-section";
-import { LoadingState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { PageSection } from "@components/ui/page-section";
+import { EmptyState, ErrorState, LoadingState } from "@components/ui/page-state";
 import { ConditionBuilder, RuleNumber, RuleSelect } from "@components/request-condition-builder";
 import { useTableReorder } from "@components/ui/use-table-reorder";
 import { ingressPolicy, ingressRule, ingressRateRule, filterTemplates, formatCondition, newConditionGroup, protectionTestInput, type IngressPolicy, type IngressRule, type IngressRateRule, type ProtectionScope } from "@contracts/ingress-policy";
@@ -81,7 +82,8 @@ export function RequestProtection({ scope }: { scope: ProtectionScope }) {
 
 	const { dialog } = useUnsavedChanges(dirty);
 
-	useFeedbackToast(error, notice);
+	// A failed first load is explained inline with a retry; the toast covers later action failures.
+	useFeedbackToast(saved ? error : "", notice);
 
 	useEffect(() => {
 		let active = true;
@@ -187,23 +189,13 @@ export function RequestProtection({ scope }: { scope: ProtectionScope }) {
 		}
 	}
 
-	if (!saved)
-		return error ? (
-			<div className='flex min-h-48 flex-col items-center justify-center gap-3'>
-				<p>Request protection is unavailable.</p>
-				<Button onPress={() => setRetry((value) => value + 1)}>Retry</Button>
-			</div>
-		) : (
-			<LoadingState label='Loading request protection…' size='page' />
-		);
+	if (!saved) return error ? <ErrorState title='Request protection is unavailable.' description={error} size='page' onRetry={() => setRetry((value) => value + 1)} /> : <LoadingState label='Loading request protection…' size='page' />;
 
 	return (
-		<section className='flex min-w-0 flex-col gap-6'>
-			{dialog}
-			<header className='flex flex-wrap items-start justify-between gap-3'>
-				<div>
-					<h1 className='text-3xl font-semibold'>Request protection</h1>
-				</div>
+		<Page
+			title='Request protection'
+			description='Choose which requests this resource accepts and how many a sender can make.'
+			actions={
 				<Button
 					variant='secondary'
 					onPress={() => {
@@ -215,9 +207,11 @@ export function RequestProtection({ scope }: { scope: ProtectionScope }) {
 					<IconFlask size={18} />
 					Test request
 				</Button>
-			</header>
+			}
+		>
+			{dialog}
 			{saved.inherited.length > 0 && (
-				<AppSection icon={<IconShield size={20} />} title='Inherited protection' description='Review rules applied by parent resources.'>
+				<PageSection card icon={<IconShield size={20} />} title='Inherited protection' description='Review rules applied by parent resources.'>
 					{saved.inherited.map((parent) => (
 						<section key={parent.scope.type + parent.scope.id} className='space-y-2 rounded-xl border border-separator p-3'>
 							<div className='flex flex-wrap items-center justify-between gap-2'>
@@ -252,9 +246,10 @@ export function RequestProtection({ scope }: { scope: ProtectionScope }) {
 							</div>
 						</section>
 					))}
-				</AppSection>
+				</PageSection>
 			)}
-			<AppSection
+			<PageSection
+				card
 				icon={<IconFilter size={20} />}
 				title='Request filters'
 				description='Choose which requests this resource accepts or blocks.'
@@ -297,8 +292,9 @@ export function RequestProtection({ scope }: { scope: ProtectionScope }) {
 					/>
 				)}
 				<ProtectionRuleTable kind='filter' items={policy.rules} disabled={busy} onChange={(rules) => setPolicy((current) => ({ ...current, rules }))} onEdit={openRule} onToggle={(id, enabled) => setPolicy((current) => ({ ...current, rules: current.rules.map((item) => (item.id === id ? { ...item, enabled } : item)) }))} onDelete={(id) => setPolicy((current) => ({ ...current, rules: current.rules.filter((item) => item.id !== id) }))} />
-			</AppSection>
-			<AppSection
+			</PageSection>
+			<PageSection
+				card
 				icon={<IconGauge size={20} />}
 				title='Rate limits'
 				description='Control how many requests a sender can make.'
@@ -310,7 +306,7 @@ export function RequestProtection({ scope }: { scope: ProtectionScope }) {
 				}
 			>
 				<ProtectionRuleTable kind='rate' items={policy.rateLimits} disabled={busy} onChange={(rateLimits) => setPolicy((current) => ({ ...current, rateLimits }))} onEdit={openRate} onToggle={(id, enabled) => setPolicy((current) => ({ ...current, rateLimits: current.rateLimits.map((item) => (item.id === id ? { ...item, enabled } : item)) }))} onDelete={(id) => setPolicy((current) => ({ ...current, rateLimits: current.rateLimits.filter((item) => item.id !== id) }))} />
-			</AppSection>
+			</PageSection>
 			<div className='flex justify-center sm:justify-end'>
 				<Button isDisabled={busy || !dirty || !ingressPolicy.safeParse(policy).success} onPress={() => void save()}>
 					Save request protection
@@ -512,7 +508,7 @@ export function RequestProtection({ scope }: { scope: ProtectionScope }) {
 					</Modal.Container>
 				</Modal.Backdrop>
 			</Modal>
-		</section>
+		</Page>
 	);
 }
 
@@ -546,7 +542,7 @@ function ProtectionRuleTable<T extends IngressRule | IngressRateRule>({ kind, it
 						<Table.Column className='hidden sm:table-cell'>{kind === "filter" ? "Action" : "Limit"}</Table.Column>
 						<Table.Column className='w-24 text-right'>Actions</Table.Column>
 					</Table.Header>
-					<Table.Body items={items} dependencies={[disabled, ordering.visual, items]} renderEmptyState={() => <div className='p-4 text-center text-muted'>{kind === "filter" ? "No request filters yet." : "No rate limits yet."}</div>}>
+					<Table.Body items={items} dependencies={[disabled, ordering.visual, items]} renderEmptyState={() => <EmptyState bare title={kind === "filter" ? "No request filters yet." : "No rate limits yet."} description={kind === "filter" ? "Add a rule to accept or block matching requests." : "Add a limit to cap how many requests a sender can make."} />}>
 						{(item) => {
 							const summary = "action" in item ? (item.action === "block" ? "Block" : "Skip filters") : `${item.requests} / ${item.windowSeconds}s${item.algorithm === "token_bucket" ? " / burst " + item.burst : ""}`;
 
