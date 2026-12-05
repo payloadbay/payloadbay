@@ -84,7 +84,9 @@ export function DashboardLayout({ navigation, children, brand, header, navigatio
 
 	return (
 		<div className={`pb-layout ${className ?? ""} ${collapsed ? "pb-layout-collapsed" : ""} ${fullscreen ? "pb-layout-fullscreen" : ""}`} data-side={side} data-motion={reduced ? "reduced" : "enabled"} style={{ "--pb-navigation-width": `${width}px`, "--pb-navigation-background": background } as CSSProperties}>
-			<aside className='pb-desktop-sidebar'>{content}</aside>
+			<aside className='pb-desktop-sidebar' aria-label={`${navigationLabel} sidebar`}>
+				{content}
+			</aside>
 			<header className='pb-layout-header'>
 				{header ? (
 					header(toggleNavigation)
