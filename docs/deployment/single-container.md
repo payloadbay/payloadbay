@@ -80,3 +80,14 @@ changes.
 
 The data lives in the `postgres` volume. Back it up with the procedure in
 [backup](backup.md), together with the encryption key.
+
+## Published image (when available)
+
+The [single-container image workflow](../../.github/workflows/single-container-image.yml)
+builds this same image for `linux/amd64` and `linux/arm64`. A maintainer publishes
+it manually to `ghcr.io/payloadbay/payloadbay:<version>`, with an SBOM, provenance
+attestations and OCI labels (source, version, revision, license `AGPL-3.0-only`).
+No `latest` tag is created. Nothing is published until a maintainer runs the
+protected publish job; until then build from source as described above. See
+[single-container image publication](../releases/single-container-image.md) for the
+maintainer procedure.
