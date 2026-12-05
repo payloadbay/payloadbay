@@ -5,7 +5,7 @@ import { PageSection } from "@components/ui/page-section";
 import { EmptyState, ErrorState, LoadingState } from "@components/ui/page-state";
 import { useFeedbackToast } from "@lib/feedback";
 import { use, useState, useEffect, useCallback, type FormEvent } from "react";
-import { AlertDialog, Button, Table, Form, TextField, Label, Input, FieldError, Modal, Tooltip, Chip } from "@heroui/react";
+import { AlertDialog, Button, Table, Form, TextField, Label, Input, FieldError, Modal, Tooltip, Chip, Select, ListBox } from "@heroui/react";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { IconRoute, IconPlus, IconPlugConnected, IconPencil, IconChevronRight, IconTrash } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
@@ -19,7 +19,10 @@ type IngressRoute = {
 	active_publication_id: string | null;
 	paused: boolean;
 	config_version: number;
+	forward_group_id?: string | null;
+	forward_group_name?: string | null;
 };
+type TargetGroupChoice = { id: string; name: string };
 type DestinationDetail = Awaited<ReturnType<typeof getDestination>>;
 
 type Destination = {
@@ -35,6 +38,8 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 	const [project, setProject] = useState<ProjectSummary | null>(null);
 	const [routes, setRoutes] = useState<IngressRoute[]>([]);
 	const [destinations, setDestinations] = useState<Destination[]>([]);
+	const [groups, setGroups] = useState<TargetGroupChoice[]>([]);
+	const [routeGroup, setRouteGroup] = useState("");
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");
 	const [form, setForm] = useState<"route" | "destination" | null>(null);
@@ -68,12 +73,13 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 	// A failed first load is explained inline with a retry; the toast covers later action failures.
 	useFeedbackToast(project ? error : "", "", { error: "Project error", success: "Success" });
 
-	const fetchData = useCallback(() => Promise.all([api<ProjectSummary>("/projects/" + projectId), api<IngressRoute[]>("/projects/" + projectId + "/endpoints"), api<Destination[]>("/projects/" + projectId + "/destinations")]), [projectId]);
+	const fetchData = useCallback(() => Promise.all([api<ProjectSummary>("/projects/" + projectId), api<IngressRoute[]>("/projects/" + projectId + "/endpoints"), api<Destination[]>("/projects/" + projectId + "/destinations"), api<TargetGroupChoice[]>("/projects/" + projectId + "/target-groups").catch(() => [])]), [projectId]);
 
-	const receive = useCallback(([p, r, d]: [ProjectSummary, IngressRoute[], Destination[]]) => {
+	const receive = useCallback(([p, r, d, g]: [ProjectSummary, IngressRoute[], Destination[], TargetGroupChoice[]]) => {
 		setProject(p);
 		setRoutes(r);
 		setDestinations(d);
+		setGroups(g);
 		setError("");
 		setLoading(false);
 	}, []);
@@ -126,7 +132,8 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 						isDefault: editingDestination.isDefault,
 					},
 				});
-			} else await api("/projects/" + projectId + (form === "route" ? "/endpoints" : "/destinations"), { method: "POST", json: form === "route" ? { name, slug } : { name, url } });
+			} else if (form === "route" && routeGroup) await api("/projects/" + projectId + "/forward-endpoints", { method: "POST", json: { name, slug, groupId: routeGroup } });
+			else await api("/projects/" + projectId + (form === "route" ? "/endpoints" : "/destinations"), { method: "POST", json: form === "route" ? { name, slug } : { name, url } });
 			setForm(null);
 			setName("");
 			setSlug("");
@@ -145,6 +152,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 		setName("");
 		setSlug("");
 		setUrl("");
+		setRouteGroup("");
 		setError("");
 	}
 
@@ -205,11 +213,36 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 											<FieldError />
 										</TextField>
 										{form === "route" ? (
-											<TextField isRequired value={slug} onChange={setSlug} pattern='[a-z0-9][a-z0-9-]*'>
-												<Label>Slug</Label>
-												<Input variant='secondary' />
-												<FieldError />
-											</TextField>
+											<>
+												<TextField isRequired value={slug} onChange={setSlug} pattern='[a-z0-9][a-z0-9-]*'>
+													<Label>Slug</Label>
+													<Input variant='secondary' />
+													<FieldError />
+												</TextField>
+												{groups.length > 0 && (
+													<Select variant='secondary' fullWidth aria-label='Deliver events to' value={routeGroup || "scripts"} onChange={(key) => setRouteGroup(key === "scripts" ? "" : String(key))}>
+														<Label>Deliver events to</Label>
+														<Select.Trigger>
+															<Select.Value />
+															<Select.Indicator />
+														</Select.Trigger>
+														<Select.Popover>
+															<ListBox>
+																<ListBox.Item id='scripts' textValue='Destinations, with my own scripts'>
+																	Destinations, with my own scripts
+																	<ListBox.ItemIndicator />
+																</ListBox.Item>
+																{groups.map((group) => (
+																	<ListBox.Item key={group.id} id={group.id} textValue={"Target group " + group.name}>
+																		Target group: {group.name}
+																		<ListBox.ItemIndicator />
+																	</ListBox.Item>
+																))}
+															</ListBox>
+														</Select.Popover>
+													</Select>
+												)}
+											</>
 										) : (
 											<TextField isRequired type='url' value={url} onChange={setUrl}>
 												<Label>Destination URL</Label>
@@ -331,6 +364,11 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 													<Chip size='sm' color={route.active_publication_id ? "success" : "default"}>
 														{route.active_publication_id ? "Published" : "Draft"}
 													</Chip>
+													{route.forward_group_name && (
+														<Chip size='sm' variant='soft'>
+															Forwards to {route.forward_group_name}
+														</Chip>
+													)}
 													{route.paused && (
 														<Chip size='sm' color='warning'>
 															Delivery paused

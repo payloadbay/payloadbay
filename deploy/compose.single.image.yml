@@ -1,0 +1,80 @@
+# Single-container alpha deployment from the published, version-pinned images: the same services, volumes and
+# environment as compose.single.yml, but nothing is built from source. Use it on a host that should run a released
+# version (for example the hosted instance on Coolify). No repository checkout is needed beyond this file.
+#
+# Pin PAYLOADBAY_IMAGE and PAYLOADBAY_MIGRATOR_IMAGE to the same released version, ideally by digest
+# (ghcr.io/payloadbay/payloadbay:<version>@sha256:<digest>). The defaults below are placeholders for the first
+# alpha, never `latest`; set both variables explicitly. See docs/deployment/single-container.md.
+#
+# The `schema` service applies the reviewed release migrations on every deploy and refuses a database that is newer
+# than the image. Back up before upgrading; see docs/deployment/upgrades.md.
+# Registration is invitation-only by default. Script features need the executor and are unavailable in this mode;
+# forwarding to health-checked targets does not.
+x-restricted: &restricted
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=134217728,mode=1777"]
+  pids_limit: 256
+  mem_limit: 1g
+  restart: unless-stopped
+
+x-runtime: &runtime
+  DATABASE_URL: postgres://payloadbay:${POSTGRES_PASSWORD:?}@${SERVICE_NAME_POSTGRES:-postgres}:5432/payloadbay
+  PUBLIC_URL: ${PUBLIC_URL:?Set the public HTTPS URL}
+  BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?}
+  PAYLOADBAY_ENCRYPTION_KEY: ${PAYLOADBAY_ENCRYPTION_KEY:?}
+  PAYLOADBAY_BOOTSTRAP_SECRET: ${PAYLOADBAY_BOOTSTRAP_SECRET:?}
+  PAYLOADBAY_EXECUTOR: disabled
+  # Operator stack defaults to self-hosted (the instance owner manages every organization). Set hosted for a multi-customer service.
+  PAYLOADBAY_DEPLOYMENT_MODE: ${PAYLOADBAY_DEPLOYMENT_MODE:-self-hosted}
+  # Mail goes through the useSend API when USESEND_API_KEY is set, otherwise through SMTP. Set one of the two.
+  EMAIL_FROM: ${EMAIL_FROM:-}
+  USESEND_BASE_URL: ${USESEND_BASE_URL:-}
+  USESEND_API_KEY: ${USESEND_API_KEY:-}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_SECURE: ${SMTP_SECURE:-false}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+
+services:
+  postgres:
+    image: postgres:17.12-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+    environment:
+      POSTGRES_USER: payloadbay
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: payloadbay
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payloadbay -d payloadbay"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+  schema:
+    image: ${PAYLOADBAY_MIGRATOR_IMAGE:-ghcr.io/payloadbay/payloadbay-migrator:0.1.0-alpha.1}
+    environment:
+      MIGRATION_DATABASE_URL: postgres://payloadbay:${POSTGRES_PASSWORD:?}@${SERVICE_NAME_POSTGRES:-postgres}:5432/payloadbay
+      # Only for a database that an earlier build initialized without migration history; see docs/deployment/upgrades.md.
+      PAYLOADBAY_MIGRATION_BASELINE: ${PAYLOADBAY_MIGRATION_BASELINE:-}
+    depends_on:
+      postgres: {condition: service_healthy}
+    restart: "no"
+  payload-bay:
+    <<: *restricted
+    image: ${PAYLOADBAY_IMAGE:-ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1}
+    environment: *runtime
+    expose: ["3000"]
+    depends_on:
+      schema: {condition: service_completed_successfully}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+volumes:
+  postgres:

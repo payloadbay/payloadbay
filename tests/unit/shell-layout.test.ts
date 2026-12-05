@@ -72,6 +72,7 @@ test("a project page resolves its ancestry and contextual groups", () => {
 	expect(project.groups.map((group) => group.label)).toEqual(["Settings", "Observe and troubleshoot", "Publish and history", "Automation"]);
 	expect(project.groups[3].items.map((item) => item.id)).toEqual(["project-notifications"]);
 	expect(project.groups[1].items.map((item) => item.id)).toEqual(expect.arrayContaining(["project-events", "scoped-audit"]));
+	expect(project.groups[0].items.map((item) => item.id)).toContain("project-targets");
 });
 
 test("a route page lists route sections and the middleware link with the route title", () => {
@@ -151,6 +152,7 @@ test("breadcrumb ladder labels every kind of page", () => {
 	expect(crumbs("/workspaces/w1/notifications", { organization, workspace })).toEqual(["Overview", "Org", "Space", "Notification rules"]);
 	expect(crumbs("/projects/p1/protection", { organization, workspace, project })).toEqual(["Overview", "Org", "Space", "Proj", "Request protection"]);
 	expect(crumbs("/projects/p1/members", { organization, workspace, project })).toEqual(["Overview", "Org", "Space", "Proj", "Project members"]);
+	expect(crumbs("/projects/p1/targets", { organization, workspace, project })).toEqual(["Overview", "Org", "Space", "Proj", "Delivery targets"]);
 	expect(crumbs("/code/project/p1", { organization, workspace, project })).toEqual(["Overview", "Org", "Space", "Proj", "Code and middleware"]);
 	expect(crumbs("/projects/p1", { organization, workspace, project })).toEqual(["Overview", "Org", "Space", "Proj"]);
 

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -20,44 +20,63 @@ interface Job {
 	steps: Step[];
 }
 
+const yaml = (file: string) => JSON.parse(execFileSync("bun", ["-e", `console.log(JSON.stringify(Bun.YAML.parse(await Bun.file("${file}").text())))`], { encoding: "utf8" }));
+
 const path = ".github/workflows/single-container-image.yml";
 const source = readFileSync(path, "utf8");
-const workflow = JSON.parse(execFileSync("bun", ["-e", `console.log(JSON.stringify(Bun.YAML.parse(await Bun.file("${path}").text())))`], { encoding: "utf8" })) as {
-	on: { pull_request: { paths: string[] }; push: { tags: string[] }; workflow_dispatch: { inputs: Record<string, { type: string; default: boolean; required: boolean }> } };
+const workflow = yaml(path) as {
+	on: {
+		pull_request: { paths: string[] };
+		release: { types: string[] };
+		workflow_dispatch: unknown;
+		push?: unknown;
+	};
 	permissions: Record<string, string>;
 	jobs: Record<string, Job>;
 };
 const publish = workflow.jobs.publish;
+const validate = workflow.jobs.validate;
 const build = workflow.jobs["build-test"];
 
 const pushing = (step: Step) => step.with?.push === true || step.with?.push === "true";
 
-test("SI01 the workflow builds on pull requests and version tags and offers a manual boolean publish input", () => {
-	assert.deepEqual(workflow.on.push.tags, ["v*"]);
+test("SI01 the workflow builds on pull requests, publishes only on a published release and keeps manual runs as a dry run", () => {
+	assert.deepEqual(workflow.on.release.types, ["published"]);
+	assert.equal(workflow.on.push, undefined);
 	assert.ok(workflow.on.pull_request.paths.includes("deploy/Dockerfile.single"));
-	assert.equal(workflow.on.workflow_dispatch.inputs.publish.type, "boolean");
-	assert.equal(workflow.on.workflow_dispatch.inputs.publish.default, false);
-	assert.deepEqual(Object.keys(workflow.on.workflow_dispatch.inputs), ["publish"]);
+	assert.ok(workflow.on.pull_request.paths.includes("deploy/Dockerfile.migrator"));
+	assert.ok(workflow.on.pull_request.paths.includes("deploy/compose.single.image.yml"));
+	assert.ok(workflow.on.pull_request.paths.includes("scripts/release/resolve-release.sh"));
+	assert.ok("workflow_dispatch" in workflow.on);
+	assert.equal(workflow.on.workflow_dispatch === null || workflow.on.workflow_dispatch === undefined, true, "a manual run takes no inputs and cannot ask to publish");
+	assert.doesNotMatch(source, /inputs\./);
 });
 
 test("SI02 only the publish job pushes, and the build and test job never does", () => {
 	assert.equal(build.steps.filter(pushing).length, 0);
 	assert.ok(build.steps.some((step) => step.with?.load === true));
-	assert.equal(publish.steps.filter(pushing).length, 1);
+	assert.equal(publish.steps.filter(pushing).length, 2);
+	assert.equal(validate.steps.filter(pushing).length, 0);
 	assert.equal(publish.steps.filter((step) => step.uses?.startsWith("docker/login-action@")).length, 1);
 	assert.equal(build.steps.filter((step) => step.uses?.startsWith("docker/login-action@")).length, 0);
 	assert.doesNotMatch(build.steps.map((step) => step.run ?? "").join("\n"), /docker (push|login)|--push/);
 });
 
-test("SI03 publishing requires manual dispatch, the explicit input, a version tag, the build job and the protected environment", () => {
+test("SI03 publishing requires a published release, a validated tag and commit, the build job and the protected environment", () => {
 	assert.equal(publish.environment, "release");
-	assert.deepEqual([publish.needs].flat(), ["build-test"]);
-	assert.equal(publish.if, "github.event_name == 'workflow_dispatch' && inputs.publish == true && startsWith(github.ref, 'refs/tags/v')");
+	assert.deepEqual([publish.needs].flat().sort(), ["build-test", "validate"]);
+	assert.equal(publish.if, "github.event_name == 'release'");
+	assert.equal(validate.if, "github.event_name == 'release'");
 	assert.equal(build.environment, undefined);
+	assert.equal(validate.environment, undefined);
 	assert.ok(!Object.keys(workflow.jobs).some((name) => name !== "publish" && workflow.jobs[name].environment === "release"));
-	const guard = publish.steps.find((step) => step.run?.includes("merge-base --is-ancestor"));
-	assert.ok(guard);
-	assert.match(guard.run!, /\^v\[0-9\]\+/);
+	const runs = validate.steps.map((step) => step.run ?? "").join("\n");
+	assert.match(runs, /resolve-release\.sh/);
+	assert.match(runs, /merge-base --is-ancestor "\$tagged" origin\/master/);
+	assert.match(runs, /"CI validation" and \.conclusion == "success"/);
+	assert.match(runs, /GITHUB_SHA/);
+	assert.ok(validate.steps.some((step) => (step as { env?: Record<string, string> }).env?.TAG === "${{ github.event.release.tag_name }}"));
+	assert.ok(validate.steps.some((step) => (step as { env?: Record<string, string> }).env?.PRERELEASE === "${{ github.event.release.prerelease }}"));
 });
 
 test("SI04 every action is pinned to a full commit SHA with a version comment", () => {
@@ -66,9 +85,10 @@ test("SI04 every action is pinned to a full commit SHA with a version comment", 
 	for (const line of uses) assert.match(line, /uses: [\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+$/);
 });
 
-test("SI05 permissions are minimal and elevated scopes exist only in the publish job", () => {
+test("SI05 permissions are minimal and elevated scopes exist only where needed", () => {
 	assert.deepEqual(workflow.permissions, { contents: "read" });
 	assert.deepEqual(build.permissions, { contents: "read" });
+	assert.deepEqual(validate.permissions, { contents: "read", checks: "read" });
 	assert.deepEqual(publish.permissions, {
 		contents: "read",
 		packages: "write",
@@ -82,18 +102,30 @@ test("SI05 permissions are minimal and elevated scopes exist only in the publish
 	for (const job of Object.values(workflow.jobs)) for (const step of job.steps) if (step.uses?.startsWith("actions/checkout@")) assert.equal(step.with?.["persist-credentials"], false);
 });
 
-test("SI06 the published image is multi-architecture with SBOM, provenance, attestation and OCI labels", () => {
-	const push = publish.steps.find(pushing)!;
-	assert.equal(push.with?.platforms, "linux/amd64,linux/arm64");
-	assert.equal(push.with?.sbom, true);
-	assert.equal(push.with?.provenance, "mode=max");
-	assert.equal(push.with?.file, "deploy/Dockerfile.single");
-	assert.match(String(push.with?.tags), /^\$\{\{ env\.IMAGE \}\}:\$\{\{ steps\.version\.outputs\.version \}\}$/);
-	for (const label of ["source", "version", "revision", "licenses"]) assert.match(String(push.with?.labels), new RegExp(`org\\.opencontainers\\.image\\.${label}=`));
-	assert.match(String(push.with?.labels), /licenses=AGPL-3\.0-only/);
-	assert.ok(publish.steps.some((step) => step.uses?.startsWith("actions/attest-build-provenance@") && step.with?.["push-to-registry"] === true));
+test("SI06 the published images are multi-architecture with SBOM, provenance, attestation and OCI labels, and never an unconditional latest", () => {
+	const pushes = publish.steps.filter(pushing);
+	assert.deepEqual(
+		pushes.map((step) => step.with?.file),
+		["deploy/Dockerfile.single", "deploy/Dockerfile.migrator"],
+	);
+	assert.deepEqual(
+		pushes.map((step) => step.with?.tags),
+		["${{ steps.tags.outputs.app }}", "${{ steps.tags.outputs.migrator }}"],
+	);
+	for (const push of pushes) {
+		assert.equal(push.with?.platforms, "linux/amd64,linux/arm64");
+		assert.equal(push.with?.sbom, true);
+		assert.equal(push.with?.provenance, "mode=max");
+		for (const label of ["source", "version", "revision", "licenses"]) assert.match(String(push.with?.labels), new RegExp(`org\\.opencontainers\\.image\\.${label}=`));
+		assert.match(String(push.with?.labels), /licenses=AGPL-3\.0-only/);
+		assert.match(String(push.with?.labels), /version=\$\{\{ needs\.validate\.outputs\.version \}\}/);
+	}
+
+	assert.equal(publish.steps.filter((step) => step.uses?.startsWith("actions/attest-build-provenance@") && step.with?.["push-to-registry"] === true).length, 2);
 	assert.match(source, /IMAGE: ghcr\.io\/payloadbay\/payloadbay\n/);
-	assert.doesNotMatch(source, /:latest|latest/);
+	assert.match(source, /MIGRATOR_IMAGE: ghcr\.io\/payloadbay\/payloadbay-migrator\n/);
+	assert.doesNotMatch(source, /latest/, "latest is decided only by resolve-release.sh");
+	assert.match(publish.steps.map((step) => step.run ?? "").join("\n"), /imagetools inspect .* already exists/s);
 });
 
 test("SI07 the build job smoke-tests the loaded image against a throwaway PostgreSQL", () => {
@@ -102,7 +134,123 @@ test("SI07 the build job smoke-tests the loaded image against a throwaway Postgr
 	assert.match(run, /--no-build/);
 	assert.match(run, /scripts\/release\/smoke-single\.sh/);
 	assert.match(run, /compose.*down --volumes/);
-	assert.ok(build.steps.some((step) => step.if === "github.event_name != 'pull_request'" && step.with?.platforms === "linux/amd64,linux/arm64" && !pushing(step)));
+	assert.ok(build.steps.some((step) => step.if === "github.event_name != 'pull_request'" && step.with?.platforms === "linux/amd64,linux/arm64" && step.with?.file === "deploy/Dockerfile.single" && !pushing(step)));
+	assert.ok(build.steps.some((step) => step.if === "github.event_name != 'pull_request'" && step.with?.platforms === "linux/amd64,linux/arm64" && step.with?.file === "deploy/Dockerfile.migrator" && !pushing(step)));
+});
+
+interface Resolved {
+	status: number | null;
+	stderr: string;
+	version: string;
+	channel: string;
+	suffixes: string[];
+}
+
+function resolve(tag: string, prerelease: boolean | string, existing: string[] = []): Resolved {
+	const result = spawnSync("bash", ["scripts/release/resolve-release.sh"], {
+		encoding: "utf8",
+		env: {
+			PATH: process.env.PATH ?? "",
+			TAG: tag,
+			PRERELEASE: String(prerelease),
+			EXISTING_TAGS: existing.join("\n"),
+		},
+	});
+	const text = result.stdout;
+
+	return {
+		status: result.status,
+		stderr: result.stderr,
+		version: text.match(/^version=(.*)$/m)?.[1] ?? "",
+		channel: text.match(/^channel=(.*)$/m)?.[1] ?? "",
+		suffixes: (text.match(/suffixes<<EOF_SUFFIXES\n([\s\S]*?)\nEOF_SUFFIXES/)?.[1] ?? "").split("\n").filter(Boolean),
+	};
+}
+
+test("SI10 the first alpha is the exact version plus the alpha channel and never latest or a major tag", () => {
+	const first = resolve("v0.1.0-alpha.1", true, ["v0.1.0-alpha.1"]);
+	assert.equal(first.status, 0);
+	assert.equal(first.version, "0.1.0-alpha.1");
+	assert.equal(first.channel, "alpha");
+	assert.deepEqual(first.suffixes, ["0.1.0-alpha.1", "alpha"]);
+	assert.deepEqual(resolve("v1.0.0-beta.2", true).suffixes, ["1.0.0-beta.2", "beta"]);
+	assert.deepEqual(resolve("v1.0.0-rc.1", true).suffixes, ["1.0.0-rc.1", "rc"]);
+});
+
+test("SI11 a stable release moves the minor, major and latest tags only when it is the newest in that line", () => {
+	assert.deepEqual(resolve("v1.2.3", false, ["v1.2.3", "v1.2.2", "v1.1.9", "v0.9.0"]).suffixes, ["1.2.3", "1.2", "1", "latest"]);
+	assert.deepEqual(resolve("v1.2.3", false, ["v1.2.3", "v1.2.4"]).suffixes, ["1.2.3"]);
+	assert.deepEqual(resolve("v1.1.9", false, ["v1.1.9", "v1.2.0"]).suffixes, ["1.1.9", "1.1"]);
+	assert.deepEqual(resolve("v1.9.9", false, ["v1.9.9", "v2.0.0"]).suffixes, ["1.9.9", "1.9", "1"]);
+	assert.deepEqual(resolve("v2.0.0", false, ["v2.0.0", "v1.9.9", "v2.0.0-rc.1"]).suffixes, ["2.0.0", "2.0", "2", "latest"]);
+	assert.deepEqual(resolve("v1.0.0", false).suffixes, ["1.0.0", "1.0", "1", "latest"]);
+});
+
+test("SI12 an older prerelease does not take over its channel tag, and no prerelease ever gets latest", () => {
+	assert.deepEqual(resolve("v0.1.0-alpha.1", true, ["v0.1.0-alpha.1", "v0.1.0-alpha.2"]).suffixes, ["0.1.0-alpha.1"]);
+	assert.deepEqual(resolve("v0.2.0-alpha.1", true, ["v0.1.0-alpha.9", "v0.2.0-alpha.1", "v1.0.0"]).suffixes, ["0.2.0-alpha.1", "alpha"]);
+	for (const tag of ["v0.1.0-alpha.1", "v1.0.0-beta.1", "v1.0.0-rc.3"]) assert.ok(!resolve(tag, true, [tag, "v0.0.1"]).suffixes.some((suffix) => suffix === "latest" || /^\d+(\.\d+)?$/.test(suffix)));
+});
+
+test("SI13 malformed tags and a prerelease flag that disagrees with the suffix are refused", () => {
+	for (const tag of ["0.1.0", "v0.1", "v1.2.3.4", "v1.2.3-alpha", "v1.2.3-alpha.1.2", "v1.2.3-Alpha.1", "v1.2.3-alpha-1", "v1.2.3+build", "v1.2.3-1", "vv1.2.3", "v1.2.3\nv1.2.4", "v1.2.3-nightly.1", "latest", ""]) {
+		const result = resolve(tag, tag.includes("-"));
+		assert.equal(result.status, 1, `${JSON.stringify(tag)} should be refused`);
+		assert.deepEqual(result.suffixes, []);
+	}
+
+	assert.equal(resolve("v1.2.3", true).status, 1);
+	assert.match(resolve("v1.2.3", true).stderr, /must not be marked as a prerelease/);
+	assert.equal(resolve("v1.2.3-beta.1", false).status, 1);
+	assert.match(resolve("v1.2.3-beta.1", false).stderr, /must be marked as a prerelease/);
+	assert.equal(resolve("v1.2.3", "maybe").status, 1);
+});
+
+test("SI14 release notes categories exist and the policy names the release procedure", () => {
+	const notes = yaml(".github/release.yml") as { changelog: { categories: { title: string; labels: string[] }[] } };
+	assert.ok(notes.changelog.categories.length >= 4);
+	assert.deepEqual(notes.changelog.categories.at(-1)?.labels, ["*"]);
+	const doc = readFileSync("docs/releases/single-container-image.md", "utf8");
+	for (const needle of ["v0.1.0-alpha.1", "release` environment", "ghcr.io/payloadbay/payloadbay", "@sha256:", "Rollback", "package public"]) assert.ok(doc.includes(needle), `docs/releases/single-container-image.md mentions ${needle}`);
+});
+
+test("SI15 the published-image compose file mirrors compose.single.yml and pins a version, never latest", () => {
+	type Service = {
+		build?: unknown;
+		image?: string;
+		environment?: Record<string, string>;
+		volumes?: string[];
+		depends_on?: unknown;
+		healthcheck?: unknown;
+		read_only?: boolean;
+		cap_drop?: string[];
+		security_opt?: string[];
+		tmpfs?: string[];
+		pids_limit?: number;
+		mem_limit?: string;
+		restart?: string;
+		expose?: string[];
+	};
+	type Compose = { services: Record<string, Service>; volumes: Record<string, unknown> };
+
+	const source = yaml("deploy/compose.single.yml") as Compose;
+	const image = yaml("deploy/compose.single.image.yml") as Compose;
+	assert.deepEqual(Object.keys(image.services), Object.keys(source.services));
+	assert.deepEqual(image.volumes, source.volumes);
+	for (const [name, service] of Object.entries(source.services)) {
+		const { build: _build, image: _image, ...rest } = service;
+		const { build: imageBuild, image: imageRef, ...imageRest } = image.services[name];
+		assert.deepEqual(imageRest, rest, `${name} differs apart from its image reference`);
+		assert.equal(imageBuild, undefined, `${name} must not build from source`);
+		assert.ok(imageRef, `${name} needs an image`);
+	}
+
+	const text = readFileSync("deploy/compose.single.image.yml", "utf8");
+	assert.match(image.services["payload-bay"].image!, /^\$\{PAYLOADBAY_IMAGE:-ghcr\.io\/payloadbay\/payloadbay:\d+\.\d+\.\d+(-[a-z]+\.\d+)?\}$/);
+	assert.match(image.services.schema.image!, /^\$\{PAYLOADBAY_MIGRATOR_IMAGE:-ghcr\.io\/payloadbay\/payloadbay-migrator:\d+\.\d+\.\d+(-[a-z]+\.\d+)?\}$/);
+	assert.match(image.services.postgres.image!, /@sha256:[0-9a-f]{64}$/);
+	assert.doesNotMatch(text.replace(/^#.*$/gm, ""), /:latest|latest/);
+	assert.equal(image.services.postgres.image, source.services.postgres.image);
 });
 
 interface Run {

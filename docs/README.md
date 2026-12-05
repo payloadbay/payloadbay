@@ -10,11 +10,11 @@ This directory is the single source of truth for Payload Bay documentation. The 
 
 ## Self-hosting
 
+- [Self-hosting Payload Bay](self-hosting.md): the steps in order, from choosing a setup to backups and upgrades
 - [Operator installation](deployment/README.md)
 - [Single-container deployment](deployment/single-container.md)
 - [Public instance checklist](deployment/public-instance.md)
 - [Authentication](deployment/authentication.md)
-- [Bootstrap and development setup](deployment/bootstrap.md)
 - [Backup and database recovery](deployment/backup.md)
 - [Upgrading an existing installation](deployment/upgrades.md)
 - [Event retention](deployment/retention.md)
@@ -54,6 +54,7 @@ This directory is the single source of truth for Payload Bay documentation. The 
 The `internal/` and `contributing/` directories hold engineering notes, audits, dated reviews, instance-specific setup and contributor rules. They are excluded from the public documentation site. Public pages must not link into them.
 
 - [UI and UX rules](contributing/ui-ux-rules.md)
+- [Development bootstrap and verification](deployment/bootstrap.md) (lives in `deployment/` but is also excluded from the site)
 - [Dashboard navigation](internal/dashboard-navigation.md)
 - [Performance](internal/performance.md)
 - [Coolify previews](internal/coolify-previews.md)
@@ -71,4 +72,5 @@ The `internal/` and `contributing/` directories hold engineering notes, audits, 
 - Write for the reader of that group: plain language in Get started and Using Payload Bay, operator detail in Self-hosting.
 - Use relative links between pages and keep user-facing pages free of dates, internal issue discussion and instance-specific hostnames.
 - Put new user-facing pages in the matching group directory and add them to this index. Put dated or contributor-only material in `internal/` or `contributing/`.
-- A workflow notifies the documentation site whenever `docs/**` changes on `master`.
+- The documentation site rebuilds from `master` every 30 minutes, so a merged change appears within about half an hour. There is nothing to trigger and no token to maintain.
+- Every public page has an "Edit this page" link that opens its file here; GitHub offers a fork and pull request to contributors.
