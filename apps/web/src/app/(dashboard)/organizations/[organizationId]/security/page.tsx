@@ -7,9 +7,9 @@ import { use, useEffect, useState } from "react";
 import { Button, Switch, Label, Description } from "@heroui/react";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
-import { LoadingState } from "@components/loading-state";
+import { LoadingState } from "@components/ui/page-state";
 import { useUnsavedChanges } from "@components/unsaved-changes";
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 
 export default function OrganizationSecurityPage({ params }: { params: Promise<{ organizationId: string }> }) {
 	const { organizationId } = use(params);

@@ -4,8 +4,8 @@ import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react
 import { AlertDialog, Button, Checkbox, Chip, FieldError, Form, Input, Label, Table, TextField, Modal, Select, ListBox } from "@heroui/react";
 import { IconKey, IconKeyOff } from "@tabler/icons-react";
 
-import { useDashboard } from "@components/dashboard-shell";
-import { LoadingState } from "@components/loading-state";
+import { useDashboard } from "@components/shell/dashboard-context";
+import { LoadingState } from "@components/ui/page-state";
 import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";

@@ -1,10 +1,10 @@
 "use client";
 
-import { LoadingState } from "@components/loading-state";
+import { LoadingState } from "@components/ui/page-state";
 import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
 import { Table, Switch, Button } from "@heroui/react";
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 

@@ -1,12 +1,12 @@
 "use client";
 
-import { LoadingState } from "@components/loading-state";
+import { LoadingState } from "@components/ui/page-state";
 import { useFeedbackToast } from "@lib/feedback";
 import { useEffect, useState, useCallback, type FormEvent } from "react";
 import { Button, Form, Checkbox, Table, TextField, Label, Input, FieldError, Modal, Select, ListBox } from "@heroui/react";
 import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 import { IconUsers, IconPencil, IconUserPlus, IconX } from "@tabler/icons-react";
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 import { api } from "@lib/api-client";
 import { permissions, type Permission } from "@contracts/permissions";
 import type { ScopeRef } from "@domain/authorization";

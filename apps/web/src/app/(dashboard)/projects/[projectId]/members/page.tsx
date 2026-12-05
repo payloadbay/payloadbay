@@ -3,7 +3,7 @@
 import { use } from "react";
 import { Alert } from "@heroui/react";
 import { MemberManager } from "@components/member-manager";
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 
 function UnavailableAlert({ message }: { message: string }) {
 	return (

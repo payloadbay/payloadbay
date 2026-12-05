@@ -1,6 +1,6 @@
 "use client";
 
-import { LoadingState } from "@components/loading-state";
+import { LoadingState } from "@components/ui/page-state";
 import { useFeedbackToast } from "@lib/feedback";
 import { use, useEffect, useCallback, useState, useRef, type PointerEvent, type FormEvent } from "react";
 import { notFound } from "next/navigation";
@@ -14,7 +14,7 @@ import { ScriptingGuide } from "@components/scripting-guide";
 import { HelperImportPicker } from "@components/helper-import-picker";
 import { CodeEditor } from "@components/code-editor";
 import { api, ApiFailure } from "@lib/api-client";
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 import type { Permission } from "@contracts/permissions";
 import type { CompilationDiagnostic } from "@contracts/compilation";
 

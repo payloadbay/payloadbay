@@ -6,5 +6,5 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
 
 	const returnTo = (await searchParams).returnTo === "/account" ? "/account" : "/";
 
-	return <AuthPanel returnTo={returnTo} preview={process.env.IS_PREVIEW === "true"} loginHint={process.env.PAYLOADBAY_LOGIN_HINT} />;
+	return <AuthPanel returnTo={returnTo} loginHint={process.env.PAYLOADBAY_LOGIN_HINT} />;
 }

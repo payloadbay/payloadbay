@@ -8,7 +8,7 @@ import { Button, Table, Form, TextField, Label, Input, FieldError, Modal, Toolti
 import { IconUsers, IconCode, IconBell, IconChevronRight } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 
 export default function WorkspacePage({ params }: { params: Promise<{ workspaceId: string }> }) {
 	const { workspaceId } = use(params);

@@ -5,10 +5,10 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button, TextField, Label, Input, Chip, Card, Select, ListBox } from "@heroui/react";
 
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 import { CodeEditor } from "@components/code-editor";
 import { SecretBindings } from "@components/secret-bindings";
-import { LoadingState } from "@components/loading-state";
+import { LoadingState } from "@components/ui/page-state";
 import { useUnsavedChanges } from "@components/unsaved-changes";
 import { IconGitFork } from "@tabler/icons-react";
 import type { CompilationDiagnostic } from "@contracts/compilation";

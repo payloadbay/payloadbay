@@ -5,8 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Table, Chip, Modal, TextField, Label, Input, Form, Select, ListBox } from "@heroui/react";
 
-import { useDashboard } from "@components/dashboard-shell";
-import { LoadingState } from "@components/loading-state";
+import { useDashboard } from "@components/shell/dashboard-context";
+import { LoadingState } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 import { IconInfoCircle, IconPencil } from "@tabler/icons-react";

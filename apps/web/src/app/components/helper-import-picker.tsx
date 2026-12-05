@@ -1,6 +1,6 @@
 "use client";
 
-import { LoadingState } from "@components/loading-state";
+import { LoadingState } from "@components/ui/page-state";
 import { useState } from "react";
 import { Button, Modal, Select, ListBox, Label, Chip } from "@heroui/react";
 import { IconFileImport } from "@tabler/icons-react";

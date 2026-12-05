@@ -1,13 +1,13 @@
 "use client";
 
-import { LoadingState } from "@components/loading-state";
+import { LoadingState } from "@components/ui/page-state";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button, Card, Switch, Label, NumberField, FieldError, Modal, Select, ListBox } from "@heroui/react";
 import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 import { IconBell, IconPlus, IconPencil } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 
 type Rule = {
 	id: string;

@@ -293,7 +293,7 @@ test("UX52 overview recovers a failed snapshot and exposes the hourly graph valu
 	});
 	await page.goto("/");
 	await expect(page.getByRole("button", { name: "Retry loading overview", exact: true })).toBeVisible();
-	await expect(page.getByRole("alertdialog", { name: "Overview unavailable", exact: true })).toContainText("Request failed");
+	await expect(page.getByRole("alert").filter({ hasText: "Overview unavailable" })).toContainText("Request failed");
 	unavailable = false;
 	await page.getByRole("button", { name: "Retry loading overview", exact: true }).click();
 	const graph = page.getByRole("img", { name: /^24-hour traffic:/ });

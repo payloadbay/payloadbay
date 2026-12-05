@@ -1,14 +1,14 @@
 "use client";
 
 import { useLiveSubscription } from "@components/live-subscription";
-import { LoadingState } from "@components/loading-state";
+import { LoadingState } from "@components/ui/page-state";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Button, Table, Label, Chip, Select, ListBox, Checkbox, Tabs, Modal, Dropdown } from "@heroui/react";
 import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 import { IconInbox, IconEye, IconRefresh, IconPlayerPlay } from "@tabler/icons-react";
 import { useFeedbackToast } from "@lib/feedback";
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 import { PublicationPicker } from "@components/publication-picker";
 import { api, ApiFailure } from "@lib/api-client";
 

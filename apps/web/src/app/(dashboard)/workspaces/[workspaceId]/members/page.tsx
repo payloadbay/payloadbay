@@ -2,7 +2,7 @@
 
 import { use } from "react";
 import { MemberManager } from "@components/member-manager";
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 
 export default function WorkspaceMembersPage({ params }: { params: Promise<{ workspaceId: string }> }) {
 	const { workspaceId } = use(params);

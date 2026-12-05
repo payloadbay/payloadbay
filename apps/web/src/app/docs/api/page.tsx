@@ -5,7 +5,7 @@ import { useEffect, useRef } from "react";
 import { IconArrowLeft } from "@tabler/icons-react";
 import Link from "next/link";
 import type { AnyApiReferenceConfiguration } from "@scalar/api-reference-react";
-import { LoadingState } from "@components/loading-state";
+import { LoadingState } from "@components/ui/page-state";
 import { PreviewNotice } from "@components/preview-notice";
 import "@scalar/api-reference-react/style.css";
 

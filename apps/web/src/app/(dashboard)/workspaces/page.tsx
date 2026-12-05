@@ -4,7 +4,7 @@ import { IconChevronRight } from "@tabler/icons-react";
 import { useState, type FormEvent } from "react";
 import { Button, Form, TextField, Input, Label, FieldError, Table, Modal, Select, ListBox } from "@heroui/react";
 
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 

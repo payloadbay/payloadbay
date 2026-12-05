@@ -4,7 +4,7 @@ import { exampleAssertionSource, type SavedScriptTestDefinition } from "@contrac
 import { TrafficChart } from "@components/traffic-chart";
 import type { TrafficSnapshot } from "@types";
 import { useLiveSubscription } from "@components/live-subscription";
-import { LoadingState } from "@components/loading-state";
+import { LoadingState } from "@components/ui/page-state";
 import { useFeedbackToast } from "@lib/feedback";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";

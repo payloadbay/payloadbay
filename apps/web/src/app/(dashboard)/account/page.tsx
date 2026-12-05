@@ -2,15 +2,16 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AppSection } from "@components/ui/app-section";
-import { LoadingState } from "@components/loading-state";
+import { PageSection } from "@components/ui/page-section";
+import { Page } from "@components/ui/page-header";
+import { LoadingState, ErrorState } from "@components/ui/page-state";
 import { useState, useEffect, useCallback, type FormEvent } from "react";
 import { Button, Chip, FieldError, Form, Input, Label, TextField, Table } from "@heroui/react";
 import { authClient } from "@lib/auth-client";
 import { api } from "@lib/api-client";
 import { oauthProviderNames, type OAuthProvider } from "@contracts/oauth";
 import { IconFingerprint, IconLogin, IconTrash, IconUser } from "@tabler/icons-react";
-import { useDashboard } from "@components/dashboard-shell";
+import { useDashboard } from "@components/shell/dashboard-context";
 import { useFeedbackToast } from "@lib/feedback";
 
 export default function AccountPage() {
@@ -184,16 +185,20 @@ export default function AccountPage() {
 	const signInProviders = [...new Set([...providers, ...accounts.map((account) => account.providerId)])].filter((provider) => Object.hasOwn(oauthProviderNames, provider));
 
 	return (
-		<section className='flex max-w-2xl flex-col gap-6'>
-			<header>
-				{me.passkeyEnrollmentRequired && <p className='text-warning'>Your organization requires a passkey. Add one to access its resources.</p>}
-				<h1 className='text-3xl font-semibold'>Account settings</h1>
-				<p className='text-muted mt-2'>Manage your profile and sign-in methods.</p>
-			</header>
+		<Page
+			className='max-w-2xl'
+			title='Account settings'
+			description={
+				<>
+					{me.passkeyEnrollmentRequired && <span className='text-warning mb-1 block'>Your organization requires a passkey. Add one to access its resources.</span>}
+					Manage your profile and sign-in methods.
+				</>
+			}
+		>
 			<Link href='/account/api-keys' className='text-accent w-fit font-medium'>
 				Manage personal API keys
 			</Link>
-			<AppSection icon={<IconUser size={20} />} title='Profile' description='Manage your display name and account details.'>
+			<PageSection card icon={<IconUser size={20} />} title='Profile' description='Manage your display name and account details.'>
 				<Form onSubmit={save} className='flex flex-col gap-5'>
 					<TextField name='name' value={name} onChange={setName} isRequired maxLength={100} isDisabled={busy}>
 						<Label>Display name</Label>
@@ -209,16 +214,14 @@ export default function AccountPage() {
 						Save changes
 					</Button>
 				</Form>
-			</AppSection>
+			</PageSection>
 
 			{(loadingProviders || providersUnavailable || signInProviders.length > 0) && (
-				<AppSection icon={<IconLogin size={20} />} title='Connected sign-in methods' description='Connect a provider to your account. Email codes remain available.'>
+				<PageSection card icon={<IconLogin size={20} />} title='Connected sign-in methods' description='Connect a provider to your account. Email codes remain available.'>
 					{loadingProviders ? (
 						<LoadingState label='Loading sign-in methods…' />
 					) : providersUnavailable ? (
-						<Button variant='secondary' className='self-start' onPress={retryProviders}>
-							Retry loading sign-in methods
-						</Button>
+						<ErrorState title='Sign-in methods could not be loaded.' retryLabel='Retry loading sign-in methods' onRetry={retryProviders} />
 					) : (
 						<Table variant='secondary'>
 							<Table.ScrollContainer>
@@ -264,32 +267,28 @@ export default function AccountPage() {
 							</Table.ScrollContainer>
 						</Table>
 					)}
-				</AppSection>
+				</PageSection>
 			)}
-			<AppSection icon={<IconFingerprint size={20} />} title='Security and passkeys' description='Sign in with your device or security key. Email codes remain available for recovery.'>
+			<PageSection card icon={<IconFingerprint size={20} />} title='Security and passkeys' description='Sign in with your device or security key. Email codes remain available for recovery.'>
 				{loadingKeys ? (
 					<LoadingState label='Loading passkeys…' />
 				) : keysUnavailable ? (
-					<div>
-						<p className='text-muted text-sm'>Passkeys could not be loaded.</p>
-						<Button
-							variant='secondary'
-							onPress={() => {
-								setLoadingKeys(true);
-								loadPasskeys()
-									.then(
-										(keys) => {
-											setPasskeys(keys);
-											setKeysUnavailable(false);
-										},
-										(cause) => setError(cause.message),
-									)
-									.finally(() => setLoadingKeys(false));
-							}}
-						>
-							Retry loading passkeys
-						</Button>
-					</div>
+					<ErrorState
+						title='Passkeys could not be loaded.'
+						retryLabel='Retry loading passkeys'
+						onRetry={() => {
+							setLoadingKeys(true);
+							loadPasskeys()
+								.then(
+									(keys) => {
+										setPasskeys(keys);
+										setKeysUnavailable(false);
+									},
+									(cause) => setError(cause.message),
+								)
+								.finally(() => setLoadingKeys(false));
+						}}
+					/>
 				) : passkeys.length ? (
 					<Table>
 						<Table.ScrollContainer>
@@ -327,7 +326,7 @@ export default function AccountPage() {
 					<IconFingerprint size={18} />
 					Add passkey
 				</Button>
-			</AppSection>
-		</section>
+			</PageSection>
+		</Page>
 	);
 }
