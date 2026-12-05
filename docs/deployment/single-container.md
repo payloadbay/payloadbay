@@ -83,13 +83,38 @@ that condition and requires an explicit baseline, described there.
 The data lives in the `postgres` volume. Back it up with the procedure in
 [backup](backup.md), together with the encryption key.
 
-## Published image (when available)
+## Deploy a published image
 
-The [single-container image workflow](../../.github/workflows/single-container-image.yml)
-builds this same image for `linux/amd64` and `linux/arm64`. A maintainer publishes
-it manually to `ghcr.io/payloadbay/payloadbay:<version>`, with an SBOM, provenance
-attestations and OCI labels (source, version, revision, license `AGPL-3.0-only`).
-No `latest` tag is created. Nothing is published until a maintainer runs the
-protected publish job; until then build from source as described above. See
+`deploy/compose.single.image.yml` has the same services, volumes and settings as
+`compose.single.yml`, but runs published images instead of building from source,
+so the host needs only that file. The images are built and published by the
+[single-container image workflow](../../.github/workflows/single-container-image.yml)
+when a maintainer publishes a GitHub Release, for `linux/amd64` and `linux/arm64`,
+with an SBOM, provenance attestations and OCI labels (source, version, revision,
+license `AGPL-3.0-only`). See
 [single-container image publication](../releases/single-container-image.md) for the
-maintainer procedure.
+naming scheme, tags and the maintainer procedure.
+
+Set both references to the same release. The defaults point at the first alpha and
+are never `latest`:
+
+| Variable | Default |
+| --- | --- |
+| `PAYLOADBAY_IMAGE` | `ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1` |
+| `PAYLOADBAY_MIGRATOR_IMAGE` | `ghcr.io/payloadbay/payloadbay-migrator:0.1.0-alpha.1` |
+
+Pin by version, or better by digest (the digests are in the release's workflow run
+summary and in `docker buildx imagetools inspect`):
+
+```sh
+PAYLOADBAY_IMAGE=ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1@sha256:<digest> \
+PAYLOADBAY_MIGRATOR_IMAGE=ghcr.io/payloadbay/payloadbay-migrator:0.1.0-alpha.1@sha256:<digest> \
+docker compose --env-file /secure/payloadbay.env -f deploy/compose.single.image.yml up -d
+```
+
+On Coolify, select `deploy/compose.single.image.yml` instead and set the two
+variables. To upgrade, back up, change the two references and redeploy; the
+`schema` service migrates the database first. To roll back, see
+[rollback](../releases/single-container-image.md#rollback). Until the first
+release is published and its packages are public, the pull fails: build from
+source as described above.

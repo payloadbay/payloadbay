@@ -88,6 +88,18 @@ point to the accepted digests; operator instructions must retain digest pins.
 Do not rewrite an existing version tag or silently replace its release assets.
 If a candidate fails, fix source and publish a new candidate/version.
 
+## Single-container image releases
+
+The single-container application and migrator images are published from a GitHub
+Release, not from the release-candidate workflow. Tags are `v<semver>` with an
+`alpha`, `beta` or `rc` suffix for prereleases, starting at `v0.1.0-alpha.1`; a
+suffix requires the prerelease flag, and a prerelease never moves `latest`. The
+workflow validates the tag, requires its commit to be on `master` with successful
+CI, and waits for approval of the protected `release` environment before pushing.
+See [single-container image publication](single-container-image.md) for the
+procedure, tags and rollback. This does not replace the candidate acceptance above
+for the operator Compose images.
+
 ## Operator upgrades and recovery
 
 Follow [operator installation](../deployment/README.md) and
