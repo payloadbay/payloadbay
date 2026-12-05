@@ -26,7 +26,7 @@ tracked in [#32](https://github.com/payloadbay/payloadbay/issues/32).
 - The event inspection data shown is an example, not live traffic.
 - Brand assets are copied unchanged from the
   [brand repository](https://github.com/payloadbay/brand) at a pinned commit;
-  see [brand usage](brand-usage.md).
+  see [brand usage](../brand-usage.md).
 - Keep proprietary HeroUI Pro source out of the public repository.
 
 ## Checking changes

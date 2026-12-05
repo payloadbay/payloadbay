@@ -113,7 +113,7 @@ publication gates are recorded in [release readiness](docs/releases/readiness.md
 Passing scoped tests alone is not coverage certification. No Supabase tooling is needed.
 
 Published Docker images are the intended operator interface. Source-built
-[Coolify previews](docs/coolify-previews.md) already exercise the app, worker,
+[Coolify previews](docs/internal/coolify-previews.md) already exercise the app, worker,
 executor and disposable database, but are not a production installation guide.
 See the [release policy](docs/releases/policy.md) for versioning, support,
 publication and recovery requirements. Master CI generates release migrations; feature branches never generate them

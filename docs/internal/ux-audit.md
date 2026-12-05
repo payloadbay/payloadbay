@@ -88,7 +88,7 @@ References:
 
 ## Maintainer review follow-up — 2026-10-15
 
-Approved reusable principles are in [ui-ux-rules.md](ui-ux-rules.md), also recorded
+Approved reusable principles are in [ui-ux-rules.md](../contributing/ui-ux-rules.md), also recorded
 in Linear's project document. This section tracks concrete corrections separately
 from those principles. Coolify source inspection informed the navigation grouping,
 collection toolbars and viewport-bounded dialog composition; it was not a browser
@@ -251,7 +251,7 @@ single-line ellipses with navigable middle ancestors and real clipboard paste.
 - Graphs use the local component catalog and format hourly instants in the viewer's
   timezone. Usage windows likewise display browser-local dates.
 - Instance shared-code UI is removed while organization boundaries remain intact.
-- Managed HTTP defaults and [request protection](request-protection.md) follow the
+- Managed HTTP defaults and [request protection](../request-protection.md) follow the
   maintainer's clarified design. Project-wide script-triggered notifications and
   stage-specific helper libraries remain proposals, not implemented features.
 
