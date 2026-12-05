@@ -2,11 +2,11 @@
 # environment as compose.single.yml, but nothing is built from source. Use it on a host that should run a released
 # version (for example the hosted instance on Coolify). No repository checkout is needed beyond this file.
 #
-# Pin PAYLOADBAY_IMAGE and PAYLOADBAY_MIGRATOR_IMAGE to the same released version, ideally by digest
-# (ghcr.io/payloadbay/payloadbay:<version>@sha256:<digest>). The defaults below are placeholders for the first
-# alpha, never `latest`; set both variables explicitly. See docs/deployment/single-container.md.
+# Pin PAYLOADBAY_IMAGE to a released version, ideally by digest (ghcr.io/payloadbay/payloadbay:<version>@sha256:<digest>).
+# The default below is a placeholder for the first alpha, never `latest`; set the variable explicitly. See
+# docs/deployment/single-container.md.
 #
-# The `schema` service applies the reviewed release migrations on every deploy and refuses a database that is newer
+# The application container applies the reviewed release migrations on every start and refuses a database that is newer
 # than the image. Back up before upgrading; see docs/deployment/upgrades.md.
 # Registration is invitation-only by default. Script features need the executor and are unavailable in this mode;
 # forwarding to health-checked targets does not.
@@ -26,6 +26,8 @@ x-runtime: &runtime
   PAYLOADBAY_ENCRYPTION_KEY: ${PAYLOADBAY_ENCRYPTION_KEY:?}
   PAYLOADBAY_BOOTSTRAP_SECRET: ${PAYLOADBAY_BOOTSTRAP_SECRET:?}
   PAYLOADBAY_EXECUTOR: disabled
+  # Only for a database that an earlier build initialized without migration history; see docs/deployment/upgrades.md.
+  PAYLOADBAY_MIGRATION_BASELINE: ${PAYLOADBAY_MIGRATION_BASELINE:-}
   # Operator stack defaults to self-hosted (the instance owner manages every organization). Set hosted for a multi-customer service.
   PAYLOADBAY_DEPLOYMENT_MODE: ${PAYLOADBAY_DEPLOYMENT_MODE:-self-hosted}
   # Mail goes through the useSend API when USESEND_API_KEY is set, otherwise through SMTP. Set one of the two.
@@ -53,22 +55,13 @@ services:
       timeout: 5s
       retries: 30
     restart: unless-stopped
-  schema:
-    image: ${PAYLOADBAY_MIGRATOR_IMAGE:-ghcr.io/payloadbay/payloadbay-migrator:0.1.0-alpha.1}
-    environment:
-      MIGRATION_DATABASE_URL: postgres://payloadbay:${POSTGRES_PASSWORD:?}@${SERVICE_NAME_POSTGRES:-postgres}:5432/payloadbay
-      # Only for a database that an earlier build initialized without migration history; see docs/deployment/upgrades.md.
-      PAYLOADBAY_MIGRATION_BASELINE: ${PAYLOADBAY_MIGRATION_BASELINE:-}
-    depends_on:
-      postgres: {condition: service_healthy}
-    restart: "no"
   payload-bay:
     <<: *restricted
     image: ${PAYLOADBAY_IMAGE:-ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1}
     environment: *runtime
     expose: ["3000"]
     depends_on:
-      schema: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s

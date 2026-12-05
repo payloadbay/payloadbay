@@ -11,14 +11,15 @@ Schema source of truth is `packages/domain/src/schema.ts` plus
 reviewed SQL migration (and its Drizzle journal entry) into
 `packages/domain/drizzle/`. Feature branches never commit release migrations.
 
-Every release image of the migrator contains the complete, ordered set of
+Every release image contains the complete, ordered set of
 migrations up to that release. The migrator is the only supported way to change an
 operator database:
 
 - the [operator stack](README.md) runs it as the one-shot `migrator` service,
-- the [single-container stack](single-container.md) runs the same migrator image as
-  the one-shot `schema` service,
-- both start the application only after the migrator exits successfully.
+- the [single-container stack](single-container.md) runs the same migrator inside the
+  application image, from its entrypoint, before it starts the web server and worker,
+- both start the application only after the migrator exits successfully; the
+  single-container image exits non-zero instead of serving when it fails.
 
 `bun run db:push` and `PAYLOADBAY_SCHEMA_MODE=initialize-only` are development and
 disposable-preview tools. `initialize-only` initializes an empty database and now
@@ -60,10 +61,11 @@ Migrations are **forward-only**. There are no down migrations.
 3. Stop ingress and worker consumption (stop `app`/`payload-bay` and `worker`), so
    nothing writes while the schema changes. Accepted requests are already durable.
 4. Update the image references (operator stack: the coordinated app, worker,
-   executor and migrator digests; single container: check out the target version and
-   rebuild).
-5. Run the migrator: `docker compose ... run --rm migrator` (operator) or
-   `docker compose ... up schema` (single container). The log ends with
+   executor and migrator digests; single container: the target `PAYLOADBAY_IMAGE`, or
+   check out the target version and rebuild).
+5. Run the migrator: `docker compose ... run --rm migrator` (operator). The
+   single-container image runs it when the container starts (`docker compose ... up -d`).
+   The log ends with
    `Payload Bay migrations complete: N applied, database at <migration>`.
 6. Start the services and check readiness. Verify a recent event, its attempts and
    a controlled delivery before reopening traffic.
@@ -78,7 +80,7 @@ recorded no migration history. The migrator refuses such a database with
 schema corresponds to, take the backup, then record that state explicitly:
 
 ```sh
-PAYLOADBAY_MIGRATION_BASELINE=<migration file name> docker compose -f deploy/compose.single.yml up schema
+PAYLOADBAY_MIGRATION_BASELINE=<migration file name> docker compose -f deploy/compose.single.yml up -d
 ```
 
 The same is available as `--baseline-through <migration file name>`. Baselining
