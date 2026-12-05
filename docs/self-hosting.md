@@ -14,7 +14,7 @@ Payload Bay runs on your own server. Standard operation needs no cloud account, 
 | Scripted endpoints | No, the executor is not part of this image                        | Yes                                                       |
 | Guide              | [Single-container deployment](deployment/single-container.md)     | [Operator installation](deployment/README.md)             |
 
-The single container is the quickest way to try Payload Bay and is enough when you only forward requests to your applications. Choose the operator installation when you need scripted endpoints. Published image digests for the operator installation are not available yet, so check the [release policy](releases/policy.md) before you rely on it.
+The single container is the quickest way to try Payload Bay and is enough when you only forward requests to your applications. Choose the operator installation when you need scripted endpoints. Operator images are published with each GitHub Release and pinned by version; the [release policy](releases/policy.md) describes what each release does and does not promise.
 
 ## 2. Install and start
 
