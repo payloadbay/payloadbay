@@ -2,7 +2,7 @@
 
 import type { ReactNode } from "react";
 import { Button, Spinner } from "@heroui/react";
-import { IconAlertTriangle } from "@tabler/icons-react";
+import { IconAlertTriangle, IconLock } from "@tabler/icons-react";
 import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 
 export type PageStateSize = "panel" | "page" | "screen";
@@ -68,4 +68,15 @@ export function ErrorState({ title, description, onRetry, retryLabel = "Retry", 
 			/>
 		</div>
 	);
+}
+
+export type NoAccessStateProps = {
+	title: ReactNode;
+	description: ReactNode;
+	action?: ReactNode;
+};
+
+/** The signed-in user lacks the permission for this page. Not a failure, so no retry. */
+export function NoAccessState({ title, description, action }: NoAccessStateProps) {
+	return <ResourceEmptyState role='alert' className='border-border rounded-xl border border-dashed py-12' title={title} description={description} icon={<IconLock aria-hidden='true' />} action={action} />;
 }

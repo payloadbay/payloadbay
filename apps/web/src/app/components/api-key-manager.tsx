@@ -5,8 +5,8 @@ import { AlertDialog, Button, Checkbox, Chip, FieldError, Form, Input, Label, Ta
 import { IconKey, IconKeyOff } from "@tabler/icons-react";
 
 import { useDashboard } from "@components/shell/dashboard-context";
-import { LoadingState } from "@components/ui/page-state";
-import { ResourceEmptyState } from "@components/ui/resource-empty-state";
+import { Page } from "@components/ui/page-header";
+import { EmptyState, ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 import { permissions as allPermissions, type Permission } from "@contracts/permissions";
@@ -49,6 +49,7 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 
 	const [loaded, setLoaded] = useState<{ key: string; items: (KeyMetadata & { expired: boolean })[] } | null>(null);
 	const [failedRequest, setFailedRequest] = useState("");
+	const [loadError, setLoadError] = useState("");
 	const [refresh, setRefresh] = useState(0);
 	const [error, setError] = useState("");
 	const [notice, setNotice] = useState("");
@@ -79,8 +80,9 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 				}
 			})
 			.catch((cause) => {
+				// The page explains a failed load inline with a retry; a toast would repeat it.
 				if (active) {
-					setError(cause instanceof Error ? cause.message : "API keys are unavailable");
+					setLoadError(cause instanceof Error ? cause.message : "");
 					setFailedRequest(requestKey);
 				}
 			});
@@ -161,39 +163,30 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 	}
 
 	return (
-		<section className='flex min-w-0 max-w-4xl flex-col gap-6'>
-			<header>
-				<h1 className='text-3xl font-semibold'>{type === "personal" ? "Personal API keys" : `${type[0].toUpperCase() + type.slice(1)} API keys`}</h1>
-				<p className='text-muted mt-2'>
-					{type === "personal" ? (
-						"Keys act as your account, with your current access. Choose a preset to restrict a key."
-					) : (
-						<>
-							Keys created here are limited to <strong>{scope?.name ?? "this " + type}</strong> and your current permissions.
-						</>
-					)}
-				</p>
-			</header>
+		<Page
+			className='max-w-4xl'
+			title={type === "personal" ? "Personal API keys" : `${type[0].toUpperCase() + type.slice(1)} API keys`}
+			description={
+				type === "personal" ? (
+					"Keys act as your account, with your current access. Choose a preset to restrict a key."
+				) : (
+					<>
+						Keys created here are limited to <strong>{scope?.name ?? "this " + type}</strong> and your current permissions.
+					</>
+				)
+			}
+			actions={scope && keys && keys.length > 0 && <Button onPress={startCreate}>Create API key</Button>}
+		>
 			{!scope ? (
-				<p>No scopes allow you to manage API keys. Ask an administrator for token-management permission.</p>
+				<NoAccessState title='No API key access' description='Ask an administrator for permission to manage API keys.' />
 			) : (
 				<>
-					{keys && keys.length > 0 && (
-						<div className='flex flex-wrap items-end gap-3'>
-							<Button onPress={startCreate}>Create API key</Button>
-						</div>
-					)}
 					{!keys && failedRequest !== requestKey ? (
 						<LoadingState label='Loading API keys…' />
 					) : !keys ? (
-						<div className='flex min-h-32 flex-col items-center justify-center gap-3'>
-							<p>API keys are unavailable.</p>
-							<Button variant='secondary' onPress={() => setRefresh((value) => value + 1)}>
-								Try again
-							</Button>
-						</div>
+						<ErrorState title='API keys are unavailable.' description={loadError || undefined} retryLabel='Try again' onRetry={() => setRefresh((value) => value + 1)} />
 					) : keys.length === 0 ? (
-						<ResourceEmptyState className='border-border rounded-xl border border-dashed py-12' title={<>No API keys yet</>} description={<>{type === "personal" ? "Create a key to call the API as your account, optionally with reduced permissions." : "Create a key to call the API within this " + type + "."}</>} icon={<IconKey aria-hidden='true' />} action={<Button onPress={startCreate}>Create API key</Button>} />
+						<EmptyState title='No API keys yet' description={type === "personal" ? "Create a key to call the API as your account, optionally with reduced permissions." : "Create a key to call the API within this " + type + "."} icon={<IconKey aria-hidden='true' />} action={<Button onPress={startCreate}>Create API key</Button>} />
 					) : (
 						<Table>
 							<Table.ScrollContainer>
@@ -386,6 +379,6 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 					</AlertDialog.Container>
 				</AlertDialog.Backdrop>
 			</AlertDialog>
-		</section>
+		</Page>
 	);
 }

@@ -6,10 +6,10 @@ import { useRouter } from "next/navigation";
 import { Button, Table, Chip, Modal, TextField, Label, Input, Form, Select, ListBox } from "@heroui/react";
 
 import { useDashboard } from "@components/shell/dashboard-context";
-import { LoadingState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
-import { useFeedbackToast } from "@lib/feedback";
-import { IconInfoCircle, IconPencil } from "@tabler/icons-react";
+import { IconPencil } from "@tabler/icons-react";
 import type { ChannelSummary } from "@domain/notification-channels";
 
 export default function NotificationChannelsPage() {
@@ -19,11 +19,10 @@ export default function NotificationChannelsPage() {
 	const [channels, setChannels] = useState<ChannelSummary[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState("");
+	const [attempt, setAttempt] = useState(0);
 	const [creating, setCreating] = useState(false);
 	const [name, setName] = useState("");
 	const [kind, setKind] = useState("email");
-
-	useFeedbackToast(error);
 
 	useEffect(() => {
 		let active = true;
@@ -43,46 +42,29 @@ export default function NotificationChannelsPage() {
 		return () => {
 			active = false;
 		};
-	}, []);
+	}, [attempt]);
 
-	if (!me.permissions.includes("settings.manage")) return <p>Instance settings permission is required.</p>;
+	if (!me.permissions.includes("settings.manage"))
+		return (
+			<Page title='Notification modules'>
+				<NoAccessState title='Notification modules are restricted' description='Instance settings permission is required.' />
+			</Page>
+		);
 
 	return (
-		<section className='flex flex-col gap-6'>
-			<header className='flex flex-wrap items-start justify-between gap-4'>
-				<div>
-					<h1 className='text-3xl font-semibold'>Notification modules</h1>
-					<p className='text-muted mt-2 max-w-2xl'>Customize alert delivery with versioned email or HTTP modules.</p>
-				</div>
-				{me.permissions.includes("code.publish") && me.permissions.includes("code.edit") && <Button onPress={() => setCreating(true)}>Create module</Button>}
-			</header>
-			<Modal>
-				<Button variant='ghost' size='sm' className='self-start'>
-					<IconInfoCircle size={18} aria-hidden='true' />
-					How notification modules work
-				</Button>
-				<Modal.Backdrop>
-					<Modal.Container placement='auto' size='lg'>
-						<Modal.Dialog>
-							<Modal.CloseTrigger />
-							<Modal.Header>
-								<Modal.Heading>Email and HTTP notification modules</Modal.Heading>
-							</Modal.Header>
-							<Modal.Body className='flex flex-col gap-3'>
-								<p>The built-in email module is read-only. Fork it to customize alert content; email still uses the installation’s SMTP transport.</p>
-								<p>Choose an HTTP module for a service such as Discord or a custom webhook. Each user explicitly enables the published version they have reviewed. Publishing an update does not automatically change their subscription.</p>
-								<p>Sign-in codes and invitations always use trusted built-in email handling. Custom modules never receive those messages.</p>
-							</Modal.Body>
-							<Modal.Footer>
-								<Button slot='close'>Got it</Button>
-							</Modal.Footer>
-						</Modal.Dialog>
-					</Modal.Container>
-				</Modal.Backdrop>
-			</Modal>
-
+		<Page title='Notification modules' description='Customize how alerts are delivered with email or HTTP modules.' actions={me.permissions.includes("code.publish") && me.permissions.includes("code.edit") && <Button onPress={() => setCreating(true)}>Create module</Button>}>
 			{loading ? (
 				<LoadingState label='Loading notification modules…' />
+			) : error ? (
+				<ErrorState
+					title='Notification modules are unavailable.'
+					description={error}
+					onRetry={() => {
+						setError("");
+						setLoading(true);
+						setAttempt((value) => value + 1);
+					}}
+				/>
 			) : (
 				<Table>
 					<Table.ScrollContainer>
@@ -100,7 +82,7 @@ export default function NotificationChannelsPage() {
 											<span className='font-medium'>{channel.name}</span>
 											<p className='text-muted text-xs'>{channel.builtin ? "Built-in template" : `v${channel.activeVersion} / ${channel.originKey ? "Fork" : "Custom"}`}</p>
 										</Table.Cell>
-										<Table.Cell>{channel.kind === "email" ? "SMTP email" : "Custom HTTP"}</Table.Cell>
+										<Table.Cell>{channel.kind === "email" ? "Email" : "Custom HTTP"}</Table.Cell>
 										<Table.Cell>
 											<Chip size='sm' color={channel.enabled ? "success" : "default"}>
 												{channel.enabled ? "Enabled" : "Paused"}
@@ -146,7 +128,7 @@ export default function NotificationChannelsPage() {
 										<Select.Popover>
 											<ListBox>
 												<ListBox.Item id='email'>
-													SMTP email content
+													Email content
 													<ListBox.ItemIndicator />
 												</ListBox.Item>
 												<ListBox.Item id='webhook'>
@@ -168,6 +150,6 @@ export default function NotificationChannelsPage() {
 					</Modal.Container>
 				</Modal.Backdrop>
 			</Modal>
-		</section>
+		</Page>
 	);
 }

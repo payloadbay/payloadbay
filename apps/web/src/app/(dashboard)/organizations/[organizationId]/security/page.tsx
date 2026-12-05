@@ -1,13 +1,14 @@
 "use client";
 
 import Link from "next/link";
-import { AppSection } from "@components/ui/app-section";
+import { Page } from "@components/ui/page-header";
+import { PageSection } from "@components/ui/page-section";
 import { IconKey } from "@tabler/icons-react";
 import { use, useEffect, useState } from "react";
 import { Button, Switch, Label, Description } from "@heroui/react";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
-import { LoadingState } from "@components/ui/page-state";
+import { ErrorState, LoadingState } from "@components/ui/page-state";
 import { useUnsavedChanges } from "@components/unsaved-changes";
 import { useDashboard } from "@components/shell/dashboard-context";
 
@@ -25,7 +26,8 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 
 	const { dialog: unsavedDialog } = useUnsavedChanges(Boolean(policy && enabled !== policy.requirePasskey));
 
-	useFeedbackToast(error, notice, { error: "Security settings error", success: "Security settings saved" });
+	// A failed first load is explained inline with a retry; the toast covers a failed save.
+	useFeedbackToast(policy ? error : "", notice, { error: "Security settings error", success: "Security settings saved" });
 
 	useEffect(() => {
 		let active = true;
@@ -64,30 +66,25 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 	}
 
 	return (
-		<section className='flex flex-col gap-6'>
+		<Page title='Organization security' description='Sign-in requirements for members of this organization.'>
 			{unsavedDialog}
-			<header>
-				<h1 className='text-3xl font-semibold'>Organization security</h1>
-			</header>
 			{!policy ? (
 				error ? (
-					<div className='flex flex-col items-start gap-3'>
-						<p>Security settings are unavailable.</p>
-						<Button
-							variant='secondary'
-							onPress={() => {
-								setError("");
-								setRetry((value) => value + 1);
-							}}
-						>
-							Retry security settings
-						</Button>
-					</div>
+					<ErrorState
+						title='Security settings are unavailable.'
+						description={error}
+						retryLabel='Retry security settings'
+						onRetry={() => {
+							setError("");
+							setRetry((value) => value + 1);
+						}}
+					/>
 				) : (
 					<LoadingState label='Loading security policy' />
 				)
 			) : (
-				<AppSection
+				<PageSection
+					card
 					className='max-w-2xl'
 					icon={<IconKey size={20} />}
 					title='Passkeys'
@@ -107,12 +104,12 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 						</Switch.Content>
 						<Description className='mt-1 ps-0'>Members need a passkey on their account to access this organization.</Description>
 					</Switch>
-					<p className='text-muted mt-4 text-sm'>Email-code sign-in stays available. This policy requires enrollment, not an extra sign-in step.</p>
+					<p className='text-muted mt-4 text-sm'>Email-code sign-in stays available. Members only need to register a passkey.</p>
 					<Link href='/account' className='button button--secondary button--sm mt-3'>
 						Manage your passkeys
 					</Link>
-				</AppSection>
+				</PageSection>
 			)}
-		</section>
+		</Page>
 	);
 }

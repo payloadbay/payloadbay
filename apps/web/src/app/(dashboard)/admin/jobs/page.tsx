@@ -5,7 +5,7 @@ import { Button, Card, Chip, Table } from "@heroui/react";
 import { LineChart } from "@components/ui/charts";
 import { IconRefresh } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
-import { LoadingState, ErrorState } from "@components/ui/page-state";
+import { EmptyState, ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
 import { Page } from "@components/ui/page-header";
 import { PageSection } from "@components/ui/page-section";
 import { api } from "@lib/api-client";
@@ -49,10 +49,9 @@ export default function JobsPage() {
 
 	if (!authorized)
 		return (
-			<section>
-				<h1 className='text-2xl font-semibold'>Job administration is restricted</h1>
-				<p className='text-muted mt-2'>Instance-level job access is required. Project access does not grant instance administration.</p>
-			</section>
+			<Page title='Jobs and queues'>
+				<NoAccessState title='Job administration is restricted' description='Instance-level job access is required. Project access does not grant instance administration.' />
+			</Page>
 		);
 
 	return (
@@ -115,7 +114,7 @@ export default function JobsPage() {
 										<Table.Column>Oldest age</Table.Column>
 										<Table.Column>Oldest overdue</Table.Column>
 									</Table.Header>
-									<Table.Body renderEmptyState={() => <div className='px-4 py-8 text-center text-muted'>No executions are waiting for delivery.</div>}>
+									<Table.Body renderEmptyState={() => <EmptyState bare title='No executions are waiting for delivery.' description='Ready deliveries appear here, grouped by priority.' />}>
 										{data.backlog.map((lane) => (
 											<Table.Row id={String(lane.priority)} key={lane.priority}>
 												<Table.Cell>{lane.priority}</Table.Cell>
@@ -141,7 +140,7 @@ export default function JobsPage() {
 										<Table.Column>Created</Table.Column>
 										<Table.Column>Due</Table.Column>
 									</Table.Header>
-									<Table.Body renderEmptyState={() => <div className='px-4 py-8 text-center text-muted'>No platform jobs have been recorded.</div>}>
+									<Table.Body renderEmptyState={() => <EmptyState bare title='No platform jobs have been recorded.' description='Recent background jobs appear here.' />}>
 										{data.items.map((job) => (
 											<Table.Row id={job.id} key={job.id}>
 												<Table.Cell>

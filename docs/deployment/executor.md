@@ -166,3 +166,20 @@ not per-request version negotiation or support for replacing an executor under
 already-running workers. Pending-job upgrades and published-release restore remain
 separate acceptance gates. A compatible response also does not attest the Docker
 host runtime or certify hostile-tenant isolation.
+
+## What the Installation page shows
+
+The Installation page for administrators reports status in plain terms and leaves
+the technical detail to this document.
+
+- Script execution: Ready, Not ready, Disabled or Needs hardened isolation. The last
+  value means the instance is hosted and its configured runtime is the standard
+  one (runc); hosted instances refuse to run scripts there. The isolation mode shows
+  Standard for runc and Hardened for runsc or kata. It is the configured mode, not a
+  host attestation; the executor reports its configuration only.
+- Background delivery: Active when a delivery worker has checked in within the last
+  60 seconds, otherwise Not seen recently.
+- Email delivery: reports whether the SMTP connection and authentication verify.
+  A passing check does not prove mailbox delivery; only a real email flow does.
+- Email delivery settings (SMTP) come from the deployment environment and cannot be
+  edited in the dashboard. The runtime advisory is carried by the notification inbox.

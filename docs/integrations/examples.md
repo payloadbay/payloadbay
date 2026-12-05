@@ -52,3 +52,21 @@ is covered by `tests/integration/ingress.test.ts`; actual HTTP forwarding, respo
 history and retries are covered by `tests/integration/delivery.test.ts`.
 These use synthetic credentials and local receivers. They do not certify a live
 provider account, public TLS callback, or an unreleased image installation.
+
+## Notification modules
+
+Notification modules customize how failure alerts are delivered. Administrators
+manage them under Administration, Notification modules.
+
+- The built-in email module is read-only. Fork it to customize alert content; email
+  still uses the installation's SMTP transport, and recipients and credentials are
+  controlled by the platform. An email module returns `ctx.email(message)`.
+- An HTTP module is for a service such as Discord or a custom webhook. It uses
+  `fetch` and returns `ctx.complete()`, `ctx.retry()` or `ctx.fail()`.
+- Each user explicitly enables the published version they have reviewed. Publishing
+  an update does not change anyone's subscription, and queued messages keep their
+  pinned version.
+- Sign-in codes and invitations always use trusted built-in email handling. Custom
+  modules never receive those messages.
+- "Preview output" does not send anything. "Send published test" delivers a real
+  message to your own recipient; an HTTP module may contact its configured endpoint.

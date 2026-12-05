@@ -1,10 +1,11 @@
 "use client";
 
-import { LoadingState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { PageSection } from "@components/ui/page-section";
+import { EmptyState, ErrorState, LoadingState } from "@components/ui/page-state";
 import { useFeedbackToast } from "@lib/feedback";
 import { use, useState, useEffect, useCallback, type FormEvent } from "react";
 import { AlertDialog, Button, Table, Form, TextField, Label, Input, FieldError, Modal, Tooltip, Chip } from "@heroui/react";
-import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 import { IconRoute, IconPlus, IconPlugConnected, IconPencil, IconChevronRight, IconTrash } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
 import type { getDestination } from "@domain/destinations";
@@ -63,7 +64,8 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 		}
 	}
 
-	useFeedbackToast(error, "", { error: "Project error", success: "Success" });
+	// A failed first load is explained inline with a retry; the toast covers later action failures.
+	useFeedbackToast(project ? error : "", "", { error: "Project error", success: "Success" });
 
 	const fetchData = useCallback(() => Promise.all([api<ProjectSummary>("/projects/" + projectId), api<IngressRoute[]>("/projects/" + projectId + "/endpoints"), api<Destination[]>("/projects/" + projectId + "/destinations")]), [projectId]);
 
@@ -162,25 +164,10 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 	}
 
 	if (loading) return <LoadingState label='Loading project…' size='page' />;
-	if (!project)
-		return (
-			<section>
-				<h1 className='text-2xl font-semibold'>Project unavailable</h1>
-
-				<Button onPress={() => void load()}>Retry</Button>
-			</section>
-		);
+	if (!project) return <ErrorState size='page' title='Project unavailable' description={error || undefined} onRetry={() => void load()} />;
 
 	return (
-		<section className='flex flex-col gap-8'>
-			<header className='flex flex-wrap items-start justify-between gap-4'>
-				<div>
-					<p className='text-muted text-sm'>Project</p>
-					<h1 className='text-3xl font-semibold'>{project.name}</h1>
-					<p className='text-muted mt-2'>Set a destination, publish an ingress route, then receive your first event.</p>
-				</div>
-			</header>
-
+		<Page eyebrow='Project' title={project.name} description='Set a destination, publish an ingress route, then receive your first event.'>
 			{form && (
 				<Modal
 					isOpen={Boolean(form)}
@@ -194,7 +181,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 								<Modal.CloseTrigger />
 								<Modal.Header>
 									<Modal.Heading>{form === "route" ? "New ingress route" : editingDestination ? "Edit destination" : "New destination"}</Modal.Heading>
-									<p>{form === "route" ? "A receiving address with editable verification and processing code." : "An HTTP target reached from the Payload Bay worker. Private network targets are supported."}</p>
+									<p className='text-muted text-sm'>{form === "route" ? "A receiving address with editable verification and processing code." : "The application that receives your events. Private network addresses are supported."}</p>
 								</Modal.Header>
 								<Modal.Body>
 									<Form onSubmit={saveConfiguration} className='flex flex-col gap-4'>
@@ -244,18 +231,17 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 					</Modal.Backdrop>
 				</Modal>
 			)}
-			<section className='flex flex-col gap-4' aria-labelledby='destinations-heading'>
-				<div className='flex items-center justify-between'>
-					<h2 id='destinations-heading' className='text-xl font-semibold'>
-						Destinations
-					</h2>
-					{project.permissions.includes("destinations.configure") && (
+			<PageSection
+				title='Destinations'
+				actions={
+					project.permissions.includes("destinations.configure") && (
 						<Button variant='secondary' onPress={() => open("destination")}>
 							<IconPlus size={18} />
 							Add destination
 						</Button>
-					)}
-				</div>
+					)
+				}
+			>
 				{destinations.length ? (
 					<Table>
 						<Table.ScrollContainer>
@@ -316,30 +302,20 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 						</Table.ScrollContainer>
 					</Table>
 				) : (
-					<ResourceEmptyState
-						className='border-border rounded-xl border border-dashed py-8'
-						title={<>No destinations yet</>}
-						description={<>Add the application that should receive your events.</>}
-						icon={
-							<>
-								<IconPlugConnected />
-							</>
-						}
-					/>
+					<EmptyState title='No destinations yet' description='Add the application that should receive your events.' icon={<IconPlugConnected />} />
 				)}
-			</section>
-			<section className='flex flex-col gap-4' aria-labelledby='ingress-heading'>
-				<div className='flex items-center justify-between'>
-					<h2 id='ingress-heading' className='text-xl font-semibold'>
-						Ingress routes
-					</h2>
-					{project.permissions.includes("endpoints.configure") && (
+			</PageSection>
+			<PageSection
+				title='Ingress routes'
+				actions={
+					project.permissions.includes("endpoints.configure") && (
 						<Button variant='secondary' onPress={() => open("route")}>
 							<IconPlus size={18} />
 							Add ingress route
 						</Button>
-					)}
-				</div>
+					)
+				}
+			>
 				{routes.length ? (
 					<Table>
 						<Table.ScrollContainer>
@@ -399,18 +375,9 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 						</Table.ScrollContainer>
 					</Table>
 				) : (
-					<ResourceEmptyState
-						className='border-border rounded-xl border border-dashed py-8'
-						title={<>No ingress routes yet</>}
-						description={<>Create a route for your webhook provider, then configure and publish its scripts.</>}
-						icon={
-							<>
-								<IconRoute />
-							</>
-						}
-					/>
+					<EmptyState title='No ingress routes yet' description='Create a route for your webhook provider, then configure and publish its scripts.' icon={<IconRoute />} />
 				)}
-			</section>
+			</PageSection>
 			<AlertDialog
 				isOpen={deleting !== null}
 				onOpenChange={(next) => {
@@ -439,6 +406,6 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 					</AlertDialog.Container>
 				</AlertDialog.Backdrop>
 			</AlertDialog>
-		</section>
+		</Page>
 	);
 }

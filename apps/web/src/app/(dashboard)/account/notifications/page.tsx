@@ -1,9 +1,11 @@
 "use client";
 
-import { LoadingState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { PageSection } from "@components/ui/page-section";
+import { ErrorState, LoadingState } from "@components/ui/page-state";
 import { useEffect, useState, useRef } from "react";
 import Link from "next/link";
-import { Table, Switch, Button } from "@heroui/react";
+import { Table, Switch } from "@heroui/react";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
@@ -41,7 +43,8 @@ export default function NotificationPreferencesPage() {
 	const [busy, setBusy] = useState<string | null>(null);
 	const edits = useRef(0);
 
-	useFeedbackToast(error, "", { error: "Notification preferences error" });
+	// A failed first load is explained inline with a retry; the toast covers a failed preference change.
+	useFeedbackToast(preferences.length ? error : "", "", { error: "Notification preferences error" });
 
 	useEffect(() => {
 		let active = true;
@@ -93,27 +96,20 @@ export default function NotificationPreferencesPage() {
 	}
 
 	return (
-		<section className='flex flex-col gap-6'>
-			<header>
-				<h1 className='text-3xl font-semibold'>Notification settings</h1>
-				<p className='text-muted mt-2'>Choose how failure rules notify you at {me.user.email}. These subscriptions affect only your account.</p>
-			</header>
+		<Page title='Notification settings' description={`Choose how failure rules notify you at ${me.user.email}. These subscriptions affect only your account.`}>
 			{loading ? (
 				<LoadingState label='Loading preferences…' />
 			) : error && preferences.length === 0 ? (
-				<div>
-					<h2 className='text-xl font-semibold'>Notification preferences unavailable</h2>
-					<Button
-						variant='secondary'
-						onPress={() => {
-							setError("");
-							setLoading(true);
-							setAttempt((value) => value + 1);
-						}}
-					>
-						Retry loading preferences
-					</Button>
-				</div>
+				<ErrorState
+					title='Notification preferences unavailable'
+					description={error}
+					retryLabel='Retry loading preferences'
+					onRetry={() => {
+						setError("");
+						setLoading(true);
+						setAttempt((value) => value + 1);
+					}}
+				/>
 			) : preferences.length ? (
 				<Table>
 					<Table.ScrollContainer>
@@ -163,11 +159,7 @@ export default function NotificationPreferencesPage() {
 					</Table.ScrollContainer>
 				</Table>
 			) : (
-				<section className='flex flex-col gap-4'>
-					<div>
-						<h2 className='text-xl font-semibold'>Choose what should notify you</h2>
-						<p className='text-muted mt-2'>No failure rules are configured yet. Create a threshold on a workspace or project, then choose Email or another available channel here. Alerts remain off until you subscribe; your in-app inbox stays available.</p>
-					</div>
+				<PageSection title='Choose what should notify you' description='No failure rules are configured yet. Create a threshold on a workspace or project, then choose how to be notified here. Alerts stay off until you subscribe; your inbox stays available.'>
 					{[...workspaces, ...projects].some((resource) => resource.permissions.includes("notifications.rules.manage")) && (
 						<Table>
 							<Table.ScrollContainer>
@@ -197,11 +189,8 @@ export default function NotificationPreferencesPage() {
 							</Table.ScrollContainer>
 						</Table>
 					)}
-				</section>
+				</PageSection>
 			)}
-			<Link href='/account' className='button button--secondary w-fit'>
-				Back to account settings
-			</Link>
-		</section>
+		</Page>
 	);
 }

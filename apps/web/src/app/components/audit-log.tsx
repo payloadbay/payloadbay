@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { Button, Table } from "@heroui/react";
 import { IconRefresh } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
-import { LoadingState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { EmptyState, ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 import type { AuditPage } from "@contracts/audit";
@@ -26,7 +27,8 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 
 	const data = authorized && result?.revision === revision ? result.data : null;
 
-	useFeedbackToast(error, "", { error: "Audit log could not be loaded" });
+	// A failed first page is explained inline; only a failed "Load more" needs a toast.
+	useFeedbackToast(data ? error : "", "", { error: "Audit log could not be loaded" });
 
 	useEffect(() => {
 		if (!authorized) return;
@@ -56,32 +58,25 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 
 	if (!authorized)
 		return (
-			<section>
-				<h1 className='text-2xl font-semibold'>Audit access is restricted</h1>
-				<p className='text-muted mt-2'>Audit access is required for this scope.</p>
-			</section>
+			<Page title='Audit log'>
+				<NoAccessState title='Audit access is restricted' description='Audit access is required for this scope.' />
+			</Page>
 		);
 
 	return (
-		<section className='flex min-w-0 flex-col gap-6'>
-			<header className='flex flex-wrap items-start justify-between gap-4'>
-				<div>
-					<h1 className='text-3xl font-semibold'>Audit log</h1>
-					<p className='text-muted mt-2'>Actions in this scope, newest first. Private event content and secret values are excluded.</p>
-				</div>
+		<Page
+			title='Audit log'
+			description='Actions in this scope, newest first. Private event content and secret values are excluded.'
+			actions={
 				<Button variant='secondary' onPress={refresh} isDisabled={pending}>
 					<IconRefresh aria-hidden='true' size={18} />
 					Refresh
 				</Button>
-			</header>
+			}
+		>
 			{!data ? (
 				error ? (
-					<div>
-						<p>Audit history is unavailable.</p>
-						<Button className='mt-3' variant='secondary' onPress={refresh}>
-							Retry
-						</Button>
-					</div>
+					<ErrorState title='Audit history is unavailable.' description={error} onRetry={refresh} />
 				) : (
 					<LoadingState label='Loading audit log' />
 				)
@@ -97,7 +92,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 									<Table.Column>Resource</Table.Column>
 									<Table.Column>Time</Table.Column>
 								</Table.Header>
-								<Table.Body renderEmptyState={() => <div className='px-4 py-8 text-center text-muted'>No audit actions have been recorded.</div>}>
+								<Table.Body renderEmptyState={() => <EmptyState bare title='No audit actions yet' description='Actions in this scope appear here once they are recorded.' />}>
 									{data.items.map((item) => (
 										<Table.Row id={item.id} key={item.id}>
 											<Table.Cell>{item.operation}</Table.Cell>
@@ -137,6 +132,6 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 					)}
 				</>
 			)}
-		</section>
+		</Page>
 	);
 }

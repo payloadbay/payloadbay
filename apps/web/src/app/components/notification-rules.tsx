@@ -1,9 +1,9 @@
 "use client";
 
-import { LoadingState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { EmptyState, ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button, Card, Switch, Label, NumberField, FieldError, Modal, Select, ListBox } from "@heroui/react";
-import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 import { IconBell, IconPlus, IconPencil } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
@@ -32,7 +32,13 @@ export function NotificationRules({ projectId, workspaceId }: { projectId?: stri
 	const [rules, setRules] = useState<Rule[]>([]);
 	const [routes, setRoutes] = useState<Target[]>([]);
 	const [destinations, setDestinations] = useState<Target[]>([]);
-	const [loading, setLoading] = useState(true);
+	const [settled, setSettled] = useState(-1);
+	// A failed load is explained inline with a retry; only action failures raise a toast.
+	const [loadError, setLoadError] = useState("");
+	const [attempt, setAttempt] = useState(0);
+
+	const loading = settled !== attempt;
+
 	const [error, setError] = useState("");
 	const [notice, setNotice] = useState("");
 	const [editing, setEditing] = useState<Rule | null>(null);
@@ -55,29 +61,34 @@ export function NotificationRules({ projectId, workspaceId }: { projectId?: stri
 		setRules(rules);
 		setRoutes(routes);
 		setDestinations(destinations);
-		setLoading(false);
 	}, []);
 
 	const failed = useCallback((cause: unknown) => {
 		setError(cause instanceof Error ? cause.message : "Notification rules unavailable");
-		setLoading(false);
 	}, []);
 
 	useEffect(() => {
 		let active = true;
 		fetchData().then(
 			(data) => {
-				if (active) receive(data);
+				if (active) {
+					receive(data);
+					setLoadError("");
+					setSettled(attempt);
+				}
 			},
 			(cause) => {
-				if (active) failed(cause);
+				if (active) {
+					setLoadError(cause instanceof Error ? cause.message : "");
+					setSettled(attempt);
+				}
 			},
 		);
 
 		return () => {
 			active = false;
 		};
-	}, [fetchData, receive, failed]);
+	}, [fetchData, receive, attempt]);
 
 	function edit(rule: Rule | null) {
 		setEditing(rule);
@@ -121,22 +132,21 @@ export function NotificationRules({ projectId, workspaceId }: { projectId?: stri
 		}
 	}
 
-	if (!project || !project.permissions.includes("notifications.rules.manage")) return <p>You do not have access to these notification settings.</p>;
+	if (!project || !project.permissions.includes("notifications.rules.manage")) return <NoAccessState title='Notification rules are restricted' description='You do not have access to these notification settings.' />;
 
 	return (
-		<section className='flex flex-col gap-6'>
-			<header className='flex flex-wrap items-start justify-between gap-4'>
-				<div>
-					<h1 className='text-3xl font-semibold'>Failure notification rules</h1>
-					<p className='text-muted mt-2'>No default failure alerts. Thresholds count distinct managed operations, not repeated retry attempts. {workspaceId && "Workspace rules count across all projects in this workspace."}</p>
-				</div>
-				{rules.length > 0 && (
+		<Page
+			title='Failure notification rules'
+			description={<>No default failure alerts. Thresholds count distinct failed operations, not repeated retry attempts. {workspaceId && "Workspace rules count across all projects in this workspace."}</>}
+			actions={
+				rules.length > 0 && (
 					<Button onPress={() => edit(null)}>
 						<IconPlus size={18} />
 						Create notification rule
 					</Button>
-				)}
-			</header>
+				)
+			}
+		>
 			{open && (
 				<Modal
 					isOpen={open}
@@ -295,6 +305,16 @@ export function NotificationRules({ projectId, workspaceId }: { projectId?: stri
 			)}
 			{loading ? (
 				<LoadingState label='Loading notification rules…' />
+			) : loadError && rules.length === 0 ? (
+				<ErrorState
+					title='Notification rules are unavailable.'
+					description={loadError}
+					retryLabel='Retry loading notification rules'
+					onRetry={() => {
+						setLoadError("");
+						setAttempt((value) => value + 1);
+					}}
+				/>
 			) : rules.length ? (
 				<div className='grid gap-4 md:grid-cols-2'>
 					{rules.map((rule) => (
@@ -318,15 +338,10 @@ export function NotificationRules({ projectId, workspaceId }: { projectId?: stri
 					))}
 				</div>
 			) : (
-				<ResourceEmptyState
-					className='border-border rounded-xl border border-dashed py-12'
-					title={<>No failure notification rules</>}
-					description={<>Failures stay visible in event history. Enable a threshold only where notifications matter to this project.</>}
-					icon={
-						<>
-							<IconBell />
-						</>
-					}
+				<EmptyState
+					title='No failure notification rules'
+					description='Failures stay visible in event history. Enable a threshold only where notifications matter to this project.'
+					icon={<IconBell />}
 					action={
 						<Button onPress={() => edit(null)}>
 							<IconPlus size={18} />
@@ -335,6 +350,6 @@ export function NotificationRules({ projectId, workspaceId }: { projectId?: stri
 					}
 				/>
 			)}
-		</section>
+		</Page>
 	);
 }

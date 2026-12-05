@@ -1,14 +1,15 @@
 "use client";
 
 import { use, useCallback, useEffect, useState } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Button, TextField, Label, Input, Chip, Card, Select, ListBox } from "@heroui/react";
+import { Button, TextField, Label, Input, Chip, Select, ListBox } from "@heroui/react";
 
 import { useDashboard } from "@components/shell/dashboard-context";
 import { CodeEditor } from "@components/code-editor";
 import { SecretBindings } from "@components/secret-bindings";
-import { LoadingState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { PageSection } from "@components/ui/page-section";
+import { ErrorState, LoadingState } from "@components/ui/page-state";
 import { useUnsavedChanges } from "@components/unsaved-changes";
 import { IconGitFork } from "@tabler/icons-react";
 import type { CompilationDiagnostic } from "@contracts/compilation";
@@ -56,6 +57,7 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 	const [busy, setBusy] = useState(false);
 	const [loading, setLoading] = useState(channelId !== "new");
 	const [error, setError] = useState("");
+	const [attempt, setAttempt] = useState(0);
 	const [notice, setNotice] = useState("");
 	const [diagnostics, setDiagnostics] = useState<CompilationDiagnostic[]>([]);
 	const [preview, setPreview] = useState<Preview | null>(null);
@@ -76,7 +78,8 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 
 	const { dialog: unsavedDialog } = useUnsavedChanges(!loading && dirty);
 
-	useFeedbackToast(error, notice);
+	// A failed first load is explained inline with a retry; the toast covers later action failures.
+	useFeedbackToast(source ? error : "", notice);
 
 	const receive = useCallback((data: Channel) => {
 		setChannel(data);
@@ -113,7 +116,7 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 		return () => {
 			active = false;
 		};
-	}, [channelId, receive]);
+	}, [channelId, receive, attempt]);
 
 	async function act(task: () => Promise<void>) {
 		setBusy(true);
@@ -164,21 +167,22 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 	if (loading) return <LoadingState label='Loading notification module…' />;
 	if (error && !source)
 		return (
-			<div>
-				<h1 className='text-xl'>Module unavailable</h1>
-				<Link className='button button--secondary w-fit' href='/admin/notification-channels'>
-					Back to modules
-				</Link>
-			</div>
+			<ErrorState
+				size='page'
+				title='Module unavailable'
+				description={error}
+				retryLabel='Retry loading module'
+				onRetry={() => {
+					setError("");
+					setLoading(true);
+					setAttempt((value) => value + 1);
+				}}
+			/>
 		);
 
 	return (
-		<section className='flex min-w-0 flex-col gap-6'>
+		<Page title={channelId === "new" ? "Create notification module" : name} description='Customize how this alert is delivered. Recipients and sending credentials are managed by the installation.'>
 			{unsavedDialog}
-			<header>
-				<h1 className='text-3xl font-semibold'>{channelId === "new" ? "Create notification module" : name}</h1>
-				<p className='text-muted mt-2'>Instance-owned code. Email modules return ctx.email(message); HTTP modules use fetch and return ctx.complete(), ctx.retry(), or ctx.fail(). Recipients and SMTP credentials are controlled by the platform.</p>
-			</header>
 			<div className='flex flex-wrap items-center gap-3'>
 				{channel?.builtin && <Chip>{forking ? "Fork draft" : "Built-in template"}</Chip>}
 				{channel && !channel.builtin && !forking && (
@@ -235,23 +239,22 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 					Use selected version
 				</Button>
 			)}
-			<div className='flex flex-wrap items-center justify-between gap-3'>
-				<h2 className='text-xl font-semibold'>Script</h2>
-			</div>
-			<CodeEditor
-				label='Notification module source'
-				diagnostics={diagnostics}
-				value={source}
-				onChange={(next) => {
-					setSource(next);
-					setDiagnostics([]);
-				}}
-				readOnly={Boolean(readOnly) || !canPublish}
-				helperScope={scope}
-				onSave={() => {
-					if (!readOnly && canPublish) void publish();
-				}}
-			/>
+			<PageSection title='Script'>
+				<CodeEditor
+					label='Notification module source'
+					diagnostics={diagnostics}
+					value={source}
+					onChange={(next) => {
+						setSource(next);
+						setDiagnostics([]);
+					}}
+					readOnly={Boolean(readOnly) || !canPublish}
+					helperScope={scope}
+					onSave={() => {
+						if (!readOnly && canPublish) void publish();
+					}}
+				/>
+			</PageSection>
 			{!readOnly && <SecretBindings scope={scope} bindings={secretBindings} onChange={setSecretBindings} canUse={me.permissions.includes("secrets.use")} canManage={me.permissions.includes("secrets.manage")} disabled={busy || !canPublish} />}
 			<div className='flex flex-wrap justify-center gap-3 sm:justify-start'>
 				{channel && canPublish && !forking && (
@@ -312,16 +315,13 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 			</div>
 			<p className='text-muted text-sm'>Preview output does not send a notification. Send published test delivers to your configured recipient.</p>
 			{preview && (
-				<Card>
-					<Card.Header>
-						<Card.Title>Test result: {preview.decision.kind}</Card.Title>
-					</Card.Header>
-					<Card.Content className='flex flex-col gap-4'>
+				<PageSection card title={"Test result: " + preview.decision.kind}>
+					<div className='flex flex-col gap-4'>
 						{preview.email && <iframe title='Notification email preview' sandbox='' className='h-[560px] w-full rounded-lg border border-border' srcDoc={"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:;\">" + preview.email.html} />}
 						<pre className='max-h-64 overflow-auto whitespace-pre-wrap text-sm'>{preview.logs.length ? preview.logs.map((log) => log.level + ": " + log.message).join("\n") : "No script logs."}</pre>
-					</Card.Content>
-				</Card>
+					</div>
+				</PageSection>
 			)}
-		</section>
+		</Page>
 	);
 }

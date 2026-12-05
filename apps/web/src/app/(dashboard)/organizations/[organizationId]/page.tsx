@@ -3,8 +3,10 @@
 import { use, useState, type FormEvent } from "react";
 import { Button, Form, TextField, Input, Label, FieldError, Table, Modal } from "@heroui/react";
 
-import { IconChevronRight } from "@tabler/icons-react";
+import { IconChevronRight, IconFolders } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
+import { Page } from "@components/ui/page-header";
+import { EmptyState, ErrorState } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 
@@ -23,6 +25,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 	useFeedbackToast(error, "", { error: "Workspace could not be created" });
 
 	const organization = organizations.find((item) => item.id === organizationId);
+	const inOrganization = workspaces.filter((item) => item.organization_id === organizationId);
 	const canCreate = Boolean(organization?.permissions.includes("workspaces.create") && organization.permissions.includes("ownership.transfer"));
 
 	async function create(event: FormEvent<HTMLFormElement>) {
@@ -42,46 +45,42 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 		}
 	}
 
+	if (!organization) return <ErrorState title='Organization unavailable' description='It may have been removed, or you may no longer have access to it.' />;
+
 	return (
-		<section className='flex flex-col gap-6'>
-			<header>
-				<p className='text-muted text-sm'>Organization</p>
-				<h1 className='text-3xl font-semibold'>{organization?.name ?? "Organization unavailable"}</h1>
-				<p className='text-muted mt-2'>Choose a workspace to manage its projects, members and shared settings.</p>
-			</header>
-			<div className='flex flex-wrap items-end gap-3'>
-				<TextField aria-label='Search workspaces' value={query} onChange={setQuery} className='min-w-0 flex-1'>
-					<Input variant='secondary' placeholder='Search workspaces…' />
-				</TextField>
-				{canCreate && <Button onPress={() => setOpen(true)}>Create workspace</Button>}
-			</div>
-			<Table>
-				<Table.ScrollContainer>
-					<Table.Content aria-label='Workspaces' className='w-full'>
-						<Table.Header>
-							<Table.Column isRowHeader>Workspace</Table.Column>
-							<Table.Column>Accessible projects</Table.Column>
-							<Table.Column aria-label='Open resource' className='w-12 text-right' />
-						</Table.Header>
-						<Table.Body>
-							{workspaces
-								.filter((item) => item.organization_id === organizationId && item.name.toLowerCase().includes(query.toLowerCase()))
-								.map((item) => (
-									<Table.Row id={item.id} key={item.id} href={"/workspaces/" + item.id}>
-										<Table.Cell>
-											<span className='flex items-center justify-between gap-3'>{item.name}</span>
-										</Table.Cell>
-										<Table.Cell>{projects.filter((project) => project.workspace_id === item.id).length}</Table.Cell>
-										<Table.Cell className='w-12 text-right'>
-											<IconChevronRight size={18} aria-hidden='true' className='text-muted ml-auto' />
-										</Table.Cell>
-									</Table.Row>
-								))}
-						</Table.Body>
-					</Table.Content>
-				</Table.ScrollContainer>
-			</Table>
-			{!workspaces.length && <p className='text-muted'>No workspaces available. Project-only access does not grant workspace access.</p>}
+		<Page eyebrow='Organization' title={organization.name} description='Choose a workspace to manage its projects, members and shared settings.' actions={canCreate && <Button onPress={() => setOpen(true)}>Create workspace</Button>}>
+			<TextField aria-label='Search workspaces' value={query} onChange={setQuery} className='max-w-sm'>
+				<Input variant='secondary' placeholder='Search workspaces…' />
+			</TextField>
+			{inOrganization.length > 0 && (
+				<Table>
+					<Table.ScrollContainer>
+						<Table.Content aria-label='Workspaces' className='w-full'>
+							<Table.Header>
+								<Table.Column isRowHeader>Workspace</Table.Column>
+								<Table.Column>Accessible projects</Table.Column>
+								<Table.Column aria-label='Open resource' className='w-12 text-right' />
+							</Table.Header>
+							<Table.Body>
+								{inOrganization
+									.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()))
+									.map((item) => (
+										<Table.Row id={item.id} key={item.id} href={"/workspaces/" + item.id}>
+											<Table.Cell>
+												<span className='flex items-center justify-between gap-3'>{item.name}</span>
+											</Table.Cell>
+											<Table.Cell>{projects.filter((project) => project.workspace_id === item.id).length}</Table.Cell>
+											<Table.Cell className='w-12 text-right'>
+												<IconChevronRight size={18} aria-hidden='true' className='text-muted ml-auto' />
+											</Table.Cell>
+										</Table.Row>
+									))}
+							</Table.Body>
+						</Table.Content>
+					</Table.ScrollContainer>
+				</Table>
+			)}
+			{!inOrganization.length && <EmptyState title='No workspaces available' description='Project-only access does not grant workspace access. Ask an administrator to add you to a workspace.' icon={<IconFolders aria-hidden='true' />} />}
 			<Modal
 				isOpen={open}
 				onOpenChange={(next) => {
@@ -134,6 +133,6 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 					</Modal.Container>
 				</Modal.Backdrop>
 			</Modal>
-		</section>
+		</Page>
 	);
 }

@@ -5,12 +5,16 @@ import { useUnsavedChanges } from "@components/unsaved-changes";
 import { installationPolicySettings, type InstallationPolicy } from "@contracts/installation";
 import { useEffect, useState } from "react";
 import { Button, Chip, Table, Modal, TextField, Input, Label, Select, ListBox, NumberField, Description, FieldError } from "@heroui/react";
-import { IconPlus, IconPencil, IconTrash, IconRefresh } from "@tabler/icons-react";
+import { IconPlus, IconPencil, IconTrash, IconRefresh, IconHeartbeat, IconShieldLock, IconLogin, IconAdjustments } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
-import { LoadingState } from "@components/ui/page-state";
+import { Page } from "@components/ui/page-header";
+import { PageSection } from "@components/ui/page-section";
+import { EmptyState, ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 import type { ConfiguredInstallationSettings as InstallationSettings, InstallationHealth } from "@contracts/installation";
+
+const isolationLabels: Record<string, string> = { runc: "Standard", runsc: "Hardened", kata: "Hardened" };
 
 function providerOptions(client?: Partial<OAuthClient>) {
 	return {
@@ -50,8 +54,6 @@ export default function InstallationPage() {
 
 	const data = authorized && result?.revision === revision ? result : null;
 	const error = failure?.revision === revision ? failure.message : "";
-
-	useFeedbackToast(error, "", { error: "Installation could not be loaded" });
 
 	useEffect(() => {
 		if (!authorized) return;
@@ -129,10 +131,9 @@ export default function InstallationPage() {
 
 	if (!authorized)
 		return (
-			<section>
-				<h1 className='text-2xl font-semibold'>Installation access is restricted</h1>
-				<p className='text-muted mt-2'>Instance-level settings access is required.</p>
-			</section>
+			<Page title='Installation'>
+				<NoAccessState title='Installation access is restricted' description='Instance-level settings access is required.' />
+			</Page>
 		);
 
 	const services = data
@@ -145,14 +146,14 @@ export default function InstallationPage() {
 				},
 				{
 					id: "executor",
-					name: "Script executor",
-					label: data.health.executor.state === "ready" ? "Ready" : data.health.executor.state === "not_ready" ? "Not ready" : data.health.executor.state === "degraded" ? "Degraded: hardened runtime required" : data.health.executor.state === "disabled" ? "Disabled" : "Unavailable",
+					name: "Script execution",
+					label: data.health.executor.state === "ready" ? "Ready" : data.health.executor.state === "not_ready" ? "Not ready" : data.health.executor.state === "degraded" ? "Needs hardened isolation" : data.health.executor.state === "disabled" ? "Disabled" : "Unavailable",
 					color: data.health.executor.state === "ready" ? ("success" as const) : data.health.executor.state === "disabled" ? ("default" as const) : ("warning" as const),
 				},
 				{
 					id: "worker",
-					name: "Delivery workers",
-					label: data.health.worker === "recent" ? "Heartbeat within 60s" : "No recent heartbeat",
+					name: "Background delivery",
+					label: data.health.worker === "recent" ? "Active" : "Not seen recently",
 					color: data.health.worker === "recent" ? ("success" as const) : ("warning" as const),
 				},
 				{
@@ -165,31 +166,23 @@ export default function InstallationPage() {
 		: [];
 
 	return (
-		<section className='flex min-w-0 flex-col gap-6'>
-			<header className='flex flex-wrap items-start justify-between gap-4'>
-				<div>
-					<h1 className='text-3xl font-semibold'>Installation</h1>
-					<p className='text-muted mt-2'>Instance configuration and service checks. Credentials stay private.</p>
-				</div>
+		<Page
+			title='Installation'
+			description='Instance configuration and service checks. Credentials stay private.'
+			actions={
 				<Button variant='secondary' onPress={() => setRevision((value) => value + 1)}>
 					<IconRefresh aria-hidden='true' size={18} />
 					Refresh
 				</Button>
-			</header>
+			}
+		>
 			{error ? (
-				<div>
-					<p>Installation status is unavailable.</p>
-					<Button className='mt-3' variant='secondary' onPress={() => setRevision((value) => value + 1)}>
-						Retry
-					</Button>
-				</div>
+				<ErrorState title='Installation status is unavailable.' description={error} onRetry={() => setRevision((value) => value + 1)} />
 			) : !data ? (
 				<LoadingState label='Loading installation' />
 			) : (
 				<>
-					<section className='flex min-w-0 flex-col gap-3'>
-						<h2 className='text-xl font-semibold'>Service health</h2>
-						<p className='text-muted text-sm'>Checked {new Date(data.health.checkedAt).toLocaleString()}. These checks do not confirm end-to-end delivery.</p>
+					<PageSection card icon={<IconHeartbeat size={20} />} title='Service health' description={`Checked ${new Date(data.health.checkedAt).toLocaleString()}. These checks do not confirm end-to-end delivery.`}>
 						<Table>
 							<Table.ScrollContainer>
 								<Table.Content aria-label='Service health' className='w-full min-w-80'>
@@ -212,136 +205,129 @@ export default function InstallationPage() {
 								</Table.Content>
 							</Table.ScrollContainer>
 						</Table>
-						<p className='text-muted text-sm'>Worker heartbeats confirm recent runtime activity. SMTP checks verify connection and authentication; an actual email flow verifies mailbox delivery.</p>
-					</section>
-					<section className='flex flex-col gap-3'>
-						{unsavedDialog}
-						<Modal.Backdrop
-							isOpen={policyDraft !== null}
-							onOpenChange={(open) => {
-								if (!open && !policySaving) {
-									setPolicyDraft(null);
-									setConfirmRetention(false);
-								}
-							}}
-						>
-							<Modal.Container placement='center'>
-								<Modal.Dialog aria-label={confirmRetention ? "Delete old event history?" : "Edit installation settings"} className='sm:max-w-2xl'>
-									<Modal.CloseTrigger />
-									<Modal.Header>
-										<Modal.Heading>{confirmRetention ? "Delete old event history?" : "Edit installation settings"}</Modal.Heading>
-									</Modal.Header>
-									<Modal.Body className='flex flex-col gap-6'>
-										{policyDraft &&
-											(confirmRetention ? (
-												<p>Completed event history older than {policyDraft.eventRetentionDays} days will be permanently deleted by scheduled cleanup. Pending deliveries are preserved. Deleted history cannot be recovered from this instance.</p>
-											) : (
-												<>
-													<Select variant='secondary' aria-label='Registration policy' value={policyDraft.registrationPolicy} onChange={(key) => setPolicyDraft((old) => old && { ...old, registrationPolicy: String(key) as InstallationPolicy["registrationPolicy"] })}>
-														<Label>Registration</Label>
-														<Select.Trigger>
-															<Select.Value />
-															<Select.Indicator />
-														</Select.Trigger>
-														<Select.Popover>
-															<ListBox>
-																<ListBox.Item id='invite_only' textValue='Invitation only'>
-																	Invitation only
-																	<ListBox.ItemIndicator />
-																</ListBox.Item>
-																<ListBox.Item id='organization' textValue='Organization onboarding'>
-																	Organization onboarding
-																	<ListBox.ItemIndicator />
-																</ListBox.Item>
-															</ListBox>
-														</Select.Popover>
-														<Description>Organization onboarding lets new verified users create their own organization.</Description>
-													</Select>
-													{[
-														{
-															title: "Requests",
-															fields: [
-																["bodyLimit", "Incoming body limit (bytes)", 1, 1048576],
-																["headerLimit", "Incoming header limit (bytes)", 1, 16384],
-															],
-														},
-														{
-															title: "Execution",
-															fields: [
-																["ingressDeadlineMs", "Ingress deadline (ms)", 100, 10000],
-																["processingDeadlineMs", "Processing deadline (ms)", 100, 60000],
-																["httpTimeoutMs", "HTTP timeout (ms)", 100, 30000],
-																["maxAttempts", "Default delivery attempts", 1, 20],
-															],
-														},
-														{
-															title: "Retention and sign-in",
-															fields: [
-																["eventRetentionDays", "Keep completed events (days)", 0, 36500],
-																["otpRequestLimit", "Sign-in code requests per five minutes", 1, 100],
-															],
-														},
-													].map((group) => (
-														<section key={group.title} className='flex flex-col gap-3'>
-															<h3 className='font-semibold'>{group.title}</h3>
-															<div className='grid gap-4 sm:grid-cols-2'>
-																{group.fields.map(([key, label, min, max]) => (
-																	<NumberField key={key} variant='secondary' isRequired value={Number(policyDraft[key as keyof InstallationPolicy])} minValue={Number(min)} maxValue={Number(max)} step={1} onChange={(value) => setPolicyDraft((old) => old && { ...old, [key]: value })}>
-																		<Label>{label}</Label>
-																		<NumberField.Group>
-																			<NumberField.DecrementButton />
-																			<NumberField.Input />
-																			<NumberField.IncrementButton />
-																		</NumberField.Group>
-																		{key === "eventRetentionDays" && <Description>0 keeps history indefinitely.</Description>}
-																		{key === "maxAttempts" && <Description>New events only. Replays keep the original limit.</Description>}
-																		<FieldError />
-																	</NumberField>
-																))}
-															</div>
-														</section>
-													))}
-												</>
-											))}
-									</Modal.Body>
-									<Modal.Footer>
-										<Button
-											variant='secondary'
-											isDisabled={policySaving}
-											onPress={() => {
-												if (confirmRetention) setConfirmRetention(false);
-												else setPolicyDraft(null);
-											}}
-										>
-											{confirmRetention ? "Back to settings" : "Cancel"}
-										</Button>
-										<Button variant={confirmRetention ? "danger" : "primary"} isPending={policySaving} isDisabled={policySaving || !policyChanged} onPress={() => void savePolicy()}>
-											{confirmRetention ? "Confirm retention and save" : "Save settings"}
-										</Button>
-									</Modal.Footer>
-								</Modal.Dialog>
-							</Modal.Container>
-						</Modal.Backdrop>
-
-						<h2 className='text-xl font-semibold'>Script execution</h2>
+					</PageSection>
+					{unsavedDialog}
+					<Modal.Backdrop
+						isOpen={policyDraft !== null}
+						onOpenChange={(open) => {
+							if (!open && !policySaving) {
+								setPolicyDraft(null);
+								setConfirmRetention(false);
+							}
+						}}
+					>
+						<Modal.Container placement='center'>
+							<Modal.Dialog aria-label={confirmRetention ? "Delete old event history?" : "Edit installation settings"} className='sm:max-w-2xl'>
+								<Modal.CloseTrigger />
+								<Modal.Header>
+									<Modal.Heading>{confirmRetention ? "Delete old event history?" : "Edit installation settings"}</Modal.Heading>
+								</Modal.Header>
+								<Modal.Body className='flex flex-col gap-6'>
+									{policyDraft &&
+										(confirmRetention ? (
+											<p>Completed event history older than {policyDraft.eventRetentionDays} days will be permanently deleted by scheduled cleanup. Pending deliveries are preserved. Deleted history cannot be recovered from this instance.</p>
+										) : (
+											<>
+												<Select variant='secondary' aria-label='Registration policy' value={policyDraft.registrationPolicy} onChange={(key) => setPolicyDraft((old) => old && { ...old, registrationPolicy: String(key) as InstallationPolicy["registrationPolicy"] })}>
+													<Label>Registration</Label>
+													<Select.Trigger>
+														<Select.Value />
+														<Select.Indicator />
+													</Select.Trigger>
+													<Select.Popover>
+														<ListBox>
+															<ListBox.Item id='invite_only' textValue='Invitation only'>
+																Invitation only
+																<ListBox.ItemIndicator />
+															</ListBox.Item>
+															<ListBox.Item id='organization' textValue='Organization onboarding'>
+																Organization onboarding
+																<ListBox.ItemIndicator />
+															</ListBox.Item>
+														</ListBox>
+													</Select.Popover>
+													<Description>Organization onboarding lets new verified users create their own organization.</Description>
+												</Select>
+												{[
+													{
+														title: "Requests",
+														fields: [
+															["bodyLimit", "Incoming body limit (bytes)", 1, 1048576],
+															["headerLimit", "Incoming header limit (bytes)", 1, 16384],
+														],
+													},
+													{
+														title: "Execution",
+														fields: [
+															["ingressDeadlineMs", "Ingress deadline (ms)", 100, 10000],
+															["processingDeadlineMs", "Processing deadline (ms)", 100, 60000],
+															["httpTimeoutMs", "HTTP timeout (ms)", 100, 30000],
+															["maxAttempts", "Default delivery attempts", 1, 20],
+														],
+													},
+													{
+														title: "Retention and sign-in",
+														fields: [
+															["eventRetentionDays", "Keep completed events (days)", 0, 36500],
+															["otpRequestLimit", "Sign-in code requests per five minutes", 1, 100],
+														],
+													},
+												].map((group) => (
+													<section key={group.title} className='flex flex-col gap-3'>
+														<h3 className='font-semibold'>{group.title}</h3>
+														<div className='grid gap-4 sm:grid-cols-2'>
+															{group.fields.map(([key, label, min, max]) => (
+																<NumberField key={key} variant='secondary' isRequired value={Number(policyDraft[key as keyof InstallationPolicy])} minValue={Number(min)} maxValue={Number(max)} step={1} onChange={(value) => setPolicyDraft((old) => old && { ...old, [key]: value })}>
+																	<Label>{label}</Label>
+																	<NumberField.Group>
+																		<NumberField.DecrementButton />
+																		<NumberField.Input />
+																		<NumberField.IncrementButton />
+																	</NumberField.Group>
+																	{key === "eventRetentionDays" && <Description>0 keeps history indefinitely.</Description>}
+																	{key === "maxAttempts" && <Description>New events only. Replays keep the original limit.</Description>}
+																	<FieldError />
+																</NumberField>
+															))}
+														</div>
+													</section>
+												))}
+											</>
+										))}
+								</Modal.Body>
+								<Modal.Footer>
+									<Button
+										variant='secondary'
+										isDisabled={policySaving}
+										onPress={() => {
+											if (confirmRetention) setConfirmRetention(false);
+											else setPolicyDraft(null);
+										}}
+									>
+										{confirmRetention ? "Back to settings" : "Cancel"}
+									</Button>
+									<Button variant={confirmRetention ? "danger" : "primary"} isPending={policySaving} isDisabled={policySaving || !policyChanged} onPress={() => void savePolicy()}>
+										{confirmRetention ? "Confirm retention and save" : "Save settings"}
+									</Button>
+								</Modal.Footer>
+							</Modal.Dialog>
+						</Modal.Container>
+					</Modal.Backdrop>
+					<PageSection card icon={<IconShieldLock size={20} />} title='Script execution' description='How scripts are isolated while they run.'>
 						<dl className='grid gap-4 sm:grid-cols-2'>
 							<div>
-								<dt className='text-muted'>Configured container runtime</dt>
-								<dd>{data.settings.executorMode}</dd>
-							</div>
-							<div>
-								<dt className='text-muted'>Executor reports</dt>
-								<dd>
-									{data.health.executor.runtime ?? (data.health.executor.state === "disabled" ? "Disabled" : "Unavailable")} / {data.health.executor.configuredMode ?? "Unknown mode"}
-								</dd>
+								<dt className='text-muted'>Isolation mode</dt>
+								<dd>{isolationLabels[data.settings.executorMode] ?? "Standard"}</dd>
 							</div>
 						</dl>
-						<p className='text-muted text-sm'>The executor reports its configuration, not host attestation. Ordinary Docker uses runc; gVisor (runsc) and Kata (kata) are hardened runtimes that require host setup and an explicit setting. A hosted instance refuses to run scripts on runc. The notification inbox carries the runtime advisory.</p>
-					</section>
+					</PageSection>
 
-					<section className='flex min-w-0 flex-col gap-3'>
-						<header className='flex items-center justify-between gap-3'>
-							<h2 className='text-xl font-semibold'>Sign-in providers</h2>
+					<PageSection
+						card
+						icon={<IconLogin size={20} />}
+						title='Sign-in providers'
+						description='Email-code sign-in stays available.'
+						actions={
 							<Button
 								variant='secondary'
 								onPress={() => {
@@ -355,50 +341,53 @@ export default function InstallationPage() {
 								<IconPlus size={16} />
 								Add provider
 							</Button>
-						</header>
-						<Table>
-							<Table.ScrollContainer>
-								<Table.Content aria-label='OAuth sign-in providers'>
-									<Table.Header>
-										<Table.Column isRowHeader>Provider</Table.Column>
-										<Table.Column>Client ID</Table.Column>
-										<Table.Column className='text-right'>Actions</Table.Column>
-									</Table.Header>
-									<Table.Body>
-										{Object.entries(data.settings.configuration.settings.oauth).map(([name, value]) => (
-											<Table.Row key={name} id={name}>
-												<Table.Cell>{oauthProviderNames[name as OAuthProvider]}</Table.Cell>
-												<Table.Cell className='max-w-64 truncate'>{value?.clientId}</Table.Cell>
-												<Table.Cell>
-													<div className='flex justify-end gap-2'>
-														<Button
-															isIconOnly
-															variant='ghost'
-															aria-label={"Edit " + name}
-															onPress={() => {
-																setProvider(name as OAuthProvider);
-																setOptions(providerOptions(value));
-																setClientId(value?.clientId ?? "");
-																setClientSecret("");
-																setEditing(true);
-															}}
-														>
-															<IconPencil size={16} />
-														</Button>
-														<Button isIconOnly variant='danger-soft' aria-label={"Remove " + name} onPress={() => setRemoving(name as OAuthProvider)}>
-															<IconTrash size={16} />
-														</Button>
-													</div>
-												</Table.Cell>
-											</Table.Row>
-										))}
-									</Table.Body>
-								</Table.Content>
-							</Table.ScrollContainer>
-						</Table>
-						{Object.keys(data.settings.configuration.settings.oauth).length === 0 && <p className='text-muted p-4 text-center'>No OAuth sign-in providers configured.</p>}
-						<p className='text-muted text-sm'>Email-code sign-in stays available. SMTP is managed by the deployment environment.</p>
-					</section>
+						}
+					>
+						{Object.keys(data.settings.configuration.settings.oauth).length === 0 ? (
+							<EmptyState bare title='No OAuth sign-in providers configured.' description='Add a provider to let people sign in with an existing account.' />
+						) : (
+							<Table>
+								<Table.ScrollContainer>
+									<Table.Content aria-label='OAuth sign-in providers'>
+										<Table.Header>
+											<Table.Column isRowHeader>Provider</Table.Column>
+											<Table.Column>Client ID</Table.Column>
+											<Table.Column className='text-right'>Actions</Table.Column>
+										</Table.Header>
+										<Table.Body>
+											{Object.entries(data.settings.configuration.settings.oauth).map(([name, value]) => (
+												<Table.Row key={name} id={name}>
+													<Table.Cell>{oauthProviderNames[name as OAuthProvider]}</Table.Cell>
+													<Table.Cell className='max-w-64 truncate'>{value?.clientId}</Table.Cell>
+													<Table.Cell>
+														<div className='flex justify-end gap-2'>
+															<Button
+																isIconOnly
+																variant='ghost'
+																aria-label={"Edit " + name}
+																onPress={() => {
+																	setProvider(name as OAuthProvider);
+																	setOptions(providerOptions(value));
+																	setClientId(value?.clientId ?? "");
+																	setClientSecret("");
+																	setEditing(true);
+																}}
+															>
+																<IconPencil size={16} />
+															</Button>
+															<Button isIconOnly variant='danger-soft' aria-label={"Remove " + name} onPress={() => setRemoving(name as OAuthProvider)}>
+																<IconTrash size={16} />
+															</Button>
+														</div>
+													</Table.Cell>
+												</Table.Row>
+											))}
+										</Table.Body>
+									</Table.Content>
+								</Table.ScrollContainer>
+							</Table>
+						)}
+					</PageSection>
 					<Modal.Backdrop
 						isOpen={editing}
 						onOpenChange={(open) => {
@@ -527,9 +516,12 @@ export default function InstallationPage() {
 							</Modal.Dialog>
 						</Modal.Container>
 					</Modal.Backdrop>
-					<section className='flex flex-col gap-3'>
-						<header className='flex items-center justify-between gap-3'>
-							<h2 className='text-xl font-semibold'>Configuration</h2>
+					<PageSection
+						card
+						icon={<IconAdjustments size={20} />}
+						title='Configuration'
+						description='Settings apply to all workspaces and projects.'
+						actions={
 							<Button
 								variant='secondary'
 								onPress={() => {
@@ -543,11 +535,11 @@ export default function InstallationPage() {
 								<IconPencil size={16} />
 								Edit settings
 							</Button>
-						</header>
-						<p className='text-muted text-sm'>Settings apply to all workspaces and projects. SMTP is managed by your deployment.</p>
+						}
+					>
 						<dl className='grid gap-4 sm:grid-cols-2'>
 							<div>
-								<dt className='text-muted'>SMTP</dt>
+								<dt className='text-muted'>Email delivery</dt>
 								<dd>{data.settings.smtpConfigured ? "Configured" : "Not configured"}</dd>
 							</div>
 							<div>
@@ -588,9 +580,9 @@ export default function InstallationPage() {
 								<dd>{data.settings.configuration.settings.otpRequestLimit}</dd>
 							</div>
 						</dl>
-					</section>
+					</PageSection>
 				</>
 			)}
-		</section>
+		</Page>
 	);
 }

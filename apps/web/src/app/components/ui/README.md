@@ -27,11 +27,11 @@ Page primitives (use these instead of hand-writing a page title, section card or
 loading/empty/error block; the signed-in shell and the signed-out auth frame
 live in `components/shell` and are applied by the route-group layouts):
 
-| Component                            | Import                        | Contract                                                                                                                                                                     |
-| ------------------------------------ | ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Page, PageHeader                     | `@components/ui/page-header`  | `title`, optional `description`, `actions` (first is the primary action) and `breadcrumbs` slot. `Page` adds the standard vertical rhythm and `className` for width limits.  |
-| PageSection                          | `@components/ui/page-section` | Titled block with optional description and actions; `card` wraps it in the shared section card (`AppSection`, icon optional) for settings groups.                            |
-| LoadingState, EmptyState, ErrorState | `@components/ui/page-state`   | Status spinner (`panel`/`page`/`screen`), dashed `ResourceEmptyState` (`bare` inside cards) and an alert with a retry action. Explain a failed load once; do not also toast. |
+| Component                                           | Import                        | Contract                                                                                                                                                                                                                                           |
+| --------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Page, PageHeader                                    | `@components/ui/page-header`  | `title`, optional `eyebrow` (resource type, overview pages only), `description`, `meta` (status chips), `actions` (first is the primary action) and `breadcrumbs` slot. `Page` adds the standard vertical rhythm and `className` for width limits. |
+| PageSection                                         | `@components/ui/page-section` | Titled block with optional description and actions; `card` wraps it in the shared section card (`AppSection`, icon optional) for settings groups.                                                                                                  |
+| LoadingState, EmptyState, ErrorState, NoAccessState | `@components/ui/page-state`   | Status spinner (`panel`/`page`/`screen`), dashed `ResourceEmptyState` (`bare` inside cards), an alert with a retry action and a no-permission state (no retry). Explain a failed load once; do not also toast.                                     |
 
 `useTableReorder` (`@components/ui/use-table-reorder`) combines handle-only pointer
 and touch sorting with React Aria keyboard drag/drop. The caller owns the ordered
