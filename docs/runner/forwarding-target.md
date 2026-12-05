@@ -53,8 +53,8 @@ The HTTP prober never touches a Runner target, and no health URL exists to probe
 
 `health.healthy`, `health.lastCheckedAt` (the last poll), `health.lastError` and
 `health.consecutiveFailures` are filled for both kinds, so a client can render all
-targets the same way. Keep the Runner's poll interval well under the 20-second
-window; the agent defaults to 2 seconds.
+targets the same way. The agent defaults to a 2-second poll interval and rejects
+anything above 10 seconds, so it always stays inside the 20-second window.
 
 ## Delivery
 
@@ -108,7 +108,7 @@ replay is a new execution with a new key.
 
 Every delivery attempt is recorded with its target. `GET /api/v1/events/{eventId}`
 and the event list return `target_id`, `target_name` and `target_kind` (`http` or
-`runner`) for each attempt, and the dashboard labels Runner attempts. Failed
+`runner`) for each attempt, and the event inspector shows the target name followed by "(Runner)" for Runner attempts (HTTP targets show the name alone). Failed
 attempts show the reason above in `network_error`.
 
 ## Limits
