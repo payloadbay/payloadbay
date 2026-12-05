@@ -1,14 +1,14 @@
 "use client";
 
-import { use, useState, type FormEvent } from "react";
-import { Button, Form, TextField, Input, Label, FieldError, Table, Modal } from "@heroui/react";
+import { use, useState } from "react";
+import { Button, TextField, Input, Table } from "@heroui/react";
 
 import { IconChevronRight, IconFolders } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
+import { CreateScopeDialog } from "@components/ui/dialog-form";
 import { Page } from "@components/ui/page-header";
 import { EmptyState, ErrorState } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
-import { useFeedbackToast } from "@lib/feedback";
 
 export default function OrganizationPage({ params }: { params: Promise<{ organizationId: string }> }) {
 	const { organizationId } = use(params);
@@ -17,33 +17,10 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 
 	const [query, setQuery] = useState("");
 	const [open, setOpen] = useState(false);
-	const [name, setName] = useState("");
-	const [slug, setSlug] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
-
-	useFeedbackToast(error, "", { error: "Workspace could not be created" });
 
 	const organization = organizations.find((item) => item.id === organizationId);
 	const inOrganization = workspaces.filter((item) => item.organization_id === organizationId);
 	const canCreate = Boolean(organization?.permissions.includes("workspaces.create") && organization.permissions.includes("ownership.transfer"));
-
-	async function create(event: FormEvent<HTMLFormElement>) {
-		event.preventDefault();
-		setBusy(true);
-		setError("");
-		try {
-			await api("/workspaces", { method: "POST", json: { parentId: organizationId, name, slug } });
-			await reload();
-			setOpen(false);
-			setName("");
-			setSlug("");
-		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Workspace could not be created");
-		} finally {
-			setBusy(false);
-		}
-	}
 
 	if (!organization) return <ErrorState title='Organization unavailable' description='It may have been removed, or you may no longer have access to it.' />;
 
@@ -81,58 +58,16 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 				</Table>
 			)}
 			{!inOrganization.length && <EmptyState title='No workspaces available' description='Project-only access does not grant workspace access. Ask an administrator to add you to a workspace.' icon={<IconFolders aria-hidden='true' />} />}
-			<Modal
+			<CreateScopeDialog
+				scope='workspace'
 				isOpen={open}
-				onOpenChange={(next) => {
-					if (!busy) setOpen(next);
+				onClose={() => setOpen(false)}
+				parentId={organizationId}
+				onCreate={async ({ parentId, name, slug }) => {
+					await api("/workspaces", { method: "POST", json: { parentId, name, slug } });
+					await reload();
 				}}
-			>
-				<Modal.Backdrop>
-					<Modal.Container placement='auto' size='lg'>
-						<Modal.Dialog className='max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto'>
-							<Modal.CloseTrigger />
-							<Modal.Header>
-								<Modal.Heading>New workspace</Modal.Heading>
-							</Modal.Header>
-							<Modal.Body>
-								<Form id='new-workspace' onSubmit={create} className='flex flex-col gap-4'>
-									<TextField
-										isRequired
-										value={name}
-										onChange={(next) => {
-											setName(next);
-											setSlug(
-												next
-													.toLowerCase()
-													.replace(/[^a-z0-9]+/g, "-")
-													.replace(/^-|-$/g, ""),
-											);
-										}}
-										maxLength={100}
-									>
-										<Label>Name</Label>
-										<Input variant='secondary' />
-										<FieldError />
-									</TextField>
-									<TextField isRequired value={slug} onChange={setSlug} pattern='[a-z0-9][a-z0-9-]*' maxLength={63}>
-										<Label>Slug</Label>
-										<Input variant='secondary' />
-										<FieldError />
-									</TextField>
-								</Form>
-							</Modal.Body>
-							<Modal.Footer>
-								<Button variant='ghost' isDisabled={busy} onPress={() => setOpen(false)}>
-									Cancel
-								</Button>
-								<Button type='submit' form='new-workspace' isPending={busy} isDisabled={busy}>
-									Create workspace
-								</Button>
-							</Modal.Footer>
-						</Modal.Dialog>
-					</Modal.Container>
-				</Modal.Backdrop>
-			</Modal>
+			/>
 		</Page>
 	);
 }

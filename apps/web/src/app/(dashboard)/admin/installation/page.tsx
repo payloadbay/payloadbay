@@ -5,6 +5,7 @@ import { useUnsavedChanges } from "@components/unsaved-changes";
 import { installationPolicySettings, type InstallationPolicy } from "@contracts/installation";
 import { useEffect, useState } from "react";
 import { AlertDialog, Button, Chip, Table, Modal, TextField, Input, Label, Select, ListBox, NumberField, Description, FieldError } from "@heroui/react";
+import { DialogFooter } from "@components/ui/dialog-form";
 import { IconPlus, IconPencil, IconTrash, IconRefresh, IconHeartbeat, IconShieldLock, IconLogin, IconAdjustments } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
@@ -295,21 +296,18 @@ export default function InstallationPage() {
 											</>
 										))}
 								</Modal.Body>
-								<Modal.Footer>
-									<Button
-										variant='secondary'
-										isDisabled={policySaving}
-										onPress={() => {
-											if (confirmRetention) setConfirmRetention(false);
-											else setPolicyDraft(null);
-										}}
-									>
-										{confirmRetention ? "Back to settings" : "Cancel"}
-									</Button>
-									<Button variant={confirmRetention ? "danger" : "primary"} isPending={policySaving} isDisabled={policySaving || !policyChanged} onPress={() => void savePolicy()}>
-										{confirmRetention ? "Confirm retention and save" : "Save settings"}
-									</Button>
-								</Modal.Footer>
+								<DialogFooter
+									busy={policySaving}
+									isDisabled={!policyChanged}
+									variant={confirmRetention ? "danger" : "primary"}
+									cancelLabel={confirmRetention ? "Back to settings" : "Cancel"}
+									submitLabel={confirmRetention ? "Confirm retention and save" : "Save settings"}
+									onCancel={() => {
+										if (confirmRetention) setConfirmRetention(false);
+										else setPolicyDraft(null);
+									}}
+									onSubmit={() => void savePolicy()}
+								/>
 							</Modal.Dialog>
 						</Modal.Container>
 					</Modal.Backdrop>
@@ -481,14 +479,7 @@ export default function InstallationPage() {
 										</code>
 									</div>
 								</Modal.Body>
-								<Modal.Footer>
-									<Button variant='secondary' slot='close' isDisabled={saving}>
-										Cancel
-									</Button>
-									<Button isPending={saving} isDisabled={saving || !clientId.trim()} onPress={() => void saveProvider()}>
-										Save provider
-									</Button>
-								</Modal.Footer>
+								<DialogFooter busy={saving} isDisabled={!clientId.trim()} submitLabel='Save provider' onSubmit={() => void saveProvider()} />
 							</Modal.Dialog>
 						</Modal.Container>
 					</Modal.Backdrop>

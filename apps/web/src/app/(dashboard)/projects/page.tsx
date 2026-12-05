@@ -1,8 +1,8 @@
 "use client";
 
-import { useFeedbackToast } from "@lib/feedback";
-import { useState, type FormEvent } from "react";
-import { Button, Form, TextField, Label, Input, FieldError, Table, Modal, Select, ListBox } from "@heroui/react";
+import { useState } from "react";
+import { Button, TextField, Label, Input, Table, Select, ListBox } from "@heroui/react";
+import { CreateScopeDialog } from "@components/ui/dialog-form";
 import { EmptyState } from "@components/ui/page-state";
 import { Page } from "@components/ui/page-header";
 import { IconFolderPlus, IconChevronRight } from "@tabler/icons-react";
@@ -12,47 +12,17 @@ import { api } from "@lib/api-client";
 export default function DashboardPage() {
 	const { organizations, workspaces, projects, reload } = useDashboard();
 
-	const [organizationId, setOrganizationId] = useState("");
 	const [form, setForm] = useState<"workspace" | "project" | null>(null);
-	const [name, setName] = useState("");
-	const [slug, setSlug] = useState("");
-	const [workspace, setWorkspace] = useState("");
 	const [filter, setFilter] = useState("");
 	const [query, setQuery] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
-
-	useFeedbackToast(error, "", { error: "Create resource error", success: "Success" });
 
 	const owned = workspaces.filter((w) => w.permissions.includes("projects.create") && w.permissions.includes("ownership.transfer"));
 	const ownedOrganizations = organizations.filter((item) => item.permissions.includes("workspaces.create") && item.permissions.includes("ownership.transfer"));
 	const canWorkspace = ownedOrganizations.length > 0;
 	const visible = projects.filter((p) => (!filter || p.workspace_id === filter) && p.name.toLowerCase().includes(query.toLowerCase()));
 
-	async function create(event: FormEvent<HTMLFormElement>) {
-		event.preventDefault();
-		setBusy(true);
-		setError("");
-		try {
-			await api(form === "workspace" ? "/workspaces" : "/projects", { method: "POST", json: { parentId: form === "workspace" ? organizationId : workspace, name, slug } });
-			await reload();
-			setForm(null);
-			setName("");
-			setSlug("");
-		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not create resource");
-		} finally {
-			setBusy(false);
-		}
-	}
-
 	function open(next: "workspace" | "project") {
-		setOrganizationId(ownedOrganizations[0]?.id ?? "");
 		setForm(next);
-		setName("");
-		setSlug("");
-		setWorkspace(owned[0]?.id ?? "");
-		setError("");
 	}
 
 	return (
@@ -101,98 +71,32 @@ export default function DashboardPage() {
 					</Select.Popover>
 				</Select>
 			)}
-			{form && (
-				<Modal
-					isOpen={Boolean(form)}
-					onOpenChange={(open) => {
-						if (!open && !busy) setForm(null);
+			{form === "workspace" && (
+				<CreateScopeDialog
+					scope='workspace'
+					isOpen
+					onClose={() => setForm(null)}
+					parents={ownedOrganizations}
+					parentLabel='Organization'
+					onCreate={async ({ parentId, name, slug }) => {
+						await api("/workspaces", { method: "POST", json: { parentId, name, slug } });
+						await reload();
 					}}
-				>
-					<Modal.Backdrop>
-						<Modal.Container placement='auto' size='lg'>
-							<Modal.Dialog className='max-h-[calc(100dvh-2rem)] w-full max-w-lg'>
-								<Modal.CloseTrigger />
-								<Modal.Header>
-									<Modal.Heading>New {form}</Modal.Heading>
-								</Modal.Header>
-								<Modal.Body>
-									<Form className='flex flex-col gap-4' onSubmit={create}>
-										{form === "workspace" && (
-											<Select variant='secondary' fullWidth id='project-organization' isRequired value={organizationId} onChange={(key) => setOrganizationId(String(key ?? ""))}>
-												<Label htmlFor='project-organization'>Organization</Label>
-												<Select.Trigger>
-													<Select.Value />
-													<Select.Indicator />
-												</Select.Trigger>
-												<Select.Popover>
-													<ListBox>
-														{ownedOrganizations.map((item) => (
-															<ListBox.Item key={item.id} id={item.id}>
-																{item.name}
-																<ListBox.ItemIndicator />
-															</ListBox.Item>
-														))}
-													</ListBox>
-												</Select.Popover>
-											</Select>
-										)}
-										{form === "project" && (
-											<Select variant='secondary' fullWidth id='project-workspace' aria-label='Project workspace' isRequired value={workspace} onChange={(key) => setWorkspace(String(key ?? ""))}>
-												<Label htmlFor='project-workspace'>Workspace</Label>
-												<Select.Trigger>
-													<Select.Value />
-													<Select.Indicator />
-												</Select.Trigger>
-												<Select.Popover>
-													<ListBox>
-														{owned.map((w) => (
-															<ListBox.Item key={w.id} id={w.id}>
-																{w.name}
-																<ListBox.ItemIndicator />
-															</ListBox.Item>
-														))}
-													</ListBox>
-												</Select.Popover>
-											</Select>
-										)}
-										<TextField
-											isRequired
-											name='name'
-											maxLength={100}
-											value={name}
-											onChange={(value) => {
-												setName(value);
-												setSlug(
-													value
-														.toLowerCase()
-														.replace(/[^a-z0-9]+/g, "-")
-														.replace(/^-|-$/g, ""),
-												);
-											}}
-										>
-											<Label>Name</Label>
-											<Input variant='secondary' />
-											<FieldError />
-										</TextField>
-										<TextField isRequired name='slug' maxLength={63} value={slug} onChange={setSlug} pattern='[a-z0-9][a-z0-9-]*'>
-											<Label>Slug</Label>
-											<Input variant='secondary' />
-											<FieldError />
-										</TextField>
-										<div className='flex gap-2'>
-											<Button type='submit' isDisabled={busy}>
-												{busy ? "Creating…" : "Create " + form}
-											</Button>
-											<Button variant='ghost' onPress={() => setForm(null)} isDisabled={busy}>
-												Cancel
-											</Button>
-										</div>
-									</Form>
-								</Modal.Body>
-							</Modal.Dialog>
-						</Modal.Container>
-					</Modal.Backdrop>
-				</Modal>
+				/>
+			)}
+			{form === "project" && (
+				<CreateScopeDialog
+					scope='project'
+					isOpen
+					onClose={() => setForm(null)}
+					parents={owned}
+					parentLabel='Workspace'
+					parentAriaLabel='Project workspace'
+					onCreate={async ({ parentId, name, slug }) => {
+						await api("/projects", { method: "POST", json: { parentId, name, slug } });
+						await reload();
+					}}
+				/>
 			)}
 			{visible.length ? (
 				<Table>

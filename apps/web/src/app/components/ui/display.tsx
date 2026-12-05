@@ -58,7 +58,8 @@ export function ItemCardGroup({ title, description, children, layout = "list" }:
 
 export interface KPIRootProps {
 	title: string;
-	value: number;
+	/** A number is locale-formatted; a string is shown as given (for example a duration). */
+	value: number | string;
 	description?: ReactNode;
 	trend?: { direction: "up" | "down" | "neutral"; label: string; positive?: "up" | "down" };
 	progress?: number;
@@ -75,7 +76,7 @@ function KPIRoot({ title, value, description, trend, progress, icon, format, cha
 				{icon}
 			</div>
 			<div className='pb-kpi-content'>
-				<NumberValue value={value} format={format} className='pb-kpi-value' />
+				{typeof value === "number" ? <NumberValue value={value} format={format} className='pb-kpi-value tabular-nums' /> : <span className='pb-kpi-value tabular-nums'>{value}</span>}
 				{trend && (
 					<TrendChip trend={trend.direction} positive={trend.positive}>
 						{trend.label}

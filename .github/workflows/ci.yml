@@ -122,7 +122,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: payloadbay/runner
-          ref: fcb52119489f01dcb052c77933d1b80fd0d9bd1c
+          ref: 94ccb9bf2f648264d9655210ef2184b72eda7859
           path: .runner-integration
           persist-credentials: false
 

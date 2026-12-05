@@ -3,7 +3,7 @@ export const componentGroups = {
 	"Data display": ["agenda", "action-bar", "carousel", "data-grid", "empty-state", "file-tree", "floating-toc", "hover-card", "item-card", "item-card-group", "kpi", "kpi-group", "list-view", "timeline", "widget"],
 	"Content and feedback": ["code-block", "markdown", "text-shimmer", "loader", "number-value", "pressable-feedback", "trend-chip", "resizable"],
 	Forms: ["cell-color-picker", "cell-select", "cell-slider", "cell-switch", "checkbox-button-group", "drop-zone", "inline-select", "native-select", "number-stepper", "radio-button-group", "rich-text-editor"],
-	"Navigation and overlays": ["app-layout", "command", "context-menu", "navbar", "segment", "sidebar", "stepper", "emoji-picker", "sheet"],
+	"Navigation and overlays": ["app-layout", "create-scope-dialog", "command", "context-menu", "navbar", "segment", "sidebar", "stepper", "emoji-picker", "sheet"],
 };
 
 export const componentIds = Object.values(componentGroups).flat();

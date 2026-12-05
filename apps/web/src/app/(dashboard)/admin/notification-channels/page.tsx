@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Table, Chip, Modal, TextField, Label, Input, Form, Select, ListBox } from "@heroui/react";
+import { DialogFooter } from "@components/ui/dialog-form";
 
 import { useDashboard } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
@@ -139,12 +140,7 @@ export default function NotificationChannelsPage() {
 										</Select.Popover>
 									</Select>
 								</Modal.Body>
-								<Modal.Footer>
-									<Button variant='secondary' onPress={() => setCreating(false)}>
-										Cancel
-									</Button>
-									<Button type='submit'>Open editor</Button>
-								</Modal.Footer>
+								<DialogFooter submit submitLabel='Open editor' onCancel={() => setCreating(false)} />
 							</Form>
 						</Modal.Dialog>
 					</Modal.Container>

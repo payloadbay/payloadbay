@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button, Card, Chip, Table } from "@heroui/react";
 import { LineChart } from "@components/ui/charts";
+import { KPI } from "@components/ui/display";
 import { IconRefresh } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { EmptyState, ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
@@ -72,21 +73,10 @@ export default function JobsPage() {
 			) : (
 				<>
 					<div className='grid min-w-0 grid-cols-2 gap-4 lg:grid-cols-4'>
-						{[
-							{ label: "Due deliveries", value: data.backlog.reduce((sum, lane) => sum + lane.dueCount, 0) },
-							{ label: "Oldest overdue", value: Math.max(0, ...data.backlog.map((lane) => lane.oldestDueSeconds)) + "s" },
-							{ label: "Successful attempts / 24h", value: data.series.reduce((sum, point) => sum + point.succeeded, 0) },
-							{ label: "Failed attempts / 24h", value: data.series.reduce((sum, point) => sum + point.failed, 0) },
-						].map((metric) => (
-							<Card key={metric.label}>
-								<Card.Header>
-									<Card.Description>{metric.label}</Card.Description>
-								</Card.Header>
-								<Card.Content>
-									<p className='text-2xl font-semibold tabular-nums'>{typeof metric.value === "number" ? metric.value.toLocaleString() : metric.value}</p>
-								</Card.Content>
-							</Card>
-						))}
+						<KPI title='Due deliveries' value={data.backlog.reduce((sum, lane) => sum + lane.dueCount, 0)} />
+						<KPI title='Oldest overdue' value={Math.max(0, ...data.backlog.map((lane) => lane.oldestDueSeconds)) + "s"} />
+						<KPI title='Successful attempts / 24h' value={data.series.reduce((sum, point) => sum + point.succeeded, 0)} />
+						<KPI title='Failed attempts / 24h' value={data.series.reduce((sum, point) => sum + point.failed, 0)} />
 					</div>
 					<Card className='min-w-0'>
 						<Card.Header>

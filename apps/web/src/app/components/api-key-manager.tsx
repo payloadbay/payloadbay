@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { AlertDialog, Button, Checkbox, Chip, FieldError, Form, Input, Label, Table, TextField, Modal, Select, ListBox } from "@heroui/react";
+import { DialogFooter } from "@components/ui/dialog-form";
 import { IconKey, IconKeyOff } from "@tabler/icons-react";
 
 import { useDashboard } from "@components/shell/dashboard-context";
@@ -333,20 +334,13 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 									</Form>
 								)}
 							</Modal.Body>
-							<Modal.Footer>
-								{dialog === "secret" ? (
+							{dialog === "secret" ? (
+								<Modal.Footer>
 									<Button onPress={closeDialog}>I saved this key</Button>
-								) : (
-									<>
-										<Button variant='ghost' isDisabled={busy} onPress={closeDialog}>
-											Cancel
-										</Button>
-										<Button type='submit' form='create-api-key' isPending={busy} isDisabled={selected.length === 0}>
-											Create key
-										</Button>
-									</>
-								)}
-							</Modal.Footer>
+								</Modal.Footer>
+							) : (
+								<DialogFooter form='create-api-key' busy={busy} isDisabled={selected.length === 0} submitLabel='Create key' onCancel={closeDialog} />
+							)}
 						</Modal.Dialog>
 					</Modal.Container>
 				</Modal.Backdrop>
