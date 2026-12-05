@@ -63,6 +63,14 @@ function headerMap(value: Record<string, string> | undefined) {
 	return normalized;
 }
 
+export type GroupMode = "single" | "broadcast";
+
+function groupMode(value: string) {
+	if (value !== "single" && value !== "broadcast") throw new AppError("invalid_input", 400, "Delivery mode must be single or broadcast");
+
+	return value;
+}
+
 function bounded(value: number | undefined, fallback: number, min: number, max: number, label: string) {
 	const next = value ?? fallback;
 	if (!Number.isInteger(next) || next < min || next > max) throw new AppError("invalid_input", 400, `${label} must be a whole number from ${min} to ${max}`);
@@ -116,13 +124,23 @@ async function groupFor(db: Pool | PoolClient, actor: Actor, groupId: string, pe
 	return group;
 }
 
-export async function createTargetGroup(pool: Pool, actor: Actor, input: { projectId: string; name: string; maxWaitSeconds?: number }) {
+export async function createTargetGroup(
+	pool: Pool,
+	actor: Actor,
+	input: {
+		projectId: string;
+		name: string;
+		maxWaitSeconds?: number;
+		mode?: GroupMode;
+	},
+) {
 	if (!input.name.trim() || input.name.length > 100) throw new AppError("invalid_input", 400, "Provide a target group name");
+	const mode = groupMode(input.mode ?? "single");
 	const maxWaitSeconds = bounded(input.maxWaitSeconds, 86400, 60, 2592000, "Time limit");
 
 	return transaction(pool, async (db) => {
 		await requirePermission(db, actor, { type: "project", id: input.projectId }, "destinations.configure");
-		const group = (await db.query("INSERT INTO payloadbay.target_group(project_id,name,max_wait_seconds) VALUES($1,$2,$3) RETURNING id,project_id,name,max_wait_seconds,version", [input.projectId, input.name.trim(), maxWaitSeconds])).rows[0];
+		const group = (await db.query("INSERT INTO payloadbay.target_group(project_id,name,max_wait_seconds,mode) VALUES($1,$2,$3,$4) RETURNING id,project_id,name,max_wait_seconds,mode,version", [input.projectId, input.name.trim(), maxWaitSeconds, mode])).rows[0];
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target_group.created',$3)", [actor.userId, input.projectId, group.id]);
 
 		return {
@@ -130,6 +148,7 @@ export async function createTargetGroup(pool: Pool, actor: Actor, input: { proje
 			projectId: group.project_id as string,
 			name: group.name as string,
 			maxWaitSeconds: group.max_wait_seconds as number,
+			mode: group.mode as GroupMode,
 			version: group.version as number,
 		};
 	}).catch((error) => {
@@ -140,13 +159,14 @@ export async function createTargetGroup(pool: Pool, actor: Actor, input: { proje
 
 export async function listTargetGroups(pool: Pool, actor: Actor, projectId: string) {
 	await requirePermission(pool, actor, { type: "project", id: projectId }, "metadata.read");
-	const groups = (await pool.query("SELECT id,name,max_wait_seconds,version FROM payloadbay.target_group WHERE project_id=$1 ORDER BY name,id LIMIT 200", [projectId])).rows;
+	const groups = (await pool.query("SELECT id,name,max_wait_seconds,mode,version FROM payloadbay.target_group WHERE project_id=$1 ORDER BY name,id LIMIT 200", [projectId])).rows;
 	const targets = (await pool.query(`SELECT ${targetColumns} FROM payloadbay.target t JOIN payloadbay.target_group g ON g.id=t.group_id WHERE g.project_id=$1 ORDER BY t.group_id,t.position,t.id`, [projectId])).rows;
 
 	return groups.map((group) => ({
 		id: group.id as string,
 		name: group.name as string,
 		maxWaitSeconds: group.max_wait_seconds as number,
+		mode: group.mode as GroupMode,
 		version: group.version as number,
 		targets: targets.filter((t) => t.group_id === group.id).map(targetView),
 	}));
@@ -161,24 +181,36 @@ export async function getTargetGroup(pool: Pool, actor: Actor, groupId: string) 
 		projectId: group.project_id as string,
 		name: group.name as string,
 		maxWaitSeconds: group.max_wait_seconds as number,
+		mode: group.mode as GroupMode,
 		version: group.version as number,
 		targets: targets.map(targetView),
 	};
 }
 
-export async function updateTargetGroup(pool: Pool, actor: Actor, input: { id: string; name?: string; maxWaitSeconds?: number }) {
+export async function updateTargetGroup(
+	pool: Pool,
+	actor: Actor,
+	input: {
+		id: string;
+		name?: string;
+		maxWaitSeconds?: number;
+		mode?: GroupMode;
+	},
+) {
 	return transaction(pool, async (db) => {
 		const group = await groupFor(db, actor, input.id, "destinations.configure");
 		const name = input.name === undefined ? group.name : input.name.trim();
 		if (!name || name.length > 100) throw new AppError("invalid_input", 400, "Provide a target group name");
 		const maxWaitSeconds = bounded(input.maxWaitSeconds, group.max_wait_seconds, 60, 2592000, "Time limit");
-		const updated = (await db.query("UPDATE payloadbay.target_group SET name=$2,max_wait_seconds=$3,version=version+1 WHERE id=$1 RETURNING id,name,max_wait_seconds,version", [input.id, name, maxWaitSeconds])).rows[0];
+		const mode = input.mode === undefined ? (group.mode as GroupMode) : groupMode(input.mode);
+		const updated = (await db.query("UPDATE payloadbay.target_group SET name=$2,max_wait_seconds=$3,mode=$4,version=version+1 WHERE id=$1 RETURNING id,name,max_wait_seconds,mode,version", [input.id, name, maxWaitSeconds, mode])).rows[0];
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target_group.updated',$3)", [actor.userId, group.project_id, group.id]);
 
 		return {
 			id: updated.id as string,
 			name: updated.name as string,
 			maxWaitSeconds: updated.max_wait_seconds as number,
+			mode: updated.mode as GroupMode,
 			version: updated.version as number,
 		};
 	}).catch((error) => {
@@ -354,71 +386,92 @@ function forwardedHeaders(stored: Record<string, string>, overrides: Record<stri
 	return headers;
 }
 
+type ForwardContext = {
+	execution_id: string;
+	attempt_number: number;
+	max_attempts: number;
+	event_id: string;
+	original_body: Buffer;
+	headers: Record<string, string>;
+	request_method: string;
+	expired: boolean;
+	group_id: string;
+	mode: GroupMode;
+};
+
+type ForwardOptions = {
+	encryptionKey: string;
+	authority: Authority;
+	signal?: AbortSignal;
+	defaultDeferMs?: number;
+};
+
+/** Send the stored request to one target and record the attempt. Failure to reach the target is an outcome, not an exception. */
+async function deliverOnce(pool: Pool, options: ForwardOptions, context: ForwardContext, target: TargetRecord, attemptNumber: number) {
+	const { authority } = options;
+	const body = Buffer.from(context.original_body);
+	const method = forwardMethods.has(String(context.request_method).toUpperCase()) ? String(context.request_method).toUpperCase() : "POST";
+	const operationId = "target:" + target.id + ":" + randomUUID();
+	const attemptId = randomUUID();
+	const headers = forwardedHeaders(context.headers, storedDeliveryHeaders(target, options.encryptionKey), {
+		eventId: context.event_id,
+		executionId: context.execution_id,
+		attempt: attemptNumber,
+	});
+	await transaction(pool, async (db) => {
+		await assertAuthority(db, authority, true);
+		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation,state) VALUES($1,$2,$3,$4,$5,'sending')", [authority.executionId, operationId, createHash("sha256").update(body).digest("hex"), JSON.stringify({ targetId: target.id, name: target.name }), authority.generation]);
+		await db.query("INSERT INTO payloadbay.delivery_attempt(id,execution_id,operation_id,execution_attempt,generation,target_id,target_name,target_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", [attemptId, authority.executionId, operationId, attemptNumber, authority.generation, target.id, target.name, target.kind]);
+	});
+
+	const started = performance.now();
+	const delivered = await targetKinds[target.kind].deliver(pool, target, {
+		attemptId,
+		authority,
+		operationId,
+		method,
+		headers,
+		body,
+		encryptionKey: options.encryptionKey,
+		signal: options.signal,
+	});
+	const { status, networkError } = delivered;
+	const outcome = classify(status);
+	const response = delivered.response;
+	await transaction(pool, async (db) => {
+		await db.query("UPDATE payloadbay.delivery_attempt SET ended_at=clock_timestamp(),status_code=$2,network_error=$3,response_digest=$4,response_body=$5,duration_ms=$6 WHERE id=$1", [attemptId, status ?? null, networkError ?? null, createHash("sha256").update(response).digest("hex"), response.subarray(0, 65536), Math.round(performance.now() - started)]);
+		await db.query("UPDATE payloadbay.managed_operation SET state=$3,result=$4::jsonb,successful_attempt_id=$5 WHERE execution_id=$1 AND operation_id=$2", [authority.executionId, operationId, outcome === "delivered" ? "succeeded" : "failed", JSON.stringify({ ok: outcome === "delivered", status: status ?? null, networkError: networkError ?? null }), outcome === "delivered" ? attemptId : null]);
+	});
+	if (options.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
+	return { outcome, status, networkError };
+}
+
 /**
- * Deliver one stored event to the first healthy target in priority order. Failed targets are marked unhealthy and
- * the next one is tried. With no healthy target the execution is deferred, not failed, until the group's time limit.
+ * Deliver one stored event. In `single` mode the event goes to the first healthy target in priority order: failed
+ * targets are marked unhealthy and the next one is tried, and with no healthy target the execution is deferred, not
+ * failed, until the group's time limit. In `broadcast` mode every target receives it (see `broadcastEvent`).
  */
-export async function forwardEvent(
-	pool: Pool,
-	options: {
-		encryptionKey: string;
-		authority: Authority;
-		signal?: AbortSignal;
-		defaultDeferMs?: number;
-	},
-): Promise<ForwardOutcome> {
+export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise<ForwardOutcome> {
 	const { authority } = options;
 	const context = (
 		await pool.query(
-			`SELECT x.id AS execution_id,x.attempt_number,e.id AS event_id,e.original_body,e.headers,e.request_method,e.endpoint_id,
- (clock_timestamp()-e.received_at)>make_interval(secs=>g.max_wait_seconds) AS expired,g.id AS group_id
+			`SELECT x.id AS execution_id,x.attempt_number,x.max_attempts,e.id AS event_id,e.original_body,e.headers,e.request_method,e.endpoint_id,
+ (clock_timestamp()-e.received_at)>make_interval(secs=>g.max_wait_seconds) AS expired,g.id AS group_id,
+ CASE WHEN g.mode='broadcast' OR EXISTS(SELECT 1 FROM payloadbay.execution_target et WHERE et.execution_id=x.id) THEN 'broadcast' ELSE 'single' END AS mode
  FROM payloadbay.execution x JOIN payloadbay.event e ON e.id=x.event_id JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.target_group g ON g.id=ep.forward_group_id WHERE x.id=$1`,
 			[authority.executionId],
 		)
-	).rows[0];
+	).rows[0] as (ForwardContext & { endpoint_id: string }) | undefined;
 	if (!context) return { kind: "fail", reason: "forward_group_unavailable" };
+	if (context.mode === "broadcast") return broadcastEvent(pool, options, context);
 	if (context.expired) return { kind: "fail", reason: "delivery_time_limit" };
 	// Health is read per target by kind: a probe result for HTTP, Runner connectivity for a Runner.
 	const targets = (await pool.query(`SELECT t.id,t.name,t.kind,t.delivery_url,t.delivery_headers,t.delivery_timeout_ms,t.health_interval_seconds,${healthSql("t")} AS healthy FROM payloadbay.target t WHERE t.group_id=$1 AND t.enabled ORDER BY t.position,t.id`, [context.group_id])).rows as TargetRecord[];
-	const wait = Math.min(options.defaultDeferMs ?? 15000, Math.max(2000, Math.min(...targets.map((t) => t.health_interval_seconds * 1000), 15000)));
-	const method = forwardMethods.has(String(context.request_method).toUpperCase()) ? String(context.request_method).toUpperCase() : "POST";
-	const body = Buffer.from(context.original_body);
 
 	for (const target of targets.filter((t) => t.healthy)) {
-		const operationId = "target:" + target.id + ":" + randomUUID();
-		const attemptId = randomUUID();
-		const headers = forwardedHeaders(context.headers as Record<string, string>, storedDeliveryHeaders(target, options.encryptionKey), {
-			eventId: context.event_id,
-			executionId: context.execution_id,
-			attempt: context.attempt_number,
-		});
-		await transaction(pool, async (db) => {
-			await assertAuthority(db, authority, true);
-			await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation,state) VALUES($1,$2,$3,$4,$5,'sending')", [authority.executionId, operationId, createHash("sha256").update(body).digest("hex"), JSON.stringify({ targetId: target.id, name: target.name }), authority.generation]);
-			await db.query("INSERT INTO payloadbay.delivery_attempt(id,execution_id,operation_id,execution_attempt,generation,target_id,target_name,target_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", [attemptId, authority.executionId, operationId, context.attempt_number, authority.generation, target.id, target.name, target.kind]);
-		});
-
-		const started = performance.now();
+		const { outcome, status, networkError } = await deliverOnce(pool, options, context, target, context.attempt_number);
 		const kind = targetKinds[target.kind];
-		const delivered = await kind.deliver(pool, target, {
-			attemptId,
-			authority,
-			operationId,
-			method,
-			headers,
-			body,
-			encryptionKey: options.encryptionKey,
-			signal: options.signal,
-		});
-		const { status, networkError } = delivered;
-
-		const outcome = classify(status);
-		const response = delivered.response;
-		await transaction(pool, async (db) => {
-			await db.query("UPDATE payloadbay.delivery_attempt SET ended_at=clock_timestamp(),status_code=$2,network_error=$3,response_digest=$4,response_body=$5,duration_ms=$6 WHERE id=$1", [attemptId, status ?? null, networkError ?? null, createHash("sha256").update(response).digest("hex"), response.subarray(0, 65536), Math.round(performance.now() - started)]);
-			await db.query("UPDATE payloadbay.managed_operation SET state=$3,result=$4::jsonb,successful_attempt_id=$5 WHERE execution_id=$1 AND operation_id=$2", [authority.executionId, operationId, outcome === "delivered" ? "succeeded" : "failed", JSON.stringify({ ok: outcome === "delivered", status: status ?? null, networkError: networkError ?? null }), outcome === "delivered" ? attemptId : null]);
-		});
-		if (options.signal?.aborted) throw new DOMException("Aborted", "AbortError");
 		if (outcome === "delivered") {
 			await kind.succeeded(pool, target);
 
@@ -429,7 +482,91 @@ export async function forwardEvent(
 		await kind.failed(pool, target, status, networkError ?? "http_" + status);
 	}
 
-	return { kind: "defer", delayMs: wait };
+	return { kind: "defer", delayMs: deferDelay(options, targets) };
+}
+
+/** How long to wait before looking for a healthy target again: the shortest health interval, within two to fifteen seconds. */
+function deferDelay(options: ForwardOptions, targets: Pick<TargetRecord, "health_interval_seconds">[]) {
+	return Math.min(options.defaultDeferMs ?? 15000, Math.max(2000, Math.min(...targets.map((t) => t.health_interval_seconds * 1000), 15000)));
+}
+
+type OpenTarget = TargetRecord & {
+	due: boolean;
+	present: boolean;
+	enabled: boolean;
+	attempts: number;
+};
+
+/**
+ * Broadcast delivery. The group's targets are snapshotted into `execution_target` the first time the execution
+ * runs; afterwards each target is its own state machine (`pending` -> `delivered`, or `retry_wait` until it is
+ * delivered or fails for good). One run delivers to every target that is due and healthy, concurrently, and the
+ * execution is deferred while any target is still open, so a failing target is retried on its own schedule and
+ * never causes a target that already succeeded to receive the event again.
+ *
+ * A target fails for good when it rejects the event (4xx other than 408, 425 and 429), when it has used the
+ * execution's attempt limit, when it was removed, or when the group's time limit passes. The execution ends when no
+ * target is open: complete if every target was delivered, otherwise failed as `partial_delivery` (some delivered)
+ * or `delivery_failed` (none delivered).
+ */
+async function broadcastEvent(pool: Pool, options: ForwardOptions, context: ForwardContext): Promise<ForwardOutcome> {
+	const id = context.execution_id;
+	await pool.query("INSERT INTO payloadbay.execution_target(execution_id,target_id,target_name,target_kind) SELECT $1,t.id,t.name,t.kind FROM payloadbay.target t WHERE t.group_id=$2 AND t.enabled AND NOT EXISTS(SELECT 1 FROM payloadbay.execution_target et WHERE et.execution_id=$1) ON CONFLICT DO NOTHING", [id, context.group_id]);
+	if (context.expired) await pool.query("UPDATE payloadbay.execution_target SET state='failed',final_reason='delivery_time_limit',updated_at=clock_timestamp() WHERE execution_id=$1 AND state IN ('pending','retry_wait')", [id]);
+	const open = (
+		await pool.query(
+			`SELECT et.target_id AS id,et.target_name AS name,et.target_kind AS kind,et.attempts,et.due_at<=clock_timestamp() AS due,t.id IS NOT NULL AS present,COALESCE(t.enabled,false) AS enabled,
+ t.delivery_url,t.delivery_headers,COALESCE(t.delivery_timeout_ms,15000) AS delivery_timeout_ms,COALESCE(t.health_interval_seconds,15) AS health_interval_seconds,COALESCE(${healthSql("t")},false) AS healthy
+ FROM payloadbay.execution_target et LEFT JOIN payloadbay.target t ON t.id=et.target_id WHERE et.execution_id=$1 AND et.state IN ('pending','retry_wait') ORDER BY t.position,et.target_id`,
+			[id],
+		)
+	).rows as OpenTarget[];
+	const removed = open.filter((t) => !t.present);
+	if (removed.length) await pool.query("UPDATE payloadbay.execution_target SET state='failed',final_reason='target_removed',updated_at=clock_timestamp() WHERE execution_id=$1 AND target_id=ANY($2::uuid[])", [id, removed.map((t) => t.id)]);
+	const ready = context.expired ? [] : open.filter((t) => t.present && t.due && t.enabled && t.healthy);
+	const settled = await Promise.allSettled(
+		ready.map(async (target) => {
+			const attempt = target.attempts + 1;
+			const { outcome, status, networkError } = await deliverOnce(pool, options, context, target, attempt);
+			const kind = targetKinds[target.kind];
+			const error = networkError ?? (outcome === "delivered" ? null : "http_" + status);
+			if (outcome === "delivered") {
+				await kind.succeeded(pool, target);
+				await pool.query("UPDATE payloadbay.execution_target SET state='delivered',attempts=$3,last_status=$4,last_error=NULL,final_reason=NULL,updated_at=clock_timestamp() WHERE execution_id=$1 AND target_id=$2", [id, target.id, attempt, status ?? null]);
+
+				return;
+			}
+
+			if (outcome === "rejected") {
+				await pool.query("UPDATE payloadbay.execution_target SET state='failed',attempts=$3,last_status=$4,last_error=$5,final_reason=$6,updated_at=clock_timestamp() WHERE execution_id=$1 AND target_id=$2", [id, target.id, attempt, status ?? null, error, "target_rejected_" + status]);
+
+				return;
+			}
+
+			await kind.failed(pool, target, status, error!);
+			const exhausted = attempt >= context.max_attempts;
+			await pool.query(
+				`UPDATE payloadbay.execution_target SET state=CASE WHEN $6 THEN 'failed' ELSE 'retry_wait' END,attempts=$3,last_status=$4,last_error=$5,final_reason=CASE WHEN $6 THEN 'attempts_exhausted' END,
+ due_at=clock_timestamp()+make_interval(secs=>$7::int/1000.0),updated_at=clock_timestamp() WHERE execution_id=$1 AND target_id=$2`,
+				[id, target.id, attempt, status ?? null, error, exhausted, Math.min(60000, 1000 * 2 ** (attempt - 1))],
+			);
+		}),
+	);
+	const failure = settled.find((result) => result.status === "rejected");
+	if (failure) throw (failure as PromiseRejectedResult).reason;
+
+	const remaining = (await pool.query("SELECT state,GREATEST(0,extract(epoch FROM (due_at-clock_timestamp()))*1000)::int AS wait_ms FROM payloadbay.execution_target WHERE execution_id=$1", [id])).rows as { state: string; wait_ms: number }[];
+	const stillOpen = remaining.filter((row) => row.state === "pending" || row.state === "retry_wait");
+	if (stillOpen.length) {
+		const soonest = Math.min(...stillOpen.map((row) => row.wait_ms));
+
+		return { kind: "defer", delayMs: soonest > 0 ? Math.max(500, Math.min(soonest, deferDelay(options, open))) : deferDelay(options, open) };
+	}
+
+	const delivered = remaining.filter((row) => row.state === "delivered").length;
+	if (delivered === remaining.length && delivered > 0) return { kind: "complete" };
+
+	return { kind: "fail", reason: delivered > 0 ? "partial_delivery" : "delivery_failed" };
 }
 
 type ProbeRow = {

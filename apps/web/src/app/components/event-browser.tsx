@@ -43,6 +43,17 @@ type Attempt = {
 	started_at: string;
 	duration_ms: number | null;
 };
+type DeliveryTarget = {
+	execution_id: string;
+	target_id: string;
+	target_name: string;
+	target_kind: "http" | "runner";
+	state: "pending" | "retry_wait" | "delivered" | "failed";
+	attempts: number;
+	last_status: number | null;
+	last_error: string | null;
+	final_reason: string | null;
+};
 type ProcessingAttempt = {
 	execution_id: string;
 	attempt_number: number;
@@ -66,6 +77,15 @@ type Detail = {
 	executions: Execution[];
 	processingAttempts: ProcessingAttempt[];
 	attempts: Attempt[];
+	deliveryTargets?: DeliveryTarget[];
+	delivery?: {
+		mode: "broadcast";
+		executionId: string;
+		status: string;
+		targets: number;
+		delivered: number;
+		failed: number;
+	} | null;
 };
 type AttemptDetail = {
 	id: string;
@@ -79,6 +99,10 @@ type Payload = { originalBody: string; acceptedBody: string; headers: Record<str
 
 const labels: Record<string, string> = {
 	delivered: "Delivered",
+	partial: "Partially delivered",
+	pending: "Delivering",
+	failed: "Failed",
+	retry_wait_target: "Retry scheduled",
 	delivery_failed: "Delivery failed",
 	error: "Ingress failed",
 	reject: "Rejected",
@@ -97,7 +121,7 @@ function decode(value: string) {
 }
 
 function statusColor(state: string | null | undefined): "danger" | "success" | "warning" | "accent" {
-	return ["failed_terminal", "delivery_failed", "error", "reject"].includes(state ?? "") ? "danger" : ["succeeded", "delivered"].includes(state ?? "") ? "success" : state === "retry_wait" ? "warning" : "accent";
+	return ["failed_terminal", "delivery_failed", "failed", "error", "reject"].includes(state ?? "") ? "danger" : ["succeeded", "delivered"].includes(state ?? "") ? "success" : state === "retry_wait" || state === "partial" ? "warning" : "accent";
 }
 
 export function EventBrowser({ projectId, endpointId, embedded = false }: { projectId?: string; endpointId?: string; embedded?: boolean }) {
@@ -814,6 +838,38 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 											{!detail.executions.length && <p className='text-muted'>This request has no processing executions.</p>}
 										</Tabs.Panel>
 										<Tabs.Panel id='outgoing' className='flex flex-col gap-4 pt-4'>
+											{detail.delivery && (
+												<section aria-label='Broadcast delivery' className='flex flex-col gap-2'>
+													<div className='flex flex-wrap items-center gap-2'>
+														<h3 className='font-semibold'>Broadcast delivery</h3>
+														<Chip size='sm' color={statusColor(detail.delivery.status)}>
+															{labels[detail.delivery.status] ?? detail.delivery.status}
+														</Chip>
+														<span className='text-muted text-sm'>
+															{detail.delivery.delivered} of {detail.delivery.targets} targets delivered
+														</span>
+													</div>
+													<ul className='flex flex-col gap-1 text-sm'>
+														{detail.deliveryTargets
+															?.filter((target) => target.execution_id === detail.delivery?.executionId)
+															.map((target) => (
+																<li key={target.target_id} className='flex flex-wrap items-center gap-2'>
+																	<span>
+																		{target.target_name}
+																		{target.target_kind === "runner" ? " (Runner)" : ""}
+																	</span>
+																	<Chip size='sm' color={target.state === "delivered" ? "success" : target.state === "failed" ? "danger" : "warning"}>
+																		{target.state === "retry_wait" ? labels.retry_wait_target : target.state === "pending" ? labels.pending : (labels[target.state] ?? target.state)}
+																	</Chip>
+																	<span className='text-muted'>
+																		{target.attempts} attempts{target.last_status ? " / HTTP " + target.last_status : target.last_error ? " / " + target.last_error : ""}
+																		{target.final_reason ? " / " + target.final_reason : ""}
+																	</span>
+																</li>
+															))}
+													</ul>
+												</section>
+											)}
 											{detail.attempts.length ? (
 												<Select
 													variant='secondary'

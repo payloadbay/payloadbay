@@ -4,9 +4,16 @@ const headers = z.record(z.string().min(1).max(100), z.string().max(8192));
 const url = z.url().max(2048);
 const name = z.string().trim().min(1).max(100);
 
+/**
+ * How a group delivers an event. `single` (the default) sends it to exactly one healthy target in priority order;
+ * `broadcast` sends it to every target, each with its own delivery state and retries.
+ */
+export const targetGroupMode = z.enum(["single", "broadcast"]);
+
 export const targetGroupInput = z
 	.object({
 		name,
+		mode: targetGroupMode.optional(),
 		maxWaitSeconds: z.number().int().min(60).max(2592000).optional(),
 	})
 	.strict();
