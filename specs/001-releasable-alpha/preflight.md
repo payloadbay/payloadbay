@@ -210,7 +210,7 @@ Source-identical images with one CPU each delivered all 600 requests under
 1,000 lower-priority queued executions. After a competing preview build finished,
 ACK p95 was 129 ms and first-attempt p95 156 ms (max 265 ms), passing the agreed
 fixture targets. The earlier concurrent-build run missed the first-attempt target
-at 5.34 s and is retained. See `docs/performance.md`; this is not a production SLA.
+at 5.34 s and is retained. See `docs/internal/performance.md`; this is not a production SLA.
 
 Exact remote installation source81dc1fd deployed in Coolify
 ifz6ql8qshyzhx9ebzeizkd9, finished10:19:42UTC. Real owner/viewer OTP, safe
@@ -233,7 +233,7 @@ These clean-checkout image tests use committed Dockerfiles, resolving the earlie
 local-draft evidence limitation; they are still source/candidate image tests,
 not published operator release installation/upgrade/restore certification.
 Latest-source performance passed600/600delivered, ACK p95116.789ms, first attempt
-p95131.701ms/max258.514mswith1000seeded bulk requests; see docs/performance.md.
+p95131.701ms/max258.514mswith1000seeded bulk requests; see docs/internal/performance.md.
 Backend/browser CI remain running at this checkpoint.
 
 Unit tests51/51pass, but their per-file coverage gate remains failing. The initial

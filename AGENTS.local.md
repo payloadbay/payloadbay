@@ -76,6 +76,22 @@ work into this repository without an explicit decision.
   product tooling exists, use the smallest relevant unit, migration,
   worker, and integration tests for the change.
 
+## Documentation
+
+`docs/` is the single source of truth for user-facing documentation. The public
+documentation site pulls it automatically from this repository; `docs/internal/`
+and `docs/contributing/` are excluded from that site. Follow the structure rules
+in `docs/README.md` (one H1, then a one-sentence summary, no front matter).
+
+Any change to behavior, API, configuration, deployment or permissions must update
+the matching document under `docs/` in the same pull request. A change that alters
+what users or operators see or do is not complete without it.
+
+End-user UI copy states what the user can do and what happened. Never explain
+technical internals in end-user UI: no environment variable names, container,
+runtime, queue or executor jargon, and no implementation details. Put technical
+detail in `docs/` and link to it.
+
 ## SpecKit development
 
 Core is initialized with Python helpers, Codex skills and the centrally distributed

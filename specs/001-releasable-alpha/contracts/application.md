@@ -79,7 +79,7 @@ original request. Non-accepted history cannot be replayed for delivery.
   Base64 `responseBody` is included only with separate payload-read permission.
   The existing worker captures at most 64 KiB of body; headers are not recorded.
 - Native import discovery/pinning and renamable middleware default exports are
-  proposals in docs/ux-review-2026-10-16.md, not changes to the compiler contract.
+  proposals in docs/internal/ux-review-2026-10-16.md, not changes to the compiler contract.
 
 ## Notification module and email settings extension
 

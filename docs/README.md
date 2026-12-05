@@ -1,20 +1,24 @@
 # Payload Bay documentation
 
-Payload Bay is an open-source, self-hosted webhook gateway built on
-PostgreSQL, Drizzle, Better Auth, Graphile Worker and Next.js.
+Payload Bay is an open-source, self-hosted webhook gateway; this index lists every user-facing guide, grouped by what you want to do.
 
-## Operating an instance
+This directory is the single source of truth for Payload Bay documentation. The public documentation site is built from it automatically, so edit the files here, not a copy elsewhere.
+
+## Get started
+
+- [Get started](get-started.md): what Payload Bay is, how to run it with Docker and how to send a first webhook
+
+## Self-hosting
 
 - [Operator installation](deployment/README.md)
 - [Single-container deployment](deployment/single-container.md)
 - [Public instance checklist](deployment/public-instance.md)
 - [Authentication](deployment/authentication.md)
-- [Bootstrap](deployment/bootstrap.md)
-- [Backup](deployment/backup.md)
-- [Retention](deployment/retention.md)
+- [Bootstrap and development setup](deployment/bootstrap.md)
+- [Backup and database recovery](deployment/backup.md)
+- [Event retention](deployment/retention.md)
 - [Executor](deployment/executor.md)
 - [Diagnostic recording](deployment/diagnostic-recording.md)
-- [Coolify previews](coolify-previews.md)
 
 ## Using Payload Bay
 
@@ -23,8 +27,13 @@ PostgreSQL, Drizzle, Better Auth, Graphile Worker and Next.js.
 - [Permissions](permissions.md)
 - [Organization usage](organization-usage.md)
 - [Request protection](request-protection.md)
-- [Request client](request-client.md)
-- [Runner](runner.md) (unreleased)
+- [Request tools](request-client.md)
+
+## Runner
+
+- [Runner overview](runner/README.md)
+- [Outbound private receiver Runner](runner/outbound-delivery.md)
+- [Runner as a forwarding target](runner/forwarding-target.md)
 
 ## Releases
 
@@ -32,21 +41,32 @@ PostgreSQL, Drizzle, Better Auth, Graphile Worker and Next.js.
 - [Release readiness](releases/readiness.md)
 - [Release acceptance](releases/acceptance.md)
 
-## Project and community
+## Project
 
 - [Licensing decision record](licensing-decision.md)
 - [Brand usage](brand-usage.md)
-- [Landing page and website](landing-page.md)
 - [Contributing](../CONTRIBUTING.md)
 
-## Engineering notes
+## Internal and contributor material
 
-- [Dashboard navigation](dashboard-navigation.md)
-- [UI and UX rules](ui-ux-rules.md)
-- [Performance](performance.md)
-- [Pre-merge audit](pre-merge-audit.md)
-- [Preview hardening plan](preview-hardening-plan.md)
-- [UX audit](ux-audit.md)
-- Dated reviews: [2026-10-18](review-2026-10-18.md),
-  [UX 2026-10-16](ux-review-2026-10-16.md),
-  [UX 2026-10-17](ux-review-2026-10-17.md)
+The `internal/` and `contributing/` directories hold engineering notes, audits, dated reviews, instance-specific setup and contributor rules. They are excluded from the public documentation site. Public pages must not link into them.
+
+- [UI and UX rules](contributing/ui-ux-rules.md)
+- [Dashboard navigation](internal/dashboard-navigation.md)
+- [Performance](internal/performance.md)
+- [Coolify previews](internal/coolify-previews.md)
+- [Landing page and website](internal/landing-page.md)
+- [Pre-merge audit](internal/pre-merge-audit.md)
+- [Preview hardening plan](internal/preview-hardening-plan.md)
+- [UX audit](internal/ux-audit.md)
+- Dated reviews: [2026-10-18](internal/review-2026-10-18.md), [UX 2026-10-16](internal/ux-review-2026-10-16.md), [UX 2026-10-17](internal/ux-review-2026-10-17.md)
+
+## Writing and maintaining docs
+
+- Change the matching document in the same pull request as any change to behaviour, API, configuration, deployment or permissions.
+- Every page starts with exactly one H1 title, followed by a one-sentence summary of what the page covers. Use H2 and below for everything else.
+- Pages carry no front matter. The title and summary are the page metadata.
+- Write for the reader of that group: plain language in Get started and Using Payload Bay, operator detail in Self-hosting.
+- Use relative links between pages and keep user-facing pages free of dates, internal issue discussion and instance-specific hostnames.
+- Put new user-facing pages in the matching group directory and add them to this index. Put dated or contributor-only material in `internal/` or `contributing/`.
+- A workflow notifies the documentation site whenever `docs/**` changes on `master`.
