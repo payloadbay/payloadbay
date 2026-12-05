@@ -5,7 +5,7 @@ import { Button, Table } from "@heroui/react";
 import { IconRefresh } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
-import { EmptyState, ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
+import { EmptyState, ErrorState, NoAccessState, TableSkeleton } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 import type { AuditPage } from "@contracts/audit";
@@ -78,7 +78,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 				error ? (
 					<ErrorState title='Audit history is unavailable.' description={error} onRetry={refresh} />
 				) : (
-					<LoadingState label='Loading audit log' />
+					<TableSkeleton label='Loading audit log' rows={8} columns={4} />
 				)
 			) : (
 				<>

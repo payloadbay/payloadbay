@@ -1,11 +1,11 @@
 "use client";
 
 import { use, useEffect, useState } from "react";
-import { Button, Label, Table, Select, ListBox } from "@heroui/react";
+import { Button, Label, ListBox, Meter, Select, Table } from "@heroui/react";
 
 import { Page } from "@components/ui/page-header";
 import { PageSection } from "@components/ui/page-section";
-import { ErrorState, LoadingState } from "@components/ui/page-state";
+import { ErrorState, TableSkeleton } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
 import { usageMetrics, type UsageMetric, type UsageReport } from "@contracts/usage";
 import type { OrganizationPolicy } from "@contracts/organization-policy";
@@ -20,6 +20,31 @@ const metricLabels: Record<UsageMetric, string> = {
 	"execution.succeeded": "Successful executions",
 	"execution.failed": "Failed executions",
 };
+
+type LimitMeterProps = {
+	label: string;
+	used: number;
+	limit: number;
+	/** What is counted, for the spoken value ("3 of 5 workspaces"). */
+	unit: string;
+};
+
+/** Used of limit for a finite limit. Warning from 80% and danger at the limit; the text says the same, so colour is never the only signal. */
+function LimitMeter({ label, used, limit, unit }: LimitMeterProps) {
+	const ratio = limit > 0 ? used / limit : used > 0 ? 1 : 0;
+	const color = ratio >= 1 ? "danger" : ratio >= 0.8 ? "warning" : "accent";
+	const text = `${used.toLocaleString()} of ${limit.toLocaleString()}`;
+
+	return (
+		<Meter aria-label={label} className='w-full' color={color} maxValue={Math.max(limit, 1)} minValue={0} value={Math.min(used, Math.max(limit, 1))} valueLabel={`${text} ${unit}${ratio >= 1 ? ", limit reached" : ratio >= 0.8 ? ", close to the limit" : ""}`}>
+			<Label>{label}</Label>
+			<Meter.Output>{text}</Meter.Output>
+			<Meter.Track>
+				<Meter.Fill />
+			</Meter.Track>
+		</Meter>
+	);
+}
 
 export default function OrganizationUsagePage({ params }: { params: Promise<{ organizationId: string }> }) {
 	const { organizationId } = use(params);
@@ -85,7 +110,7 @@ export default function OrganizationUsagePage({ params }: { params: Promise<{ or
 				</Select.Popover>
 			</Select>
 			{!data && !error ? (
-				<LoadingState label='Loading usage…' size='page' />
+				<TableSkeleton label='Loading usage…' rows={8} columns={3} />
 			) : !data ? (
 				<ErrorState title='Usage is unavailable.' description={error} retryLabel='Try again' onRetry={() => setAttempt((value) => value + 1)} size='page' />
 			) : (
@@ -114,6 +139,13 @@ export default function OrganizationUsagePage({ params }: { params: Promise<{ or
 						</Table.ScrollContainer>
 					</Table>
 					<PageSection title='Current limits' description='Instance operators manage these limits. Work that was already accepted is kept.'>
+						{(data.policy.limits.workspaces !== null || data.policy.limits.projects !== null || data.usage.admission !== null) && (
+							<div className='mb-4 grid gap-5 sm:grid-cols-2'>
+								{data.policy.limits.workspaces !== null && <LimitMeter label='Workspaces' used={data.usage.resources.workspaces} limit={data.policy.limits.workspaces} unit='workspaces' />}
+								{data.policy.limits.projects !== null && <LimitMeter label='Projects' used={data.usage.resources.projects} limit={data.policy.limits.projects} unit='projects' />}
+								{data.policy.limits.admission && data.usage.admission && <LimitMeter label='Accepted requests in the configured window' used={Number(data.usage.admission.used)} limit={data.policy.limits.admission.limit} unit='accepted requests' />}
+							</div>
+						)}
 						<Table>
 							<Table.ScrollContainer>
 								<Table.Content aria-label='Organization limits' className='w-full'>

@@ -26,6 +26,7 @@ This directory is the single source of truth for Payload Bay documentation. The 
 - [API](api.md)
 - [Integration examples](integrations/examples.md)
 - [Permissions](permissions.md)
+- [Your account and sessions](account.md)
 - [Organization usage](organization-usage.md)
 - [Request protection](request-protection.md)
 - [Request tools](request-client.md)

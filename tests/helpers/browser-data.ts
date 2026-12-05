@@ -36,3 +36,15 @@ export async function resetBrowserData() {
 		await pool.end();
 	}
 }
+
+/** A second sign-in for the same address within the code cooldown would be refused; tests that need two sessions lift the cooldown only. */
+export async function clearLoginCooldown() {
+	const url = process.env.DATABASE_URL;
+	if (!url || !/^\/case_[0-9a-f]+$/.test(new URL(url).pathname)) throw Error("Cooldown reset requires a disposable case database");
+	const pool = database(url);
+	try {
+		await pool.query("DELETE FROM payloadbay.auth_request_window WHERE key LIKE 'otp-cooldown:%'");
+	} finally {
+		await pool.end();
+	}
+}

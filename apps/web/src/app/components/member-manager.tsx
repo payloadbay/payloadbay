@@ -2,7 +2,7 @@
 
 import { Page } from "@components/ui/page-header";
 import { PageSection } from "@components/ui/page-section";
-import { EmptyState, ErrorState, LoadingState } from "@components/ui/page-state";
+import { EmptyState, ErrorState, TableSkeleton } from "@components/ui/page-state";
 import { useFeedbackToast } from "@lib/feedback";
 import { useEffect, useState, useCallback, type FormEvent } from "react";
 import { Button, Form, Checkbox, Table, TextField, Label, Input, FieldError, Modal, Select, ListBox } from "@heroui/react";
@@ -208,7 +208,7 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 			}
 		>
 			{loading ? (
-				<LoadingState label='Loading members…' />
+				<TableSkeleton label='Loading members…' columns={3} />
 			) : loadError && members.length === 0 ? (
 				<ErrorState title='Members unavailable' description='Membership information could not be loaded.' retryLabel='Retry loading members' onRetry={() => void retry()} />
 			) : members.length ? (

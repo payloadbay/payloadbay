@@ -8,7 +8,7 @@ import { DialogFooter } from "@components/ui/dialog-form";
 
 import { useDashboard } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
-import { ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
+import { ErrorState, ListSkeleton, NoAccessState } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
 import { IconPencil } from "@tabler/icons-react";
 import type { ChannelSummary } from "@domain/notification-channels";
@@ -55,7 +55,7 @@ export default function NotificationChannelsPage() {
 	return (
 		<Page title='Notification modules' description='Customize how alerts are delivered with email or HTTP modules.' actions={me.permissions.includes("code.publish") && me.permissions.includes("code.edit") && <Button onPress={() => setCreating(true)}>Create module</Button>}>
 			{loading ? (
-				<LoadingState label='Loading notification modules…' />
+				<ListSkeleton label='Loading notification modules…' />
 			) : error ? (
 				<ErrorState
 					title='Notification modules are unavailable.'

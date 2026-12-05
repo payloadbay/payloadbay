@@ -7,7 +7,7 @@ import { IconKey, IconKeyOff } from "@tabler/icons-react";
 
 import { useDashboard } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
-import { EmptyState, ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
+import { EmptyState, ErrorState, NoAccessState, TableSkeleton } from "@components/ui/page-state";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 import { permissions as allPermissions, type Permission } from "@contracts/permissions";
@@ -183,7 +183,7 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 			) : (
 				<>
 					{!keys && failedRequest !== requestKey ? (
-						<LoadingState label='Loading API keys…' />
+						<TableSkeleton label='Loading API keys…' columns={4} />
 					) : !keys ? (
 						<ErrorState title='API keys are unavailable.' description={loadError || undefined} retryLabel='Try again' onRetry={() => setRefresh((value) => value + 1)} />
 					) : keys.length === 0 ? (

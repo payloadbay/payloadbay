@@ -4,6 +4,7 @@ import type { UsageMetric } from "../../contracts/src/usage.ts";
 import type { Actor } from "./authorization.ts";
 import { requirePermission } from "./membership.ts";
 import { AppError } from "../../contracts/src/errors.ts";
+import { resolveOrganizationPolicy } from "./organization-policy.ts";
 
 export type UsageFactInput = {
 	organizationId: string;
@@ -72,10 +73,30 @@ export async function readOrganizationUsage(db: Pool, actor: Actor, organization
 		)
 	).rows as { metric: UsageMetric; lifetime: string; window: string }[];
 
+	const counts = (
+		await db.query(
+			`SELECT (SELECT count(*)::int FROM payloadbay.workspace WHERE organization_id=$1 AND archived_at IS NULL) AS workspaces,
+ (SELECT count(*)::int FROM payloadbay.project p JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE w.organization_id=$1 AND w.archived_at IS NULL AND p.archived_at IS NULL) AS projects`,
+			[organizationId],
+		)
+	).rows[0] as { workspaces: number; projects: number };
+	const admissionLimit = (await resolveOrganizationPolicy(db, organizationId)).limits.admission;
+	const admissionUsed = admissionLimit
+		? (
+				await db.query(
+					`SELECT COALESCE((SELECT quantity FROM payloadbay.admission_window_counter WHERE organization_id=$1 AND window_start=$2 AND window_end=$3),
+ (SELECT sum(quantity) FROM payloadbay.usage_fact WHERE organization_id=$1 AND metric='ingress.accepted' AND occurred_at>=$2 AND occurred_at<$3),0)::text AS used`,
+					[organizationId, admissionLimit.from, admissionLimit.to],
+				)
+			).rows[0].used
+		: null;
+
 	return {
 		organizationId,
 		from: parsed.data.from,
 		to: parsed.data.to,
 		metrics: Object.fromEntries(rows.map((row) => [row.metric, { lifetime: row.lifetime, window: row.window }])) as Record<UsageMetric, { lifetime: string; window: string }>,
+		resources: counts,
+		admission: admissionLimit ? { from: admissionLimit.from, to: admissionLimit.to, used: admissionUsed as string } : null,
 	};
 }

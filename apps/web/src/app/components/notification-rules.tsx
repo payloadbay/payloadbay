@@ -1,7 +1,7 @@
 "use client";
 
 import { Page } from "@components/ui/page-header";
-import { EmptyState, ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
+import { EmptyState, ErrorState, ListSkeleton, NoAccessState } from "@components/ui/page-state";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Button, Card, Switch, Label, NumberField, FieldError, Modal, Select, ListBox } from "@heroui/react";
 import { IconBell, IconPlus, IconPencil } from "@tabler/icons-react";
@@ -304,7 +304,7 @@ export function NotificationRules({ projectId, workspaceId }: { projectId?: stri
 				</Modal>
 			)}
 			{loading ? (
-				<LoadingState label='Loading notification rules…' />
+				<ListSkeleton label='Loading notification rules…' />
 			) : loadError && rules.length === 0 ? (
 				<ErrorState
 					title='Notification rules are unavailable.'
