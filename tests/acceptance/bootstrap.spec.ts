@@ -366,7 +366,8 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	await page.evaluate(() => window.scrollTo(0, 0));
 	await page.screenshot({ path: testInfo.outputPath("route-editor-mobile.png"), fullPage: true });
 	await page.setViewportSize({ width: 1440, height: 900 });
-	await expect(page.getByRole("link", { name: "Route events", exact: true })).toBeVisible();
+	// The mobile drawer can still be exiting here, so look in the desktop sidebar landmark only.
+	await expect(page.getByRole("complementary", { name: "Dashboard navigation sidebar", exact: true }).getByRole("link", { name: "Route events", exact: true })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Toggle navigation" })).toBeVisible();
 	await page.getByRole("navigation", { name: "Breadcrumbs", exact: true }).getByRole("link", { name: "Playground", exact: true }).click();
 	await expect(page.getByRole("alertdialog", { name: "Discard unsaved changes?" })).toBeVisible();
