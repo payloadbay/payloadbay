@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Evaluate pull request quality
-        uses: peakoss/anti-slop@57858eead489d08b255fab2af45a506c2ca6eab2 # v0.3.0
+        uses: peakoss/anti-slop@5de8894f2b5a196bd261fd7a4cdd275218c0284e # v0.4.0
         with:
           max-failures: 4
           allowed-target-branches: master
@@ -65,7 +65,6 @@ jobs:
           detect-spam-usernames: true
           min-account-age: 14
           max-daily-forks: 6
-          require-public-profile: false
           min-profile-completeness: 2
           min-repo-merged-prs: 1
           min-repo-merge-ratio: 30

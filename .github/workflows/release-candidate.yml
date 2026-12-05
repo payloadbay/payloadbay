@@ -25,7 +25,7 @@ jobs:
     outputs:
       ref: ${{ steps.policy.outputs.ref }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: master
           fetch-depth: 0
@@ -77,7 +77,7 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.policy.outputs.ref }}
           persist-credentials: false
@@ -111,7 +111,7 @@ jobs:
           export PAYLOADBAY_APP_DATABASE_PASSWORD="$(openssl rand -hex 32)"
           export PAYLOADBAY_WORKER_DATABASE_PASSWORD="$(openssl rand -hex 32)"
           docker network create "$network"
-          docker run --rm -d --name "$postgres" --network "$network" --network-alias postgres --env POSTGRES_USER=payloadbay_admin --env POSTGRES_DB=payloadbay --env POSTGRES_PASSWORD --tmpfs /var/lib/postgresql/data:size=536870912 postgres:17.12-bookworm@sha256:40865bc877a289da75963d97d72b59633f639fc5af7a4e856bfa3714cae5b536
+          docker run --rm -d --name "$postgres" --network "$network" --network-alias postgres --env POSTGRES_USER=payloadbay_admin --env POSTGRES_DB=payloadbay --env POSTGRES_PASSWORD --tmpfs /var/lib/postgresql/data:size=536870912 postgres:17.12-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
           ready=false
           for attempt in {1..60}; do
             if docker exec "$postgres" pg_isready -h 127.0.0.1 -U payloadbay_admin -d payloadbay >/dev/null 2>&1; then ready=true; break; fi
@@ -161,7 +161,7 @@ jobs:
           echo 'Candidate images published. Clean installation, upgrade and restore certification are still required; no release or floating version tag was created.' >> "$GITHUB_STEP_SUMMARY"
       - name: Preserve candidate coordinates, including partial publication evidence
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-candidate-${{ github.run_id }}-${{ github.run_attempt }}
           path: candidate/

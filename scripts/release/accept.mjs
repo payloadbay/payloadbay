@@ -82,7 +82,7 @@ export async function accept(candidateDirectory, { validateOnly = false } = {}) 
 	const manifest = JSON.parse(await readFile(join(candidateDirectory, "source-manifest.json"), "utf8"));
 	const override = {
 		services: {
-			"accept-mail": { image: "axllent/mailpit:v1.30.2@sha256:37a38e48e9338cd7e89dfeb487f37b02ebfcd9cb23111bed2d345e79d37d6dd6", ports: [`127.0.0.1:${mailPort}:8025`] },
+			"accept-mail": { image: "axllent/mailpit:v1.34.1@sha256:1c0beb8db617aa61841cfcbb166529a6c246f606059038e3b0bf08d609fbfb3d", ports: [`127.0.0.1:${mailPort}:8025`] },
 			"accept-receiver": {
 				image: manifest.runtime.nodeImage,
 				command: ["node", "-e", receiver],

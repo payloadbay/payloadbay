@@ -74,20 +74,26 @@ spawning in developer tooling; a root override to 7.1.2 removes it.
   `apps/web/eslint.config.mjs` (a re-export of the root config) made the root
   `files` patterns for `apps/web` match nothing and dropped the 22 Next.js rules
   without any error. The nested file is removed; the lint result matches ESLint 9.
-- `tailwind-variants` is pinned to 4.0.2 to match the single copy HeroUI 3.2.8
-  installs. Nothing in the application imports it directly.
+- `tailwind-variants` is pinned to 4.0.2 (4.1.0 is available) to match the single
+  copy HeroUI 3.2.8 pins exactly; a newer direct pin installs a duplicate copy. Nothing in the application imports it directly.
 - `@types/bun` 1.4 and `@types/nodemailer` 8 are adopted; typecheck passes.
 - **Blocked: TypeScript 7.** `packages/domain/src/shared-code.ts` uses the
   TypeScript compiler API at run time (`transpileModule`, `createSourceFile`, the
-  AST factory), and 7.x no longer exports it. Staying on 5.9.3 until that module
-  moves to another transpiler or a pinned 5.x compiler package.
+  AST factory), and 7.x no longer exports it. typescript-eslint and
+  eslint-config-next also declare `typescript <6.1.0`. Staying on 6.0.3 until that
+  module moves to another transpiler or a pinned 6.x compiler package and the lint
+  presets accept 7.
 - `@types/node` stays on 22.x to match the Node 22.23.5 runtime image.
-- **Held: workerd 1.20261201.1.** This version refuses to start unless it can load
+- **Held: workerd 1.20261203.1 (and 1.20261201.1).** This version refuses to start unless it can load
   system CA certificates ("TLS configuration: No CA certificates were loaded from
   the system"), even though the executor uses no TLS, and the pinned Node slim
   image has none. The executor supervisor then fails with
   `runtime_startup_failed`. workerd stays on 1.20261013.1 until the image either
   provides certificates or a workerd release no longer requires them.
+- 2026-12-04 refresh: Bun 1.4.5, TypeScript 6.0.3, Motion 15, GitHub Action pins and
+  the Node, PostgreSQL 17.12 and Mailpit image digests. PostgreSQL 18, Node 24 and
+  `@types/node` 24+ are not adopted because the supported runtime stays on Node 22
+  and PostgreSQL 17.
 - The release manifest carries the updated package pins.
 
 These are scoped exposure assessments, not a claim of a vulnerability-free
