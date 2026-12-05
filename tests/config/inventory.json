@@ -9,6 +9,7 @@
 		"tests/deployment/release-acceptance.test.ts": "deployment",
 		"tests/executor/providers.test.ts": "executor",
 		"tests/unit/tooling.test.ts": "unit",
+		"tests/unit/executor-isolation.test.ts": "unit",
 		"tests/integration/fixtures.test.ts": "node",
 		"tests/executor/feasibility.test.ts": "executor",
 		"tests/acceptance/bootstrap.spec.ts": "browser",

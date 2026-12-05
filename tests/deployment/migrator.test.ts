@@ -191,6 +191,8 @@ test("RI06 operator Compose uses prebuilt images and separates migration, app an
 		assert.equal(config.services.executor.environment.PGPASSWORD, undefined);
 		assert.equal(config.services.executor.environment.BETTER_AUTH_SECRET, undefined);
 		assert.equal(config.services.executor.runtime, "runc");
+		assert.equal(config.services.executor.environment.PAYLOADBAY_DEPLOYMENT_MODE, config.services.worker.environment.PAYLOADBAY_DEPLOYMENT_MODE, "executor and worker must agree on the deployment mode");
+		assert.equal(config.services.executor.environment.PAYLOADBAY_EXECUTOR_RUNTIME, config.services.executor.runtime);
 		assert.equal(config.services.worker.depends_on.migrator.condition, "service_completed_successfully");
 		assert.equal(config.services.app.depends_on.migrator.condition, "service_completed_successfully");
 		assert.equal(config.services.app.depends_on.worker.condition, "service_healthy");

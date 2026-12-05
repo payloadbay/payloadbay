@@ -93,7 +93,7 @@ test("U253 restricted worker image delivers accepted bytes through isolated exec
 			env.SMTP_HOST = "smtp";
 			env.SMTP_PORT = "1025";
 			env.EXECUTOR_URL = "http://executor:8080";
-			const keys = ["DATABASE_URL", "PUBLIC_URL", "SMTP_HOST", "SMTP_PORT", "SMTP_FROM", "SMTP_SECURE", "BETTER_AUTH_SECRET", "PAYLOADBAY_ENCRYPTION_KEY", "PAYLOADBAY_BOOTSTRAP_SECRET", "PAYLOADBAY_EXECUTOR_TOKEN", "PAYLOADBAY_BROKER_SECRET", "EXECUTOR_URL"];
+			const keys = ["DATABASE_URL", "PUBLIC_URL", "SMTP_HOST", "SMTP_PORT", "SMTP_FROM", "SMTP_SECURE", "BETTER_AUTH_SECRET", "PAYLOADBAY_ENCRYPTION_KEY", "PAYLOADBAY_BOOTSTRAP_SECRET", "PAYLOADBAY_EXECUTOR_TOKEN", "PAYLOADBAY_BROKER_SECRET", "PAYLOADBAY_DEPLOYMENT_MODE", "EXECUTOR_URL"];
 			docker(["run", "--rm", "-d", "--name", name, "--network", f.network, "--network-alias", "worker", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--pids-limit", "128", "--memory", "512m", "--tmpfs", "/tmp:size=16777216,mode=1777", ...keys.flatMap((key) => ["-e", key + "=" + env[key]]), "payloadbay-bootstrap/worker:local"]);
 			started = true;
 			let state = "";

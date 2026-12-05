@@ -40,17 +40,42 @@ test("U172 per user dismissal survives condition reconciliation", async () => {
 	});
 });
 
-test("U173 runsc configuration resolves advice without host attestation", async () => {
+test("U173 hardened runtime keeps the notice in place, informational, and states the actual mode", async () => {
 	const { reconcileRuntimeNotice } = await import("../../packages/domain/src/notifications.ts");
 	await authFixture(async ({ pool, db }) => {
 		const scope = await seedScope(db);
-		const incident = await reconcileRuntimeNotice(pool, scope.installation, "runc");
-		await reconcileRuntimeNotice(pool, scope.installation, "runsc");
-		const row = (await db.query("SELECT * FROM payloadbay.notification_incident WHERE id=$1", [incident.id])).rows[0];
-		assert.equal(row.status, "resolved", "runsc mode must resolve ordinary Docker advice");
-		assert.ok(row.resolved_at);
-		assert.equal(row.redacted_data.hostAttestation, "not-verified");
-		assert.equal(Number((await db.query("SELECT count(*) FROM payloadbay.notification_incident")).rows[0].count), 1);
+		const standard = await reconcileRuntimeNotice(pool, scope.installation, "runc");
+		assert.equal(standard.severity, "warning");
+		const hardened = await reconcileRuntimeNotice(pool, scope.installation, "runsc");
+		const old = (await db.query("SELECT * FROM payloadbay.notification_incident WHERE id=$1", [standard.id])).rows[0];
+		assert.equal(old.status, "resolved", "a changed mode must supersede the ordinary Docker notice");
+		assert.equal(hardened.kind, "executor.containment-advice");
+		assert.equal(hardened.status, "active", "the notice itself stays in place");
+		assert.equal(hardened.severity, "info", "a hardened runtime is not a warning");
+		assert.equal(hardened.subject, "Scripts run under gVisor (runsc) containment");
+		assert.equal(hardened.redacted_data.configuredMode, "runsc");
+		assert.equal(hardened.redacted_data.isolation, "hardened");
+		assert.equal(hardened.redacted_data.hostAttestation, "not-verified");
+		const kata = await reconcileRuntimeNotice(pool, scope.installation, "kata");
+		assert.equal(kata.redacted_data.configuredMode, "kata");
+		assert.equal(kata.severity, "info");
+		assert.equal(Number((await db.query("SELECT count(*) FROM payloadbay.notification_incident WHERE status='active'")).rows[0].count), 1);
+	});
+});
+
+test("U174b hosted runc is a critical notice that says scripts are refused", async () => {
+	const { reconcileRuntimeNotice } = await import("../../packages/domain/src/notifications.ts");
+	await authFixture(async ({ pool, db }) => {
+		const scope = await seedScope(db);
+		const hosted = await reconcileRuntimeNotice(pool, scope.installation, "runc", "hosted");
+		assert.equal(hosted.severity, "critical");
+		assert.equal(hosted.redacted_data.isolation, "degraded");
+		assert.match(hosted.redacted_data.instructions, /requires a hardened executor runtime/);
+		const same = await reconcileRuntimeNotice(pool, scope.installation, "runc", "hosted");
+		assert.equal(same.id, hosted.id);
+		const fixed = await reconcileRuntimeNotice(pool, scope.installation, "kata", "hosted");
+		assert.equal(fixed.severity, "info");
+		assert.equal(fixed.redacted_data.isolation, "hardened");
 	});
 });
 

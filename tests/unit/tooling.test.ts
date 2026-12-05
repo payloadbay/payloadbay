@@ -38,7 +38,7 @@ test("executor runtime defaults to ordinary Docker", () => {
 	expect(executorRuntime("")).toBe("runc");
 });
 test("explicit gVisor selection is preserved", () => expect(executorRuntime("runsc")).toBe("runsc"));
-test("unknown executor runtime setting is rejected", () => expect(() => executorRuntime("docker-ish")).toThrow("runc or runsc"));
+test("unknown executor runtime setting is rejected", () => expect(() => executorRuntime("docker-ish")).toThrow("one of runc, runsc, kata"));
 test("missing selected gVisor fails without silent fallback", () => expect(() => validateRuntime("runsc", { runc: {} })).toThrow("Set PAYLOADBAY_EXECUTOR_RUNTIME=runc"));
 test("ordinary Docker does not require gVisor", () => expect(validateRuntime("runc", { runc: {} })).toBe("runc"));
 
