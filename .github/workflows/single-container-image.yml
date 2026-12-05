@@ -1,0 +1,189 @@
+name: Single-container image
+
+# Build and smoke-test on pull requests and version tags without pushing. Publishing is a separate job that runs only when a
+# maintainer starts this workflow manually from a version tag with `publish: true`, and only after the protected `release`
+# environment is approved. A tag push or pull request never publishes.
+on:
+  pull_request:
+    paths:
+      - deploy/Dockerfile.single
+      - deploy/Dockerfile.single.dockerignore
+      - deploy/Dockerfile.app
+      - deploy/compose.single.yml
+      - deploy/single/**
+      - scripts/release/smoke-single.sh
+      - .github/workflows/single-container-image.yml
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the image to GHCR after the build and smoke test pass. Run from a version tag.
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: payloadbay-single-image-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/payloadbay/payloadbay
+
+jobs:
+  build-test:
+    name: Build and smoke-test (no push)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+        if: github.event_name != 'pull_request'
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build the amd64 image locally
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile.single
+          target: single
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: payloadbay-single:ci
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.title=Payload Bay
+          cache-from: type=gha,scope=single-amd64
+          cache-to: type=gha,scope=single-amd64,mode=max
+      - name: Verify the non-root runtime identity
+        run: |
+          set -euo pipefail
+          user=$(docker image inspect --format '{{.Config.User}}' payloadbay-single:ci)
+          if [[ "$user" != 'node' ]]; then echo 'The runtime must use the non-root node identity.' >&2; exit 1; fi
+      - name: Start the image with a throwaway PostgreSQL
+        env:
+          COMPOSE_PROJECT_NAME: pab-single-${{ github.run_id }}-${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          BETTER_AUTH_SECRET="$(openssl rand -hex 24)"
+          PAYLOADBAY_ENCRYPTION_KEY="$(openssl rand -hex 24)"
+          PAYLOADBAY_BOOTSTRAP_SECRET="$(openssl rand -hex 24)"
+          export POSTGRES_PASSWORD BETTER_AUTH_SECRET PAYLOADBAY_ENCRYPTION_KEY PAYLOADBAY_BOOTSTRAP_SECRET
+          export PUBLIC_URL=http://127.0.0.1:3000
+          # Mail configuration is required at startup. Nothing is sent: the smoke test never signs in.
+          export EMAIL_FROM=noreply@example.test SMTP_HOST=mail.example.test
+          cat > "$RUNNER_TEMP/compose.ci.yml" <<'YAML'
+          services:
+            payload-bay:
+              image: payloadbay-single:ci
+              pull_policy: never
+              ports: ["127.0.0.1:3000:3000"]
+          YAML
+          compose=(docker compose -f deploy/compose.single.yml -f "$RUNNER_TEMP/compose.ci.yml")
+          "${compose[@]}" build schema
+          "${compose[@]}" up -d --no-build
+          container=$("${compose[@]}" ps -q payload-bay)
+          healthy=false
+          for attempt in {1..60}; do
+            state=$(docker inspect --format '{{.State.Health.Status}}' "$container")
+            if [[ "$state" == 'healthy' ]]; then healthy=true; break; fi
+            sleep 3
+          done
+          if [[ "$healthy" != 'true' ]]; then "${compose[@]}" logs --no-color >&2; echo 'The container did not become healthy.' >&2; exit 1; fi
+          scripts/release/smoke-single.sh http://127.0.0.1:3000 60
+      - name: Remove the throwaway stack
+        if: always()
+        env:
+          COMPOSE_PROJECT_NAME: pab-single-${{ github.run_id }}-${{ github.run_attempt }}
+          POSTGRES_PASSWORD: unused
+          BETTER_AUTH_SECRET: unused
+          PAYLOADBAY_ENCRYPTION_KEY: unused
+          PAYLOADBAY_BOOTSTRAP_SECRET: unused
+          PUBLIC_URL: http://127.0.0.1:3000
+        run: docker compose -f deploy/compose.single.yml down --volumes --remove-orphans
+      - name: Build the multi-architecture image without pushing
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile.single
+          target: single
+          platforms: linux/amd64,linux/arm64
+          push: false
+          cache-from: type=gha,scope=single-multiarch
+          cache-to: type=gha,scope=single-multiarch,mode=max
+
+  publish:
+    name: Publish to GHCR (manual, protected)
+    needs: build-test
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: release
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a release tag on reviewed master history
+        id: version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then echo 'The tag must be a semantic version such as v1.2.3.' >&2; exit 1; fi
+          git fetch --no-tags origin master:refs/remotes/origin/master
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/master
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Build and push the multi-architecture image with SBOM and provenance
+        id: push
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile.single
+          target: single
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ env.IMAGE }}:${{ steps.version.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.title=Payload Bay
+      - name: Attest build provenance for the pushed digest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+      - name: Record the published coordinate
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: echo "Published $IMAGE:$VERSION@$DIGEST. No floating tag and no GitHub release was created." >> "$GITHUB_STEP_SUMMARY"
