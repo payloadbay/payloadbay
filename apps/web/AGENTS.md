@@ -8,9 +8,20 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
+## Documentation and UI copy
+
+Update the matching document under `docs/` in the same pull request as any change
+to behavior, API, configuration, deployment or permissions.
+
+Never explain technical internals in end-user UI: no environment variable names,
+container, runtime, queue or executor jargon, and no implementation details.
+Copy states what the user can do and what happened; technical detail belongs in
+`docs/` and is linked. See the UI copy rule in
+[Payload Bay UI/UX rules](../../docs/contributing/ui-ux-rules.md).
+
 ## HeroUI workflow
 
-Read [Payload Bay UI/UX rules](../../docs/ui-ux-rules.md) before UI work. They
+Read [Payload Bay UI/UX rules](../../docs/contributing/ui-ux-rules.md) before UI work. They
 contain the agreed reusable design principles. Feature requirements belong in
 the relevant specification.
 

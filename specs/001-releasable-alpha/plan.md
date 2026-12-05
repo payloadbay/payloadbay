@@ -348,7 +348,7 @@ Additional owner: tests/integration/notifications.test.ts owns incident reconcil
 
 ## Maintainer dashboard review addendum — 2026-10-15
 
-The implemented follow-up is recorded in [the UX review](../../docs/ux-audit.md).
+The implemented follow-up is recorded in [the UX review](../../docs/internal/ux-audit.md).
 Account security includes optional passkeys through Better Auth (HTTPS hostname
 or localhost required by WebAuthn), with SMTP codes retained for recovery.
 Invitations keep selected scoped grants pending until the matching verified
@@ -365,7 +365,7 @@ existing edited source/publications. CI still owns release migration generation.
 
 ### Approved review addendum — 2026-10-15
 
-Follow `docs/ui-ux-rules.md` for composition and `docs/ux-audit.md` for the current
+Follow `docs/contributing/ui-ux-rules.md` for composition and `docs/internal/ux-audit.md` for the current
 screen review. Persist valid rejected/response-only ingress requests for history
 without accepted receipts/jobs; keep retries as distinct outgoing attempts, not
 new ingress records. Existing immutable event rows gain outcome/method/response

@@ -1,5 +1,7 @@
 # Route request protection
 
+Route request protection decides which incoming requests a route accepts, using conditions you build in the dashboard or the API.
+
 ## Approved expansion (2026-10-22)
 
 The maintainer approved a visual, nested AND/OR/NOT condition builder, field-aware
@@ -85,7 +87,7 @@ and [rate-rule parameters](https://developers.cloudflare.com/waf/rate-limiting-r
 This is Payload Bay's own bounded condition tree, not Cloudflare expression syntax
 or a promise of Cloudflare operator/plan parity.
 
-# Managed script HTTP
+## Managed script HTTP
 
 Route scripts cannot use direct `fetch`. The workerd outbound service remains
 denied; all route HTTP uses the managed broker and a configured destination
