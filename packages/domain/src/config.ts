@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { installationPolicySettings } from "../../contracts/src/installation.ts";
+import { installationPolicySettings, executorRuntimes, executorRuntimeSchema, hardenedExecutorRuntimes, type ExecutorRuntime } from "../../contracts/src/installation.ts";
 import type { OAuthClient } from "../../contracts/src/oauth.ts";
 import { smtpSchema, usesendSchema, type SmtpConfig, type UsesendConfig } from "../../contracts/src/config.ts";
 import { AppError } from "../../contracts/src/errors.ts";
@@ -21,6 +21,32 @@ export function readDeploymentMode(env: Record<string, string | undefined>): Dep
 	if (!(deploymentModes as readonly string[]).includes(value)) throw new AppError("configuration_required", 503, "Server configuration requires attention");
 
 	return value as DeploymentMode;
+}
+
+/**
+ * Reads the executor container runtime. Empty means ordinary Docker (`runc`); anything outside the allowlist is a configuration
+ * error, so a typo can never silently select a different runtime than the operator intended.
+ */
+export function readExecutorRuntime(env: Record<string, string | undefined>): ExecutorRuntime {
+	const value = env.PAYLOADBAY_EXECUTOR_RUNTIME?.trim();
+	if (!value) return "runc";
+	if (!(executorRuntimes as readonly string[]).includes(value)) throw new AppError("configuration_required", 503, "Server configuration requires attention");
+
+	return value as ExecutorRuntime;
+}
+
+export type ExecutorIsolation = "hardened" | "standard" | "degraded" | "not_applicable";
+
+/**
+ * Isolation posture for a configured runtime. A hosted instance runs other people's scripts, so it requires a hardened runtime and
+ * reports `degraded` (and refuses to execute) on ordinary Docker. A self-hosted instance accepts `standard` because its operator
+ * trusts the publishers. This reflects configuration only, never host attestation.
+ */
+export function executorIsolation(input: { deploymentMode?: DeploymentMode; executorMode?: ExecutorRuntime | null; executorEnabled?: boolean }): ExecutorIsolation {
+	if (input.executorEnabled === false || !input.executorMode) return "not_applicable";
+	if (hardenedExecutorRuntimes.includes(input.executorMode)) return "hardened";
+
+	return input.deploymentMode === "hosted" ? "degraded" : "standard";
 }
 
 export type MailConfig = ({ transport: "usesend" } & UsesendConfig) | { transport: "smtp"; from: string };
@@ -76,7 +102,7 @@ const serverSchema = z
 		executorToken: z.string().min(32),
 		brokerSecret: z.string().min(32),
 		executorUrl: httpUrl,
-		executorMode: z.enum(["runc", "runsc"]),
+		executorMode: executorRuntimeSchema,
 		executorEnabled: z.boolean(),
 		deploymentMode: z.enum(deploymentModes),
 	})
@@ -106,7 +132,7 @@ export function readServerConfig(env: Record<string, string | undefined>) {
 		executorToken: executorEnabled ? env.PAYLOADBAY_EXECUTOR_TOKEN : derivedSecret(env.BETTER_AUTH_SECRET, "executor-token"),
 		brokerSecret: executorEnabled ? env.PAYLOADBAY_BROKER_SECRET : derivedSecret(env.BETTER_AUTH_SECRET, "broker-secret"),
 		executorUrl: env.EXECUTOR_URL ?? "http://executor:8080",
-		executorMode: env.PAYLOADBAY_EXECUTOR_RUNTIME || "runc",
+		executorMode: readExecutorRuntime(env),
 		executorEnabled,
 		deploymentMode: readDeploymentMode(env),
 	});

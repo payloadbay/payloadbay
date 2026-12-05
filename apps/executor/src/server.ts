@@ -2,12 +2,16 @@ import { executorCompatibility } from "../../../packages/contracts/src/compatibi
 import { packWire, unpackWire } from "../../../packages/contracts/src/wire.ts";
 import { compileIsolated } from "./compile-rpc.ts";
 import { CompilationError } from "../../../packages/contracts/src/compilation.ts";
+import { executorRuntimeSchema, hardenedExecutorRuntimes } from "../../../packages/contracts/src/installation.ts";
 import { createServer } from "node:http";
 import { timingSafeEqual } from "node:crypto";
 import { createExecutor, execute, ExecutionError } from "./supervisor.ts";
 
 const token = process.env.PAYLOADBAY_EXECUTOR_TOKEN;
 if (!token || token.length < 32) throw Error("PAYLOADBAY_EXECUTOR_TOKEN must contain at least 32 characters");
+// The runtime is chosen by the container runtime before this process starts; this only validates and reports the configured name.
+const configuredMode = executorRuntimeSchema.parse(process.env.PAYLOADBAY_EXECUTOR_RUNTIME || "runc");
+if (process.env.PAYLOADBAY_DEPLOYMENT_MODE === "hosted" && !hardenedExecutorRuntimes.includes(configuredMode)) throw Error("A hosted deployment requires PAYLOADBAY_EXECUTOR_RUNTIME=runsc or kata");
 const executor = createExecutor({ ingressConcurrency: 2, processingConcurrency: 2 });
 let ready = false;
 await execute({
@@ -25,7 +29,7 @@ const server = createServer(async (request, response) => {
 					...executorCompatibility,
 					ready,
 					runtime: "workerd",
-					configuredMode: process.env.PAYLOADBAY_EXECUTOR_RUNTIME || "runc",
+					configuredMode,
 					hostAttestation: false,
 				}),
 			);

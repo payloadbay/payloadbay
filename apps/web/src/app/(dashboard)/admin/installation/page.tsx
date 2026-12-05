@@ -146,7 +146,7 @@ export default function InstallationPage() {
 				{
 					id: "executor",
 					name: "Script executor",
-					label: data.health.executor.state === "ready" ? "Ready" : data.health.executor.state === "not_ready" ? "Not ready" : data.health.executor.state === "disabled" ? "Disabled" : "Unavailable",
+					label: data.health.executor.state === "ready" ? "Ready" : data.health.executor.state === "not_ready" ? "Not ready" : data.health.executor.state === "degraded" ? "Degraded: hardened runtime required" : data.health.executor.state === "disabled" ? "Disabled" : "Unavailable",
 					color: data.health.executor.state === "ready" ? ("success" as const) : data.health.executor.state === "disabled" ? ("default" as const) : ("warning" as const),
 				},
 				{
@@ -336,7 +336,7 @@ export default function InstallationPage() {
 								</dd>
 							</div>
 						</dl>
-						<p className='text-muted text-sm'>The executor reports its configuration, not host attestation. Ordinary Docker uses runc; optional gVisor requires host setup and an explicit runsc configuration. The notification inbox carries the runtime advisory.</p>
+						<p className='text-muted text-sm'>The executor reports its configuration, not host attestation. Ordinary Docker uses runc; gVisor (runsc) and Kata (kata) are hardened runtimes that require host setup and an explicit setting. A hosted instance refuses to run scripts on runc. The notification inbox carries the runtime advisory.</p>
 					</section>
 
 					<section className='flex min-w-0 flex-col gap-3'>
