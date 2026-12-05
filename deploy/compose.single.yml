@@ -1,10 +1,10 @@
 # Single-container alpha deployment, built from source: one application container (web server and worker, no script
 # executor) plus PostgreSQL. Suitable for Coolify or any Docker host.
 #
-# This is an alpha path. The one-shot `schema` service applies the reviewed release migrations (the same migrator the
-# operator stack uses) on every deploy: fresh databases are created, existing ones are upgraded in order, and a database
-# that is newer than the image or has an inconsistent history is refused. Back up the volume before upgrading; see
-# docs/deployment/upgrades.md.
+# This is an alpha path. The application container applies the reviewed release migrations itself on every start, before
+# it serves anything: fresh databases are created, existing ones are upgraded in order, and a database that is newer
+# than the image or has an inconsistent history is refused, which stops the container with a non-zero exit. Back up the
+# volume before upgrading; see docs/deployment/upgrades.md.
 # Registration is invitation-only by default. Script features need the executor and are unavailable in this mode;
 # forwarding to health-checked targets does not.
 x-restricted: &restricted
@@ -23,6 +23,8 @@ x-runtime: &runtime
   PAYLOADBAY_ENCRYPTION_KEY: ${PAYLOADBAY_ENCRYPTION_KEY:?}
   PAYLOADBAY_BOOTSTRAP_SECRET: ${PAYLOADBAY_BOOTSTRAP_SECRET:?}
   PAYLOADBAY_EXECUTOR: disabled
+  # Only for a database that an earlier build initialized without migration history; see docs/deployment/upgrades.md.
+  PAYLOADBAY_MIGRATION_BASELINE: ${PAYLOADBAY_MIGRATION_BASELINE:-}
   # Operator stack defaults to self-hosted (the instance owner manages every organization). Set hosted for a multi-customer service.
   PAYLOADBAY_DEPLOYMENT_MODE: ${PAYLOADBAY_DEPLOYMENT_MODE:-self-hosted}
   # Mail goes through the useSend API when USESEND_API_KEY is set, otherwise through SMTP. Set one of the two.
@@ -50,17 +52,6 @@ services:
       timeout: 5s
       retries: 30
     restart: unless-stopped
-  schema:
-    build:
-      context: ..
-      dockerfile: deploy/Dockerfile.migrator
-    environment:
-      MIGRATION_DATABASE_URL: postgres://payloadbay:${POSTGRES_PASSWORD:?}@${SERVICE_NAME_POSTGRES:-postgres}:5432/payloadbay
-      # Only for a database that an earlier build initialized without migration history; see docs/deployment/upgrades.md.
-      PAYLOADBAY_MIGRATION_BASELINE: ${PAYLOADBAY_MIGRATION_BASELINE:-}
-    depends_on:
-      postgres: {condition: service_healthy}
-    restart: "no"
   payload-bay:
     <<: *restricted
     build:
@@ -70,7 +61,7 @@ services:
     environment: *runtime
     expose: ["3000"]
     depends_on:
-      schema: {condition: service_completed_successfully}
+      postgres: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s

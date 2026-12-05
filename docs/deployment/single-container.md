@@ -57,8 +57,8 @@ docker compose --env-file /secure/payloadbay.env -f deploy/compose.single.yml up
 Put a TLS-terminating reverse proxy in front of port 3000 of the `payload-bay`
 service. On Coolify, create a Docker Compose application from this repository,
 select `deploy/compose.single.yml`, set the variables above, and assign your
-domain to the `payload-bay` service on port 3000. The `postgres` and `schema`
-services need no domain.
+domain to the `payload-bay` service on port 3000. The `postgres` service
+needs no domain.
 
 The container reports healthy once the web server answers. The compose file
 sets a read-only root filesystem, drops all capabilities and disables privilege
@@ -66,12 +66,15 @@ escalation.
 
 ## Schema and upgrades
 
-The one-shot `schema` service runs the same migrator image as the operator stack.
-It applies the reviewed release migrations in order: a fresh database is created,
-an existing database is upgraded with its data intact, and a second run changes
-nothing. It refuses, before changing anything, a database that is newer than the
-image or whose migration history is inconsistent, and the application does not
-start. Migrations are forward-only; rollback is a restore from backup.
+The application image applies the reviewed release migrations itself. Its
+entrypoint (`deploy/single/run.mjs`) runs the migrator, then starts the web
+server and the worker. A fresh database is created, an existing database is
+upgraded in order with its data intact, and a restart at the latest version
+changes nothing. The migrator refuses, before changing anything, a database that
+is newer than the image or whose migration history is inconsistent; the
+container then exits non-zero without serving anything. Migrations are
+forward-only; rollback is a restore from backup. There is no separate migrator
+image.
 
 Back up before every upgrade (see [backup](backup.md)) and follow
 [upgrading an existing installation](upgrades.md). A database that an earlier build
@@ -95,26 +98,24 @@ license `AGPL-3.0-only`). See
 [single-container image publication](../releases/single-container-image.md) for the
 naming scheme, tags and the maintainer procedure.
 
-Set both references to the same release. The defaults point at the first alpha and
-are never `latest`:
+Set the reference to a released version. The default points at the first alpha and
+is never `latest`:
 
 | Variable | Default |
 | --- | --- |
 | `PAYLOADBAY_IMAGE` | `ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1` |
-| `PAYLOADBAY_MIGRATOR_IMAGE` | `ghcr.io/payloadbay/payloadbay-migrator:0.1.0-alpha.1` |
 
 Pin by version, or better by digest (the digests are in the release's workflow run
 summary and in `docker buildx imagetools inspect`):
 
 ```sh
 PAYLOADBAY_IMAGE=ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1@sha256:<digest> \
-PAYLOADBAY_MIGRATOR_IMAGE=ghcr.io/payloadbay/payloadbay-migrator:0.1.0-alpha.1@sha256:<digest> \
 docker compose --env-file /secure/payloadbay.env -f deploy/compose.single.image.yml up -d
 ```
 
-On Coolify, select `deploy/compose.single.image.yml` instead and set the two
-variables. To upgrade, back up, change the two references and redeploy; the
-`schema` service migrates the database first. To roll back, see
+On Coolify, select `deploy/compose.single.image.yml` instead and set the
+variable. To upgrade, back up, change the reference and redeploy; the container
+migrates the database before it starts. To roll back, see
 [rollback](../releases/single-container-image.md#rollback). Until the first
 release is published and its packages are public, the pull fails: build from
 source as described above.
