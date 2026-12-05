@@ -56,7 +56,7 @@ export default {
 };
 ```
 
-The baseline matches the approved Clipify settings: tabs, JSX single quotes,
+The baseline matches the maintainer's reference project settings: tabs, JSX single quotes,
 and `printWidth: 500`. Whitespace structure is enforced by ESLint, not inferred
 from line width. A project owns its `.prettierignore` and excludes generated,
 vendored, or canonical brand artifacts as appropriate.

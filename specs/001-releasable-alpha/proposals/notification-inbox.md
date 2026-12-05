@@ -4,7 +4,7 @@ Confirmed direction2026-10-14; design only, no inbox implementation. The alpha u
 
 ## Product vocabulary
 
-Project → ingress route → destination. An ingress route is the receiving address/script pair (for example Clipify → Stripe); a destination is an outgoing configured HTTP target (Application or Discord). Use ingress route in UI/copy; the existing Endpoint domain/API name maps to it and is not destructively renamed here. Reserve notification inbox for user-facing alerts. Do not name incoming webhooks a notification inbox. Future SMTP ingestion can extend the receiving-source concept without claiming SMTP ingress ships now.
+Project → ingress route → destination. An ingress route is the receiving address/script pair (for example MyApp → Stripe); a destination is an outgoing configured HTTP target (Application or Discord). Use ingress route in UI/copy; the existing Endpoint domain/API name maps to it and is not destructively renamed here. Reserve notification inbox for user-facing alerts. Do not name incoming webhooks a notification inbox. Future SMTP ingestion can extend the receiving-source concept without claiming SMTP ingress ships now.
 
 ## Backbone and producer contract
 
@@ -38,7 +38,7 @@ Installation/runtime notices and later update notices are instance-admin-only. P
 
 ## Individual delivery rules: no active defaults
 
-No project or route gets a failure rule automatically; no global five-failures-per-minute policy. Users explicitly create a rule scoped to a project or narrowed to an ingress route and optional destination. Example: Project Clipify / ingress route Stripe / destination Application; count >=1 failed managed delivery in the chosen window; warning or critical; notification inbox plus optional SMTP recipient.
+No project or route gets a failure rule automatically; no global five-failures-per-minute policy. Users explicitly create a rule scoped to a project or narrowed to an ingress route and optional destination. Example: Project MyApp / ingress route Stripe / destination Application; count >=1 failed managed delivery in the chosen window; warning or critical; notification inbox plus optional SMTP recipient.
 
 Rule fields: enabled, scope/projectId, optional endpointId (UI ingress route), optional destinationId, signal, threshold comparator >=, positive count, positive rolling window, severity, recovery condition, cooldown and subscribed channels/recipients. A count1 rule triggers on the first qualifying failure. A countN rule does not trigger at N-1, does at N. A positive count/window is validated; no invented universal policy value is applied when absent.
 
@@ -73,6 +73,6 @@ Future producers register against the same service: optional version availabilit
 
 ## Icons: researched recommendation
 
-Portfolio source: https://github.com/TheDanniCraft/Portfolio/blob/master/package.json and lib/site-content.ts use @gravity-ui/icons for UI and @icons-pack/react-simple-icons for brand logos.
+A reference project's package manifest and site content use @gravity-ui/icons for UI and @icons-pack/react-simple-icons for brand logos.
 
 The user confirmed `@tabler/icons-react` on 2026-10-14. Use locally bundled static React imports, outline icons by default, and filled variants where available for emphasis. Not every icon has both variants. Notification severity must also have accessible text; icon/color alone is insufficient. Install the package during the UI task. No additional icon family, runtime CDN or paid icon dependency is required.
