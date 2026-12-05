@@ -98,6 +98,12 @@ spawning in developer tooling; a root override to 7.1.2 removes it.
   per-file 0.8 function-coverage gate fails (for example `api-query-schemas.ts` 0/3)
   although all 69 tests pass. Bun stays on 1.3.14 until those files gain direct
   tests; the gate is not lowered.
+- **Held: react-aria-components 1.23.0.** With 1.23.0 the browser lane fails two
+  focus-dependent acceptance tests: UX67 (the focused "Workspace members" tooltip
+  does not appear) and the ui-catalog nested Sheet (focus does not move into the
+  sheet after its entry animation). Master and the same tree on 1.22.1 pass all 112
+  browser tests. Stays on 1.22.1 until HeroUI's focus handling is verified against
+  1.23.
 - The release manifest carries the updated package pins.
 
 These are scoped exposure assessments, not a claim of a vulnerability-free
