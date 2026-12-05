@@ -33,6 +33,7 @@
 		"tests/integration/ingress.test.ts": "node",
 		"tests/integration/delivery.test.ts": "node",
 		"tests/integration/forwarding.test.ts": "node",
+		"tests/integration/broadcast.test.ts": "node",
 		"tests/integration/notifications.test.ts": "node",
 		"tests/integration/middleware.test.ts": "node",
 		"tests/deployment/preview.test.ts": "deployment",
