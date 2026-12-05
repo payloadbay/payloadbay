@@ -5,13 +5,13 @@ worker and executor, plus a one-shot migrator. It uses prebuilt images and a
 persistent database volume. It does not build source, install host Node/Bun,
 mount the Docker socket or require gVisor for the default mode.
 
-This branch is an unreleased candidate. Published coordinated image digests and
-the master-CI-generated migration are not available yet. Do not substitute the
+Published coordinated image digests and the master-CI-generated migration are
+not available yet. Do not substitute the
 preview schema-push service for the release migrator. The release checklist in
 [release readiness](../releases/readiness.md) distinguishes tested mechanisms from
 published installation evidence.
 
-For a smaller alpha setup that runs the app and worker in one container and builds
+For a smaller setup that runs the app and worker in one container and builds
 from source, see [single-container deployment](single-container.md). It supports
 forwarding to health-checked targets but not scripted endpoints.
 

@@ -32,7 +32,7 @@ You need:
 ## First owner
 
 Complete the one-time owner setup with the bootstrap secret, see
-[bootstrap](bootstrap.md). After setup is complete, remove the bootstrap secret
+[Create the first owner](../get-started.md#create-the-first-owner). After setup is complete, remove the bootstrap secret
 from anything you shared it with.
 
 ## Verify before inviting anyone
@@ -56,10 +56,9 @@ way when someone leaves.
 - **Backups.** Take a database backup on a schedule and test a restore, see
   [backup](backup.md). Store the encryption key with the backups: stored target
   headers and secrets cannot be read without it.
-- **Upgrades.** The source-built path applies the schema only to an empty
-  database, so a version that changes the schema needs a reviewed migration or a
-  fresh database. Take a backup first. See the schema notes in the
-  [single-container guide](single-container.md).
+- **Upgrades.** Take a backup first, then follow
+  [upgrading an existing installation](upgrades.md). The one-shot `schema` service
+  applies the reviewed release migrations before the application starts.
 - **Updates to secrets.** Rotating `PAYLOADBAY_ENCRYPTION_KEY` makes stored
   header values unreadable. Re-enter them afterwards.
 - **Scripted endpoints** need the executor and are not part of the single
