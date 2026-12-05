@@ -9,6 +9,6 @@ export function requireSandbox() {
 
 if (import.meta.main) {
 	const selected = requireSandbox();
-	console.log(`Executor deployment preflight: ${selected === "runsc" ? "gVisor" : "standard Docker isolation"}; host runtime registered.`);
+	console.log(`Executor deployment preflight: ${selected === "runc" ? "standard Docker isolation" : selected === "runsc" ? "gVisor" : "Kata Containers"}; host runtime registered.`);
 	execFileSync("docker", ["compose", "-f", "deploy/compose.dev.yml", "--profile", "sandbox", "run", "--build", "--rm", "executor-check"], { stdio: "inherit" });
 }

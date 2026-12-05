@@ -2,10 +2,22 @@ import { z } from "zod";
 import { oauthClients, oauthClient, oauthProvider } from "./oauth.ts";
 import { executorCompatibility } from "./compatibility.ts";
 
+/**
+ * Docker runtime the executor container is started with. `runc` is ordinary Docker containment. `runsc` (gVisor) and `kata` (Kata
+ * Containers) are the hardened runtimes; each must be registered under exactly that name in the Docker host's daemon.json.
+ */
+export const executorRuntimes = ["runc", "runsc", "kata"] as const;
+
+export type ExecutorRuntime = (typeof executorRuntimes)[number];
+
+export const hardenedExecutorRuntimes: readonly ExecutorRuntime[] = ["runsc", "kata"];
+
+export const executorRuntimeSchema = z.enum(executorRuntimes);
+
 export const installationSettingsSchema = z.object({
 	smtpConfigured: z.boolean(),
 	oauthProviders: z.array(z.string()),
-	executorMode: z.enum(["runc", "runsc"]),
+	executorMode: executorRuntimeSchema,
 	limits: z.object({ body: z.number().int().positive(), headers: z.number().int().positive() }),
 	registrationPolicy: z.enum(["invite_only", "organization"]),
 	eventRetentionDays: z.number().int().min(0).max(36500),
@@ -18,7 +30,7 @@ export const executorHealthSchema = z.object({
 	compatibilityDate: z.literal(executorCompatibility.compatibilityDate),
 	ready: z.boolean(),
 	runtime: z.literal("workerd"),
-	configuredMode: z.enum(["runc", "runsc"]),
+	configuredMode: executorRuntimeSchema,
 	hostAttestation: z.literal(false),
 });
 
@@ -26,9 +38,10 @@ export const installationHealthSchema = z.object({
 	checkedAt: z.iso.datetime(),
 	database: z.literal("available"),
 	executor: z.object({
-		state: z.enum(["ready", "not_ready", "unavailable", "disabled"]),
+		state: z.enum(["ready", "degraded", "not_ready", "unavailable", "disabled"]),
 		runtime: z.literal("workerd").nullable(),
-		configuredMode: z.enum(["runc", "runsc"]).nullable(),
+		configuredMode: executorRuntimeSchema.nullable(),
+		isolation: z.enum(["hardened", "standard", "degraded", "not_applicable"]),
 		hostAttestation: z.literal(false),
 	}),
 	worker: z.enum(["recent", "not_seen"]),

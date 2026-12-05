@@ -2,7 +2,7 @@ import { probeMail } from "./mail.ts";
 import type { Pool } from "pg";
 import type { Actor } from "./authorization.ts";
 import { requirePermission } from "./membership.ts";
-import { publicConfiguration, type ServerConfig } from "./config.ts";
+import { publicConfiguration, executorIsolation, type ServerConfig } from "./config.ts";
 import { executorHealthSchema, installationHealthSchema, installationSettingsSchema, type InstallationHealth } from "../../contracts/src/installation.ts";
 
 export async function readInstallationSettings(pool: Pool, actor: Actor, installationId: string, config: ServerConfig) {
@@ -16,12 +16,13 @@ export async function readInstallationSettings(pool: Pool, actor: Actor, install
 	});
 }
 
-export async function probeExecutor(config: Pick<ServerConfig, "executorUrl"> & { executorEnabled?: boolean }): Promise<InstallationHealth["executor"]> {
+export async function probeExecutor(config: Pick<ServerConfig, "executorUrl"> & { executorEnabled?: boolean; deploymentMode?: ServerConfig["deploymentMode"] }): Promise<InstallationHealth["executor"]> {
 	if (config.executorEnabled === false)
 		return {
 			state: "disabled",
 			runtime: null,
 			configuredMode: null,
+			isolation: "not_applicable",
 			hostAttestation: false,
 		};
 
@@ -45,10 +46,15 @@ export async function probeExecutor(config: Pick<ServerConfig, "executorUrl"> & 
 
 		const result = executorHealthSchema.parse(JSON.parse(Buffer.concat(parts).toString("utf8")));
 
+		// The executor reports the mode it was started with. A caller that omits the deployment mode is treated as hosted (fail closed).
+		const isolation = executorIsolation({ deploymentMode: config.deploymentMode ?? "hosted", executorMode: result.configuredMode });
+		const ready = response.ok && result.ready;
+
 		return {
-			state: response.ok && result.ready ? "ready" : "not_ready",
+			state: ready ? (isolation === "degraded" ? "degraded" : "ready") : "not_ready",
 			runtime: result.runtime,
 			configuredMode: result.configuredMode,
+			isolation,
 			hostAttestation: false,
 		};
 	} catch {
@@ -56,6 +62,7 @@ export async function probeExecutor(config: Pick<ServerConfig, "executorUrl"> & 
 			state: "unavailable",
 			runtime: null,
 			configuredMode: null,
+			isolation: "not_applicable",
 			hostAttestation: false,
 		};
 	}

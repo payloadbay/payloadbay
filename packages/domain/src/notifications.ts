@@ -4,6 +4,8 @@ import { requirePermission, actorPermissions, instanceCascades } from "./members
 import type { Actor, ScopeRef } from "./authorization.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import { appendChange } from "./changes.ts";
+import { executorIsolation, type DeploymentMode } from "./config.ts";
+import type { ExecutorRuntime } from "../../contracts/src/installation.ts";
 
 export type Condition = {
 	key: string;
@@ -52,16 +54,35 @@ export async function reconcileCondition(pool: Pool, input: Condition) {
 	});
 }
 
-export async function reconcileRuntimeNotice(pool: Pool, installationId: string, mode: "runc" | "runsc") {
+const runtimeLabels: Record<ExecutorRuntime, string> = { runc: "ordinary Docker (runc)", runsc: "gVisor (runsc)", kata: "Kata Containers (kata)" };
+
+/**
+ * The executor containment notice is always present and states the configured runtime. It is a warning on ordinary Docker, critical on
+ * a hosted instance that lacks the hardened runtime it requires, and informational once a hardened runtime is configured. The revision
+ * follows the mode so a change of runtime starts a fresh notice instead of keeping a dismissal that described the old mode.
+ */
+export async function reconcileRuntimeNotice(pool: Pool, installationId: string, mode: ExecutorRuntime, deploymentMode: DeploymentMode = "self-hosted") {
+	const isolation = executorIsolation({ deploymentMode, executorMode: mode });
+	const hardened = isolation === "hardened";
+
 	return reconcileCondition(pool, {
 		key: "executor-containment",
-		revision: "ordinary-docker-v1",
+		revision: `containment-v2:${mode}:${deploymentMode}`,
 		kind: "executor.containment-advice",
 		scope: { type: "instance", id: installationId },
-		subject: "Scripts use ordinary Docker containment",
-		severity: "warning",
-		active: mode === "runc",
-		data: { configuredMode: mode, hostAttestation: "not-verified", instructions: "For additional host isolation, install gVisor/runsc on the Docker host, register the runtime, set PAYLOADBAY_EXECUTOR_RUNTIME=runsc, then recreate the Compose stack. Missing runsc prevents executor startup; there is no fallback." },
+		subject: hardened ? `Scripts run under ${runtimeLabels[mode]} containment` : "Scripts use ordinary Docker containment",
+		severity: hardened ? "info" : isolation === "degraded" ? "critical" : "warning",
+		active: true,
+		data: {
+			configuredMode: mode,
+			isolation,
+			hostAttestation: "not-verified",
+			instructions: hardened
+				? "The executor is configured to start with a hardened container runtime. This is configuration, not host attestation: confirm the Docker host registers the runtime and that the executor container was recreated after the change."
+				: isolation === "degraded"
+					? "This hosted instance requires a hardened executor runtime and has refused to run scripts. Install gVisor/runsc (or Kata) on the Docker host, register the runtime, set PAYLOADBAY_EXECUTOR_RUNTIME=runsc (or kata), then recreate the executor service."
+					: "For additional host isolation, install gVisor/runsc on the Docker host, register the runtime, set PAYLOADBAY_EXECUTOR_RUNTIME=runsc, then recreate the Compose stack. Missing runsc prevents executor startup; there is no fallback.",
+		},
 	});
 }
 
