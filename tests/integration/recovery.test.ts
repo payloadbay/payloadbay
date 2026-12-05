@@ -656,7 +656,9 @@ test("lost unlock acknowledgements do not undo completed development, migration 
 	const directory = await mkdtemp(join(tmpdir(), "pab-cleanup-ack-"));
 	try {
 		// Synthetic fixture SQL is not a release migration or release acceptance.
-		await writeFile(join(directory, "0000_cleanup_canary.sql"), "CREATE TABLE payloadbay.cleanup_canary(value integer);");
+		// The fixture database is initialized by the development push and has no history, so it needs an explicit baseline.
+		await writeFile(join(directory, "0000_baseline_marker.sql"), "SELECT 1;");
+		await writeFile(join(directory, "0001_cleanup_canary.sql"), "CREATE TABLE payloadbay.cleanup_canary(value integer);");
 		await authFixture(async (f) => {
 			const original = Client.prototype.query;
 			const unlocks = new Set(["SELECT pg_advisory_unlock(hashtext('payloadbay:migrations:v1'))", "SELECT pg_advisory_unlock(hashtext('payloadbay:preview-seed:v1'))"]);
@@ -671,7 +673,7 @@ test("lost unlock acknowledgements do not undo completed development, migration 
 				});
 			});
 			await migrate(f.databaseUrl);
-			await releaseMigrate(f.databaseUrl, { directory: pathToFileURL(directory + "/") });
+			await releaseMigrate(f.databaseUrl, { directory: pathToFileURL(directory + "/"), baselineThrough: "0000_baseline_marker.sql" });
 			const config = fixtureConfig(f);
 			const identity = createAuth(f.pool, config);
 			try {
@@ -682,7 +684,7 @@ test("lost unlock acknowledgements do not undo completed development, migration 
 
 			assert.equal(lostAcknowledgements, 3);
 			context.mock.restoreAll();
-			assert.equal((await f.db.query("SELECT count(*)::int AS n FROM payloadbay.schema_migration WHERE name='0000_cleanup_canary.sql'")).rows[0].n, 1);
+			assert.equal((await f.db.query("SELECT count(*)::int AS n FROM payloadbay.schema_migration WHERE name='0001_cleanup_canary.sql'")).rows[0].n, 1);
 			assert.equal((await f.db.query("SELECT bootstrap_state FROM payloadbay.installation WHERE singleton")).rows[0].bootstrap_state, "complete");
 			for (const key of ["payloadbay:migrations:v1", "payloadbay:preview-seed:v1"]) {
 				assert.equal((await f.db.query("SELECT pg_try_advisory_lock(hashtext($1)) AS available", [key])).rows[0].available, true);

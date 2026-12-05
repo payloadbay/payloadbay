@@ -14,11 +14,11 @@ try {
 	await client.query("CREATE SCHEMA IF NOT EXISTS payloadbay");
 	await client.query("CREATE SCHEMA IF NOT EXISTS auth");
 	await initializeLibrarySchemas(url);
-	// Alpha operators have no release migrations yet. The development diff is not idempotent against a database that
-	// holds data, so initialize-only mode applies it to an empty database and never touches an existing one.
+	// The development diff is not idempotent against a database that holds data. initialize-only mode is therefore
+	// valid for a fresh database only; an initialized one must go through the release migrator, so it fails loudly.
 	const initialized = (await client.query("SELECT to_regclass('payloadbay.installation') IS NOT NULL AS present")).rows[0].present;
-	if (process.env.PAYLOADBAY_SCHEMA_MODE === "initialize-only" && initialized) console.log("Schema already initialized; skipping the development push. Upgrades need a reviewed migration.");
-	else execFileSync(process.execPath, [fileURLToPath(new URL("../../packages/domain/node_modules/drizzle-kit/bin.cjs", import.meta.url)), "push", "--config", "drizzle.config.ts"], { cwd: fileURLToPath(new URL("../../packages/domain/", import.meta.url)), env: process.env, stdio: "inherit" });
+	if (process.env.PAYLOADBAY_SCHEMA_MODE === "initialize-only" && initialized) throw Error("Schema already initialized; initialize-only will not change it. Upgrade with the release migrator (docs/deployment/upgrades.md).");
+	execFileSync(process.execPath, [fileURLToPath(new URL("../../packages/domain/node_modules/drizzle-kit/bin.cjs", import.meta.url)), "push", "--config", "drizzle.config.ts"], { cwd: fileURLToPath(new URL("../../packages/domain/", import.meta.url)), env: process.env, stdio: "inherit" });
 	await client.query("CREATE TABLE IF NOT EXISTS payloadbay.schema_migration(name text PRIMARY KEY,digest text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())");
 	await client.query(await readFile(new URL("../../packages/domain/sql/runtime.sql", import.meta.url), "utf8"));
 } finally {
