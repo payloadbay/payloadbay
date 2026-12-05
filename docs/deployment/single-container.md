@@ -1,4 +1,4 @@
-# Single-container deployment (alpha)
+# Single-container deployment
 
 `deploy/compose.single.yml` runs Payload Bay as one application container plus
 PostgreSQL. The container holds the web server and the worker; either process
@@ -7,7 +7,7 @@ requests without a worker. It builds from source with public dependencies and
 needs no registry credentials, so any Docker host or a platform such as Coolify
 can run it.
 
-This is an alpha path. Read the limits before using it.
+Read the limits below before using it.
 
 ## What works and what does not
 
@@ -46,7 +46,7 @@ failed send. A complete, commented example is in [`.env.example`](../../.env.exa
 Generate each secret with `openssl rand -hex 24`.
 
 Registration is invitation-only by default. The first owner is created with the
-one-time bootstrap secret, see [bootstrap](bootstrap.md).
+one-time bootstrap secret, see [Create the first owner](../get-started.md#create-the-first-owner).
 
 ## Run
 
