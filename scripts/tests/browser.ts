@@ -18,9 +18,12 @@ try {
 	await withFixtures(async (fixture) => {
 		await migrate(fixture.databaseUrl);
 		const pool = database(fixture.databaseUrl);
-		const executor = await executorFixture();
+		const executor = await executorFixture({ runtime: "runsc" });
 		const env = fixtureEnvironment(fixture, "http://localhost:" + process.env.PAB_TEST_PORT);
 		env.EXECUTOR_URL = executor.url;
+		// The acceptance suite exercises a hosted instance, which requires a hardened executor runtime to be configured.
+		env.PAYLOADBAY_DEPLOYMENT_MODE = "hosted";
+		env.PAYLOADBAY_EXECUTOR_RUNTIME = "runsc";
 		const worker = await run({
 			pgPool: pool,
 			noHandleSignals: true,

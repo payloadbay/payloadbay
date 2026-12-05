@@ -488,9 +488,9 @@ test("U276 administrator opens and personally dismisses runtime advice", async (
 	await page.goto("/");
 	await expect(page.getByRole("button", { name: "Notifications", exact: true }), "Notification inbox must be available").toBeVisible();
 	await page.getByRole("button", { name: "Notifications", exact: true }).click();
-	await page.getByRole("button", { name: "Scripts use ordinary Docker containment", exact: true }).click();
-	await expect(page.getByText(/PAYLOADBAY_EXECUTOR_RUNTIME=runsc/)).toBeVisible();
-	await page.getByRole("button", { name: "Dismiss notification Scripts use ordinary Docker containment", exact: true }).click();
+	await page.getByRole("button", { name: "Scripts run under gVisor (runsc) containment", exact: true }).click();
+	await expect(page.getByText(/configured to start with a hardened container runtime/)).toBeVisible();
+	await page.getByRole("button", { name: "Dismiss notification Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await expect(page.getByRole("dialog", { name: "Notifications", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
 	await page.reload();
 	await page.getByRole("button", { name: "Notifications", exact: true }).click();
@@ -884,7 +884,7 @@ test("U305 project dashboard configures explicit route failure notifications", a
 	await expect(page.getByRole("link", { name: "Notification rules", exact: true }), "Project notification configuration must be discoverable").toBeVisible();
 	await page.getByRole("button", { name: "Notifications", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Notifications", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Dismiss notification Scripts use ordinary Docker containment", exact: true }).click();
+	await page.getByRole("button", { name: "Dismiss notification Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await expect(page.getByRole("dialog", { name: "Notifications", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await page.getByRole("link", { name: "Notification rules", exact: true }).click();
@@ -1546,7 +1546,7 @@ test("U157 dashboard multiplexes live events and notifications on one connection
 	await page.goto(`/projects/${project.id}/events`);
 	await expect(page.getByRole("heading", { name: "Events", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Notifications", exact: true }).click();
-	await page.getByRole("button", { name: "Dismiss notification Scripts use ordinary Docker containment", exact: true }).click();
+	await page.getByRole("button", { name: "Dismiss notification Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await page.getByRole("dialog", { name: "Notifications", exact: true }).getByRole("button", { name: "Close notifications", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Notifications", exact: true })).toHaveAccessibleDescription("No active notifications.");
 
@@ -1713,7 +1713,7 @@ test("IH01 installation settings and health are factual and instance restricted"
 	const settingsResponse = await page.request.get("/api/v1/installation/settings");
 	expect(settingsResponse.status()).toBe(200);
 	const settings = await settingsResponse.json();
-	expect(settings.executorMode).toBe("runc");
+	expect(settings.executorMode).toBe("runsc");
 	expect(settings.smtpConfigured).toBe(true);
 	expect(settings.eventRetentionDays).toBe(0);
 	expect(settings).not.toHaveProperty("databaseUrl");
