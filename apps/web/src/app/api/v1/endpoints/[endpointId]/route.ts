@@ -17,6 +17,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ endp
 			slug: e.slug,
 			paused: e.paused,
 			priority: e.priority,
+			forwardGroupId: e.forward_group_id ?? null,
+			forwardGroupName: e.forward_group_name ?? null,
 			version: e.config_version,
 			activePublicationId: e.active_publication_id,
 			permissions,

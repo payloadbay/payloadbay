@@ -10,6 +10,11 @@ Runner itself is unreleased.
 
 ## Set up
 
+In the dashboard, open **Delivery targets** in the project, add a target to a group
+and choose "Application on a private computer". The token is shown once with a copy
+button; use the key button on the target to replace or revoke it later. The target
+shows Connected while its Runner polls. The API steps are:
+
 1. Create a target group and a forwarding route as usual.
 2. Add a target with `"kind": "runner"`:
 

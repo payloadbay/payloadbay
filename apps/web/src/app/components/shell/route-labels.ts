@@ -53,6 +53,7 @@ export function buildBreadcrumbs({ pathname, organization, workspace, project, r
 		items.push({ label: routeName ?? "Ingress route", href: routeAddress });
 		items.push({ label: routeSection === "middleware" ? "Middleware" : (routeSectionLabel ?? "Scripts") });
 	} else if (pathname.endsWith("/members")) items.push({ label: project ? "Project members" : workspace ? "Workspace members" : organization ? "Organization members" : "Instance members" });
+	else if (project && pathname.endsWith("/targets")) items.push({ label: "Delivery targets" });
 	else if (pathname.endsWith("/audit")) items.push({ label: "Audit log" });
 	else if (pathname.endsWith("/usage")) items.push({ label: "Usage and limits" });
 	else if (organization && pathname.endsWith("/security")) items.push({ label: "Security" });

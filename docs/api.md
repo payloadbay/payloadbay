@@ -161,6 +161,15 @@ processing script runs, so it needs no executor.
 Configuration uses the `destinations.configure` permission; reading uses
 `metadata.read`.
 
+The dashboard manages the same resources under **Delivery targets** in a project:
+create, edit and delete groups and targets, choose between delivering to the first
+healthy target or to every target, see each target's state, last check and last
+status, and create, replace or revoke a Runner token (shown once, with a copy
+button). A route that forwards to a group is created from **Add ingress route** by
+choosing the group under "Deliver events to"; a group that a route uses lists that
+route. `GET /api/v1/projects/{projectId}/endpoints` and `GET /api/v1/endpoints/{endpointId}`
+carry `forward_group_id` / `forwardGroupId` (and the group name) for such routes.
+
 | Operation | Purpose |
 | --- | --- |
 | `POST /api/v1/projects/{projectId}/target-groups` | Create a group with an optional `maxWaitSeconds` (60 to 2,592,000, default 86,400) and `mode` (`single`, the default, or `broadcast`). |

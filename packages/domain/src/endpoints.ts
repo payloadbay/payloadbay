@@ -8,7 +8,7 @@ import type { Actor } from "./authorization.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 
 export async function endpointFor(pool: Pool | PoolClient, actor: Actor, id: string, permission: "metadata.read" | "code.read" | "code.edit" | "code.publish" | "endpoints.configure" = "metadata.read") {
-	const endpoint = (await pool.query("SELECT * FROM payloadbay.endpoint WHERE id=$1", [id])).rows[0];
+	const endpoint = (await pool.query("SELECT e.*,g.name AS forward_group_name FROM payloadbay.endpoint e LEFT JOIN payloadbay.target_group g ON g.id=e.forward_group_id WHERE e.id=$1", [id])).rows[0];
 	if (!endpoint) throw new AppError("not_found", 404, "Ingress route unavailable");
 	const held = await requirePermission(pool, actor, { type: "project", id: endpoint.project_id }, permission);
 
@@ -18,7 +18,7 @@ export async function endpointFor(pool: Pool | PoolClient, actor: Actor, id: str
 export async function listEndpoints(pool: Pool, actor: Actor, projectId: string) {
 	await requirePermission(pool, actor, { type: "project", id: projectId }, "metadata.read");
 
-	return (await pool.query("SELECT id,name,slug,active_publication_id,paused,priority,config_version FROM payloadbay.endpoint WHERE project_id=$1 ORDER BY name,id LIMIT 200", [projectId])).rows;
+	return (await pool.query("SELECT e.id,e.name,e.slug,e.active_publication_id,e.paused,e.priority,e.config_version,e.forward_group_id,g.name AS forward_group_name FROM payloadbay.endpoint e LEFT JOIN payloadbay.target_group g ON g.id=e.forward_group_id WHERE e.project_id=$1 ORDER BY e.name,e.id LIMIT 200", [projectId])).rows;
 }
 
 export async function createEndpoint(
