@@ -391,7 +391,7 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 	return (
 		<Page
 			title={embedded ? "Route events" : "Events"}
-			description='One received event, with its ingress outcome, processing executions and outgoing attempts.'
+			description='Every request your routes received, and what happened to it.'
 			meta={
 				<p role='status' className='text-muted flex items-center gap-2 text-sm'>
 					Live updates:

@@ -169,7 +169,7 @@ export default function InstallationPage() {
 	return (
 		<Page
 			title='Installation'
-			description='Instance configuration and service checks. Credentials stay private.'
+			description='Check the status and settings of this installation. Credentials stay private.'
 			actions={
 				<Button variant='secondary' onPress={() => setRevision((value) => value + 1)}>
 					<IconRefresh aria-hidden='true' size={18} />

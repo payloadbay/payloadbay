@@ -199,7 +199,7 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 	return (
 		<Page
 			title={scope.type === "instance" ? "Instance members" : scope.type === "organization" ? "Organization members" : scope.type === "workspace" ? "Workspace members" : "Project members"}
-			description='Permissions apply to this scope and its children. Inherited access continues to apply.'
+			description={scope.type === "instance" ? "People who can sign in to this installation." : `People with access to this ${scope.type}, including access inherited from above.`}
 			actions={
 				<Button onPress={invite}>
 					<IconUserPlus size={18} aria-hidden='true' />

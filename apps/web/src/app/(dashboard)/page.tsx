@@ -67,9 +67,9 @@ export default function DashboardPage() {
 	return (
 		<Page
 			title='Overview'
-			description='Traffic and processing across your accessible projects / last 24 hourly buckets, UTC.'
+			description='Requests and deliveries across your projects in the last 24 hours.'
 			actions={
-				<Link href='/projects' className='button button--secondary'>
+				<Link href='/projects' className='button button--primary'>
 					Browse projects
 				</Link>
 			}
@@ -84,7 +84,7 @@ export default function DashboardPage() {
 				<>
 					<div className='grid gap-4 sm:grid-cols-3'>
 						<KPI title='Incoming requests' value={overview.totals.ingress} description={`${overview.totals.accepted} accepted / ${overview.totals.rejected} rejected / ${overview.totals.responded} response only / ${overview.totals.errored} ingress errors`} />
-						<KPI title='Processing executions' value={overview.totals.executions} description='Includes manually replayed executions' />
+						<KPI title='Processing executions' value={overview.totals.executions} description='Includes replays' />
 						<KPI title='Outgoing attempts' value={overview.totals.deliveries} description={`${overview.totals.delivered} delivered / ${overview.totals.failed} failed`} />
 					</div>
 					<TrafficChart overview={overview} />
