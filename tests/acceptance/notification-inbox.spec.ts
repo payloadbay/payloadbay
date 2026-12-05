@@ -16,7 +16,7 @@ test("U180 U181 notification attention describes severity and follows real scope
 	const attention = page.getByRole("button", { name: "Notifications", exact: true });
 	await attention.click();
 	const initial = page.getByRole("dialog", { name: "Notifications", exact: true });
-	await initial.getByRole("button", { name: "Dismiss notification Scripts use ordinary Docker containment", exact: true }).click();
+	await initial.getByRole("button", { name: "Dismiss notification Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await initial.getByRole("button", { name: "Close notifications", exact: true }).click();
 	await expect(attention).toHaveAccessibleDescription("No active notifications.");
 	const pool = database(process.env.DATABASE_URL!);
@@ -56,7 +56,7 @@ test("UX72 notification snooze persists after navigation and returns after expir
 	await page.goto("/");
 	await page.getByRole("button", { name: "Notifications", exact: true }).click();
 	const dialog = page.getByRole("dialog", { name: "Notifications", exact: true });
-	const subject = "Scripts use ordinary Docker containment";
+	const subject = "Scripts run under gVisor (runsc) containment";
 	await expect(dialog.getByRole("button", { name: subject, exact: true })).toBeVisible();
 	const snooze = dialog.getByRole("button", { name: "Snooze notification " + subject });
 	// Read both rectangles in the same frame: the popover scales while entering.
