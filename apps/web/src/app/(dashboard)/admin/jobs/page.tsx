@@ -6,7 +6,7 @@ import { LineChart } from "@components/ui/charts";
 import { KPI } from "@components/ui/display";
 import { IconRefresh } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
-import { EmptyState, ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
+import { EmptyState, ErrorState, NoAccessState, TableSkeleton } from "@components/ui/page-state";
 import { Page } from "@components/ui/page-header";
 import { PageSection } from "@components/ui/page-section";
 import { api } from "@lib/api-client";
@@ -69,7 +69,7 @@ export default function JobsPage() {
 			{error ? (
 				<ErrorState title='Job status is unavailable.' description={error} onRetry={() => setRevision((value) => value + 1)} />
 			) : !data ? (
-				<LoadingState label='Loading jobs and queues' />
+				<TableSkeleton label='Loading jobs and queues' columns={4} />
 			) : (
 				<>
 					<div className='grid min-w-0 grid-cols-2 gap-4 lg:grid-cols-4'>

@@ -5,6 +5,7 @@ import { apiOperations } from "./api-operations.ts";
 import { configuredInstallationSettingsSchema, installationHealthSchema } from "./installation.ts";
 import { auditPageSchema } from "./audit.ts";
 import { jobAdministrationSchema } from "./jobs.ts";
+import { usageReportSchema } from "./usage.ts";
 import { apiQuerySchemas } from "./api-query-schemas.ts";
 
 type Operation = {
@@ -128,6 +129,7 @@ export function openApiDocument() {
 
 		if (method === "get" && path === "/api/v1/installation/settings") operation.responses["200"] = { description: "Instance settings.manage required. Configuration projection with editable OAuth client metadata; stored client secrets are excluded. SMTP remains deployment-managed.", content: { "application/json": { schema: z.toJSONSchema(configuredInstallationSettingsSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/health") operation.responses["200"] = { description: "Instance settings.manage required. Database/schema and bounded executor probe; worker/SMTP delivery and host isolation are not attested.", content: { "application/json": { schema: z.toJSONSchema(installationHealthSchema, { target: "draft-2020-12" }) } } };
+		if (method === "get" && path === "/api/v1/organizations/{organizationId}/usage") operation.responses["200"] = { description: "metadata.read on the organization required. Window and lifetime counts, the current number of workspaces and projects, and accepted requests in the configured acceptance window (null when none).", content: { "application/json": { schema: z.toJSONSchema(usageReportSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/audit") operation.responses["200"] = { description: "audit.read required on the requested scope. Instance audit contains only platform actions; customer scope audit includes its descendants. Stored diffs are excluded.", content: { "application/json": { schema: z.toJSONSchema(auditPageSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/jobs") operation.responses["200"] = { description: "Instance jobs.read required. Bounded platform-job metadata and currently due, unpaused processing backlog by priority. Queue ages are not provider acknowledgement latency.", content: { "application/json": { schema: z.toJSONSchema(jobAdministrationSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/changes") operation.responses["200"] = { description: "Authorized durable change references and heartbeat comments. Reconnect with Last-Event-ID; an expired cursor requests an HTTP resync. Private payload bytes are never broadcast.", content: { "text/event-stream": { schema: { type: "string" } } } };

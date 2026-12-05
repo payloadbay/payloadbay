@@ -1344,7 +1344,7 @@ test("FT06c organization code and members retain their own scope", async ({ page
 			await expect(header.locator(":scope > :first-child")).toHaveText(title);
 			if (["Account settings", "Organization security", "Request protection"].includes(title)) {
 				await expect(page.locator("[data-app-section]").first()).toBeVisible();
-				if (title === "Account settings") await expect(page.locator("[data-app-section]")).toHaveCount(2);
+				if (title === "Account settings") await expect(page.locator("[data-app-section]")).toHaveCount(3);
 				for (const section of await page.locator("[data-app-section]").all()) {
 					const sectionHeader = section.locator('[data-slot="app-section-header"]');
 					await expect(sectionHeader.getByRole("heading", { level: 2 })).toBeVisible();

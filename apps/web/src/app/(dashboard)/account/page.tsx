@@ -6,11 +6,11 @@ import { PageSection } from "@components/ui/page-section";
 import { Page } from "@components/ui/page-header";
 import { LoadingState, ErrorState } from "@components/ui/page-state";
 import { useState, useEffect, useCallback, type FormEvent } from "react";
-import { Button, Chip, FieldError, Form, Input, Label, TextField, Table } from "@heroui/react";
+import { AlertDialog, Button, Chip, FieldError, Form, Input, Label, TextField, Table } from "@heroui/react";
 import { authClient } from "@lib/auth-client";
 import { api } from "@lib/api-client";
 import { oauthProviderNames, type OAuthProvider } from "@contracts/oauth";
-import { IconFingerprint, IconLogin, IconTrash, IconUser } from "@tabler/icons-react";
+import { IconDevices, IconFingerprint, IconLogin, IconTrash, IconUser } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { useFeedbackToast } from "@lib/feedback";
 
@@ -33,7 +33,14 @@ export default function AccountPage() {
 	const [providerRetry, setProviderRetry] = useState(0);
 	const [providerNeedsLogin, setProviderNeedsLogin] = useState(false);
 
+	const [signingOut, setSigningOut] = useState<"others" | "everywhere" | null>(null);
+	const [signOutBusy, setSignOutBusy] = useState(false);
+	const [signOutError, setSignOutError] = useState("");
+	const [signOutNotice, setSignOutNotice] = useState("");
+
 	useFeedbackToast(error, notice, { error: "Could not update account", success: "Account saved" });
+
+	useFeedbackToast(signOutError, signOutNotice, { error: "Could not sign out", success: "Signed out of other devices" });
 
 	const loadPasskeys = useCallback(async () => {
 		const result = await authClient.passkey.listUserPasskeys();
@@ -182,6 +189,30 @@ export default function AccountPage() {
 		}
 	}
 
+	async function confirmSignOut() {
+		if (!signingOut) return;
+		setSignOutBusy(true);
+		setSignOutError("");
+		setSignOutNotice("");
+		try {
+			const result = signingOut === "others" ? await authClient.revokeOtherSessions() : await authClient.revokeSessions();
+			if (result.error) throw Error();
+			if (signingOut === "everywhere") {
+				router.replace("/login");
+				router.refresh();
+
+				return;
+			}
+
+			setSigningOut(null);
+			setSignOutNotice("Your other devices are signed out. You are still signed in here.");
+		} catch {
+			setSignOutError(signingOut === "everywhere" ? "You are still signed in on your devices. Please try again." : "Your other devices are still signed in. Please try again.");
+		} finally {
+			setSignOutBusy(false);
+		}
+	}
+
 	const signInProviders = [...new Set([...providers, ...accounts.map((account) => account.providerId)])].filter((provider) => Object.hasOwn(oauthProviderNames, provider));
 
 	return (
@@ -327,6 +358,44 @@ export default function AccountPage() {
 					Add passkey
 				</Button>
 			</PageSection>
+			<PageSection card icon={<IconDevices size={20} />} title='Sessions' description='Signed in on a device you no longer use? Sign out there. You stay signed in on this device unless you sign out everywhere.'>
+				<div className='flex flex-col gap-3 sm:flex-row'>
+					<Button variant='danger' onPress={() => setSigningOut("others")}>
+						Sign out of all other devices
+					</Button>
+					<Button variant='danger-soft' onPress={() => setSigningOut("everywhere")}>
+						Sign out everywhere
+					</Button>
+				</div>
+			</PageSection>
+			<AlertDialog
+				isOpen={signingOut !== null}
+				onOpenChange={(next) => {
+					if (!next && !signOutBusy) setSigningOut(null);
+				}}
+			>
+				<AlertDialog.Backdrop isKeyboardDismissDisabled={false}>
+					<AlertDialog.Container>
+						<AlertDialog.Dialog>
+							<AlertDialog.Header>
+								<AlertDialog.Icon status='danger' />
+								<AlertDialog.Heading>{signingOut === "everywhere" ? "Sign out everywhere?" : "Sign out of all other devices?"}</AlertDialog.Heading>
+							</AlertDialog.Header>
+							<AlertDialog.Body>
+								<p>{signingOut === "everywhere" ? "You will be signed out on this device and on every other device. You will need to sign in again." : "You stay signed in on this device. Everyone using another device will need to sign in again."}</p>
+							</AlertDialog.Body>
+							<AlertDialog.Footer>
+								<Button variant='secondary' isDisabled={signOutBusy} onPress={() => setSigningOut(null)}>
+									Cancel
+								</Button>
+								<Button variant='danger' isPending={signOutBusy} onPress={() => void confirmSignOut()}>
+									{signingOut === "everywhere" ? "Sign out everywhere" : "Sign out other devices"}
+								</Button>
+							</AlertDialog.Footer>
+						</AlertDialog.Dialog>
+					</AlertDialog.Container>
+				</AlertDialog.Backdrop>
+			</AlertDialog>
 		</Page>
 	);
 }
