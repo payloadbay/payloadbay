@@ -45,16 +45,16 @@ your operator recovery material.
 Use one operator-owned environment file with Docker Compose's `--env-file` flag.
 Store it outside Git with permissions limited to the operator. Configure:
 
-| Setting | Purpose |
-| --- | --- |
-| `PAYLOADBAY_APP_IMAGE`, `PAYLOADBAY_WORKER_IMAGE`, `PAYLOADBAY_EXECUTOR_IMAGE`, `PAYLOADBAY_MIGRATOR_IMAGE` | Digests from one coordinated release |
-| `PUBLIC_URL` | The externally reachable HTTPS origin used for links/authentication |
-| `POSTGRES_PASSWORD` | Privileged database credential, supplied to PostgreSQL and the migrator only |
-| `PAYLOADBAY_APP_DATABASE_PASSWORD`, `PAYLOADBAY_WORKER_DATABASE_PASSWORD` | Distinct runtime credentials of at least 32 characters |
-| `BETTER_AUTH_SECRET`, `PAYLOADBAY_ENCRYPTION_KEY`, `PAYLOADBAY_BOOTSTRAP_SECRET` | Independent secrets of at least 32 characters; retain the encryption key with recovery configuration |
-| `PAYLOADBAY_EXECUTOR_TOKEN`, `PAYLOADBAY_BROKER_SECRET` | Independent internal capability credentials of at least 32 characters |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | Real SMTP transport for passwordless sign-in and notification email |
-| `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE` | Optional SMTP authentication and implicit TLS selection |
+| Setting                                                                                                     | Purpose                                                                                              |
+| ----------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `PAYLOADBAY_APP_IMAGE`, `PAYLOADBAY_WORKER_IMAGE`, `PAYLOADBAY_EXECUTOR_IMAGE`, `PAYLOADBAY_MIGRATOR_IMAGE` | Digests from one coordinated release                                                                 |
+| `PUBLIC_URL`                                                                                                | The externally reachable HTTPS origin used for links/authentication                                  |
+| `POSTGRES_PASSWORD`                                                                                         | Privileged database credential, supplied to PostgreSQL and the migrator only                         |
+| `PAYLOADBAY_APP_DATABASE_PASSWORD`, `PAYLOADBAY_WORKER_DATABASE_PASSWORD`                                   | Distinct runtime credentials of at least 32 characters                                               |
+| `BETTER_AUTH_SECRET`, `PAYLOADBAY_ENCRYPTION_KEY`, `PAYLOADBAY_BOOTSTRAP_SECRET`                            | Independent secrets of at least 32 characters; retain the encryption key with recovery configuration |
+| `PAYLOADBAY_EXECUTOR_TOKEN`, `PAYLOADBAY_BROKER_SECRET`                                                     | Independent internal capability credentials of at least 32 characters                                |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`                                                                       | Real SMTP transport for passwordless sign-in and notification email                                  |
+| `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE`                                                                 | Optional SMTP authentication and implicit TLS selection                                              |
 
 The release migrator provisions `payloadbay_web` and `payloadbay_jobs` logins
 with the existing app/worker role privileges. Runtime processes receive their own
@@ -72,6 +72,21 @@ verified customers to create their own organization without instance administrat
 Retention defaults to keeping history indefinitely. Request limits, deadlines,
 default retries and sign-in request limits use the same database source. Changes
 apply to new requests and worker attempts; retention is checked every minute.
+The Installation page shows these settings in plain units. The table maps each
+label to the stored value and what it controls.
+
+| Label                           | Stored as                                               | What it controls                                                                               |
+| ------------------------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Maximum request size            | `bodyLimit`, bytes (shown in KB)                        | Largest request body ingress accepts; larger requests are rejected with HTTP 413               |
+| Maximum size of request details | `headerLimit`, bytes (shown in KB)                      | Largest combined size of incoming request headers                                              |
+| Time to accept a request        | `ingressDeadlineMs`, milliseconds (shown in seconds)    | Ingress deadline: how long ingress may take to accept a request                                |
+| Time to process an event        | `processingDeadlineMs`, milliseconds (shown in seconds) | Processing deadline for one event                                                              |
+| Time to wait for a reply        | `httpTimeoutMs`, milliseconds (shown in seconds)        | HTTP timeout for outgoing requests                                                             |
+| Default delivery attempts       | `maxAttempts`                                           | Attempts for new events; replays keep the limit they started with                              |
+| Keep completed events           | `eventRetentionDays`                                    | Days before completed events are deleted; 0 keeps them forever                                 |
+| Protection level                | executor runtime                                        | Standard (`runc`) or Hardened (`runsc`, `kata`); see [executor](executor.md)                   |
+| Service health: Email delivery  | SMTP connection check                                   | Working means the SMTP server accepted a connection; it does not prove a message was delivered |
+
 SMTP, database connections, encryption/signing keys, service credentials and
 runtime selection remain deployment environment settings. `PAYLOADBAY_DEPLOYMENT_MODE` (`hosted` or `self-hosted`) decides whether the instance owner can see customer organizations; the provided Compose files set `self-hosted`, an unset value means `hosted`, and web and worker must share it (see `docs/permissions.md`). `PAYLOADBAY_LOGIN_HINT`
 is optional plain sign-in information and grants no privileges or bypass.
