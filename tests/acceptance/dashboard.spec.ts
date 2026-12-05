@@ -1730,15 +1730,18 @@ test("IH01 installation settings and health are factual and instance restricted"
 	expect(health.smtp).toBe("ready");
 	await page.goto("/admin/installation");
 	await expect(page.getByRole("heading", { name: "Installation", exact: true })).toBeVisible();
-	await expect(page.getByRole("grid", { name: "Service health" })).toContainText("SMTP connection verified");
-	await expect(page.getByText("Keep indefinitely (automatic deletion off)", { exact: true })).toBeVisible();
+	await expect(page.getByRole("row", { name: /Email delivery/ })).toContainText("Working");
+	await expect(page.getByText("Forever", { exact: true })).toBeVisible();
+	await expect(page.getByText("1,024 KB", { exact: true })).toBeVisible();
+	await expect(page.getByText("2 seconds", { exact: true })).toBeVisible();
+	await expect(page.locator("main")).not.toContainText(/\bms\b|bytes/);
 	await page.screenshot({ path: test.info().outputPath("installation-desktop.png") });
 	await page.setViewportSize({ width: 390, height: 844 });
 	await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 	await page.screenshot({ path: test.info().outputPath("installation-mobile.png") });
-	await page.getByText("Keep indefinitely (automatic deletion off)", { exact: true }).scrollIntoViewIfNeeded();
-	await expect(page.getByText("Keep indefinitely (automatic deletion off)", { exact: true })).toBeInViewport();
-	await expect(page.getByText("Event retention", { exact: true })).toBeInViewport();
+	await page.getByText("Forever", { exact: true }).scrollIntoViewIfNeeded();
+	await expect(page.getByText("Forever", { exact: true })).toBeInViewport();
+	await expect(page.getByText("Keep completed events", { exact: true })).toBeInViewport();
 	await page.screenshot({ path: test.info().outputPath("installation-retention-mobile.png") });
 	const pool = database(process.env.DATABASE_URL!);
 	try {

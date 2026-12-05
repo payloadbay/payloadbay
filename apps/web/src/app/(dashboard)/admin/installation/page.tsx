@@ -17,6 +17,107 @@ import type { ConfiguredInstallationSettings as InstallationSettings, Installati
 
 const isolationLabels: Record<string, string> = { runc: "Standard", runsc: "Hardened", kata: "Hardened" };
 
+const kilobytes = (bytes: number) => `${(bytes / 1024).toLocaleString(undefined, { maximumFractionDigits: 3 })} KB`;
+
+const seconds = (milliseconds: number) =>
+	new Intl.NumberFormat(undefined, {
+		style: "unit",
+		unit: "second",
+		unitDisplay: "long",
+		maximumFractionDigits: 3,
+	}).format(milliseconds / 1000);
+
+// Settings are stored in bytes and milliseconds; people edit them in KB and seconds.
+type PolicyField = {
+	key: keyof InstallationPolicy;
+	label: string;
+	min: number;
+	max: number;
+	unit: number;
+	description?: string;
+};
+
+const policyGroups: { title: string; fields: PolicyField[] }[] = [
+	{
+		title: "Incoming requests",
+		fields: [
+			{
+				key: "bodyLimit",
+				label: "Maximum request size (KB)",
+				min: 1,
+				max: 1048576,
+				unit: 1024,
+			},
+			{
+				key: "headerLimit",
+				label: "Maximum size of request details (KB)",
+				min: 1,
+				max: 16384,
+				unit: 1024,
+			},
+		],
+	},
+	{
+		title: "Time limits",
+		fields: [
+			{
+				key: "ingressDeadlineMs",
+				label: "Time to accept a request (seconds)",
+				min: 100,
+				max: 10000,
+				unit: 1000,
+			},
+			{
+				key: "processingDeadlineMs",
+				label: "Time to process an event (seconds)",
+				min: 100,
+				max: 60000,
+				unit: 1000,
+			},
+			{
+				key: "httpTimeoutMs",
+				label: "Time to wait for a reply (seconds)",
+				min: 100,
+				max: 30000,
+				unit: 1000,
+			},
+		],
+	},
+	{
+		title: "Delivery",
+		fields: [
+			{
+				key: "maxAttempts",
+				label: "Default delivery attempts",
+				min: 1,
+				max: 20,
+				unit: 1,
+				description: "Applies to new events only.",
+			},
+		],
+	},
+	{
+		title: "History and sign-in",
+		fields: [
+			{
+				key: "eventRetentionDays",
+				label: "Keep completed events (days)",
+				min: 0,
+				max: 36500,
+				unit: 1,
+				description: "Enter 0 to keep events forever.",
+			},
+			{
+				key: "otpRequestLimit",
+				label: "Sign-in code requests per five minutes",
+				min: 1,
+				max: 100,
+				unit: 1,
+			},
+		],
+	},
+];
+
 function providerOptions(client?: Partial<OAuthClient>) {
 	return {
 		domain: client?.domain,
@@ -64,7 +165,7 @@ export default function InstallationPage() {
 				if (active) setResult({ revision, settings, health });
 			})
 			.catch((cause) => {
-				if (active) setFailure({ revision, message: cause instanceof Error ? cause.message : "Installation is unavailable" });
+				if (active) setFailure({ revision, message: cause instanceof Error ? cause.message : "Installation status could not be loaded" });
 			});
 
 		return () => {
@@ -122,9 +223,9 @@ export default function InstallationPage() {
 			setRemoving(null);
 			setClientSecret("");
 			setRevision((value) => value + 1);
-			setNotice(remove ? "OAuth provider removed." : "OAuth provider saved.");
+			setNotice(remove ? "Sign-in provider removed." : "Sign-in provider saved.");
 		} catch (cause) {
-			setActionError(cause instanceof Error ? cause.message : "Could not save OAuth provider");
+			setActionError(cause instanceof Error ? cause.message : "Could not save the sign-in provider");
 		} finally {
 			setSaving(false);
 		}
@@ -133,7 +234,7 @@ export default function InstallationPage() {
 	if (!authorized)
 		return (
 			<Page title='Installation'>
-				<NoAccessState title='Installation access is restricted' description='Instance-level settings access is required.' />
+				<NoAccessState title='Installation access is restricted' description='You need permission to manage installation settings to see this page.' />
 			</Page>
 		);
 
@@ -141,26 +242,26 @@ export default function InstallationPage() {
 		? [
 				{
 					id: "database",
-					name: "Database and schema",
+					name: "Database",
 					label: "Available",
 					color: "success" as const,
 				},
 				{
 					id: "executor",
 					name: "Script execution",
-					label: data.health.executor.state === "ready" ? "Ready" : data.health.executor.state === "not_ready" ? "Not ready" : data.health.executor.state === "degraded" ? "Needs hardened isolation" : data.health.executor.state === "disabled" ? "Disabled" : "Unavailable",
+					label: data.health.executor.state === "ready" ? "Ready" : data.health.executor.state === "not_ready" ? "Not working" : data.health.executor.state === "degraded" ? "Needs attention" : data.health.executor.state === "disabled" ? "Turned off" : "Unavailable",
 					color: data.health.executor.state === "ready" ? ("success" as const) : data.health.executor.state === "disabled" ? ("default" as const) : ("warning" as const),
 				},
 				{
 					id: "worker",
 					name: "Background delivery",
-					label: data.health.worker === "recent" ? "Active" : "Not seen recently",
+					label: data.health.worker === "recent" ? "Active" : "No recent activity",
 					color: data.health.worker === "recent" ? ("success" as const) : ("warning" as const),
 				},
 				{
 					id: "smtp",
 					name: "Email delivery",
-					label: data.health.smtp === "ready" ? "SMTP connection verified" : "SMTP unavailable",
+					label: data.health.smtp === "ready" ? "Working" : "Not working",
 					color: data.health.smtp === "ready" ? ("success" as const) : ("warning" as const),
 				},
 			]
@@ -183,7 +284,7 @@ export default function InstallationPage() {
 				<LoadingState label='Loading installation' />
 			) : (
 				<>
-					<PageSection card icon={<IconHeartbeat size={20} />} title='Service health' description={`Checked ${new Date(data.health.checkedAt).toLocaleString()}. These checks do not confirm end-to-end delivery.`}>
+					<PageSection card icon={<IconHeartbeat size={20} />} title='Service health' description={`Last checked ${new Date(data.health.checkedAt).toLocaleString()}. A working status does not guarantee that every delivery will succeed.`}>
 						<Table>
 							<Table.ScrollContainer>
 								<Table.Content aria-label='Service health' className='w-full min-w-80'>
@@ -226,7 +327,7 @@ export default function InstallationPage() {
 								<Modal.Body className='flex flex-col gap-6'>
 									{policyDraft &&
 										(confirmRetention ? (
-											<p>Completed event history older than {policyDraft.eventRetentionDays} days will be permanently deleted by scheduled cleanup. Pending deliveries are preserved. Deleted history cannot be recovered from this instance.</p>
+											<p>Completed events older than {policyDraft.eventRetentionDays} days will be permanently deleted. Deliveries that are still waiting are kept. Deleted events cannot be recovered.</p>
 										) : (
 											<>
 												<Select variant='secondary' aria-label='Registration policy' value={policyDraft.registrationPolicy} onChange={(key) => setPolicyDraft((old) => old && { ...old, registrationPolicy: String(key) as InstallationPolicy["registrationPolicy"] })}>
@@ -241,52 +342,27 @@ export default function InstallationPage() {
 																Invitation only
 																<ListBox.ItemIndicator />
 															</ListBox.Item>
-															<ListBox.Item id='organization' textValue='Organization onboarding'>
-																Organization onboarding
+															<ListBox.Item id='organization' textValue='Open sign-up'>
+																Open sign-up
 																<ListBox.ItemIndicator />
 															</ListBox.Item>
 														</ListBox>
 													</Select.Popover>
-													<Description>Organization onboarding lets new verified users create their own organization.</Description>
+													<Description>Open sign-up lets anyone with a verified email create their own organization.</Description>
 												</Select>
-												{[
-													{
-														title: "Requests",
-														fields: [
-															["bodyLimit", "Incoming body limit (bytes)", 1, 1048576],
-															["headerLimit", "Incoming header limit (bytes)", 1, 16384],
-														],
-													},
-													{
-														title: "Execution",
-														fields: [
-															["ingressDeadlineMs", "Ingress deadline (ms)", 100, 10000],
-															["processingDeadlineMs", "Processing deadline (ms)", 100, 60000],
-															["httpTimeoutMs", "HTTP timeout (ms)", 100, 30000],
-															["maxAttempts", "Default delivery attempts", 1, 20],
-														],
-													},
-													{
-														title: "Retention and sign-in",
-														fields: [
-															["eventRetentionDays", "Keep completed events (days)", 0, 36500],
-															["otpRequestLimit", "Sign-in code requests per five minutes", 1, 100],
-														],
-													},
-												].map((group) => (
+												{policyGroups.map((group) => (
 													<section key={group.title} className='flex flex-col gap-3'>
 														<h3 className='font-semibold'>{group.title}</h3>
 														<div className='grid gap-4 sm:grid-cols-2'>
-															{group.fields.map(([key, label, min, max]) => (
-																<NumberField key={key} variant='secondary' isRequired value={Number(policyDraft[key as keyof InstallationPolicy])} minValue={Number(min)} maxValue={Number(max)} step={1} onChange={(value) => setPolicyDraft((old) => old && { ...old, [key]: value })}>
+															{group.fields.map(({ key, label, min, max, unit, description }) => (
+																<NumberField key={key} variant='secondary' isRequired value={(policyDraft[key] as number) / unit} minValue={min / unit} maxValue={max / unit} formatOptions={{ maximumFractionDigits: 3 }} onChange={(value) => setPolicyDraft((old) => old && { ...old, [key]: Number.isNaN(value) ? value : Math.round(value * unit) })}>
 																	<Label>{label}</Label>
 																	<NumberField.Group>
 																		<NumberField.DecrementButton />
 																		<NumberField.Input />
 																		<NumberField.IncrementButton />
 																	</NumberField.Group>
-																	{key === "eventRetentionDays" && <Description>0 keeps history indefinitely.</Description>}
-																	{key === "maxAttempts" && <Description>New events only. Replays keep the original limit.</Description>}
+																	{description && <Description>{description}</Description>}
 																	<FieldError />
 																</NumberField>
 															))}
@@ -301,7 +377,7 @@ export default function InstallationPage() {
 									isDisabled={!policyChanged}
 									variant={confirmRetention ? "danger" : "primary"}
 									cancelLabel={confirmRetention ? "Back to settings" : "Cancel"}
-									submitLabel={confirmRetention ? "Confirm retention and save" : "Save settings"}
+									submitLabel={confirmRetention ? "Save and delete old events" : "Save settings"}
 									onCancel={() => {
 										if (confirmRetention) setConfirmRetention(false);
 										else setPolicyDraft(null);
@@ -311,10 +387,10 @@ export default function InstallationPage() {
 							</Modal.Dialog>
 						</Modal.Container>
 					</Modal.Backdrop>
-					<PageSection card icon={<IconShieldLock size={20} />} title='Script execution' description='How scripts are isolated while they run.'>
+					<PageSection card icon={<IconShieldLock size={20} />} title='Script execution' description='How strongly your scripts are kept apart from the rest of the system.'>
 						<dl className='grid gap-4 sm:grid-cols-2'>
 							<div>
-								<dt className='text-muted'>Isolation mode</dt>
+								<dt className='text-muted'>Protection level</dt>
 								<dd>{isolationLabels[data.settings.executorMode] ?? "Standard"}</dd>
 							</div>
 						</dl>
@@ -342,11 +418,11 @@ export default function InstallationPage() {
 						}
 					>
 						{Object.keys(data.settings.configuration.settings.oauth).length === 0 ? (
-							<EmptyState bare title='No OAuth sign-in providers configured.' description='Add a provider to let people sign in with an existing account.' />
+							<EmptyState bare title='No sign-in providers added.' description='Add a provider to let people sign in with an existing account.' />
 						) : (
 							<Table>
 								<Table.ScrollContainer>
-									<Table.Content aria-label='OAuth sign-in providers'>
+									<Table.Content aria-label='Sign-in providers'>
 										<Table.Header>
 											<Table.Column isRowHeader>Provider</Table.Column>
 											<Table.Column>Client ID</Table.Column>
@@ -399,12 +475,12 @@ export default function InstallationPage() {
 							<Modal.Dialog className='sm:max-w-lg'>
 								<Modal.CloseTrigger />
 								<Modal.Header>
-									<Modal.Heading>OAuth sign-in provider</Modal.Heading>
+									<Modal.Heading>Sign-in provider</Modal.Heading>
 								</Modal.Header>
 								<Modal.Body className='flex flex-col gap-4'>
 									<Select
 										variant='secondary'
-										aria-label='OAuth provider'
+										aria-label='Provider'
 										value={provider}
 										onChange={(key) => {
 											const name = String(key) as OAuthProvider;
@@ -450,7 +526,7 @@ export default function InstallationPage() {
 										</TextField>
 									))}
 									{(provider === "paypal" || provider === "salesforce") && (
-										<Select variant='secondary' aria-label='Provider environment' value={options.environment ?? (provider === "paypal" ? "sandbox" : "production")} onChange={(key) => setOptions((old) => ({ ...old, environment: String(key) as OAuthClient["environment"] }))}>
+										<Select variant='secondary' aria-label='Environment' value={options.environment ?? (provider === "paypal" ? "sandbox" : "production")} onChange={(key) => setOptions((old) => ({ ...old, environment: String(key) as OAuthClient["environment"] }))}>
 											<Label>Environment</Label>
 											<Select.Trigger>
 												<Select.Value />
@@ -460,7 +536,7 @@ export default function InstallationPage() {
 												<ListBox>
 													{["sandbox", provider === "paypal" ? "live" : "production"].map((name) => (
 														<ListBox.Item key={name} id={name}>
-															{name}
+															{name === "sandbox" ? "Sandbox" : name === "live" ? "Live" : "Production"}
 															<ListBox.ItemIndicator />
 														</ListBox.Item>
 													))}
@@ -473,10 +549,11 @@ export default function InstallationPage() {
 										<Input type='password' variant='secondary' autoComplete='new-password' placeholder={data.settings.configuration.settings.oauth[provider]?.secretConfigured ? "Leave blank to keep the saved secret" : "Enter the application secret"} />
 									</TextField>
 									<div>
-										<Label>Callback URL</Label>
+										<Label>Redirect address</Label>
 										<code className='bg-field block overflow-x-auto rounded-lg p-3'>
 											{typeof window === "undefined" ? "" : window.location.origin}/api/auth/callback/{provider}
 										</code>
+										<p className='text-muted mt-1 text-sm'>Add this address to the provider&apos;s application settings.</p>
 									</div>
 								</Modal.Body>
 								<DialogFooter busy={saving} isDisabled={!clientId.trim()} submitLabel='Save provider' onSubmit={() => void saveProvider()} />
@@ -533,36 +610,36 @@ export default function InstallationPage() {
 						<dl className='grid gap-4 sm:grid-cols-2'>
 							<div>
 								<dt className='text-muted'>Email delivery</dt>
-								<dd>{data.settings.smtpConfigured ? "Configured" : "Not configured"}</dd>
+								<dd>{data.settings.smtpConfigured ? "Set up" : "Not set up"}</dd>
 							</div>
 							<div>
-								<dt className='text-muted'>Event retention</dt>
-								<dd>{data.settings.eventRetentionDays === 0 ? "Keep indefinitely (automatic deletion off)" : `${data.settings.eventRetentionDays} days (completed events only)`}</dd>
+								<dt className='text-muted'>Keep completed events</dt>
+								<dd>{data.settings.eventRetentionDays === 0 ? "Forever" : `${data.settings.eventRetentionDays.toLocaleString()} days`}</dd>
 							</div>
 							<div>
 								<dt className='text-muted'>Registration</dt>
-								<dd>{data.settings.registrationPolicy === "invite_only" ? "Invitation only" : "Organization onboarding"}</dd>
+								<dd>{data.settings.registrationPolicy === "invite_only" ? "Invitation only" : "Open sign-up"}</dd>
 							</div>
 
 							<div>
-								<dt className='text-muted'>Incoming body limit</dt>
-								<dd>{data.settings.limits.body.toLocaleString()} bytes</dd>
+								<dt className='text-muted'>Maximum request size</dt>
+								<dd>{kilobytes(data.settings.limits.body)}</dd>
 							</div>
 							<div>
-								<dt className='text-muted'>Incoming header limit</dt>
-								<dd>{data.settings.limits.headers.toLocaleString()} bytes</dd>
+								<dt className='text-muted'>Maximum size of request details</dt>
+								<dd>{kilobytes(data.settings.limits.headers)}</dd>
 							</div>
 							<div>
-								<dt className='text-muted'>Ingress deadline</dt>
-								<dd>{data.settings.deadlines.ingressMs.toLocaleString()} ms</dd>
+								<dt className='text-muted'>Time to accept a request</dt>
+								<dd>{seconds(data.settings.deadlines.ingressMs)}</dd>
 							</div>
 							<div>
-								<dt className='text-muted'>Processing deadline</dt>
-								<dd>{data.settings.deadlines.processingMs.toLocaleString()} ms</dd>
+								<dt className='text-muted'>Time to process an event</dt>
+								<dd>{seconds(data.settings.deadlines.processingMs)}</dd>
 							</div>
 							<div>
-								<dt className='text-muted'>HTTP timeout</dt>
-								<dd>{data.settings.deadlines.httpMs.toLocaleString()} ms</dd>
+								<dt className='text-muted'>Time to wait for a reply</dt>
+								<dd>{seconds(data.settings.deadlines.httpMs)}</dd>
 							</div>
 							<div>
 								<dt className='text-muted'>Default delivery attempts</dt>
