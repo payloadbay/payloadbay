@@ -22,7 +22,39 @@ You need Docker with Compose, a PostgreSQL password and a few secrets. The singl
    ```
 
 3. Put a reverse proxy with HTTPS in front of port 3000, and set `PUBLIC_URL` to the address people will use.
-4. Open `/setup` on that address and enter your bootstrap secret to create the first owner account. Sign-in codes are sent by email, so configure an email provider first.
+4. Create the first owner account, as described below.
+
+## Create the first owner
+
+The first owner proves they control the server with `PAYLOADBAY_BOOTSTRAP_SECRET` from your env file, and signs in with an emailed code. The server must be able to send email, so configure SMTP first. This is available only until setup completes.
+
+In the dashboard, open `/setup` and follow the four steps: your name, the setup secret, your email address, then the six-digit code (valid for five minutes). The last button creates the owner and signs you in.
+
+Through the API, send the same three requests. Browser-style requests need an `Origin` header equal to `PUBLIC_URL` and `x-payloadbay-csrf: 1`; `GET /api/v1/bootstrap` returns `{"configured": false}` while setup is pending.
+
+1. Request a code:
+
+   ```sh
+   curl -c cookies.txt -X POST "$PUBLIC_URL/api/v1/bootstrap" \
+     -H "origin: $PUBLIC_URL" -H "x-payloadbay-csrf: 1" -H "content-type: application/json" \
+     -d '{"action":"request-code","secret":"<setup secret>","email":"you@example.com","name":"Your Name"}'
+   ```
+
+2. Sign in with the emailed code, keeping the session cookie:
+
+   ```sh
+   curl -b cookies.txt -c cookies.txt -X POST "$PUBLIC_URL/api/auth/sign-in/email-otp" \
+     -H "origin: $PUBLIC_URL" -H "content-type: application/json" \
+     -d '{"email":"you@example.com","otp":"123456"}'
+   ```
+
+3. Complete setup with the same secret:
+
+   ```sh
+   curl -b cookies.txt -X POST "$PUBLIC_URL/api/v1/bootstrap" \
+     -H "origin: $PUBLIC_URL" -H "x-payloadbay-csrf: 1" -H "content-type: application/json" \
+     -d '{"action":"complete","secret":"<setup secret>"}'
+   ```
 
 For all settings, upgrades and backups, see [Single-container deployment](deployment/single-container.md). For the full installation with scripted routes, see [Operator installation](deployment/README.md).
 
