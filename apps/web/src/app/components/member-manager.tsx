@@ -6,6 +6,7 @@ import { EmptyState, ErrorState, LoadingState } from "@components/ui/page-state"
 import { useFeedbackToast } from "@lib/feedback";
 import { useEffect, useState, useCallback, type FormEvent } from "react";
 import { Button, Form, Checkbox, Table, TextField, Label, Input, FieldError, Modal, Select, ListBox } from "@heroui/react";
+import { DialogFooter } from "@components/ui/dialog-form";
 import { IconUsers, IconPencil, IconUserPlus, IconX } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { api } from "@lib/api-client";
@@ -424,21 +425,16 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 									</fieldset>
 								</Form>
 							</Modal.Body>
-							<Modal.Footer>
-								<Button type='submit' form='member-permissions' isDisabled={busy || (inviting && access === "projects" && projectIds.length === 0)}>
-									{busy ? "Saving…" : inviting ? "Send invitation" : "Save permissions"}
-								</Button>
-								<Button
-									variant='ghost'
-									isDisabled={busy}
-									onPress={() => {
-										setEditing(null);
-										setInviting(false);
-									}}
-								>
-									Cancel
-								</Button>
-							</Modal.Footer>
+							<DialogFooter
+								form='member-permissions'
+								busy={busy}
+								isDisabled={inviting && access === "projects" && projectIds.length === 0}
+								submitLabel={inviting ? "Send invitation" : "Save permissions"}
+								onCancel={() => {
+									setEditing(null);
+									setInviting(false);
+								}}
+							/>
 						</Modal.Dialog>
 					</Modal.Container>
 				</Modal.Backdrop>

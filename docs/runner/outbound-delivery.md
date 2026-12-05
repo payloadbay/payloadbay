@@ -68,7 +68,7 @@ credential revocation. `tests/deployment/runner.test.ts` runs the real Next APIs
 and the protocol client. Set `PAB_RUNNER_MODULE` to the absolute file URL of the
 separate agent module to run the same API acceptance against the actual agent.
 The CI deployment lane checks out the public agent at
-[`fcb5211`](https://github.com/payloadbay/runner/commit/fcb52119489f01dcb052c77933d1b80fd0d9bd1c)
+[`94ccb9b`](https://github.com/payloadbay/runner/commit/94ccb9bf2f648264d9655210ef2184b72eda7859)
 and sets that module explicitly; it refuses to silently fall back to the inline
 client in CI. The checkout is ignored source, not a release artifact. Update the
 pin alongside protocol changes. Local Core checks still need no sibling checkout

@@ -1,14 +1,14 @@
 "use client";
 
-import { use, useState, type FormEvent } from "react";
+import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { Button, Table, Form, TextField, Label, Input, FieldError, Modal, Tooltip } from "@heroui/react";
+import { Button, Table, Tooltip } from "@heroui/react";
 
 import { IconUsers, IconCode, IconBell, IconChevronRight, IconFolderPlus } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
-import { useFeedbackToast } from "@lib/feedback";
 import { useDashboard } from "@components/shell/dashboard-context";
+import { CreateScopeDialog } from "@components/ui/dialog-form";
 import { Page } from "@components/ui/page-header";
 import { EmptyState, ErrorState } from "@components/ui/page-state";
 
@@ -19,28 +19,6 @@ export default function WorkspacePage({ params }: { params: Promise<{ workspaceI
 	const router = useRouter();
 
 	const [open, setOpen] = useState(false);
-	const [name, setName] = useState("");
-	const [slug, setSlug] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
-
-	useFeedbackToast(error, "", { error: "Project could not be created" });
-
-	async function create(event: FormEvent<HTMLFormElement>) {
-		event.preventDefault();
-		setBusy(true);
-		setError("");
-		try {
-			const project = await api<{ id: string }>("/projects", { method: "POST", json: { parentId: workspaceId, name, slug } });
-			await reload();
-			setOpen(false);
-			router.push("/projects/" + project.id);
-		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Project could not be created");
-		} finally {
-			setBusy(false);
-		}
-	}
 
 	const workspace = workspaces.find((item) => item.id === workspaceId);
 	if (!workspace) return <ErrorState title='Workspace unavailable' description='It may have been removed, or you may no longer have access to it.' />;
@@ -114,58 +92,18 @@ export default function WorkspacePage({ params }: { params: Promise<{ workspaceI
 			) : (
 				<EmptyState title='No accessible projects' description='Projects you can open in this workspace appear here.' icon={<IconFolderPlus aria-hidden='true' />} />
 			)}
-			<Modal
+			<CreateScopeDialog
+				scope='project'
 				isOpen={open}
-				onOpenChange={(next) => {
-					if (!busy) setOpen(next);
+				onClose={() => setOpen(false)}
+				parentId={workspaceId}
+				nameLabel='Project name'
+				onCreate={async ({ parentId, name, slug }) => {
+					const project = await api<{ id: string }>("/projects", { method: "POST", json: { parentId, name, slug } });
+					await reload();
+					router.push("/projects/" + project.id);
 				}}
-			>
-				<Modal.Backdrop>
-					<Modal.Container placement='auto' size='lg'>
-						<Modal.Dialog className='max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto'>
-							<Modal.CloseTrigger />
-							<Modal.Header>
-								<Modal.Heading>New project</Modal.Heading>
-							</Modal.Header>
-							<Modal.Body>
-								<Form id='workspace-project' onSubmit={create} className='flex flex-col gap-4'>
-									<TextField
-										isRequired
-										value={name}
-										onChange={(next) => {
-											setName(next);
-											setSlug(
-												next
-													.toLowerCase()
-													.replace(/[^a-z0-9]+/g, "-")
-													.replace(/^-|-$/g, ""),
-											);
-										}}
-										maxLength={100}
-									>
-										<Label>Project name</Label>
-										<Input variant='secondary' autoFocus />
-										<FieldError />
-									</TextField>
-									<TextField isRequired value={slug} onChange={setSlug} pattern='[a-z0-9][a-z0-9-]*' maxLength={63}>
-										<Label>Slug</Label>
-										<Input variant='secondary' />
-										<FieldError />
-									</TextField>
-								</Form>
-							</Modal.Body>
-							<Modal.Footer>
-								<Button variant='ghost' isDisabled={busy} onPress={() => setOpen(false)}>
-									Cancel
-								</Button>
-								<Button type='submit' form='workspace-project' isPending={busy} isDisabled={busy}>
-									Create project
-								</Button>
-							</Modal.Footer>
-						</Modal.Dialog>
-					</Modal.Container>
-				</Modal.Backdrop>
-			</Modal>
+			/>
 		</Page>
 	);
 }

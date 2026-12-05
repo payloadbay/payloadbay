@@ -3,6 +3,7 @@
 import { LoadingState } from "@components/ui/page-state";
 import { useState } from "react";
 import { Button, Modal, Select, ListBox, Label, Chip } from "@heroui/react";
+import { DialogFooter } from "@components/ui/dialog-form";
 import { IconFileImport } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
 import { formatScript } from "@lib/script-document";
@@ -146,14 +147,7 @@ export function HelperImportPicker({ scope, body, disabled, onImport }: HelperIm
 								{busy && <LoadingState label='Loading…' />}
 								{!busy && !helpers.length && <p className='text-muted'>No helpers are available in this scope. Create one in Code and middleware first.</p>}
 							</Modal.Body>
-							<Modal.Footer>
-								<Button variant='tertiary' slot='close' isDisabled={busy}>
-									Cancel
-								</Button>
-								<Button isDisabled={busy || !selected || !exports.length} onPress={() => void insert()}>
-									Insert import
-								</Button>
-							</Modal.Footer>
+							<DialogFooter submitLabel='Insert import' isDisabled={busy || !selected || !exports.length} onSubmit={() => void insert()} />
 						</Modal.Dialog>
 					</Modal.Container>
 				</Modal.Backdrop>

@@ -13,6 +13,7 @@ import { IconFolder, IconWebhook, IconBell } from "@tabler/icons-react";
 import { AreaChart, BarChart, ChartTooltip, ChartTooltipRow, ComposedChart, LineChart, PieChart, RadarChart, RadialChart } from "@components/ui/charts";
 import { CellColorPicker, CellSelect, CellSlider, CellSwitch, CheckboxButtonGroup, InlineSelect, NativeSelect, NumberStepper, RadioButtonGroup } from "@components/ui/cell-controls";
 import { ItemCard, ItemCardGroup, KPI, KPIGroup, ListView, Timeline, Widget } from "@components/ui/display";
+import { CreateScopeDialog, type CreateScope } from "@components/ui/dialog-form";
 import { Loader, loaderColors, loaderSizes, type LoaderVariant } from "@components/ui/loader";
 import { NumberValue, PressableFeedback, TextShimmer, TrendChip } from "@components/ui/feedback";
 import { CodeBlock, Markdown } from "@components/ui/content";
@@ -377,7 +378,25 @@ function Example({ id, variant = "default" }: { id: string; variant?: string }) 
 				);
 				break;
 			case "kpi":
-				body = <KPI title='Accepted requests' value={12450} description='Compared with the previous period' trend={{ direction: "up", label: "+12.3%" }} chart={<KPI.Chart data={chartPoints} dataKey='accepted' color='var(--accent)' />} />;
+				body = variant === "plain" ? <KPI title='Due deliveries' value={42} /> : variant === "text-value" ? <KPI title='Oldest overdue' value='12s' description='Value given as text, such as a duration' /> : <KPI title='Accepted requests' value={12450} description='Compared with the previous period' trend={{ direction: "up", label: "+12.3%" }} chart={<KPI.Chart data={chartPoints} dataKey='accepted' color='var(--accent)' />} />;
+				break;
+			case "create-scope-dialog":
+				body = (
+					<>
+						<Button onPress={() => setOpen(true)}>Create {variant}</Button>
+						<CreateScopeDialog
+							scope={variant as CreateScope}
+							isOpen={open}
+							onClose={() => setOpen(false)}
+							parents={variant === "organization" ? undefined : [{ id: "first", name: variant === "workspace" ? "Acme organization" : "Orders workspace" }]}
+							parentLabel={variant === "workspace" ? "Organization" : "Workspace"}
+							onCreate={async ({ name, slug }) => {
+								if (slug === "taken") throw new Error("That slug is already in use.");
+								setMessage(`Created ${name}`);
+							}}
+						/>
+					</>
+				);
 				break;
 			case "kpi-group":
 				body = (

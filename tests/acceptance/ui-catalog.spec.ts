@@ -309,3 +309,39 @@ test("navigation guard preserves edits across links, commands, actions and reloa
 	await expect(result).toHaveText("/fixture/project");
 	await expect(dialog).toHaveCount(0);
 });
+
+test("create-scope dialog keeps the primary action rightmost and reports a failed create without losing input", async ({ page }) => {
+	await page.goto(origin + "/catalog.html?component=all");
+	const section = page.locator('[data-review-component="create-scope-dialog"]');
+	await section.scrollIntoViewIfNeeded();
+	await section.getByRole("button", { name: /Create Scope Dialog example/ }).click();
+	await page.getByRole("option", { name: "Workspace", exact: true }).click();
+	await section.getByRole("button", { name: "Create workspace", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "New workspace", exact: true });
+	await expect(dialog.getByRole("button", { name: /Organization/ })).toContainText("Acme organization");
+	await dialog.getByLabel("Name", { exact: true }).fill("Orders");
+	await expect(dialog.getByLabel("Slug", { exact: true })).toHaveValue("orders");
+	await dialog.getByLabel("Slug", { exact: true }).fill("taken");
+	const footer = dialog.locator("footer, .modal__footer").last();
+	await expect(footer.getByRole("button")).toHaveText(["Cancel", "Create workspace"]);
+	await footer.getByRole("button", { name: "Create workspace", exact: true }).click();
+	await expect(page.getByRole("alertdialog", { name: "Workspace could not be created", exact: true })).toContainText("That slug is already in use.");
+	await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Orders");
+	await dialog.getByLabel("Slug", { exact: true }).fill("orders-team");
+	await footer.getByRole("button", { name: "Create workspace", exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(section.getByText("Created Orders", { exact: true })).toBeVisible();
+	await section.getByRole("button", { name: "Create workspace", exact: true }).click();
+	await page.getByRole("dialog", { name: "New workspace", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("KPI shows numbers localized and text values as given", async ({ page }) => {
+	await page.goto(origin + "/catalog.html?component=all");
+	const section = page.locator('[data-review-component="kpi"]');
+	await section.scrollIntoViewIfNeeded();
+	await expect(section.getByText("12,450", { exact: true })).toBeVisible();
+	await section.getByRole("button", { name: /KPI example/ }).click();
+	await page.getByRole("option", { name: "Text Value", exact: true }).click();
+	await expect(section.getByText("12s", { exact: true })).toBeVisible();
+});

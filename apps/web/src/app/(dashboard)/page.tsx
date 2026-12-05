@@ -6,7 +6,8 @@ import { Page } from "@components/ui/page-header";
 import { PageSection } from "@components/ui/page-section";
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { Card, Table } from "@heroui/react";
+import { Table } from "@heroui/react";
+import { KPI } from "@components/ui/display";
 import { IconActivity, IconChevronRight, IconFolderPlus } from "@tabler/icons-react";
 import { TrafficChart } from "@components/traffic-chart";
 import type { TrafficSnapshot as Overview } from "@types";
@@ -82,19 +83,9 @@ export default function DashboardPage() {
 			) : (
 				<>
 					<div className='grid gap-4 sm:grid-cols-3'>
-						{[
-							{ label: "Incoming requests", value: overview.totals.ingress, detail: `${overview.totals.accepted} accepted / ${overview.totals.rejected} rejected / ${overview.totals.responded} response only / ${overview.totals.errored} ingress errors` },
-							{ label: "Processing executions", value: overview.totals.executions, detail: "Includes manually replayed executions" },
-							{ label: "Outgoing attempts", value: overview.totals.deliveries, detail: `${overview.totals.delivered} delivered / ${overview.totals.failed} failed` },
-						].map((metric) => (
-							<Card key={metric.label}>
-								<Card.Header>
-									<Card.Description>{metric.label}</Card.Description>
-									<Card.Title className='text-3xl tabular-nums'>{metric.value.toLocaleString()}</Card.Title>
-								</Card.Header>
-								<Card.Content className='text-muted text-sm'>{metric.detail}</Card.Content>
-							</Card>
-						))}
+						<KPI title='Incoming requests' value={overview.totals.ingress} description={`${overview.totals.accepted} accepted / ${overview.totals.rejected} rejected / ${overview.totals.responded} response only / ${overview.totals.errored} ingress errors`} />
+						<KPI title='Processing executions' value={overview.totals.executions} description='Includes manually replayed executions' />
+						<KPI title='Outgoing attempts' value={overview.totals.deliveries} description={`${overview.totals.delivered} delivered / ${overview.totals.failed} failed`} />
 					</div>
 					<TrafficChart overview={overview} />
 					<PageSection title='Recent executions'>

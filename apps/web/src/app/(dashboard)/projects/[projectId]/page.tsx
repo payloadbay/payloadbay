@@ -6,6 +6,7 @@ import { EmptyState, ErrorState, LoadingState } from "@components/ui/page-state"
 import { useFeedbackToast } from "@lib/feedback";
 import { use, useState, useEffect, useCallback, type FormEvent } from "react";
 import { AlertDialog, Button, Table, Form, TextField, Label, Input, FieldError, Modal, Tooltip, Chip } from "@heroui/react";
+import { DialogFooter } from "@components/ui/dialog-form";
 import { IconRoute, IconPlus, IconPlugConnected, IconPencil, IconChevronRight, IconTrash } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
 import type { getDestination } from "@domain/destinations";
@@ -184,7 +185,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 									<p className='text-muted text-sm'>{form === "route" ? "A receiving address with editable verification and processing code." : "The application that receives your events. Private network addresses are supported."}</p>
 								</Modal.Header>
 								<Modal.Body>
-									<Form onSubmit={saveConfiguration} className='flex flex-col gap-4'>
+									<Form id='project-configuration' onSubmit={saveConfiguration} className='flex flex-col gap-4'>
 										<TextField
 											isRequired
 											name='name'
@@ -216,16 +217,9 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 												<FieldError />
 											</TextField>
 										)}
-										<div className='flex gap-2'>
-											<Button type='submit' isDisabled={busy}>
-												{busy ? "Saving…" : form === "route" ? "Create ingress route" : editingDestination ? "Save destination" : "Create destination"}
-											</Button>
-											<Button variant='ghost' isDisabled={busy} onPress={() => setForm(null)}>
-												Cancel
-											</Button>
-										</div>
 									</Form>
 								</Modal.Body>
+								<DialogFooter form='project-configuration' busy={busy} submitLabel={form === "route" ? "Create ingress route" : editingDestination ? "Save destination" : "Create destination"} onCancel={() => setForm(null)} />
 							</Modal.Dialog>
 						</Modal.Container>
 					</Modal.Backdrop>
