@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Button, Popover } from "@heroui/react";
-import "./catalog.css";
 
 export type TocItem = { id: string; label: string; level?: number };
 
@@ -48,7 +47,7 @@ export function FloatingToc({ items, activeId, onNavigate, trigger = "hover", op
 
 	useEffect(() => {
 		if (!open || !active) return;
-		const frame = requestAnimationFrame(() => document.querySelector<HTMLElement>(".pb-toc-content [aria-current='location']")?.scrollIntoView({ block: "nearest" }));
+		const frame = requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-toc-content] [aria-current='location']")?.scrollIntoView({ block: "nearest" }));
 
 		return () => cancelAnimationFrame(frame);
 	}, [open, active]);
@@ -58,13 +57,14 @@ export function FloatingToc({ items, activeId, onNavigate, trigger = "hover", op
 			<Button
 				aria-label='Table of contents'
 				variant='ghost'
-				className='pb-toc-trigger'
+				className='h-auto min-h-8 w-max min-w-8 rounded-none bg-transparent px-1 py-2'
 				onFocus={() => {
 					if (trigger === "hover") schedule(true);
 				}}
 			>
 				<span
-					className='pb-toc-bars'
+					className='flex flex-col items-end gap-3'
+					data-slot='toc-bars'
 					aria-hidden='true'
 					onPointerEnter={(event) => {
 						if (trigger === "hover" && event.pointerType === "mouse") schedule(true);
@@ -74,19 +74,20 @@ export function FloatingToc({ items, activeId, onNavigate, trigger = "hover", op
 					}}
 				>
 					{items.map((item) => (
-						<span key={item.id} data-active={active === item.id} style={{ width: Math.max(7, (active === item.id ? 24 : 16) - Math.max(0, (item.level ?? 1) - 1) * 3) }} />
+						<span key={item.id} className='bg-muted data-[active=true]:bg-accent h-0.5 w-(--bar-width) rounded-[2px]' data-active={active === item.id} style={{ "--bar-width": `${Math.max(7, (active === item.id ? 24 : 16) - Math.max(0, (item.level ?? 1) - 1) * 3)}px` } as CSSProperties} />
 					))}
 				</span>
 			</Button>
-			<Popover.Content placement={placement === "left" ? "right" : "left"} className='pb-toc-popover' isNonModal onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={() => schedule(false)}>
-				<Popover.Dialog className='pb-toc-content'>
+			<Popover.Content placement={placement === "left" ? "right" : "left"} className='border-0 bg-transparent p-0 shadow-none' isNonModal onMouseEnter={() => clearTimeout(timer.current)} onMouseLeave={() => schedule(false)}>
+				<Popover.Dialog className='min-w-[170px] p-0' data-toc-content>
 					<nav aria-label='Table of contents'>
 						{items.map((item) => (
 							<a
 								key={item.id}
 								href={`#${encodeURIComponent(item.id)}`}
 								aria-current={active === item.id ? "location" : undefined}
-								style={{ paddingInlineStart: 12 + Math.max(0, (item.level ?? 1) - 1) * 12 }}
+								className='text-muted aria-[current]:text-accent block rounded-lg px-3 ps-(--indent) py-[5px] text-[13px] aria-[current]:bg-transparent'
+								style={{ "--indent": `${12 + Math.max(0, (item.level ?? 1) - 1) * 12}px` } as CSSProperties}
 								onClick={(event) => {
 									event.preventDefault();
 									if (onNavigate) onNavigate(item.id);

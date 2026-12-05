@@ -5,7 +5,6 @@ import { Autocomplete, ListBox, ListBoxItem, Select, Button, Popover, useFilter 
 import { Virtualizer, GridLayout, Size } from "react-aria-components/Virtualizer";
 import { Label, ToggleButtonGroup, ToggleButton, SearchField, Popover as TonePopover } from "@heroui/react";
 import data from "@emoji-mart/data";
-import "./catalog.css";
 
 export interface EmojiOption {
 	id: string;
@@ -43,6 +42,7 @@ const categoryGlyphs: Record<string, string> = {
 	symbols: "💟",
 	flags: "🏁",
 };
+const glyph = 'inline-block leading-none tracking-normal whitespace-nowrap font-["Apple_Color_Emoji","Segoe_UI_Emoji","Noto_Color_Emoji",sans-serif] [font-variant-emoji:emoji]';
 const skinNames = ["Default", "Light", "Medium light", "Medium", "Medium dark", "Dark"];
 
 export function EmojiPicker({ value, onChange, label = "Choose emoji", items = emojiData }: EmojiPickerProps) {
@@ -83,27 +83,27 @@ export function EmojiPicker({ value, onChange, label = "Choose emoji", items = e
 				if (item) onChange((item.skins[tone] ?? item.skins[0]).native);
 			}}
 		>
-			<Button className='pb-emoji-trigger' aria-label={label}>
-				<span className='pb-emoji-glyph'>{value || "😀"}</span>
+			<Button className='inline-flex h-6 cursor-pointer items-center justify-center text-base leading-6 transition-transform duration-250 ease-out outline-none active:scale-97 data-focus-visible:outline-2 data-focus-visible:outline-offset-2 data-focus-visible:outline-focus data-pressed:scale-97 motion-reduce:transition-none' aria-label={label}>
+				<span className={glyph}>{value || "😀"}</span>
 			</Button>
-			<Popover className='pb-emoji-popover' placement='bottom' offset={4}>
+			<Popover className='bg-overlay shadow-overlay flex h-87.5 max-h-[calc(100dvh-24px)] w-70 max-w-[calc(100vw-24px)] flex-col overflow-hidden rounded-[calc(var(--radius)*2)] outline-none data-entering:animate-[heroui-overlay-enter-95_150ms_ease-out] data-exiting:animate-[heroui-overlay-exit_100ms_ease-out] motion-reduce:animate-none in-data-[reduce-motion=true]:animate-none' placement='bottom' offset={4}>
 				<Autocomplete filter={contains} inputValue={query} onInputChange={setQuery}>
-					<div className='pb-emoji-content'>
+					<div className='flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-2'>
 						<SearchField aria-label='Search emoji' variant='secondary'>
 							<SearchField.Group className='pr-2'>
 								<SearchField.Input className='min-w-0' placeholder='Search emoji…' />
 								<TonePopover isOpen={toneOpen} onOpenChange={setToneOpen}>
-									<Button slot={null} className='pb-emoji-tone' aria-label='Select skin tone'>
-										<span className='pb-emoji-glyph'>{["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"][tone]}</span>
+									<Button slot={null} className='hover:bg-default inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[calc(var(--radius)*0.75)] text-base' aria-label='Select skin tone'>
+										<span className={glyph}>{["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"][tone]}</span>
 									</Button>
 									<TonePopover.Content placement='bottom end'>
-										<TonePopover.Dialog aria-label='Skin tone' className='pb-emoji-tone-options'>
+										<TonePopover.Dialog aria-label='Skin tone' className='p-1'>
 											<ToggleButtonGroup
 												aria-label='Skin tone'
 												selectionMode='single'
 												disallowEmptySelection
 												selectedKeys={new Set([String(tone)])}
-												className='pb-emoji-tones'
+												className='flex gap-0.5'
 												onSelectionChange={(keys) => {
 													const next = [...keys][0];
 													if (next !== undefined) {
@@ -113,8 +113,8 @@ export function EmojiPicker({ value, onChange, label = "Choose emoji", items = e
 												}}
 											>
 												{skinNames.map((name, index) => (
-													<ToggleButton variant='ghost' id={String(index)} key={name} aria-label={`${name} skin tone`}>
-														<span className='pb-emoji-glyph'>{["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"][index]}</span>
+													<ToggleButton variant='ghost' id={String(index)} key={name} aria-label={`${name} skin tone`} className='size-auto h-auto min-h-0 w-auto min-w-0 rounded-[calc(var(--radius)*2)] border-0 p-1 text-xl leading-none'>
+														<span className={glyph}>{["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"][index]}</span>
 													</ToggleButton>
 												))}
 											</ToggleButtonGroup>
@@ -128,7 +128,7 @@ export function EmojiPicker({ value, onChange, label = "Choose emoji", items = e
 							selectionMode='single'
 							disallowEmptySelection
 							selectedKeys={new Set([query.trim() ? "all" : (activeCategory?.id ?? "all")])}
-							className='pb-emoji-categories'
+							className='flex shrink-0 gap-px overflow-x-auto'
 							onSelectionChange={(keys) => {
 								const next = [...keys][0];
 								if (next !== undefined) {
@@ -137,12 +137,12 @@ export function EmojiPicker({ value, onChange, label = "Choose emoji", items = e
 								}
 							}}
 						>
-							<ToggleButton id='all' variant='ghost' aria-label='All emoji'>
+							<ToggleButton id='all' variant='ghost' aria-label='All emoji' className='h-7.5 min-h-7.5 w-7 min-w-7 flex-[1_0_28px] p-0 text-base data-selected:bg-default'>
 								▦
 							</ToggleButton>
 							{categories.map((entry) => (
-								<ToggleButton key={entry.id} id={entry.id} variant='ghost' aria-label={categoryLabels[entry.id]}>
-									<span className='pb-emoji-glyph'>{categoryGlyphs[entry.id]}</span>
+								<ToggleButton key={entry.id} id={entry.id} variant='ghost' aria-label={categoryLabels[entry.id]} className='h-7.5 min-h-7.5 w-7 min-w-7 flex-[1_0_28px] p-0 text-base data-selected:bg-default'>
+									<span className={glyph}>{categoryGlyphs[entry.id]}</span>
 								</ToggleButton>
 							))}
 						</ToggleButtonGroup>
@@ -156,10 +156,10 @@ export function EmojiPicker({ value, onChange, label = "Choose emoji", items = e
 								preserveAspectRatio: true,
 							}}
 						>
-							<ListBox aria-label='Emoji grid' layout='grid' className='pb-emoji-grid' dependencies={[tone]} items={visibleItems} renderEmptyState={() => <p className='p-4 text-sm text-muted'>No emoji found</p>}>
+							<ListBox aria-label='Emoji grid' layout='grid' className='min-h-0 w-full flex-1 scroll-p-1 overflow-auto pt-1 outline-none' dependencies={[tone]} items={visibleItems} renderEmptyState={() => <p className='p-4 text-sm text-muted'>No emoji found</p>}>
 								{(item) => (
-									<ListBoxItem id={item.id} textValue={`${item.name} ${item.keywords?.join(" ") ?? ""}`} aria-label={(item.skins[tone] ?? item.skins[0]).native} className='pb-emoji-option'>
-										<span className='pb-emoji-glyph'>{(item.skins[tone] ?? item.skins[0]).native}</span>
+									<ListBoxItem id={item.id} textValue={`${item.name} ${item.keywords?.join(" ") ?? ""}`} aria-label={(item.skins[tone] ?? item.skins[0]).native} className='data-focused:bg-default data-hovered:bg-default data-pressed:bg-default-hover data-selected:bg-default-hover flex size-full cursor-pointer items-center justify-center rounded-(--radius) text-2xl outline-none data-focus-visible:shadow-[inset_0_0_0_2px_var(--focus)]'>
+										<span className={glyph}>{(item.skins[tone] ?? item.skins[0]).native}</span>
 									</ListBoxItem>
 								)}
 							</ListBox>

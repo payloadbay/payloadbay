@@ -1,9 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Button, Dropdown, Label } from "@heroui/react";
-import "./catalog.css";
 
 export type ContextMenuAction = {
 	id: string;
@@ -69,7 +68,7 @@ export function ContextMenu({ children, items, onAction, label = "Actions" }: Co
 		<>
 			<div
 				ref={target}
-				className='pb-context-target'
+				className='touch-manipulation select-none [-webkit-touch-callout:none]'
 				tabIndex={0}
 				aria-haspopup='menu'
 				aria-label={label}
@@ -110,8 +109,8 @@ export function ContextMenu({ children, items, onAction, label = "Actions" }: Co
 							}
 						}}
 					>
-						<Button aria-label={label} excludeFromTabOrder className='pb-context-anchor' style={{ left: position.x, top: position.y }} />
-						<Dropdown.Popover placement='bottom start' className='pb-context-popover'>
+						<Button aria-label={label} excludeFromTabOrder className='pointer-events-none fixed top-(--context-y) left-(--context-x) size-px min-h-px min-w-px p-0 opacity-0' style={{ "--context-x": `${position.x}px`, "--context-y": `${position.y}px` } as CSSProperties} />
+						<Dropdown.Popover placement='bottom start' className='max-w-[calc(100vw-16px)] min-w-45'>
 							<Dropdown.Menu aria-label={label} onAction={(id) => onAction(String(id))}>
 								{renderActions(items)}
 							</Dropdown.Menu>
