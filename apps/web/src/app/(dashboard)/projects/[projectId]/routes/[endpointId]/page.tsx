@@ -54,6 +54,8 @@ type Route = {
 	activePublicationId: string | null;
 	permissions: Permission[];
 	ingressUrl?: string;
+	forwardGroupId?: string | null;
+	forwardGroupName?: string | null;
 };
 type Publication = {
 	id: string;
@@ -351,7 +353,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 	const fetchData = useCallback(async () => {
 		const next = await api<Route>("/endpoints/" + endpointId);
 		if (next.projectId !== projectId) throw Error("Route does not belong to this project");
-		const code = next.permissions.includes("code.read") ? await Promise.all([api<Draft>("/endpoints/" + endpointId + "/drafts/ingress"), api<Draft>("/endpoints/" + endpointId + "/drafts/processing"), api<Publication[]>("/endpoints/" + endpointId + "/publications")]) : null;
+		const code = next.permissions.includes("code.read") && !next.forwardGroupId ? await Promise.all([api<Draft>("/endpoints/" + endpointId + "/drafts/ingress"), api<Draft>("/endpoints/" + endpointId + "/drafts/processing"), api<Publication[]>("/endpoints/" + endpointId + "/publications")]) : null;
 
 		if (code) {
 			code[0] = { ...code[0], body: await formatScriptForDisplay(code[0].body) };
@@ -551,6 +553,11 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 						<Chip color={route.paused ? "warning" : route.activePublicationId ? "success" : "default"} size='sm' aria-label='Delivery state'>
 							{route.paused ? "Delivery paused — ingress still accepts events." : route.activePublicationId ? "Delivery active." : "Not receiving events until published."}
 						</Chip>
+						{route.forwardGroupId && (
+							<Link href={"/projects/" + projectId + "/targets"} className='text-sm'>
+								Forwards to {route.forwardGroupName}
+							</Link>
+						)}
 					</div>
 				)
 			}

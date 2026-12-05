@@ -1,4 +1,4 @@
-import { IconHome, IconFolder, IconUsers, IconCode, IconSettings, IconInbox, IconBell, IconKey, IconFlask, IconHistory, IconRoute, IconBuilding, IconBuildingCommunity, IconChartBar, IconActivity, IconClipboardList, IconServer } from "@tabler/icons-react";
+import { IconHome, IconFolder, IconUsers, IconCode, IconSettings, IconInbox, IconBell, IconKey, IconFlask, IconHistory, IconRoute, IconBuilding, IconBuildingCommunity, IconChartBar, IconActivity, IconClipboardList, IconServer, IconTarget } from "@tabler/icons-react";
 import type { MeProfile, OrganizationSummary, WorkspaceSummary, ProjectSummary } from "@types";
 
 export type NavigationIcon = typeof IconHome;
@@ -45,7 +45,7 @@ export function routeIdFromPath(pathname: string) {
 	return pathname.match(/^\/projects\/[^/]+\/routes\/([^/]+)/)?.[1] ?? pathname.match(/^\/code\/endpoint\/([^/]+)/)?.[1];
 }
 
-const settingsIds = ["organization-security", "scoped-protection", "overview", "protection", "code", "helpers", "secrets", "middleware", "project-overview", "project-code", "project-members", "workspace", "workspace-members", "workspace-code", "organization", "organization-members", "organization-code", "organization-api-keys", "workspace-api-keys", "project-api-keys"];
+const settingsIds = ["organization-security", "scoped-protection", "overview", "protection", "code", "helpers", "secrets", "middleware", "project-overview", "project-targets", "project-code", "project-members", "workspace", "workspace-members", "workspace-code", "organization", "organization-members", "organization-code", "organization-api-keys", "workspace-api-keys", "project-api-keys"];
 const observeIds = ["events", "project-events", "playground", "test", "organization-usage", "scoped-audit"];
 
 export function buildNavigationModel({ data, pathname, search, browse, routeName }: NavigationInput) {
@@ -116,6 +116,13 @@ export function buildNavigationModel({ data, pathname, search, browse, routeName
 					href: "/projects/" + project.id,
 					icon: IconFolder,
 					visible: true,
+				},
+				{
+					id: "project-targets",
+					label: "Delivery targets",
+					href: "/projects/" + project.id + "/targets",
+					icon: IconTarget,
+					visible: project.permissions.includes("metadata.read"),
 				},
 				{
 					id: "project-events",
