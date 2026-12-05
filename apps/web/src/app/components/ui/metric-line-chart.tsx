@@ -1,7 +1,7 @@
 "use client";
 
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis, type TooltipContentProps } from "recharts";
-import "./primitives.css";
+import type { CSSProperties } from "react";
 
 export type Metric = { key: string; label: string; color: string };
 
@@ -11,17 +11,17 @@ function MetricTooltip({ active, payload, label, definitions }: MetricTooltipPro
 	if (!active || !payload?.length) return null;
 
 	return (
-		<div className='pb-traffic-tooltip'>
-			<p className='pb-traffic-tooltip-label'>{label}</p>
+		<div data-traffic-tooltip='' className='bg-surface border-border min-w-[210px] rounded-xl border p-3 text-[12px] shadow-[0_8px_24px_#0003]'>
+			<p className='text-muted mb-2'>{label}</p>
 			{definitions.map((metric) => {
 				const point = payload.find((item) => item.dataKey === metric.key);
 				if (!point) return null;
 
 				return (
-					<div className='pb-traffic-tooltip-row' key={metric.key}>
-						<span className='pb-traffic-tooltip-dot' style={{ background: metric.color }} />
+					<div data-traffic-tooltip-row='' className='flex items-center gap-2 py-[3px]' key={metric.key}>
+						<span className='size-2 shrink-0 rounded-full bg-(--dot-color)' style={{ "--dot-color": metric.color } as CSSProperties} />
 						<span className='text-muted'>{metric.label}</span>
-						<span className='pb-traffic-tooltip-value'>{Number(point.value).toLocaleString()}</span>
+						<span className='text-foreground ml-auto pl-4 tabular-nums'>{Number(point.value).toLocaleString()}</span>
 					</div>
 				);
 			})}

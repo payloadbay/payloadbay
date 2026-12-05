@@ -1,13 +1,20 @@
 "use client";
 
-import type { ReactNode } from "react";
+import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import { Button, Skeleton, Spinner } from "@heroui/react";
 import { IconAlertTriangle, IconLock } from "@tabler/icons-react";
 import { Loader } from "@components/ui/loader";
 import { ResourceEmptyState } from "@components/ui/resource-empty-state";
-import "./primitives.css";
+import { usePrefersReducedMotion } from "@lib/use-prefers-reduced-motion";
 
 export type PageStateSize = "panel" | "page" | "screen";
+
+/** HeroUI skeleton that stays still for people who prefer reduced motion. */
+function Bone(props: ComponentProps<typeof Skeleton>) {
+	const reduced = usePrefersReducedMotion();
+
+	return <Skeleton animationType={reduced ? "none" : undefined} {...props} />;
+}
 
 const heights: Record<PageStateSize, string> = { screen: "min-h-dvh", page: "min-h-[50dvh]", panel: "min-h-24" };
 
@@ -42,21 +49,21 @@ export type TableSkeletonProps = SkeletonStateProps & {
  * does not shift the page. The labelled status region is the only content assistive technology reads.
  */
 export function TableSkeleton({ label = "Loading…", rows = 5, columns = 3, className = "" }: TableSkeletonProps) {
-	const template = { gridTemplateColumns: `minmax(0, 1.6fr) repeat(${Math.max(columns - 1, 0)}, minmax(0, 1fr))` };
+	const template = { "--columns": `minmax(0, 1.6fr) repeat(${Math.max(columns - 1, 0)}, minmax(0, 1fr))` } as CSSProperties;
 
 	return (
-		<div role='status' aria-live='polite' aria-busy='true' className={`pb-skeleton w-full ${className}`}>
+		<div role='status' aria-live='polite' aria-busy='true' className={`w-full ${className}`}>
 			<span className='sr-only'>{label}</span>
 			<div aria-hidden='true' className='border-border bg-surface flex flex-col overflow-hidden rounded-xl border'>
-				<div className='border-border grid h-10 items-center gap-4 border-b px-4' style={template}>
+				<div className='border-border grid h-10 grid-cols-(--columns) items-center gap-4 border-b px-4' style={template}>
 					{Array.from({ length: columns }, (_, column) => (
-						<Skeleton key={column} className='h-3 w-2/5 rounded' />
+						<Bone key={column} className='h-3 w-2/5 rounded' />
 					))}
 				</div>
 				{Array.from({ length: rows }, (_, row) => (
-					<div key={row} className='border-border grid h-12 items-center gap-4 border-b px-4 last:border-b-0' style={template}>
+					<div key={row} className='border-border grid h-12 grid-cols-(--columns) items-center gap-4 border-b px-4 last:border-b-0' style={template}>
 						{Array.from({ length: columns }, (_, column) => (
-							<Skeleton key={column} className={`h-3 rounded ${column === 0 ? "w-3/4" : "w-1/2"}`} />
+							<Bone key={column} className={`h-3 rounded ${column === 0 ? "w-3/4" : "w-1/2"}`} />
 						))}
 					</div>
 				))}
@@ -68,15 +75,15 @@ export function TableSkeleton({ label = "Loading…", rows = 5, columns = 3, cla
 /** Placeholder with the shape of a list of cards or rows (an icon, a title line and a detail line). */
 export function ListSkeleton({ label = "Loading…", rows = 4, className = "" }: SkeletonStateProps) {
 	return (
-		<div role='status' aria-live='polite' aria-busy='true' className={`pb-skeleton w-full ${className}`}>
+		<div role='status' aria-live='polite' aria-busy='true' className={`w-full ${className}`}>
 			<span className='sr-only'>{label}</span>
 			<div aria-hidden='true' className='flex flex-col gap-3'>
 				{Array.from({ length: rows }, (_, row) => (
 					<div key={row} className='border-border bg-surface flex h-16 items-center gap-3 rounded-xl border px-4'>
-						<Skeleton className='size-9 shrink-0 rounded-lg' />
+						<Bone className='size-9 shrink-0 rounded-lg' />
 						<div className='flex min-w-0 flex-1 flex-col gap-2'>
-							<Skeleton className='h-3 w-2/5 rounded' />
-							<Skeleton className='h-3 w-3/5 rounded' />
+							<Bone className='h-3 w-2/5 rounded' />
+							<Bone className='h-3 w-3/5 rounded' />
 						</div>
 					</div>
 				))}

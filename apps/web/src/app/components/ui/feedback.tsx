@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { Button, Chip } from "@heroui/react";
 import { useLocale } from "react-aria-components";
 import { IconArrowDown, IconArrowUp } from "@tabler/icons-react";
 import { motion, useReducedMotion } from "motion/react";
-import "./catalog.css";
+import { cn } from "@lib/cn";
+import { usePrefersReducedMotion } from "@lib/use-prefers-reduced-motion";
 
 export interface NumberValueProps extends Omit<ComponentProps<"span">, "prefix"> {
 	value: number;
@@ -28,10 +29,14 @@ export function NumberValue({ value, format, locales, prefix, suffix, ...props }
 }
 
 export function TextShimmer({ children, className = "", active = true }: { children: ReactNode; className?: string; active?: boolean }) {
+	const reduced = usePrefersReducedMotion();
+
+	const moving = active && !reduced;
+
 	return (
-		<span className={`pb-text-shimmer ${className}`} data-active={active}>
+		<motion.span className={cn("text-muted", moving && "bg-[linear-gradient(110deg,var(--muted)_25%,var(--foreground)_45%,var(--muted)_65%)] bg-size-[240%_100%] bg-clip-text text-transparent", className)} data-active={active} animate={moving ? { backgroundPosition: ["150% 0", "-100% 0"] } : undefined} transition={{ duration: 2, ease: "linear", repeat: Infinity }}>
 			{children}
-		</span>
+		</motion.span>
 	);
 }
 
@@ -56,6 +61,13 @@ export type PressableFeedbackProps = Omit<ComponentProps<typeof Button>, "onPres
 	progressDuration?: number;
 	resetDelay?: number;
 };
+
+const origins = {
+	right: "origin-left",
+	left: "origin-right",
+	up: "origin-bottom",
+	down: "origin-top",
+} as const;
 
 export function PressableFeedback({ children, onPress, holdDuration, isDisabled, onPressStart, onPressEnd, progress: controlledProgress, feedback = "ripple", progressDirection = "right", progressDuration, resetDelay = 1500, ...props }: PressableFeedbackProps) {
 	const reduced = useReducedMotion();
@@ -158,7 +170,7 @@ export function PressableFeedback({ children, onPress, holdDuration, isDisabled,
 	}
 
 	return (
-		<motion.span className='pb-pressable' whileTap={reduced ? undefined : { scale: 0.97 }}>
+		<motion.span className='inline-flex' whileTap={reduced ? undefined : { scale: 0.97 }}>
 			<Button
 				{...props}
 				isDisabled={isDisabled}
@@ -212,13 +224,9 @@ export function PressableFeedback({ children, onPress, holdDuration, isDisabled,
 					<motion.span
 						key={ripple.id}
 						aria-hidden='true'
-						className='pb-press-ripple'
-						style={{
-							width: ripple.size,
-							height: ripple.size,
-							left: ripple.x - ripple.size / 2,
-							top: ripple.y - ripple.size / 2,
-						}}
+						data-ripple=''
+						className='pointer-events-none absolute top-(--ripple-top) left-(--ripple-left) size-(--ripple-size) rounded-full bg-current'
+						style={{ "--ripple-size": `${ripple.size}px`, "--ripple-left": `${ripple.x - ripple.size / 2}px`, "--ripple-top": `${ripple.y - ripple.size / 2}px` } as CSSProperties}
 						initial={{ scale: 0, opacity: 0 }}
 						animate={{ scale: 1, opacity: ripple.released ? 0 : 0.12 }}
 						transition={{ scale: { duration: 0.15, ease: "easeOut" }, opacity: { duration: ripple.released ? 0.375 : 0.075 } }}
@@ -227,11 +235,9 @@ export function PressableFeedback({ children, onPress, holdDuration, isDisabled,
 						}}
 					/>
 				))}
-				{holdDuration && <span aria-hidden='true' className='pb-hold-progress' data-holding={holding || undefined} style={{ width: `${progress * 100}%` }} />}
+				{holdDuration && <span aria-hidden='true' data-hold-progress='' className='bg-accent-foreground/20 pointer-events-none absolute inset-y-0 left-0 transition-[width] duration-200 ease-out data-[holding]:transition-none w-(--progress)' data-holding={holding || undefined} style={{ "--progress": `${progress * 100}%` } as CSSProperties} />}
 				{feedback === "highlight" && <motion.span aria-hidden='true' className='absolute inset-0 bg-current' animate={{ opacity: holding ? 0.12 : 0 }} transition={{ duration: 0.15 }} />}
-				{(controlledProgress !== undefined || progressDuration !== undefined) && (
-					<motion.span aria-hidden='true' className='pb-hold-progress' style={{ width: "100%", transformOrigin: progressDirection === "right" ? "left" : progressDirection === "left" ? "right" : progressDirection === "up" ? "bottom" : "top", height: "100%" }} initial={false} animate={{ [progressDirection === "up" || progressDirection === "down" ? "scaleY" : "scaleX"]: Math.max(0, Math.min(1, controlledProgress ?? timedProgress)) }} transition={{ duration: reduced ? 0 : 0.2 }} />
-				)}
+				{(controlledProgress !== undefined || progressDuration !== undefined) && <motion.span aria-hidden='true' data-hold-progress='' className={cn("bg-accent-foreground/20 pointer-events-none absolute top-0 left-0 size-full", origins[progressDirection])} initial={false} animate={{ [progressDirection === "up" || progressDirection === "down" ? "scaleY" : "scaleX"]: Math.max(0, Math.min(1, controlledProgress ?? timedProgress)) }} transition={{ duration: reduced ? 0 : 0.2 }} />}
 				<span className='relative'>{children}</span>
 			</Button>
 		</motion.span>

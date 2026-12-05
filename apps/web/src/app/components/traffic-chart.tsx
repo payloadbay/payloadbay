@@ -1,5 +1,6 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import type { TrafficSnapshot } from "@types";
 import { Card } from "@heroui/react";
 import { LineChart } from "@components/ui/charts";
@@ -22,7 +23,7 @@ export function TrafficChart({ overview }: { overview: TrafficSnapshot }) {
 				<div className='mb-4 flex flex-wrap gap-4 text-xs'>
 					{metrics.map((metric) => (
 						<span key={metric.key} className='flex items-center gap-2'>
-							<span className='size-2 rounded-full' style={{ background: metric.color }} />
+							<span className='size-2 rounded-full bg-(--dot-color)' style={{ "--dot-color": metric.color } as CSSProperties} />
 							{metric.label}
 						</span>
 					))}

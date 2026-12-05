@@ -1,8 +1,8 @@
 "use client";
 
-import type { ComponentProps, ReactElement, ReactNode } from "react";
+import type { ComponentProps, CSSProperties, ReactElement, ReactNode } from "react";
 import { ResponsiveContainer, AreaChart as RAreaChart, BarChart as RBarChart, ComposedChart as RComposedChart, LineChart as RLineChart, PieChart as RPieChart, RadarChart as RRadarChart, RadialBarChart as RRadialChart, CartesianGrid, XAxis, YAxis, Area, Bar, Line, Pie, Radar, RadialBar, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Legend, Cell, Tooltip } from "recharts";
-import "./catalog.css";
+import { cn } from "@lib/cn";
 
 export type ChartProps = {
 	children: ReactElement;
@@ -13,7 +13,19 @@ export type ChartProps = {
 
 export function Chart({ children, label, height = 240, className = "" }: ChartProps) {
 	return (
-		<div className={`pb-chart ${className}`} style={{ height }} role='img' aria-label={label}>
+		<div
+			className={cn(
+				"h-(--chart-height) min-w-0 text-[12px]",
+				"[&_.recharts-text]:fill-muted",
+				"[&_.recharts-cartesian-axis-line]:stroke-none [&_.recharts-cartesian-axis-tick-line]:stroke-none [&_.recharts-pie-sector_path]:stroke-none",
+				"[&_.recharts-active-dot_circle]:stroke-surface [&_.recharts-active-dot_circle]:stroke-2",
+				"[&_.recharts-polar-grid-angle_line]:stroke-muted/20 [&_.recharts-polar-grid-concentric-circle]:stroke-muted/20 [&_.recharts-polar-grid-concentric-polygon]:stroke-muted/20",
+				className,
+			)}
+			style={{ "--chart-height": `${height}px` } as CSSProperties}
+			role='img'
+			aria-label={label}
+		>
 			<ResponsiveContainer width='100%' height='100%'>
 				{children}
 			</ResponsiveContainer>
@@ -23,8 +35,8 @@ export function Chart({ children, label, height = 240, className = "" }: ChartPr
 
 export function ChartTooltip({ title, children }: { title?: ReactNode; children: ReactNode }) {
 	return (
-		<div className='pb-chart-tooltip'>
-			{title !== undefined && title !== null && title !== "" && <div className='pb-chart-tooltip-heading'>{title}</div>}
+		<div className='bg-overlay text-foreground shadow-overlay flex min-w-35 flex-col gap-1.5 rounded-(--radius) border border-separator px-3 py-2 text-[12px]'>
+			{title !== undefined && title !== null && title !== "" && <div className='text-muted font-medium'>{title}</div>}
 			{children}
 		</div>
 	);
@@ -32,10 +44,10 @@ export function ChartTooltip({ title, children }: { title?: ReactNode; children:
 
 export function ChartTooltipRow({ label, value, color }: { label: ReactNode; value: ReactNode; color?: string }) {
 	return (
-		<div className='pb-chart-tooltip-row'>
-			<span className='pb-chart-dot' style={{ background: color }} />
+		<div className='flex items-center gap-2'>
+			<span className='size-2 shrink-0 rounded-full bg-(--dot-color)' style={{ "--dot-color": color } as CSSProperties} />
 			<span className='text-muted'>{label}</span>
-			<span className='ml-auto pl-4 font-medium tabular-nums'>{value}</span>
+			<span className='ml-auto pl-4 font-semibold tabular-nums'>{value}</span>
 		</div>
 	);
 }
