@@ -1,6 +1,6 @@
 "use client";
 
-import { Button, Checkbox, FieldError, Input, Label, ListBox, NumberField, Select, TextArea, TextField } from "@heroui/react";
+import { Button, Checkbox, Disclosure, FieldError, Input, Label, ListBox, NumberField, Select, TextArea, TextField } from "@heroui/react";
 import { IconBrackets, IconPlus, IconTrash } from "@tabler/icons-react";
 import { conditionNodes, formatCondition, newCondition, newConditionGroup, operatorsFor, requestCondition, type ConditionField, type ConditionOperator, type RequestCondition } from "@contracts/ingress-policy";
 
@@ -99,12 +99,21 @@ export function ConditionBuilder({ value, onChange }: { value: RequestCondition;
 	return (
 		<section className='min-w-0 space-y-3' aria-label='Request conditions'>
 			<ConditionNode value={value} onChange={onChange} count={count} depth={0} />
-			<details className='rounded-xl border border-separator p-3 text-sm'>
-				<summary className='cursor-pointer text-muted'>Expression preview</summary>
-				<pre className='mt-3 overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs' aria-label='Expression preview'>
-					<code>{formatCondition(value)}</code>
-				</pre>
-			</details>
+			<Disclosure className='rounded-xl border border-separator p-3 text-sm'>
+				<Disclosure.Heading>
+					<Disclosure.Trigger className='text-muted'>
+						Expression preview
+						<Disclosure.Indicator />
+					</Disclosure.Trigger>
+				</Disclosure.Heading>
+				<Disclosure.Content>
+					<Disclosure.Body>
+						<pre className='mt-3 overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs'>
+							<code>{formatCondition(value)}</code>
+						</pre>
+					</Disclosure.Body>
+				</Disclosure.Content>
+			</Disclosure>
 		</section>
 	);
 }

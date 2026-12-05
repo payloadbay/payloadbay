@@ -114,3 +114,14 @@ NestedRoot. The former local source/CSS and custom fractional/controlled snap
 API were removed. The historical Sheet row above describes the former
 implementation, not the current public component contract. Keyboard dismissal
 uses the close control; the native handle is decorative for assistive technology.
+
+## Loader (original)
+
+`components/ui/loader.tsx` and its rules in `catalog.css` are original code written
+from the publicly documented behavior of indeterminate loaders (a labelled
+`role="status"`, a still frame under `prefers-reduced-motion`). No source or style
+from HeroUI Pro or any other commercial package was read or adapted for it. The
+public HeroUI Spinner remains the default for simple cases; `Loader` adds the ring,
+dots, pulse, wave, classic and scan variants. The gallery shows each variant at all
+three sizes and every color, and `verify-catalog-interactions.mjs` checks roles,
+labels, sizes and reduced motion.

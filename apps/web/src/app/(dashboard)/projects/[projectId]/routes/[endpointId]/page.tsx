@@ -14,7 +14,7 @@ import { EventBrowser } from "@components/event-browser";
 import { useUnsavedChanges } from "@components/unsaved-changes";
 import { ScriptingGuide } from "@components/scripting-guide";
 import { use, useState, useEffect, useCallback } from "react";
-import { Button, Tabs, Checkbox, Label, Input, Chip, Table, Modal, ComboBox, TextField, Select, ListBox } from "@heroui/react";
+import { AlertDialog, Button, ScrollShadow, Tabs, Checkbox, Label, Input, Chip, Table, Modal, ComboBox, TextField, Select, ListBox } from "@heroui/react";
 import { IconCheck, IconUpload, IconPlayerPause, IconPlayerPlay, IconCopy, IconInfoCircle, IconPlayerTrackNext, IconArchive, IconArchiveOff, IconTrash } from "@tabler/icons-react";
 
 import { formatScript, formatScriptForDisplay, scriptDocument } from "@lib/script-document";
@@ -848,14 +848,18 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 										</Tabs.List>
 									</Tabs.ListContainer>
 									<Tabs.Panel id='body' className='pt-4'>
-										<pre aria-label='Response body' className='bg-field max-h-96 min-h-40 overflow-auto whitespace-pre-wrap break-all rounded-lg p-3 text-sm'>
-											{requestResult.body || "Empty response body"}
-										</pre>
+										<ScrollShadow className='max-h-96'>
+											<pre aria-label='Response body' className='bg-field min-h-40 whitespace-pre-wrap break-all rounded-lg p-3 text-sm'>
+												{requestResult.body || "Empty response body"}
+											</pre>
+										</ScrollShadow>
 									</Tabs.Panel>
 									<Tabs.Panel id='headers' className='pt-4'>
-										<pre aria-label='Response headers' className='bg-field max-h-96 overflow-auto whitespace-pre-wrap break-all rounded-lg p-3 text-xs'>
-											{JSON.stringify(requestResult.headers, null, 2)}
-										</pre>
+										<ScrollShadow className='max-h-96'>
+											<pre aria-label='Response headers' className='bg-field whitespace-pre-wrap break-all rounded-lg p-3 text-xs'>
+												{JSON.stringify(requestResult.headers, null, 2)}
+											</pre>
+										</ScrollShadow>
 									</Tabs.Panel>
 								</Tabs>
 							) : (
@@ -942,25 +946,27 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 								</Button>
 							)}
 						</div>
-						<Modal.Backdrop isOpen={deletingTest} onOpenChange={setDeletingTest}>
-							<Modal.Container placement='center'>
-								<Modal.Dialog>
-									<Modal.CloseTrigger />
-									<Modal.Header>
-										<Modal.Heading>Delete saved test?</Modal.Heading>
-									</Modal.Header>
-									<Modal.Body>This removes the saved fixture and assertions.</Modal.Body>
-									<Modal.Footer>
-										<Button slot='close' variant='secondary'>
-											Cancel
-										</Button>
-										<Button variant='danger' isPending={savingTest} onPress={() => void deleteTest()}>
-											Delete test
-										</Button>
-									</Modal.Footer>
-								</Modal.Dialog>
-							</Modal.Container>
-						</Modal.Backdrop>
+						<AlertDialog isOpen={deletingTest} onOpenChange={setDeletingTest}>
+							<AlertDialog.Backdrop isKeyboardDismissDisabled={false}>
+								<AlertDialog.Container size='sm'>
+									<AlertDialog.Dialog>
+										<AlertDialog.Header>
+											<AlertDialog.Icon status='danger' />
+											<AlertDialog.Heading>Delete saved test?</AlertDialog.Heading>
+										</AlertDialog.Header>
+										<AlertDialog.Body>This removes the saved fixture and assertions.</AlertDialog.Body>
+										<AlertDialog.Footer>
+											<Button slot='close' variant='secondary'>
+												Cancel
+											</Button>
+											<Button variant='danger' isPending={savingTest} onPress={() => void deleteTest()}>
+												Delete test
+											</Button>
+										</AlertDialog.Footer>
+									</AlertDialog.Dialog>
+								</AlertDialog.Container>
+							</AlertDialog.Backdrop>
+						</AlertDialog>
 						<HttpRequestEditor
 							body={testBody}
 							headers={testHeaders}
@@ -1163,9 +1169,11 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 								)}
 
 								<h3 className='font-semibold'>Handler decision</h3>
-								<pre aria-label='Handler decision' className='bg-field max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-lg p-4 font-mono text-sm'>
-									{formatJsonResult(testResult.decision)}
-								</pre>
+								<ScrollShadow className='max-h-80'>
+									<pre aria-label='Handler decision' className='bg-field whitespace-pre-wrap break-all rounded-lg p-4 font-mono text-sm'>
+										{formatJsonResult(testResult.decision)}
+									</pre>
+								</ScrollShadow>
 								<h3 className='font-semibold'>Execution logs</h3>
 								<div className='flex flex-wrap items-end gap-3'>
 									<Select variant='secondary' aria-label='Log level' value={logLevel} onChange={(key) => setLogLevel(String(key ?? ""))}>

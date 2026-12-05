@@ -4,7 +4,7 @@ import { oauthProviderNames, type OAuthProvider, type OAuthClient } from "@contr
 import { useUnsavedChanges } from "@components/unsaved-changes";
 import { installationPolicySettings, type InstallationPolicy } from "@contracts/installation";
 import { useEffect, useState } from "react";
-import { Button, Chip, Table, Modal, TextField, Input, Label, Select, ListBox, NumberField, Description, FieldError } from "@heroui/react";
+import { AlertDialog, Button, Chip, Table, Modal, TextField, Input, Label, Select, ListBox, NumberField, Description, FieldError } from "@heroui/react";
 import { IconPlus, IconPencil, IconTrash, IconRefresh, IconHeartbeat, IconShieldLock, IconLogin, IconAdjustments } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
@@ -492,30 +492,32 @@ export default function InstallationPage() {
 							</Modal.Dialog>
 						</Modal.Container>
 					</Modal.Backdrop>
-					<Modal.Backdrop
+					<AlertDialog
 						isOpen={removing !== null}
 						onOpenChange={(open) => {
 							if (!open && !saving) setRemoving(null);
 						}}
 					>
-						<Modal.Container placement='center'>
-							<Modal.Dialog>
-								<Modal.CloseTrigger />
-								<Modal.Header>
-									<Modal.Heading>Remove sign-in provider?</Modal.Heading>
-								</Modal.Header>
-								<Modal.Body>Email-code and passkey sign-in remain available.</Modal.Body>
-								<Modal.Footer>
-									<Button variant='secondary' slot='close'>
-										Cancel
-									</Button>
-									<Button variant='danger' isPending={saving} onPress={() => void saveProvider(true)}>
-										Remove provider
-									</Button>
-								</Modal.Footer>
-							</Modal.Dialog>
-						</Modal.Container>
-					</Modal.Backdrop>
+						<AlertDialog.Backdrop isKeyboardDismissDisabled={false}>
+							<AlertDialog.Container size='sm'>
+								<AlertDialog.Dialog>
+									<AlertDialog.Header>
+										<AlertDialog.Icon status='danger' />
+										<AlertDialog.Heading>Remove sign-in provider?</AlertDialog.Heading>
+									</AlertDialog.Header>
+									<AlertDialog.Body>Email-code and passkey sign-in remain available.</AlertDialog.Body>
+									<AlertDialog.Footer>
+										<Button variant='secondary' slot='close'>
+											Cancel
+										</Button>
+										<Button variant='danger' isPending={saving} onPress={() => void saveProvider(true)}>
+											Remove provider
+										</Button>
+									</AlertDialog.Footer>
+								</AlertDialog.Dialog>
+							</AlertDialog.Container>
+						</AlertDialog.Backdrop>
+					</AlertDialog>
 					<PageSection
 						card
 						icon={<IconAdjustments size={20} />}

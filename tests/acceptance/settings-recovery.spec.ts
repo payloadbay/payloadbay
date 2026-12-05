@@ -567,7 +567,7 @@ test("UX77 OAuth providers are edited in the dashboard while SMTP stays deployme
 	await dialog.getByRole("button", { name: "Save provider", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 	await page.getByRole("button", { name: "Remove google", exact: true }).click();
-	await page.getByRole("dialog", { name: "Remove sign-in provider?" }).getByRole("button", { name: "Remove provider", exact: true }).click();
+	await page.getByRole("alertdialog", { name: "Remove sign-in provider?" }).getByRole("button", { name: "Remove provider", exact: true }).click();
 	await expect(page.getByText("No OAuth sign-in providers configured.", { exact: true })).toBeVisible();
 });
 

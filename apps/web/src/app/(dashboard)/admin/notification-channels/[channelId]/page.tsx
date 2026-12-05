@@ -2,7 +2,7 @@
 
 import { use, useCallback, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Button, TextField, Label, Input, Chip, Select, ListBox } from "@heroui/react";
+import { Button, ScrollShadow, TextField, Label, Input, Chip, Select, ListBox } from "@heroui/react";
 
 import { useDashboard } from "@components/shell/dashboard-context";
 import { CodeEditor } from "@components/code-editor";
@@ -318,7 +318,9 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 				<PageSection card title={"Test result: " + preview.decision.kind}>
 					<div className='flex flex-col gap-4'>
 						{preview.email && <iframe title='Notification email preview' sandbox='' className='h-[560px] w-full rounded-lg border border-border' srcDoc={"<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; style-src 'unsafe-inline'; img-src https: http: data:;\">" + preview.email.html} />}
-						<pre className='max-h-64 overflow-auto whitespace-pre-wrap text-sm'>{preview.logs.length ? preview.logs.map((log) => log.level + ": " + log.message).join("\n") : "No script logs."}</pre>
+						<ScrollShadow className='max-h-64'>
+							<pre className='whitespace-pre-wrap text-sm'>{preview.logs.length ? preview.logs.map((log) => log.level + ": " + log.message).join("\n") : "No script logs."}</pre>
+						</ScrollShadow>
 					</div>
 				</PageSection>
 			)}

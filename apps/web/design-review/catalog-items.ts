@@ -1,7 +1,7 @@
 export const componentGroups = {
 	Charts: ["area-chart", "bar-chart", "chart", "chart-tooltip", "composed-chart", "line-chart", "pie-chart", "radar-chart", "radial-chart", "tooltip"],
 	"Data display": ["agenda", "action-bar", "carousel", "data-grid", "empty-state", "file-tree", "floating-toc", "hover-card", "item-card", "item-card-group", "kpi", "kpi-group", "list-view", "timeline", "widget"],
-	"Content and feedback": ["code-block", "markdown", "text-shimmer", "number-value", "pressable-feedback", "trend-chip", "resizable"],
+	"Content and feedback": ["code-block", "markdown", "text-shimmer", "loader", "number-value", "pressable-feedback", "trend-chip", "resizable"],
 	Forms: ["cell-color-picker", "cell-select", "cell-slider", "cell-switch", "checkbox-button-group", "drop-zone", "inline-select", "native-select", "number-stepper", "radio-button-group", "rich-text-editor"],
 	"Navigation and overlays": ["app-layout", "command", "context-menu", "navbar", "segment", "sidebar", "stepper", "emoji-picker", "sheet"],
 };
