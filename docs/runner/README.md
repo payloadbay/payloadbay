@@ -34,9 +34,9 @@ or in logs.
 | `PAYLOADBAY_URL` | yes | | Core HTTPS origin, no path. Plain HTTP is accepted only on loopback. |
 | `PAYLOADBAY_RUNNER_TARGET` | yes | | The local HTTP(S) URL requests are sent to. The server can never change it. |
 | `PAYLOADBAY_RUNNER_TOKEN` | yes | | The `pabr_...` credential from Core. |
-| `PAYLOADBAY_RUNNER_POLL_INTERVAL_MS` | no | 2000 | Pause between idle polls (250 to 60000). Keep it far below Core's 20-second presence window. |
+| `PAYLOADBAY_RUNNER_POLL_INTERVAL_MS` | no | 2000 | Pause between idle polls (250 to 10000). |
 | `PAYLOADBAY_RUNNER_TIMEOUT_MS` | no | 15000 | Longest wait for the local receiver (1000 to 60000), also bounded by the lease. |
-| `PAYLOADBAY_RUNNER_MAX_BACKOFF_MS` | no | 30000 | Cap on the reconnect backoff (1000 to 300000). |
+| `PAYLOADBAY_RUNNER_MAX_BACKOFF_MS` | no | 10000 | Cap on the reconnect backoff (1000 to 10000). |
 | `PAYLOADBAY_RUNNER_GRACE_MS` | no | 10000 | How long a delivery in flight may finish after a stop signal (0 to 120000). |
 
 ```sh
@@ -47,6 +47,10 @@ node src/cli.mjs
 ```
 
 The agent fails at start-up for a malformed configuration and exits with code 1.
+Out-of-range values are rejected, not clamped. The poll interval and the backoff
+cap stop at 10000 ms because Core calls a Runner disconnected after 20 seconds
+without a poll (the presence window): the longest pause must stay well inside it,
+or a healthy Runner would flap between connected and disconnected.
 
 ## Connection behavior
 
