@@ -1,7 +1,8 @@
 # Release policy
 
 Payload Bay publishes coordinated, versioned releases of the app, worker,
-executor, migrator and operator Compose definition. The landing website and the
+executor, migrator and operator Compose definition (the single-container image
+has no separate migrator; it migrates on start). The landing website and the
 future Runner are separate release boundaries. A preview deployment is not a
 release.
 
@@ -90,7 +91,7 @@ If a candidate fails, fix source and publish a new candidate/version.
 
 ## Single-container image releases
 
-The single-container application and migrator images are published from a GitHub
+The single-container application image is published from a GitHub
 Release, not from the release-candidate workflow. Tags are `v<semver>` with an
 `alpha`, `beta` or `rc` suffix for prereleases, starting at `v0.1.0-alpha.1`; a
 suffix requires the prerelease flag, and a prerelease never moves `latest`. The

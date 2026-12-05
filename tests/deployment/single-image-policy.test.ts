@@ -44,7 +44,6 @@ test("SI01 the workflow builds on pull requests, publishes only on a published r
 	assert.deepEqual(workflow.on.release.types, ["published"]);
 	assert.equal(workflow.on.push, undefined);
 	assert.ok(workflow.on.pull_request.paths.includes("deploy/Dockerfile.single"));
-	assert.ok(workflow.on.pull_request.paths.includes("deploy/Dockerfile.migrator"));
 	assert.ok(workflow.on.pull_request.paths.includes("deploy/compose.single.image.yml"));
 	assert.ok(workflow.on.pull_request.paths.includes("scripts/release/resolve-release.sh"));
 	assert.ok("workflow_dispatch" in workflow.on);
@@ -55,7 +54,7 @@ test("SI01 the workflow builds on pull requests, publishes only on a published r
 test("SI02 only the publish job pushes, and the build and test job never does", () => {
 	assert.equal(build.steps.filter(pushing).length, 0);
 	assert.ok(build.steps.some((step) => step.with?.load === true));
-	assert.equal(publish.steps.filter(pushing).length, 2);
+	assert.equal(publish.steps.filter(pushing).length, 1);
 	assert.equal(validate.steps.filter(pushing).length, 0);
 	assert.equal(publish.steps.filter((step) => step.uses?.startsWith("docker/login-action@")).length, 1);
 	assert.equal(build.steps.filter((step) => step.uses?.startsWith("docker/login-action@")).length, 0);
@@ -102,15 +101,15 @@ test("SI05 permissions are minimal and elevated scopes exist only where needed",
 	for (const job of Object.values(workflow.jobs)) for (const step of job.steps) if (step.uses?.startsWith("actions/checkout@")) assert.equal(step.with?.["persist-credentials"], false);
 });
 
-test("SI06 the published images are multi-architecture with SBOM, provenance, attestation and OCI labels, and never an unconditional latest", () => {
+test("SI06 the published image is multi-architecture with SBOM, provenance, attestation and OCI labels, and never an unconditional latest", () => {
 	const pushes = publish.steps.filter(pushing);
 	assert.deepEqual(
 		pushes.map((step) => step.with?.file),
-		["deploy/Dockerfile.single", "deploy/Dockerfile.migrator"],
+		["deploy/Dockerfile.single"],
 	);
 	assert.deepEqual(
 		pushes.map((step) => step.with?.tags),
-		["${{ steps.tags.outputs.app }}", "${{ steps.tags.outputs.migrator }}"],
+		["${{ steps.tags.outputs.app }}"],
 	);
 	for (const push of pushes) {
 		assert.equal(push.with?.platforms, "linux/amd64,linux/arm64");
@@ -121,9 +120,8 @@ test("SI06 the published images are multi-architecture with SBOM, provenance, at
 		assert.match(String(push.with?.labels), /version=\$\{\{ needs\.validate\.outputs\.version \}\}/);
 	}
 
-	assert.equal(publish.steps.filter((step) => step.uses?.startsWith("actions/attest-build-provenance@") && step.with?.["push-to-registry"] === true).length, 2);
+	assert.equal(publish.steps.filter((step) => step.uses?.startsWith("actions/attest-build-provenance@") && step.with?.["push-to-registry"] === true).length, 1);
 	assert.match(source, /IMAGE: ghcr\.io\/payloadbay\/payloadbay\n/);
-	assert.match(source, /MIGRATOR_IMAGE: ghcr\.io\/payloadbay\/payloadbay-migrator\n/);
 	assert.doesNotMatch(source, /latest/, "latest is decided only by resolve-release.sh");
 	assert.match(publish.steps.map((step) => step.run ?? "").join("\n"), /imagetools inspect .* already exists/s);
 });
@@ -135,7 +133,6 @@ test("SI07 the build job smoke-tests the loaded image against a throwaway Postgr
 	assert.match(run, /scripts\/release\/smoke-single\.sh/);
 	assert.match(run, /compose.*down --volumes/);
 	assert.ok(build.steps.some((step) => step.if === "github.event_name != 'pull_request'" && step.with?.platforms === "linux/amd64,linux/arm64" && step.with?.file === "deploy/Dockerfile.single" && !pushing(step)));
-	assert.ok(build.steps.some((step) => step.if === "github.event_name != 'pull_request'" && step.with?.platforms === "linux/amd64,linux/arm64" && step.with?.file === "deploy/Dockerfile.migrator" && !pushing(step)));
 });
 
 interface Resolved {
@@ -247,10 +244,42 @@ test("SI15 the published-image compose file mirrors compose.single.yml and pins 
 
 	const text = readFileSync("deploy/compose.single.image.yml", "utf8");
 	assert.match(image.services["payload-bay"].image!, /^\$\{PAYLOADBAY_IMAGE:-ghcr\.io\/payloadbay\/payloadbay:\d+\.\d+\.\d+(-[a-z]+\.\d+)?\}$/);
-	assert.match(image.services.schema.image!, /^\$\{PAYLOADBAY_MIGRATOR_IMAGE:-ghcr\.io\/payloadbay\/payloadbay-migrator:\d+\.\d+\.\d+(-[a-z]+\.\d+)?\}$/);
 	assert.match(image.services.postgres.image!, /@sha256:[0-9a-f]{64}$/);
 	assert.doesNotMatch(text.replace(/^#.*$/gm, ""), /:latest|latest/);
+	assert.deepEqual(Object.keys(image.services), ["postgres", "payload-bay"]);
 	assert.equal(image.services.postgres.image, source.services.postgres.image);
+});
+
+test("SI16 no migrator image is built, published, pinned or documented for the single container", () => {
+	const files = [".github/workflows/single-container-image.yml", "deploy/Dockerfile.single", "deploy/compose.single.yml", "deploy/compose.single.image.yml", "deploy/single/run.mjs", "docs/releases/single-container-image.md", "docs/deployment/single-container.md"];
+	for (const file of files) {
+		const text = readFileSync(file, "utf8");
+		assert.doesNotMatch(text, /PAYLOADBAY_MIGRATOR_IMAGE|payloadbay-migrator|Dockerfile\.migrator|MIGRATOR_IMAGE/, `${file} must not reference a migrator image`);
+	}
+
+	for (const file of ["deploy/compose.single.yml", "deploy/compose.single.image.yml"]) assert.deepEqual(Object.keys((yaml(file) as { services: object }).services), ["postgres", "payload-bay"], `${file} has only the database and the application`);
+});
+
+test("SI17 the application image bundles the committed migrations and its entrypoint applies them before serving", () => {
+	const dockerfile = readFileSync("deploy/Dockerfile.single", "utf8");
+	assert.match(dockerfile, /bun build \.\/scripts\/migrate\.ts .*--outfile=\/out\/migrate\.mjs/);
+	assert.match(dockerfile, /COPY --from=build .* \/out\/migrate\.mjs \/opt\/payloadbay\/apps\/worker\/migrate\.mjs/);
+	assert.match(dockerfile, /COPY .* packages\/domain\/drizzle\/ \/opt\/payloadbay\/migrations\//);
+	assert.match(dockerfile, /CMD \["node", "\/opt\/payloadbay\/run\.mjs"\]/);
+	const entry = readFileSync("deploy/single/run.mjs", "utf8");
+	const migrate = entry.indexOf("/opt/payloadbay/apps/worker/migrate.mjs");
+	const servers = entry.indexOf("const processes");
+	assert.ok(migrate > 0 && servers > 0 && migrate < entry.indexOf("spawn(process.execPath, [entry.file]"), "migrations run before the servers are spawned");
+	assert.match(entry, /--directory", "\/opt\/payloadbay\/migrations"/);
+	assert.match(entry, /if \(migrated !== 0\) \{[\s\S]*process\.exit\(migrated\)/);
+});
+
+test("SI18 the entrypoint exits non-zero without starting a server when the migrations cannot run", () => {
+	// The migration bundle does not exist on the host, which stands in for any migration failure.
+	const result = spawnSync(process.execPath, ["deploy/single/run.mjs"], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", DATABASE_URL: "postgres://unused@127.0.0.1:1/unused" }, timeout: 20000 });
+	assert.notEqual(result.status, 0);
+	assert.match(result.stderr, /not starting the server/);
+	assert.doesNotMatch(result.stderr, /web stopped|worker stopped/);
 });
 
 interface Run {

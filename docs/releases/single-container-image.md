@@ -1,9 +1,9 @@
 # Single-container image publication
 
 `.github/workflows/single-container-image.yml` builds `deploy/Dockerfile.single`
-(the application) and `deploy/Dockerfile.migrator` (the schema migrator), and
-publishes both to the public GitHub Container Registry when a GitHub Release is
-published. It is separate from the [release-candidate workflow](policy.md) and
+(the application, which also applies the schema migrations on start) and
+publishes it to the public GitHub Container Registry when a GitHub Release is
+published. There is no separate migrator image. It is separate from the [release-candidate workflow](policy.md) and
 does not change its gates.
 
 ## Naming
@@ -22,9 +22,7 @@ The first release is `v0.1.0-alpha.1`. The workflow accepts only
 `^v\d+\.\d+\.\d+(-[a-z]+\.\d+)?$` with the channel restricted to `alpha`, `beta`
 and `rc`, and refuses a release whose prerelease flag disagrees with the suffix.
 
-Images are `ghcr.io/payloadbay/payloadbay` (application) and
-`ghcr.io/payloadbay/payloadbay-migrator` (the one-shot schema service). Both get
-the same tags:
+The image is `ghcr.io/payloadbay/payloadbay`. It gets these tags:
 
 | Release | Tags pushed |
 | --- | --- |
@@ -56,7 +54,7 @@ option to publish), the `build-test` job:
 3. runs `scripts/release/smoke-single.sh`, which requires the setup page to
    answer 200 and `/api/v1/health` to answer with a JSON body (200, or 401 for an
    anonymous caller);
-4. outside pull requests, also builds both images for `linux/amd64,linux/arm64`
+4. outside pull requests, also builds the image for `linux/amd64,linux/arm64`
    (arm64 through QEMU) without pushing.
 
 A pull request, a tag push or a manual run never publishes.
@@ -80,12 +78,12 @@ A pull request, a tag push or a manual run never publishes.
 4. The `publish` job then waits for approval of the protected `release`
    environment. Review the run and approve it in the run page ("Review
    deployments"). Nothing is pushed before this approval.
-5. After approval the job builds both images for `linux/amd64` and `linux/arm64`,
+5. After approval the job builds the image for `linux/amd64` and `linux/arm64`,
    pushes the tags above with a BuildKit SBOM and `mode=max` provenance, adds a
    GitHub build-provenance attestation for each digest, and writes the pushed
    digests to the run summary.
 6. The first time only: GHCR creates the package as private. In the organization's
-   packages, open each of `payloadbay` and `payloadbay-migrator`, link it to the
+   packages, open the `payloadbay` package, link it to the
    repository if it is not already, and set the visibility to public (Package
    settings, Danger Zone, Change visibility). This cannot be done from the
    workflow and stays public afterwards.
@@ -112,8 +110,8 @@ The image labels carry the source repository, version, revision and the license
 
 ## Pin a version or a digest
 
-Operators set `PAYLOADBAY_IMAGE` and `PAYLOADBAY_MIGRATOR_IMAGE` for
-`deploy/compose.single.image.yml` to the same release, either by version or by
+Operators set `PAYLOADBAY_IMAGE` for
+`deploy/compose.single.image.yml` to a release, either by version or by
 version and digest:
 
 ```text
@@ -132,7 +130,7 @@ Images are immutable per version, so a rollback is a redeploy of an earlier one.
    the image is refused, so an older image works only against a database the older
    version created or one restored from a backup taken before the upgrade
    (see [upgrades](../deployment/upgrades.md) and [backup](../deployment/backup.md)).
-2. Set `PAYLOADBAY_IMAGE` and `PAYLOADBAY_MIGRATOR_IMAGE` to the earlier version
+2. Set `PAYLOADBAY_IMAGE` to the earlier version
    (or its digest) and redeploy.
 3. A bad release stays published for history. Mark the GitHub release as a
    prerelease or edit its notes with the problem and the version to use instead,
@@ -154,4 +152,4 @@ These settings live in GitHub and are not enforced by the repository files:
    maintainer account. Add a second reviewer and enable "Prevent self-review"
    once there is one.
 2. Add a tag ruleset so only maintainers can create or delete `v*` tags.
-3. After the first publish, make each GHCR package public once (procedure step 6: set the package public and link it to the repository).
+3. After the first publish, make the GHCR package public once (procedure step 6: set the package public and link it to the repository).

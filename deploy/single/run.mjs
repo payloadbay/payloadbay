@@ -1,8 +1,27 @@
-// Runs the web server and the worker in one container. Either process ending stops the other, so the
+// Applies the committed release migrations, then runs the web server and the worker in one container. A failed
+// migration exits non-zero before anything is served. Either server process ending stops the other, so the
 // container restarts as a unit and never serves requests without a worker behind them.
 import { spawn } from "node:child_process";
 
 const database = process.env.DATABASE_URL;
+
+// The migrator is idempotent: a fresh database is created, an existing one upgraded in order, an up-to-date one left
+// untouched, and a database that is newer than this image or has an inconsistent history is refused.
+const migration = spawn(process.execPath, ["/opt/payloadbay/apps/worker/migrate.mjs", "--directory", "/opt/payloadbay/migrations"], { stdio: "inherit", env: process.env });
+const forward = (signal) => migration.kill(signal);
+process.on("SIGTERM", forward);
+process.on("SIGINT", forward);
+const migrated = await new Promise((resolve) => {
+	migration.on("error", () => resolve(1));
+	migration.on("exit", (code, signal) => resolve(signal ? 1 : (code ?? 1)));
+});
+process.off("SIGTERM", forward);
+process.off("SIGINT", forward);
+if (migrated !== 0) {
+	console.error("Migrations did not complete; not starting the server");
+	process.exit(migrated);
+}
+
 const processes = [
 	{ name: "web", file: "/app/apps/web/server.js", env: { PORT: "3000", DATABASE_URL: database } },
 	// An optional second role keeps the worker's database privileges separate when the operator provisions one.
