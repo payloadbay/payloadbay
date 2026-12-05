@@ -1,8 +1,9 @@
 # Licensing decision record
 
-**Status: open. No decision is recorded here.** This document lays out options,
-trade-offs and a recommendation so the maintainer can decide. It is not legal
-advice; get a lawyer's review before changing the license of published code.
+**Status: decided. AGPL-3.0-only stays; payment and commercial licensing are
+deferred.** This document keeps the options and trade-offs behind the decision.
+It is not legal advice; get a lawyer's review before changing the license of
+published code.
 
 ## Current state
 
@@ -118,6 +119,10 @@ accepts leaving the open-source positioning.
 
 ## Decision
 
-Pending. When the maintainer decides, replace this section with the chosen
-option, the date and the reasoning, and update the README license section,
-package license fields and LICENSE files accordingly.
+- Payload Bay, the website and the Runner stay under `AGPL-3.0-only` (option A).
+- Payment and commercial licensing come later. There is no commercial license,
+  paid tier, license server or payment flow today, and no CLA. Option C and any
+  CLA are revisited when there is a concrete commercial plan, before external
+  contributions need relicensing rights.
+- The option B evaluation for the Runner, `script-sdk` and `contracts`, DCO
+  sign-off and a trademark policy remain open follow-ups.
