@@ -20,7 +20,15 @@ Use `bun run test` for the complete registered suite at a verification milestone
 Run Next-consuming browser/deployment lanes sequentially: they share one local
 standalone build directory. Development PostgreSQL/SMTP/HTTP fixtures use Docker,
 synthetic data, random loopback ports and isolated databases. Tests never need a
-production database or real SMTP account. Ignored run evidence lives under
+production database or real SMTP account.
+
+Every Docker resource the tests create (fixture containers, networks, the locally built
+fixture and executor images) carries the labels `com.payloadbay.test=1` and
+`com.payloadbay.test.run=<run id>`. Teardown removes them on exit, SIGINT and SIGTERM.
+A run that was killed with SIGKILL, or leaked resources before labels existed, can be
+swept with `bun run test:clean`. It removes only labeled or legacy `pab-test-<8 hex>`
+fixture resources older than two hours (`--max-age-hours N`, `--dry-run` to preview,
+`--include-keep` to include the `PAB_TEST_KEEP_FIXTURES` stack). Ignored run evidence lives under
 `test-results/<run-id>`.
 
 `bun run db:push` applies the authoritative Drizzle schema to a disposable
