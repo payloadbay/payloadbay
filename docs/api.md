@@ -163,7 +163,9 @@ Configuration uses the `destinations.configure` permission; reading uses
 
 The dashboard manages the same resources under **Delivery targets** in a project:
 create, edit and delete groups and targets, choose between delivering to the first
-healthy target or to every target, see each target's state, last check and last
+healthy target or to every target, edit the group's routing rules (**Edit routing**:
+conditions, one-target, every-target, random, primary-plus-copy and Runner-first
+actions, and a default), see each target's state, last check and last
 status, and create, replace or revoke a Runner token (shown once, with a copy
 button). A route that forwards to a group is created from **Add ingress route** by
 choosing the group under "Deliver events to"; a group that a route uses lists that
@@ -172,11 +174,11 @@ carry `forward_group_id` / `forwardGroupId` (and the group name) for such routes
 
 | Operation | Purpose |
 | --- | --- |
-| `POST /api/v1/projects/{projectId}/target-groups` | Create a group with an optional `maxWaitSeconds` (60 to 2,592,000, default 86,400) and `mode` (`single`, the default, or `broadcast`). |
+| `POST /api/v1/projects/{projectId}/target-groups` | Create a group with an optional `maxWaitSeconds` (60 to 2,592,000, default 86,400), `mode` (`single`, the default, or `broadcast`), `routingRules` and `defaultAction` (see [Routing rules](#routing-rules)). |
 | `GET /api/v1/projects/{projectId}/target-groups` | List groups with their targets and health state. |
-| `GET`/`PATCH`/`DELETE /api/v1/target-groups/{groupId}` | Read, rename or change the time limit or `mode` of, and delete a group. A group that a route uses cannot be deleted. |
+| `GET`/`PATCH`/`DELETE /api/v1/target-groups/{groupId}` | Read, rename or change the time limit, `mode`, `routingRules` or `defaultAction` of, and delete a group. A group that a route uses cannot be deleted. |
 | `POST /api/v1/target-groups/{groupId}/targets` | Add a target. `kind` is `http` (the default) or `runner`. |
-| `PATCH`/`DELETE /api/v1/targets/{targetId}` | Change or remove a target. A target's kind cannot change. |
+| `PATCH`/`DELETE /api/v1/targets/{targetId}` | Change or remove a target. A target's kind cannot change. A target that a routing rule names cannot be removed (`409 target_in_routing`). |
 | `POST`/`DELETE /api/v1/targets/{targetId}/runner` | Create (or rotate) and revoke the credential of a Runner target. The token is returned once. |
 | `POST /api/v1/projects/{projectId}/forward-endpoints` | Create a route that forwards to a group. The response carries `ingressKey`, the stable ingress URL segment. |
 
@@ -219,7 +221,7 @@ itself is always kept.
 
 **Inspection and replay.** `GET /api/v1/events/{eventId}` lists every delivery
 attempt with its target (name, id and `target_kind`), status and time, and
-`POST /api/v1/events/{eventId}/replay` replays the event through the same group.
+`POST /api/v1/events/{eventId}/replay` replays the event through the same group, to the targets chosen when it arrived unless `reevaluate` is set (see [Routing rules](#routing-rules)).
 
 ### Broadcast mode
 
@@ -268,6 +270,114 @@ once, so each receiver must deduplicate, for example by the provider's event id.
 
 Changing a group's `mode` applies to executions that start afterwards; an execution
 that already kept per-target state finishes in broadcast mode.
+
+### Routing rules
+
+A group can carry an ordered list of **routing rules** and a **default action**.
+They are declarative (no script runs, so they work in hosted mode too) and decide,
+for each event, which targets receive it. Without rules a group behaves exactly as
+described above: `single` delivers to the first healthy target, `broadcast` to every
+target.
+
+`routingRules` is an array of up to 20 rules; the first rule whose condition matches
+the event wins. `defaultAction` applies when no rule matches; `null` or omitted
+means the group `mode` decides. Both are sent on create (`POST`) and update
+(`PATCH`) and returned on every read, and every write that changes them increments
+the group `version`. A `PATCH` that omits them keeps them.
+
+```json
+{
+  "routingRules": [
+    {
+      "name": "Preview 42",
+      "when": { "source": "header", "field": "x-preview", "operator": "equals", "value": "42" },
+      "then": { "type": "target", "target": "<target id>" }
+    },
+    {
+      "when": { "source": "body", "field": "pull_request.number", "operator": "exists" },
+      "then": { "type": "primary_copy", "primary": "<production id>", "copies": ["<runner id>"] }
+    }
+  ],
+  "defaultAction": { "type": "first_healthy", "preferKind": "runner" }
+}
+```
+
+**Conditions** (`when`, one per rule):
+
+| `source` | `field` | Meaning |
+| --- | --- | --- |
+| `header` | A header name (case-insensitive). | The request header of the stored event. |
+| `route` | Not used. | The route's slug, the `slug` of the ingress route that received the event. |
+| `body` | A JSON path such as `pull_request.number` or `items[0].id`. | A field of the stored request body, parsed as JSON. A body that is not JSON has no fields. |
+
+`operator` is `equals`, `not_equals`, `contains` or `exists` (`exists` takes no
+`value` and is not available for `route`). Comparisons are case-sensitive text
+comparisons: numbers and booleans compare as their JSON text, and a JSON array
+`equals` or `contains` when one of its items does. A missing header or field never
+`equals` or `contains` anything, `not_equals` is true for it, and `exists` is false
+for it and for JSON `null`.
+
+**Actions** (`then` and `defaultAction`):
+
+| `type` | Effect |
+| --- | --- |
+| `first_healthy` | The first healthy target by `position`, with failover (the `single` behaviour). `preferKind` (`runner` or `http`) tries targets of that kind first, so `"preferKind": "runner"` means "the connected Runner, otherwise the next healthy target". |
+| `target` | Exactly one named target (`target` is its id). The event waits for that target; it never moves to another one. |
+| `all` | Every enabled target, each with its own state and retries (the `broadcast` behaviour). |
+| `random_healthy` | One target picked at random among the healthy enabled targets (optionally only among `targets`, a list of ids). |
+| `primary_copy` | `primary` receives the event like a single target. Each of `copies` (1 to 5 other targets) also receives it as an independent copy. |
+
+**Prefer a connected Runner.** Targets are tried in `position` order, so a Runner
+target with the lowest position is already preferred while it is connected (its
+health is its presence). To say it explicitly, independent of positions, use
+`{ "type": "first_healthy", "preferKind": "runner" }`; in the dashboard this is
+**Try first: Runner targets, when connected** under the group's routing.
+
+**Copies.** A copy is a separate execution of the same event, with its own queue
+entry, delivery attempts, retries and result, labelled `role: "copy"` and sent with
+an extra `x-payloadbay-delivery-role: copy` header. It follows the group's
+`maxWaitSeconds` and the execution attempt limit, like any delivery. A copy never
+affects the event: the event status, `deliveryState`, delivery counts, the
+`executions` that decide it and the provider's response come from the primary only,
+so a copy that fails, retries or hangs cannot delay or fail the primary. A copy to a
+disabled target is skipped. Copies are still delivered at least once, and each copy
+counts as an execution in usage, like a replay.
+
+**The decision is made once.** When an event is accepted, the group's rules are
+evaluated and the result is stored with the event as `routing_decision`
+(returned as `routing` by `GET /api/v1/events/{eventId}`): which rule matched
+(`ruleIndex`, `ruleName`, or `source` `default`/`mode`), the `action`, the chosen
+`targets` and `copies`, and the group `version` it was made under. Later changes to
+the rules never move an event that already arrived. `GET /api/v1/events/{eventId}`
+also returns `copies` (each copy's execution and state), tags every execution and
+attempt with `role` (`primary` or `copy`), and attempt lists carry `role` too.
+
+- Targets are chosen when the event arrives, using the health at that moment. For
+  `random_healthy` with no healthy target, the pick is made by the worker the first
+  time a target is healthy, then kept.
+- A `target`, `random_healthy` or `primary_copy` primary that becomes unhealthy
+  waits (up to `maxWaitSeconds`); it does not fall back to another target.
+- `all` lists the enabled targets at accept time. `first_healthy` is evaluated when
+  the delivery runs, like `single` mode.
+
+**Replay.** `POST /api/v1/events/{eventId}/replay` and `POST /api/v1/events/replay`
+re-use the stored decision, including its copies, by default, so a replay goes to
+the same targets as the original. Send `"reevaluate": true` to apply the group's
+current rules to the stored event instead; the new decision is stored with the new
+execution (the event keeps its original one). `reevaluate` is part of the replay's
+idempotency check, and `409 routing_unavailable` is returned for a route that does
+not forward to a group.
+
+**Validation.** Writes are rejected with `400 invalid_routing` or a validation error
+when: there are more than 20 rules; a header name is not a valid HTTP token; a body
+path is longer than 200 characters, has more than 10 parts or contains characters
+other than letters, digits, `_`, `$`, `@`, `-` and `[n]` indices; a `value` is empty
+or longer than 1000 characters; `exists` has a `value` or another operator has none;
+`copies` is empty, has more than 5 entries, repeats a target or contains the
+primary; a referenced target is not in the group; or an unknown field is present.
+A new group has no targets yet, so rules that name targets are added with `PATCH`
+after the targets exist. Rules are not scripts and read only the stored headers and
+body; they never run user code.
 
 ## Installation configuration
 

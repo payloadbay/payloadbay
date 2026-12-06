@@ -23,9 +23,23 @@ export const publicationInput = z.object({ expectedVersion: z.number().int().pos
 
 export const activationInput = z.object({ publicationId: z.uuid(), expectedVersion: z.number().int().positive(), archived: z.boolean().optional() }).strict();
 
-export const eventReplayInput = z.object({ publicationPolicy: z.enum(["original", "current", "selected"]).optional(), sourceExecutionId: z.uuid().optional(), publicationId: z.uuid().optional() }).strict();
+export const eventReplayInput = z
+	.object({
+		publicationPolicy: z.enum(["original", "current", "selected"]).optional(),
+		sourceExecutionId: z.uuid().optional(),
+		publicationId: z.uuid().optional(),
+		reevaluate: z.boolean().optional(),
+	})
+	.strict();
 
-export const bulkReplayInput = z.object({ eventIds: z.array(z.uuid()).min(1).max(1000), publicationPolicy: z.enum(["original", "current", "selected"]), publicationId: z.uuid().optional() }).strict();
+export const bulkReplayInput = z
+	.object({
+		eventIds: z.array(z.uuid()).min(1).max(1000),
+		publicationPolicy: z.enum(["original", "current", "selected"]),
+		publicationId: z.uuid().optional(),
+		reevaluate: z.boolean().optional(),
+	})
+	.strict();
 
 export const invitationInput = z
 	.object({

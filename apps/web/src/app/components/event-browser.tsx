@@ -5,12 +5,13 @@ import { Page } from "@components/ui/page-header";
 import { EmptyState, ErrorState, LoadingState, TableSkeleton } from "@components/ui/page-state";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Table, Label, Chip, Select, ListBox, Checkbox, Tabs, Modal, Dropdown } from "@heroui/react";
+import { Button, Table, Label, Chip, Select, ListBox, Checkbox, Description, Tabs, Modal, Dropdown } from "@heroui/react";
 import { IconInbox, IconEye, IconRefresh, IconPlayerPlay } from "@tabler/icons-react";
 import { useFeedbackToast } from "@lib/feedback";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { PublicationPicker } from "@components/publication-picker";
 import { api, ApiFailure } from "@lib/api-client";
+import { routingSummary } from "@lib/routing";
 
 type Summary = {
 	id: string;
@@ -27,6 +28,7 @@ type Summary = {
 type EventPage = { items: Summary[]; nextCursor: string | null };
 type Execution = {
 	id: string;
+	role?: "primary" | "copy";
 	state: string;
 	attempt_number: number;
 	publication_id: string;
@@ -38,6 +40,7 @@ type Attempt = {
 	operation_id: string;
 	target_name?: string | null;
 	target_kind?: "http" | "runner" | null;
+	role?: "primary" | "copy";
 	status_code: number | null;
 	network_error: string | null;
 	started_at: string;
@@ -53,6 +56,22 @@ type DeliveryTarget = {
 	last_status: number | null;
 	last_error: string | null;
 	final_reason: string | null;
+};
+type RoutingDecision = {
+	source: "rule" | "default" | "mode";
+	ruleIndex: number | null;
+	ruleName: string | null;
+	action: string;
+	targets:
+		| {
+				id: string;
+				name: string;
+				kind: "http" | "runner";
+				role: string;
+		  }[]
+		| null;
+	copies: { id: string; name: string; kind: "http" | "runner" }[];
+	unresolved?: true;
 };
 type ProcessingAttempt = {
 	execution_id: string;
@@ -78,6 +97,8 @@ type Detail = {
 	processingAttempts: ProcessingAttempt[];
 	attempts: Attempt[];
 	deliveryTargets?: DeliveryTarget[];
+	routing?: RoutingDecision | null;
+	copies?: { executionId: string; state: string; target: { name: string } | null }[];
 	delivery?: {
 		mode: "broadcast";
 		executionId: string;
@@ -150,6 +171,7 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 	const [attempt, setAttempt] = useState<AttemptDetail | null>(null);
 	const response = useRef<HTMLElement>(null);
 	const [replayVersion, setReplayVersion] = useState("");
+	const [reevaluate, setReevaluate] = useState(false);
 	const [bulkOpen, setBulkOpen] = useState(false);
 	const [selectionOpen, setSelectionOpen] = useState(false);
 	const [selectionState, setSelectionState] = useState("delivery_failed");
@@ -316,6 +338,7 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 		setProcessingKey("");
 		setSelected(id);
 		setReplayVersion("");
+		setReevaluate(false);
 		setDetail(null);
 		setPayload(null);
 		setSelectedAttempt(null);
@@ -364,12 +387,21 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 		setNotice("");
 		try {
 			if (bulk) {
-				const result = await api<{ count: number }>("/events/replay", { method: "POST", idempotencyKey: bulkKey.current, json: { eventIds: selectedIds, publicationPolicy: bulkPolicy, ...(bulkPolicy === "selected" ? { publicationId: bulkVersion } : {}) } });
+				const result = await api<{ count: number }>("/events/replay", {
+					method: "POST",
+					idempotencyKey: bulkKey.current,
+					json: {
+						eventIds: selectedIds,
+						publicationPolicy: bulkPolicy,
+						...(bulkPolicy === "selected" ? { publicationId: bulkVersion } : {}),
+						...(reevaluate ? { reevaluate: true } : {}),
+					},
+				});
 				setNotice(result.count + " events queued for replay.");
 				setBulkOpen(false);
 				setSelectedIds([]);
 			} else {
-				await api("/events/" + selected + "/replay", { method: "POST", idempotencyKey: crypto.randomUUID(), json: { publicationPolicy: "selected", publicationId: replayVersion } });
+				await api("/events/" + selected + "/replay", { method: "POST", idempotencyKey: crypto.randomUUID(), json: { publicationPolicy: "selected", publicationId: replayVersion, ...(reevaluate ? { reevaluate: true } : {}) } });
 				setNotice("Replay queued as a new execution.");
 				setDetail(await api<Detail>("/events/" + selected));
 			}
@@ -812,9 +844,16 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 											<h3 className='font-semibold'>Processing executions</h3>
 											{detail.executions.map((execution) => (
 												<div key={execution.id} className='border-border rounded-lg border p-3'>
-													<Chip size='sm' color={statusColor(execution.state)}>
-														{labels[execution.state]}
-													</Chip>
+													<div className='flex flex-wrap items-center gap-2'>
+														<Chip size='sm' color={statusColor(execution.state)}>
+															{labels[execution.state]}
+														</Chip>
+														{execution.role === "copy" && (
+															<Chip size='sm' variant='soft'>
+																Copy
+															</Chip>
+														)}
+													</div>
 													<p className='text-muted text-xs'>
 														{execution.attempt_number} processing attempts / {execution.id.slice(0, 8)}
 													</p>
@@ -823,6 +862,28 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 											{!detail.executions.length && <p className='text-muted'>This request has no processing executions.</p>}
 										</Tabs.Panel>
 										<Tabs.Panel id='outgoing' className='flex flex-col gap-4 pt-4'>
+											{detail.routing && (
+												<section aria-label='Routing decision' className='flex flex-col gap-2'>
+													<h3 className='font-semibold'>Routing</h3>
+													<p className='text-sm'>{routingSummary(detail.routing)}</p>
+													{detail.copies && detail.copies.length > 0 && (
+														<ul aria-label='Copies' className='flex flex-col gap-1 text-sm'>
+															{detail.copies.map((copy) => (
+																<li key={copy.executionId} className='flex flex-wrap items-center gap-2'>
+																	<Chip size='sm' variant='soft'>
+																		Copy
+																	</Chip>
+																	<span>{copy.target?.name ?? "Unknown target"}</span>
+																	<Chip size='sm' color={statusColor(copy.state)}>
+																		{labels[copy.state] ?? copy.state}
+																	</Chip>
+																</li>
+															))}
+														</ul>
+													)}
+													<p className='text-muted text-xs'>A copy never changes whether this event counts as delivered.</p>
+												</section>
+											)}
 											{detail.delivery && (
 												<section aria-label='Broadcast delivery' className='flex flex-col gap-2'>
 													<div className='flex flex-wrap items-center gap-2'>
@@ -883,12 +944,13 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 													<Select.Popover>
 														<ListBox>
 															{[...detail.attempts].reverse().map((item, index) => (
-																<ListBox.Item key={item.id} id={item.id} textValue={"Attempt " + (index + 1) + " / " + (item.status_code ? "HTTP " + item.status_code : (item.network_error ?? "Pending")) + " / " + (item.target_name ?? item.operation_id)}>
+																<ListBox.Item key={item.id} id={item.id} textValue={"Attempt " + (index + 1) + " / " + (item.status_code ? "HTTP " + item.status_code : (item.network_error ?? "Pending")) + " / " + (item.target_name ?? item.operation_id) + (item.role === "copy" ? " (copy)" : "")}>
 																	<div className='flex min-w-0 flex-col gap-1'>
 																		<div className='flex flex-wrap items-center gap-2'>
 																			<span>
 																				Attempt {index + 1} / {item.target_name ?? item.operation_id}
 																				{item.target_kind === "runner" ? " (Runner)" : ""}
+																				{item.role === "copy" ? " (copy)" : ""}
 																			</span>
 																			<Chip size='sm' color={item.status_code ? (item.status_code >= 200 && item.status_code < 300 ? "success" : "danger") : "default"}>
 																				{item.status_code ? "HTTP " + item.status_code : (item.network_error ?? "Pending")}
@@ -943,6 +1005,17 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 									<div className='flex w-full flex-col gap-3'>
 										<PublicationPicker endpointId={detail.endpointId} originalId={detail.publicationId} value={replayVersion} onChange={setReplayVersion} label='Script version for replay' disabled={busy} />
 										<p className='text-muted text-xs'>Active handles new events. Latest is the newest saved publication. Replay creates a new execution and may repeat external effects.</p>
+										{detail.routing && (
+											<Checkbox variant='secondary' isSelected={reevaluate} onChange={setReevaluate} isDisabled={busy}>
+												<Checkbox.Control>
+													<Checkbox.Indicator />
+												</Checkbox.Control>
+												<Checkbox.Content>
+													<Label>Choose the targets again with the current routing rules</Label>
+													<Description>Off: the replay goes to the targets chosen when the event arrived.</Description>
+												</Checkbox.Content>
+											</Checkbox>
+										)}
 										<Button isDisabled={busy || !replayVersion} onPress={() => void replay(false)}>
 											<IconPlayerPlay size={16} />
 											Replay event
@@ -1067,6 +1140,23 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 										label='Bulk replay script version'
 									/>
 								)}
+								<Checkbox
+									variant='secondary'
+									isSelected={reevaluate}
+									isDisabled={busy}
+									onChange={(next) => {
+										bulkKey.current = crypto.randomUUID();
+										setReevaluate(next);
+									}}
+								>
+									<Checkbox.Control>
+										<Checkbox.Indicator />
+									</Checkbox.Control>
+									<Checkbox.Content>
+										<Label>Choose the targets again with the current routing rules</Label>
+										<Description>Only for events that arrived on a forwarding route. Off: each replay goes to the targets chosen when the event arrived.</Description>
+									</Checkbox.Content>
+								</Checkbox>
 								<p className='text-muted text-xs'>Up to 1000 replayable events per operation. Narrow the filters for larger collections.</p>
 							</Modal.Body>
 							<Modal.Footer>

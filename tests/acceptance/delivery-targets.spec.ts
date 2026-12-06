@@ -236,3 +236,95 @@ test("DT06 a route can forward to a target group and the group lists the route t
 	await expect(page.getByText("A route still sends events to this group.")).toBeVisible();
 	expect((await page.request.get("/api/v1/target-groups/" + seeded.groupId)).status()).toBe(200);
 });
+
+test("DT07 routing rules are edited in order, saved, shown in plain language and kept after a reload", async ({ page }) => {
+	const projectId = await seedProject(page);
+	const seeded = await seedGroup(page, projectId);
+	await page.goto("/projects/" + projectId + "/targets");
+	await expect(page.getByRole("region", { name: "Routing rules for Production" })).toContainText("No rules.");
+
+	await page.getByRole("button", { name: "Edit routing" }).click();
+	const dialog = page.getByRole("dialog", { name: "Routing for Production" });
+	await expect(dialog.getByText("No rules yet.")).toBeVisible();
+	await dialog.getByRole("button", { name: "Add rule" }).click();
+	await dialog.getByLabel("Name (optional)").fill("Preview 42");
+	await dialog.getByRole("textbox", { name: "Header name" }).fill("x-preview");
+	await dialog.getByRole("textbox", { name: "Value" }).fill("42");
+	await chooseOption(dialog.getByRole("group", { name: "Rule 1" }).getByRole("button", { name: /Then/ }), "primary_copy");
+	await expect(dialog.getByRole("checkbox", { name: "Office laptop" })).toBeVisible();
+	await dialog.getByRole("checkbox", { name: "Office laptop" }).check();
+
+	await dialog.getByRole("button", { name: "Add rule" }).click();
+	await chooseOption(dialog.getByRole("group", { name: "Rule 2" }).getByRole("button", { name: /When/ }), "body");
+	await dialog.getByRole("textbox", { name: "Field path" }).fill("pull_request.number");
+	await chooseOption(dialog.getByRole("group", { name: "Rule 2" }).getByRole("button", { name: /Condition/ }), "exists");
+	await expect(dialog.getByRole("textbox", { name: "Value" })).toHaveCount(1);
+	await dialog.getByRole("button", { name: "Move rule 2 up" }).click();
+	await expect(dialog.getByRole("group", { name: "Rule 1" }).getByRole("textbox", { name: "Field path" })).toBeVisible();
+	await dialog.getByRole("button", { name: "Move rule 1 down" }).click();
+	await expect(dialog.getByRole("group", { name: "Rule 1" }).getByRole("textbox", { name: "Header name" })).toBeVisible();
+
+	await chooseOption(dialog.getByRole("group", { name: "When no rule matches" }).getByRole("button", { name: /Then/ }), "first_healthy");
+	await chooseOption(dialog.getByRole("group", { name: "When no rule matches" }).getByRole("button", { name: /Try first/ }), "runner");
+	await dialog.getByRole("button", { name: "Save routing" }).click();
+	await expect(dialog).toHaveCount(0);
+
+	const overview = page.getByRole("region", { name: "Routing rules for Production" });
+	await expect(overview).toContainText("Preview 42");
+	await expect(overview).toContainText('If the header x-preview is "42", send to Primary app and a copy to Office laptop.');
+	await expect(overview).toContainText("If the body field pull_request.number is present");
+	await expect(overview).toContainText("Otherwise: send to the first healthy target, Runner targets first.");
+
+	const saved = await (await page.request.get("/api/v1/target-groups/" + seeded.groupId)).json();
+	expect(saved.routingRules).toHaveLength(2);
+	expect(saved.routingRules[0].then).toEqual({ type: "primary_copy", primary: seeded.httpId, copies: [seeded.runnerId] });
+	expect(saved.defaultAction).toEqual({ type: "first_healthy", preferKind: "runner" });
+
+	await page.reload();
+	await expect(page.getByRole("region", { name: "Routing rules for Production" })).toContainText("Preview 42");
+	await page.getByRole("button", { name: "Delete target Office laptop" }).click();
+	await page.getByRole("alertdialog").getByRole("button", { name: "Delete target" }).click();
+	await expect(page.getByText("A routing rule still uses this target. Remove it from the rules first.")).toBeVisible();
+
+	await page.setViewportSize({ width: 390, height: 844 });
+	await page.getByRole("button", { name: "Cancel" }).click();
+	await page.getByRole("button", { name: "Edit routing" }).click();
+	await expect(page.getByRole("dialog", { name: "Routing for Production" }).getByRole("button", { name: "Save routing" })).toBeVisible();
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("DT08 the event inspector shows which rule matched and which targets were chosen, and replay offers to choose again", async ({ page }) => {
+	const projectId = await seedProject(page);
+	const seeded = await seedGroup(page, projectId);
+	const headers = commandHeaders();
+	const patched = await page.request.patch("/api/v1/target-groups/" + seeded.groupId, {
+		headers,
+		data: {
+			routingRules: [
+				{
+					name: "Preview 42",
+					when: {
+						source: "header",
+						field: "x-preview",
+						operator: "equals",
+						value: "42",
+					},
+					then: { type: "primary_copy", primary: seeded.httpId, copies: [seeded.runnerId] },
+				},
+			],
+		},
+	});
+	expect(patched.status()).toBe(200);
+	const route = await (await page.request.post("/api/v1/projects/" + projectId + "/forward-endpoints", { headers, data: { name: "Orders", slug: "orders", groupId: seeded.groupId } })).json();
+	expect((await page.request.post("/ingress/" + route.ingressKey, { headers: { "x-preview": "42" }, data: { id: 1 } })).status()).toBe(200);
+
+	await page.goto("/projects/" + projectId + "/events");
+	await page.getByRole("button", { name: /Inspect event/ }).click();
+	const inspector = page.getByRole("dialog", { name: "Event inspection", exact: true });
+	await inspector.getByRole("tab", { name: "Outgoing", exact: true }).click();
+	const routing = inspector.getByRole("region", { name: "Routing decision" });
+	await expect(routing).toContainText('Rule 1 "Preview 42" matched. Sent to Primary app, with a copy to Office laptop.');
+	await expect(routing.getByRole("list", { name: "Copies" })).toContainText("Office laptop");
+	await expect(routing).toContainText("A copy never changes whether this event counts as delivered.");
+	await expect(inspector.getByRole("checkbox", { name: /Choose the targets again/ })).not.toBeChecked();
+});

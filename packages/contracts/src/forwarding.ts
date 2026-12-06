@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { actionProblem, routingAction, routingRules } from "./routing.ts";
 
 const headers = z.record(z.string().min(1).max(100), z.string().max(8192));
 const url = z.url().max(2048);
@@ -10,15 +11,29 @@ const name = z.string().trim().min(1).max(100);
  */
 export const targetGroupMode = z.enum(["single", "broadcast"]);
 
-export const targetGroupInput = z
-	.object({
-		name,
-		mode: targetGroupMode.optional(),
-		maxWaitSeconds: z.number().int().min(60).max(2592000).optional(),
-	})
-	.strict();
+const targetGroupFields = z.object({
+	name,
+	mode: targetGroupMode.optional(),
+	maxWaitSeconds: z.number().int().min(60).max(2592000).optional(),
+	/** Ordered routing rules; the first matching rule wins. */
+	routingRules: routingRules.optional(),
+	/** Applied when no rule matches; `null` (or unset) means the group `mode` decides, as before rules existed. */
+	defaultAction: routingAction.nullable().optional(),
+});
 
-export const targetGroupUpdateInput = targetGroupInput.partial();
+function checkActions(input: { routingRules?: { then: Parameters<typeof actionProblem>[0] }[]; defaultAction?: Parameters<typeof actionProblem>[0] | null }, context: z.RefinementCtx) {
+	for (const [index, rule] of (input.routingRules ?? []).entries()) {
+		const problem = actionProblem(rule.then);
+		if (problem) context.addIssue({ code: "custom", path: ["routingRules", index, "then"], message: problem });
+	}
+
+	const problem = input.defaultAction ? actionProblem(input.defaultAction) : undefined;
+	if (problem) context.addIssue({ code: "custom", path: ["defaultAction"], message: problem });
+}
+
+export const targetGroupInput = targetGroupFields.strict().superRefine(checkActions);
+
+export const targetGroupUpdateInput = targetGroupFields.partial().strict().superRefine(checkActions);
 
 const targetCommon = {
 	name,

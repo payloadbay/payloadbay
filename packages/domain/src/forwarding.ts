@@ -8,6 +8,8 @@ import { decryptPrivate, encryptPrivate } from "./private-crypto.ts";
 import { healthSql, runnerStateSql, storedDeliveryHeaders, targetKinds, type TargetRecord } from "./target-kinds.ts";
 import { assertAuthority, type Authority } from "./execution-lease.ts";
 import { appendChange } from "./changes.ts";
+import { actionProblem, actionTargets, routingAction, routingRules, type RoutingAction, type RoutingRule } from "../../contracts/src/routing.ts";
+import { resolveRandom, type RoutingDecision } from "./routing.ts";
 
 /** Forwarding is native: the stored request is delivered as-is, with no sandbox script in the path. */
 
@@ -71,6 +73,49 @@ function groupMode(value: string) {
 	return value;
 }
 
+type GroupRoutingInput = { routingRules?: RoutingRule[]; defaultAction?: RoutingAction | null };
+
+/**
+ * Strict write-side validation of routing: the contract schema (limits, shapes, operators) and then the data it cannot
+ * know: every referenced target must belong to this group.
+ */
+async function validatedRouting(db: Pool | PoolClient, groupId: string | null, input: GroupRoutingInput) {
+	const parsedRules = input.routingRules === undefined ? undefined : routingRules.safeParse(input.routingRules);
+	if (parsedRules && !parsedRules.success) throw new AppError("invalid_routing", 400, parsedRules.error.issues[0].message);
+	const parsedDefault = input.defaultAction ? routingAction.safeParse(input.defaultAction) : undefined;
+	if (parsedDefault && !parsedDefault.success) throw new AppError("invalid_routing", 400, parsedDefault.error.issues[0].message);
+	const rules = parsedRules?.data;
+	const defaultAction = parsedDefault?.data;
+	for (const action of [...(rules ?? []).map((rule) => rule.then), ...(defaultAction ? [defaultAction] : [])]) {
+		const problem = actionProblem(action);
+		if (problem) throw new AppError("invalid_routing", 400, problem);
+	}
+
+	const referenced = [...new Set([...(rules ?? []).flatMap((rule) => actionTargets(rule.then)), ...(defaultAction ? actionTargets(defaultAction) : [])])];
+	if (referenced.length) {
+		const found = groupId ? (await db.query("SELECT id FROM payloadbay.target WHERE group_id=$1 AND id=ANY($2::uuid[])", [groupId, referenced])).rows.length : 0;
+		if (found !== referenced.length) throw new AppError("invalid_routing", 400, "Routing rules can only refer to targets of this group");
+	}
+
+	return { rules, defaultAction };
+}
+
+/** Every target id the stored routing of a group refers to. */
+function referencedTargets(row: Record<string, unknown>) {
+	const rules = (row.routing_rules as RoutingRule[] | null) ?? [];
+	const fallback = row.default_action as RoutingAction | null;
+
+	return new Set([...rules.flatMap((rule) => actionTargets(rule.then)), ...(fallback ? actionTargets(fallback) : [])]);
+}
+
+const groupView = (row: Record<string, unknown>) => ({
+	maxWaitSeconds: row.max_wait_seconds as number,
+	mode: row.mode as GroupMode,
+	routingRules: (row.routing_rules as RoutingRule[]) ?? [],
+	defaultAction: (row.default_action as RoutingAction | null) ?? null,
+	version: row.version as number,
+});
+
 function bounded(value: number | undefined, fallback: number, min: number, max: number, label: string) {
 	const next = value ?? fallback;
 	if (!Number.isInteger(next) || next < min || next > max) throw new AppError("invalid_input", 400, `${label} must be a whole number from ${min} to ${max}`);
@@ -132,7 +177,7 @@ export async function createTargetGroup(
 		name: string;
 		maxWaitSeconds?: number;
 		mode?: GroupMode;
-	},
+	} & GroupRoutingInput,
 ) {
 	if (!input.name.trim() || input.name.length > 100) throw new AppError("invalid_input", 400, "Provide a target group name");
 	const mode = groupMode(input.mode ?? "single");
@@ -140,16 +185,16 @@ export async function createTargetGroup(
 
 	return transaction(pool, async (db) => {
 		await requirePermission(db, actor, { type: "project", id: input.projectId }, "destinations.configure");
-		const group = (await db.query("INSERT INTO payloadbay.target_group(project_id,name,max_wait_seconds,mode) VALUES($1,$2,$3,$4) RETURNING id,project_id,name,max_wait_seconds,mode,version", [input.projectId, input.name.trim(), maxWaitSeconds, mode])).rows[0];
+		// A new group has no targets yet, so only rules that need none (or a default that needs none) can be stored.
+		const routing = await validatedRouting(db, null, input);
+		const group = (await db.query("INSERT INTO payloadbay.target_group(project_id,name,max_wait_seconds,mode,routing_rules,default_action) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,project_id,name,max_wait_seconds,mode,routing_rules,default_action,version", [input.projectId, input.name.trim(), maxWaitSeconds, mode, JSON.stringify(routing.rules ?? []), routing.defaultAction ? JSON.stringify(routing.defaultAction) : null])).rows[0];
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target_group.created',$3)", [actor.userId, input.projectId, group.id]);
 
 		return {
 			id: group.id as string,
 			projectId: group.project_id as string,
 			name: group.name as string,
-			maxWaitSeconds: group.max_wait_seconds as number,
-			mode: group.mode as GroupMode,
-			version: group.version as number,
+			...groupView(group),
 		};
 	}).catch((error) => {
 		if (error?.code === "23505") throw new AppError("name_conflict", 409, "A target group with this name already exists in the project");
@@ -159,15 +204,13 @@ export async function createTargetGroup(
 
 export async function listTargetGroups(pool: Pool, actor: Actor, projectId: string) {
 	await requirePermission(pool, actor, { type: "project", id: projectId }, "metadata.read");
-	const groups = (await pool.query("SELECT id,name,max_wait_seconds,mode,version FROM payloadbay.target_group WHERE project_id=$1 ORDER BY name,id LIMIT 200", [projectId])).rows;
+	const groups = (await pool.query("SELECT id,name,max_wait_seconds,mode,routing_rules,default_action,version FROM payloadbay.target_group WHERE project_id=$1 ORDER BY name,id LIMIT 200", [projectId])).rows;
 	const targets = (await pool.query(`SELECT ${targetColumns} FROM payloadbay.target t JOIN payloadbay.target_group g ON g.id=t.group_id WHERE g.project_id=$1 ORDER BY t.group_id,t.position,t.id`, [projectId])).rows;
 
 	return groups.map((group) => ({
 		id: group.id as string,
 		name: group.name as string,
-		maxWaitSeconds: group.max_wait_seconds as number,
-		mode: group.mode as GroupMode,
-		version: group.version as number,
+		...groupView(group),
 		targets: targets.filter((t) => t.group_id === group.id).map(targetView),
 	}));
 }
@@ -180,9 +223,7 @@ export async function getTargetGroup(pool: Pool, actor: Actor, groupId: string) 
 		id: group.id as string,
 		projectId: group.project_id as string,
 		name: group.name as string,
-		maxWaitSeconds: group.max_wait_seconds as number,
-		mode: group.mode as GroupMode,
-		version: group.version as number,
+		...groupView(group),
 		targets: targets.map(targetView),
 	};
 }
@@ -195,7 +236,7 @@ export async function updateTargetGroup(
 		name?: string;
 		maxWaitSeconds?: number;
 		mode?: GroupMode;
-	},
+	} & GroupRoutingInput,
 ) {
 	return transaction(pool, async (db) => {
 		const group = await groupFor(db, actor, input.id, "destinations.configure");
@@ -203,15 +244,16 @@ export async function updateTargetGroup(
 		if (!name || name.length > 100) throw new AppError("invalid_input", 400, "Provide a target group name");
 		const maxWaitSeconds = bounded(input.maxWaitSeconds, group.max_wait_seconds, 60, 2592000, "Time limit");
 		const mode = input.mode === undefined ? (group.mode as GroupMode) : groupMode(input.mode);
-		const updated = (await db.query("UPDATE payloadbay.target_group SET name=$2,max_wait_seconds=$3,mode=$4,version=version+1 WHERE id=$1 RETURNING id,name,max_wait_seconds,mode,version", [input.id, name, maxWaitSeconds, mode])).rows[0];
+		const routing = await validatedRouting(db, input.id, input);
+		const rules = routing.rules ?? group.routing_rules;
+		const defaultAction = input.defaultAction === undefined ? group.default_action : (routing.defaultAction ?? null);
+		const updated = (await db.query("UPDATE payloadbay.target_group SET name=$2,max_wait_seconds=$3,mode=$4,routing_rules=$5,default_action=$6,version=version+1 WHERE id=$1 RETURNING id,name,max_wait_seconds,mode,routing_rules,default_action,version", [input.id, name, maxWaitSeconds, mode, JSON.stringify(rules), defaultAction ? JSON.stringify(defaultAction) : null])).rows[0];
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target_group.updated',$3)", [actor.userId, group.project_id, group.id]);
 
 		return {
 			id: updated.id as string,
 			name: updated.name as string,
-			maxWaitSeconds: updated.max_wait_seconds as number,
-			mode: updated.mode as GroupMode,
-			version: updated.version as number,
+			...groupView(updated),
 		};
 	}).catch((error) => {
 		if (error?.code === "23505") throw new AppError("name_conflict", 409, "A target group with this name already exists in the project");
@@ -302,6 +344,7 @@ export async function removeTarget(pool: Pool, actor: Actor, targetId: string) {
 		const current = (await db.query("SELECT group_id FROM payloadbay.target WHERE id=$1 FOR UPDATE", [targetId])).rows[0];
 		if (!current) throw new AppError("not_found", 404, "Target unavailable");
 		const group = await groupFor(db, actor, current.group_id, "destinations.configure");
+		if (referencedTargets(group).has(targetId)) throw new AppError("target_in_routing", 409, "Remove this target from the group's routing rules before deleting it");
 		await db.query("DELETE FROM payloadbay.target WHERE id=$1", [targetId]);
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target.deleted',$3)", [actor.userId, group.project_id, targetId]);
 	});
@@ -367,7 +410,16 @@ function classify(status: number | undefined): "delivered" | "rejected" | "targe
 	return "rejected";
 }
 
-function forwardedHeaders(stored: Record<string, string>, overrides: Record<string, string> | null, ids: { eventId: string; executionId: string; attempt: number }) {
+function forwardedHeaders(
+	stored: Record<string, string>,
+	overrides: Record<string, string> | null,
+	ids: {
+		eventId: string;
+		executionId: string;
+		attempt: number;
+		role?: "primary" | "copy";
+	},
+) {
 	const headers = new Headers();
 	for (const [name, value] of Object.entries(stored)) {
 		if (hopHeaders.has(name.toLowerCase())) continue;
@@ -382,6 +434,8 @@ function forwardedHeaders(stored: Record<string, string>, overrides: Record<stri
 	headers.set("x-payloadbay-event-id", ids.eventId);
 	headers.set("x-payloadbay-delivery-id", ids.executionId);
 	headers.set("x-payloadbay-attempt", String(ids.attempt));
+	// A receiver can tell a copy from the delivery that decides the event.
+	if (ids.role === "copy") headers.set("x-payloadbay-delivery-role", "copy");
 
 	return headers;
 }
@@ -397,6 +451,8 @@ type ForwardContext = {
 	expired: boolean;
 	group_id: string;
 	mode: GroupMode;
+	role: "primary" | "copy";
+	routing_decision: RoutingDecision | null;
 };
 
 type ForwardOptions = {
@@ -417,6 +473,7 @@ async function deliverOnce(pool: Pool, options: ForwardOptions, context: Forward
 		eventId: context.event_id,
 		executionId: context.execution_id,
 		attempt: attemptNumber,
+		role: context.role,
 	});
 	await transaction(pool, async (db) => {
 		await assertAuthority(db, authority, true);
@@ -456,7 +513,7 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 	const { authority } = options;
 	const context = (
 		await pool.query(
-			`SELECT x.id AS execution_id,x.attempt_number,x.max_attempts,e.id AS event_id,e.original_body,e.headers,e.request_method,e.endpoint_id,
+			`SELECT x.id AS execution_id,x.attempt_number,x.max_attempts,e.id AS event_id,e.original_body,e.headers,e.request_method,e.endpoint_id,x.role,COALESCE(x.routing_decision,e.routing_decision) AS routing_decision,
  (clock_timestamp()-e.received_at)>make_interval(secs=>g.max_wait_seconds) AS expired,g.id AS group_id,
  CASE WHEN g.mode='broadcast' OR EXISTS(SELECT 1 FROM payloadbay.execution_target et WHERE et.execution_id=x.id) THEN 'broadcast' ELSE 'single' END AS mode
  FROM payloadbay.execution x JOIN payloadbay.event e ON e.id=x.event_id JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.target_group g ON g.id=ep.forward_group_id WHERE x.id=$1`,
@@ -464,10 +521,25 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 		)
 	).rows[0] as (ForwardContext & { endpoint_id: string }) | undefined;
 	if (!context) return { kind: "fail", reason: "forward_group_unavailable" };
-	if (context.mode === "broadcast") return broadcastEvent(pool, options, context);
+	// An execution without a stored decision (created before routing existed) follows the group mode, as it always did.
+	let decision = context.routing_decision;
+	if (decision?.unresolved) {
+		if (context.expired) return { kind: "fail", reason: "delivery_time_limit" };
+		// The random pick found no healthy target when the event was accepted; pick once, now, and keep the choice.
+		const resolved = await resolveRandom(pool, context.group_id, decision);
+		if (!resolved) return { kind: "defer", delayMs: options.defaultDeferMs ?? 5000 };
+		await pool.query("UPDATE payloadbay.execution SET routing_decision=$2 WHERE id=$1", [authority.executionId, JSON.stringify(resolved)]);
+		decision = resolved;
+	}
+
+	if (decision ? decision.delivery === "fanout" : context.mode === "broadcast") return broadcastEvent(pool, options, context, decision?.targets ?? null);
 	if (context.expired) return { kind: "fail", reason: "delivery_time_limit" };
+	const restricted = decision?.targets?.map((target) => target.id) ?? null;
+	if (restricted && !(await pool.query("SELECT 1 FROM payloadbay.target WHERE group_id=$1 AND id=ANY($2::uuid[]) LIMIT 1", [context.group_id, restricted])).rowCount) return { kind: "fail", reason: "target_removed" };
 	// Health is read per target by kind: a probe result for HTTP, Runner connectivity for a Runner.
-	const targets = (await pool.query(`SELECT t.id,t.name,t.kind,t.delivery_url,t.delivery_headers,t.delivery_timeout_ms,t.health_interval_seconds,${healthSql("t")} AS healthy FROM payloadbay.target t WHERE t.group_id=$1 AND t.enabled ORDER BY t.position,t.id`, [context.group_id])).rows as TargetRecord[];
+	const targets = (await pool.query(`SELECT t.id,t.name,t.kind,t.position,t.delivery_url,t.delivery_headers,t.delivery_timeout_ms,t.health_interval_seconds,${healthSql("t")} AS healthy FROM payloadbay.target t WHERE t.group_id=$1 AND t.enabled AND ($2::uuid[] IS NULL OR t.id=ANY($2::uuid[])) ORDER BY t.position,t.id`, [context.group_id, restricted])).rows as (TargetRecord & { position: number })[];
+	// "Prefer a connected Runner" (or HTTP) is a stable reordering: the preferred kind first, position within each kind.
+	if (decision?.preferKind) targets.sort((a, b) => Number(b.kind === decision.preferKind) - Number(a.kind === decision.preferKind) || a.position - b.position);
 
 	for (const target of targets.filter((t) => t.healthy)) {
 		const { outcome, status, networkError } = await deliverOnce(pool, options, context, target, context.attempt_number);
@@ -509,9 +581,11 @@ type OpenTarget = TargetRecord & {
  * target is open: complete if every target was delivered, otherwise failed as `partial_delivery` (some delivered)
  * or `delivery_failed` (none delivered).
  */
-async function broadcastEvent(pool: Pool, options: ForwardOptions, context: ForwardContext): Promise<ForwardOutcome> {
+async function broadcastEvent(pool: Pool, options: ForwardOptions, context: ForwardContext, chosen: { id: string; name: string; kind: string }[] | null): Promise<ForwardOutcome> {
 	const id = context.execution_id;
-	await pool.query("INSERT INTO payloadbay.execution_target(execution_id,target_id,target_name,target_kind) SELECT $1,t.id,t.name,t.kind FROM payloadbay.target t WHERE t.group_id=$2 AND t.enabled AND NOT EXISTS(SELECT 1 FROM payloadbay.execution_target et WHERE et.execution_id=$1) ON CONFLICT DO NOTHING", [id, context.group_id]);
+	// The set is the routing decision's targets when there is one, otherwise the group's enabled targets right now.
+	if (chosen) await pool.query("INSERT INTO payloadbay.execution_target(execution_id,target_id,target_name,target_kind) SELECT $1,c.id,c.name,c.kind FROM jsonb_to_recordset($2::jsonb) AS c(id uuid,name text,kind text) WHERE NOT EXISTS(SELECT 1 FROM payloadbay.execution_target et WHERE et.execution_id=$1) ON CONFLICT DO NOTHING", [id, JSON.stringify(chosen)]);
+	else await pool.query("INSERT INTO payloadbay.execution_target(execution_id,target_id,target_name,target_kind) SELECT $1,t.id,t.name,t.kind FROM payloadbay.target t WHERE t.group_id=$2 AND t.enabled AND NOT EXISTS(SELECT 1 FROM payloadbay.execution_target et WHERE et.execution_id=$1) ON CONFLICT DO NOTHING", [id, context.group_id]);
 	if (context.expired) await pool.query("UPDATE payloadbay.execution_target SET state='failed',final_reason='delivery_time_limit',updated_at=clock_timestamp() WHERE execution_id=$1 AND state IN ('pending','retry_wait')", [id]);
 	const open = (
 		await pool.query(

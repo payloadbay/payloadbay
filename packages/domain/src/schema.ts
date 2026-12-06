@@ -314,6 +314,10 @@ export const targetGroup = domain.table(
 		name: text("name").notNull(),
 		maxWaitSeconds: integer("max_wait_seconds").notNull().default(86400),
 		mode: text("mode").notNull().default("single"),
+		/** Ordered declarative routing rules (see contracts/routing); the first matching rule decides. */
+		routingRules: jsonb("routing_rules").notNull().default([]),
+		/** Action when no rule matches; null means the group `mode` decides. */
+		defaultAction: jsonb("default_action"),
 		version: integer("version").notNull().default(1),
 		createdAt: time("created_at").notNull().defaultNow(),
 	},
@@ -547,6 +551,8 @@ export const event = domain.table(
 		contentType: text("content_type").notNull(),
 		acceptedBody: bytes("accepted_body").notNull(),
 		metadata: jsonb("metadata").notNull().default({}),
+		/** The routing decision made when the event was accepted (forwarding routes only); immutable like the event. */
+		routingDecision: jsonb("routing_decision"),
 		derivedFromEventId: uuid("derived_from_event_id").references((): AnyPgColumn => event.id),
 	},
 	(t) => [
@@ -581,6 +587,12 @@ export const execution = domain.table(
 		endpointId: uuid("endpoint_id").notNull(),
 		publicationId: uuid("publication_id").notNull(),
 		replayOfId: uuid("replay_of_id").references((): AnyPgColumn => execution.id),
+		/** `primary` decides the event's outcome; a `copy` is an independent best-effort delivery of the same event. */
+		role: text("role").notNull().default("primary"),
+		/** The primary execution a copy belongs to (not a foreign key: retention deletes an event's executions together). */
+		copyOfId: uuid("copy_of_id"),
+		/** The routing decision this execution delivers by. A replay copies it, or re-evaluates it on request. */
+		routingDecision: jsonb("routing_decision"),
 		state: text("state").notNull().default("queued"),
 		attemptNumber: integer("attempt_number").notNull().default(0),
 		maxAttempts: integer("max_attempts").notNull().default(5),
@@ -595,6 +607,7 @@ export const execution = domain.table(
 		foreignKey({ name: "execution_event_endpoint", columns: [t.eventId, t.endpointId], foreignColumns: [event.id as AnyPgColumn, event.endpointId as AnyPgColumn] }),
 		foreignKey({ name: "execution_publication_endpoint", columns: [t.publicationId, t.endpointId], foreignColumns: [publication.id as AnyPgColumn, publication.endpointId as AnyPgColumn] }),
 		unique("execution_id_endpoint").on(t.id, t.endpointId),
+		check("execution_role", sql`${t.role} IN ('primary','copy')`),
 		check("execution_state", sql`${t.state} IN ('queued','running','succeeded','retry_wait','failed_terminal')`),
 		check("execution_generation", sql`${t.dispatchGeneration}>0`),
 		check("execution_max_attempts", sql`${t.maxAttempts} BETWEEN 1 AND 20`),

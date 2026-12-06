@@ -109,6 +109,22 @@ hexadecimal digest derived from the execution, not the execution identifier an H
 target receives; it is stable per execution for a given target kind. An explicit
 replay is a new execution with a new key.
 
+## Prefer the Runner when it is connected
+
+A group tries its targets in `position` order, and a Runner target is healthy only
+while its Runner is connected. Putting the Runner target first therefore already
+means "deliver to the Runner when it is connected, otherwise to the next healthy
+target". To state it independent of positions, give the group the default action
+`{ "type": "first_healthy", "preferKind": "runner" }` (dashboard: Edit routing,
+"When no rule matches", Try first: Runner targets, when connected), or use that action
+in a rule, for example for events with a particular header.
+
+To receive only a **copy** of the traffic that production already receives, use a
+`primary_copy` action with the production target as `primary` and the Runner target
+in `copies`. The copy has its own deliveries and retries, and a disconnected or
+failing Runner never changes whether the event counts as delivered. See
+[Routing rules](../api.md#routing-rules).
+
 ## Attempts
 
 Every delivery attempt is recorded with its target. `GET /api/v1/events/{eventId}`
@@ -119,10 +135,11 @@ attempts show the reason above in `network_error`.
 ## Limits
 
 - One Runner credential and connection per target. Several Runners behind one
-  target, fan-out to several targets, and load balancing beyond priority order are
-  not supported.
+  target are not supported. Fan-out to several targets, copies, conditional
+  routing and a random healthy target are group settings; see
+  [Routing rules](../api.md#routing-rules).
 - Request and response bodies for Runner targets are bounded by the Runner
   protocol (the stored request up to the ingress limit, the reported response up to
   64 KiB).
-- There is no dashboard form for Runner targets yet; configure them through the
-  API.
+- Runner targets are created in the dashboard under **Delivery targets** or through
+  the API.

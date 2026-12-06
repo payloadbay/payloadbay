@@ -1,8 +1,8 @@
 "use client";
 
 import { use, useCallback, useEffect, useState, type FormEvent } from "react";
-import { AlertDialog, Button, Checkbox, Chip, Description, FieldError, Form, Input, Label, Modal, NumberField, Radio, RadioGroup, Switch, Table, TextArea, TextField, toast } from "@heroui/react";
-import { IconCheck, IconCopy, IconKey, IconPencil, IconPlus, IconTarget, IconTrash } from "@tabler/icons-react";
+import { AlertDialog, Button, Checkbox, CheckboxGroup, Chip, Description, FieldError, Form, Input, Label, ListBox, Modal, NumberField, Radio, RadioGroup, Select, Switch, Table, TextArea, TextField, toast } from "@heroui/react";
+import { IconArrowDown, IconArrowUp, IconCheck, IconCopy, IconKey, IconPencil, IconPlus, IconRoute, IconTarget, IconTrash } from "@tabler/icons-react";
 import { Page } from "@components/ui/page-header";
 import { PageSection } from "@components/ui/page-section";
 import { EmptyState, ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
@@ -11,6 +11,7 @@ import { DurationField } from "@components/duration-field";
 import { api, ApiFailure } from "@lib/api-client";
 import { durationUnits, formatDuration } from "@lib/duration";
 import { parseHeaderLines } from "@lib/header-lines";
+import { describeAction, describeCondition, lowerFirst, type RoutingAction, type RoutingCondition, type RoutingRule } from "@lib/routing";
 import type { ProjectSummary } from "@types";
 
 type Mode = "single" | "broadcast";
@@ -45,6 +46,8 @@ type Group = {
 	name: string;
 	maxWaitSeconds: number;
 	mode: Mode;
+	routingRules: RoutingRule[];
+	defaultAction: RoutingAction | null;
 	version: number;
 	targets: Target[];
 };
@@ -93,6 +96,7 @@ export default function TargetsPage({ params }: { params: Promise<{ projectId: s
 	const [failure, setFailure] = useState<{ message: string; forbidden: boolean } | null>(null);
 
 	const [groupForm, setGroupForm] = useState<{ group?: Group } | null>(null);
+	const [routingFor, setRoutingFor] = useState<Group | null>(null);
 	const [targetForm, setTargetForm] = useState<{ group: Group; target?: Target } | null>(null);
 	const [runnerFor, setRunnerFor] = useState<{ target: Target; token?: string } | null>(null);
 	const [confirming, setConfirming] = useState<{
@@ -168,7 +172,14 @@ export default function TargetsPage({ params }: { params: Promise<{ projectId: s
 			title: `Delete ${target.name}?`,
 			body: "It stops receiving events. Events already received are kept.",
 			action: "Delete target",
-			run: () => api("/targets/" + target.id, { method: "DELETE" }),
+			run: async () => {
+				try {
+					await api("/targets/" + target.id, { method: "DELETE" });
+				} catch (cause) {
+					if (cause instanceof ApiFailure && cause.code === "target_in_routing") throw new Error("A routing rule still uses this target. Remove it from the rules first.");
+					throw cause;
+				}
+			},
 		});
 	}
 
@@ -313,6 +324,7 @@ export default function TargetsPage({ params }: { params: Promise<{ projectId: s
 								}
 							/>
 						)}
+						<RoutingOverview group={group} canEdit={canEdit} onEdit={() => setRoutingFor(group)} />
 					</PageSection>
 				);
 			})}
@@ -323,6 +335,16 @@ export default function TargetsPage({ params }: { params: Promise<{ projectId: s
 					onClose={() => setGroupForm(null)}
 					onSaved={() => {
 						setGroupForm(null);
+						void load();
+					}}
+				/>
+			)}
+			{routingFor && (
+				<RoutingDialog
+					group={routingFor}
+					onClose={() => setRoutingFor(null)}
+					onSaved={() => {
+						setRoutingFor(null);
 						void load();
 					}}
 				/>
@@ -394,10 +416,11 @@ type FormModalProps = {
 	title: string;
 	onClose: () => void;
 	busy: boolean;
+	wide?: boolean;
 	children: React.ReactNode;
 };
 
-function FormModal({ title, onClose, busy, children }: FormModalProps) {
+function FormModal({ title, onClose, busy, wide, children }: FormModalProps) {
 	return (
 		<Modal
 			isOpen
@@ -406,8 +429,8 @@ function FormModal({ title, onClose, busy, children }: FormModalProps) {
 			}}
 		>
 			<Modal.Backdrop>
-				<Modal.Container placement='auto' size='lg'>
-					<Modal.Dialog aria-label={title} className='max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto'>
+				<Modal.Container placement='auto' size={wide ? "cover" : "lg"}>
+					<Modal.Dialog aria-label={title} className={"max-h-[calc(100dvh-2rem)] w-full overflow-y-auto " + (wide ? "max-w-3xl" : "max-w-lg")}>
 						<Modal.CloseTrigger />
 						<Modal.Header>
 							<Modal.Heading>{title}</Modal.Heading>
@@ -780,6 +803,306 @@ function RunnerDialog({ target, initialToken, onClose, onChanged, onRevoke }: Ru
 			) : (
 				<DialogFooter submitLabel={hasCredential ? "Generate new token" : "Generate token"} onSubmit={() => void generate()} busy={busy} onCancel={onClose} cancelLabel='Close' />
 			)}
+		</FormModal>
+	);
+}
+
+function nameOfTarget(group: Group) {
+	return (id: string) => group.targets.find((target) => target.id === id)?.name ?? "a removed target";
+}
+
+function RoutingOverview({ group, canEdit, onEdit }: { group: Group; canEdit: boolean; onEdit: () => void }) {
+	const nameOf = nameOfTarget(group);
+	const empty = group.routingRules.length === 0 && !group.defaultAction;
+
+	return (
+		<section aria-label={"Routing rules for " + group.name} className='border-separator mt-4 flex flex-col gap-2 border-t pt-4'>
+			<div className='flex flex-wrap items-center justify-between gap-2'>
+				<h3 className='font-semibold'>Routing rules</h3>
+				{canEdit && group.targets.length > 0 && (
+					<Button size='sm' variant='secondary' onPress={onEdit}>
+						<IconRoute size={16} aria-hidden='true' />
+						Edit routing
+					</Button>
+				)}
+			</div>
+			{empty ? (
+				<p className='text-muted text-sm'>No rules. {modeLabels[group.mode].description} Add rules to send some events to a different target, to copy events to another target, or to pick a healthy target at random.</p>
+			) : (
+				<>
+					<ol className='flex list-decimal flex-col gap-1 pl-5 text-sm'>
+						{group.routingRules.map((rule, index) => (
+							<li key={index}>
+								{rule.name && <span className='font-medium'>{rule.name}: </span>}
+								If {lowerFirst(describeCondition(rule.when))}, {lowerFirst(describeAction(rule.then, nameOf))}.
+							</li>
+						))}
+					</ol>
+					<p className='text-sm'>Otherwise: {lowerFirst(group.defaultAction ? describeAction(group.defaultAction, nameOf) : modeLabels[group.mode].title)}.</p>
+				</>
+			)}
+		</section>
+	);
+}
+
+type Option = { id: string; label: string; disabled?: boolean };
+
+type ChoiceProps = {
+	label: string;
+	value: string;
+	onChange: (next: string) => void;
+	options: Option[];
+};
+
+function Choice({ label, value, onChange, options }: ChoiceProps) {
+	return (
+		<Select fullWidth variant='secondary' value={value} onChange={(key) => onChange(String(key ?? ""))}>
+			<Label>{label}</Label>
+			<Select.Trigger>
+				<Select.Value />
+				<Select.Indicator />
+			</Select.Trigger>
+			<Select.Popover>
+				<ListBox>
+					{options.map((option) => (
+						<ListBox.Item key={option.id} id={option.id} textValue={option.label} isDisabled={option.disabled}>
+							{option.label}
+							<ListBox.ItemIndicator />
+						</ListBox.Item>
+					))}
+				</ListBox>
+			</Select.Popover>
+		</Select>
+	);
+}
+
+const sourceOptions: Option[] = [
+	{ id: "header", label: "A header of the request" },
+	{ id: "route", label: "The route that received it" },
+	{ id: "body", label: "A field in the JSON body" },
+];
+
+const operatorOptions: Option[] = [
+	{ id: "equals", label: "is" },
+	{ id: "not_equals", label: "is not" },
+	{ id: "contains", label: "contains" },
+	{ id: "exists", label: "is present" },
+];
+
+function ConditionFields({ condition, onChange }: { condition: RoutingCondition; onChange: (next: RoutingCondition) => void }) {
+	const source = condition.source;
+	const operators = source === "route" ? operatorOptions.filter((option) => option.id !== "exists") : operatorOptions;
+
+	return (
+		<div className='grid gap-3 sm:grid-cols-2'>
+			<Choice
+				label='When'
+				value={source}
+				options={sourceOptions}
+				onChange={(next) => {
+					const nextSource = next as RoutingCondition["source"];
+					onChange({
+						source: nextSource,
+						...(nextSource === "route" ? {} : { field: "" }),
+						operator: nextSource === "route" && condition.operator === "exists" ? "equals" : condition.operator,
+						value: condition.value ?? "",
+					});
+				}}
+			/>
+			{source !== "route" && (
+				<TextField isRequired value={condition.field ?? ""} onChange={(field) => onChange({ ...condition, field })} maxLength={200}>
+					<Label>{source === "header" ? "Header name" : "Field path"}</Label>
+					<Input variant='secondary' placeholder={source === "header" ? "x-preview" : "pull_request.number"} />
+					<FieldError />
+				</TextField>
+			)}
+			<Choice label='Condition' value={condition.operator} options={operators} onChange={(operator) => onChange({ ...condition, operator: operator as RoutingCondition["operator"] })} />
+			{condition.operator !== "exists" && (
+				<TextField isRequired value={condition.value ?? ""} onChange={(value) => onChange({ ...condition, value })} maxLength={1000}>
+					<Label>Value</Label>
+					<Input variant='secondary' />
+					<FieldError />
+				</TextField>
+			)}
+		</div>
+	);
+}
+
+function actionOptions(group: Group, withGroupSetting: boolean): Option[] {
+	return [...(withGroupSetting ? [{ id: "group", label: "Use the group setting" }] : []), { id: "first_healthy", label: "Send to the first healthy target" }, { id: "target", label: "Send to one specific target" }, { id: "all", label: "Send to every target" }, { id: "random_healthy", label: "Send to one healthy target at random" }, { id: "primary_copy", label: "Send to a main target and copy to others", disabled: group.targets.length < 2 }];
+}
+
+type ActionFieldsProps = {
+	group: Group;
+	action: RoutingAction | null;
+	onChange: (next: RoutingAction | null) => void;
+	withGroupSetting?: boolean;
+	label: string;
+};
+
+function ActionFields({ group, action, onChange, withGroupSetting = false, label }: ActionFieldsProps) {
+	const targets = group.targets.map((target) => ({ id: target.id, label: target.name + (target.kind === "runner" ? " (Runner)" : "") }));
+	const first = group.targets[0]?.id ?? "";
+
+	function change(type: string) {
+		if (type === "group") onChange(null);
+		else if (type === "first_healthy" || type === "all" || type === "random_healthy") onChange({ type });
+		else if (type === "target") onChange({ type, target: first });
+		else onChange({ type: "primary_copy", primary: first, copies: group.targets[1] ? [group.targets[1].id] : [] });
+	}
+
+	return (
+		<div className='flex flex-col gap-3'>
+			<Choice label={label} value={action?.type ?? "group"} options={actionOptions(group, withGroupSetting)} onChange={change} />
+			{action?.type === "first_healthy" && (
+				<Choice
+					label='Try first'
+					value={action.preferKind ?? "position"}
+					options={[
+						{ id: "position", label: "By priority only" },
+						{ id: "runner", label: "Runner targets, when connected" },
+						{ id: "http", label: "Targets with a web address" },
+					]}
+					onChange={(next) => onChange({ type: "first_healthy", ...(next === "position" ? {} : { preferKind: next as "runner" | "http" }) })}
+				/>
+			)}
+			{action?.type === "target" && <Choice label='Target' value={action.target} options={targets} onChange={(target) => onChange({ type: "target", target })} />}
+			{action?.type === "primary_copy" && (
+				<>
+					<Choice label='Main target' value={action.primary} options={targets} onChange={(primary) => onChange({ type: "primary_copy", primary, copies: action.copies.filter((id) => id !== primary) })} />
+					<CheckboxGroup variant='secondary' value={action.copies} onChange={(copies) => onChange({ type: "primary_copy", primary: action.primary, copies: copies.slice(0, 5) })}>
+						<Label>Also send a copy to</Label>
+						{targets
+							.filter((target) => target.id !== action.primary)
+							.map((target) => (
+								<Checkbox key={target.id} value={target.id}>
+									<Checkbox.Control>
+										<Checkbox.Indicator />
+									</Checkbox.Control>
+									<Checkbox.Content>
+										<Label>{target.label}</Label>
+									</Checkbox.Content>
+								</Checkbox>
+							))}
+						<Description>The main target decides whether the event counts as delivered. A copy never changes that, even when it fails.</Description>
+					</CheckboxGroup>
+				</>
+			)}
+		</div>
+	);
+}
+
+type DraftRule = RoutingRule & { key: string };
+
+function RoutingDialog({ group, onClose, onSaved }: { group: Group; onClose: () => void; onSaved: () => void }) {
+	const draft = (rule: RoutingRule): DraftRule => ({ ...rule, key: crypto.randomUUID() });
+
+	const [rules, setRules] = useState<DraftRule[]>(() => group.routingRules.map(draft));
+	const [fallback, setFallback] = useState<RoutingAction | null>(group.defaultAction);
+	const [busy, setBusy] = useState(false);
+
+	const limit = 20;
+
+	function update(index: number, next: Partial<RoutingRule>) {
+		setRules((current) => current.map((rule, position) => (position === index ? { ...rule, ...next } : rule)));
+	}
+
+	function move(index: number, by: number) {
+		setRules((current) => {
+			const next = [...current];
+			const [moved] = next.splice(index, 1);
+			next.splice(index + by, 0, moved);
+
+			return next;
+		});
+	}
+
+	async function submit(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		setBusy(true);
+		try {
+			const routingRules = rules.map(({ name, when, then }) => ({
+				...(name?.trim() ? { name: name.trim() } : {}),
+				when: {
+					source: when.source,
+					...(when.source === "route" ? {} : { field: when.field }),
+					operator: when.operator,
+					...(when.operator === "exists" ? {} : { value: when.value }),
+				},
+				then,
+			}));
+			await api("/target-groups/" + group.id, { method: "PATCH", json: { routingRules, defaultAction: fallback } });
+			onSaved();
+		} catch (cause) {
+			toast.danger("The routing rules could not be saved", { description: failureMessage(cause, "Try again."), timeout: 8000 });
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	return (
+		<FormModal title={"Routing for " + group.name} onClose={onClose} busy={busy} wide>
+			<Modal.Body>
+				<Form id='routing-form' onSubmit={submit} className='flex flex-col gap-4'>
+					<p className='text-muted text-sm'>Rules are checked from the top. The first rule that matches decides where the event goes. The choice is made when the event arrives and is kept when you replay it.</p>
+					{rules.length === 0 && <p className='text-sm'>No rules yet. Every event follows the setting below.</p>}
+					<ol className='flex flex-col gap-4'>
+						{rules.map((rule, index) => (
+							<li key={rule.key}>
+								<fieldset className='border-separator flex flex-col gap-3 rounded-xl border p-3'>
+									<legend className='px-1 text-sm font-medium'>Rule {index + 1}</legend>
+									<TextField value={rule.name ?? ""} onChange={(name) => update(index, { name })} maxLength={100}>
+										<Label>Name (optional)</Label>
+										<Input variant='secondary' placeholder='Preview 42' />
+									</TextField>
+									<ConditionFields condition={rule.when} onChange={(when) => update(index, { when })} />
+									<ActionFields group={group} label='Then' action={rule.then} onChange={(then) => update(index, { then: then ?? { type: "first_healthy" } })} />
+									<div className='flex justify-end gap-2'>
+										<Button isIconOnly size='sm' variant='ghost' aria-label={"Move rule " + (index + 1) + " up"} isDisabled={index === 0} onPress={() => move(index, -1)}>
+											<IconArrowUp size={18} aria-hidden='true' />
+										</Button>
+										<Button isIconOnly size='sm' variant='ghost' aria-label={"Move rule " + (index + 1) + " down"} isDisabled={index === rules.length - 1} onPress={() => move(index, 1)}>
+											<IconArrowDown size={18} aria-hidden='true' />
+										</Button>
+										<Button isIconOnly size='sm' variant='danger-soft' aria-label={"Delete rule " + (index + 1)} onPress={() => setRules((current) => current.filter((_, position) => position !== index))}>
+											<IconTrash size={18} aria-hidden='true' />
+										</Button>
+									</div>
+								</fieldset>
+							</li>
+						))}
+					</ol>
+					<div>
+						<Button
+							variant='secondary'
+							isDisabled={rules.length >= limit}
+							onPress={() =>
+								setRules((current) => [
+									...current,
+									draft({
+										when: {
+											source: "header",
+											field: "",
+											operator: "equals",
+											value: "",
+										},
+										then: { type: "first_healthy" },
+									}),
+								])
+							}
+						>
+							<IconPlus size={18} aria-hidden='true' />
+							Add rule
+						</Button>
+						{rules.length >= limit && <p className='text-muted mt-1 text-sm'>A group can have up to {limit} rules.</p>}
+					</div>
+					<fieldset className='border-separator flex flex-col gap-3 rounded-xl border p-3'>
+						<legend className='px-1 text-sm font-medium'>When no rule matches</legend>
+						<ActionFields group={group} label='Then' action={fallback} onChange={setFallback} withGroupSetting />
+					</fieldset>
+				</Form>
+			</Modal.Body>
+			<DialogFooter form='routing-form' busy={busy} submitLabel='Save routing' onCancel={onClose} />
 		</FormModal>
 	);
 }
