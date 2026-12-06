@@ -3,10 +3,13 @@ import { readFile } from "node:fs/promises";
 import type { ExecutorRuntime, ObservedRuntime } from "../../../packages/contracts/src/installation.ts";
 
 /**
- * gVisor's sentry reports a fixed Linux 4.4.0 identity in /proc/version. The container runtime itself is chosen before this process
- * starts, so this only looks at what the process can see from inside.
+ * gVisor's sentry reports a fixed identity in /proc/version: a fake build date (Sun Jan 10 15:06:54 PST 2016) and a kernel release that
+ * ends in `-gvisor` (for example 4.19.0-gvisor). The release is not pinned, so a future gVisor kernel bump keeps working. The whole line
+ * must match, so a host kernel, a runc container (which shows the host kernel) or a lookalike without the suffix does not. The container
+ * runtime itself is chosen before this process starts, so this only looks at what the process can see from inside. Keep
+ * scripts/deploy/verify-gvisor-host.sh in step with this pattern (a test compares them).
  */
-export const gvisorVersionSignature = /^Linux version 4\.4\.0 #1 SMP Sun Jan 10 15:06:54 PST 2016/m;
+export const gvisorVersionSignature = /^Linux version [^ ]+-gvisor #1 SMP Sun Jan 10 15:06:54 PST 2016$/;
 
 /** The sentry's own kernel log (`dmesg`) begins with this line. */
 export const gvisorLogSignature = /Starting gVisor/;
@@ -32,7 +35,7 @@ export const hostSources: RuntimeSources = {
 export async function observeRuntime(configured: ExecutorRuntime, sources: RuntimeSources = hostSources): Promise<ObservedRuntime> {
 	if (configured === "kata") return "unverified";
 	const version = await sources.procVersion();
-	if (gvisorVersionSignature.test(version)) return "gvisor";
+	if (gvisorVersionSignature.test(version.trim())) return "gvisor";
 	if (gvisorLogSignature.test(await sources.kernelLog())) return "gvisor";
 
 	return "none";

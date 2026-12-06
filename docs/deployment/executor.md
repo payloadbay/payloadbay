@@ -123,9 +123,9 @@ gVisor. Nothing in Payload Bay needs a Docker socket.
    ```
 
    If `runsc` is not listed after the reload, restart Docker. That is the
-   disruptive step: unless `live-restore` is on, it stops and restarts every
-   container on the host, so schedule it. Containers with a restart policy come
-   back by themselves.
+   disruptive step. Check `docker info` for `LiveRestoreEnabled`; if it is
+   false, a Docker restart restarts every container on the host, so schedule it.
+   Containers with a restart policy come back by themselves.
 
 4. Verify without sudo. From a checkout, `scripts/deploy/verify-gvisor-host.sh`
    runs read-only host checks, one `docker run --runtime=runsc` smoke and
@@ -197,8 +197,10 @@ to `payload-bay` on port 3000.
 ### How the runtime is proven
 
 `runtime: runsc` is a request to Docker, and a platform could drop it. The executor
-therefore checks its own environment at startup: gVisor reports a fixed Linux 4.4.0
-identity in `/proc/version` and starts its kernel log with "Starting gVisor". The
+therefore checks its own environment at startup: gVisor reports a fixed identity in
+`/proc/version` (`Linux version 4.19.0-gvisor #1 SMP Sun Jan 10 15:06:54 PST 2016`
+in the pinned release; any kernel release ending in `-gvisor` with that build date is
+accepted, anything else is not) and starts its kernel log with "Starting gVisor". The
 health response carries `observedRuntime` (`gvisor`, `none` or `unverified`), and the
 Installation page shows it as the runtime check. Rules:
 
