@@ -1,6 +1,6 @@
 import { cp, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { pathToFileURL } from "node:url";
 import { spawnSync } from "node:child_process";
 import test from "node:test";
@@ -34,6 +34,31 @@ async function releaseCopy() {
 	await cp(releases, folder, { recursive: true });
 
 	return { folder, url: pathToFileURL(folder + "/"), cleanup: () => rm(folder, { recursive: true, force: true }) };
+}
+
+/**
+ * Schema source that has not merged into a release migration yet. Feature branches never commit generated migrations
+ * (master CI generates one after the merge), so the shipped history can trail the source. Generate the same incremental
+ * SQL drizzle-kit would for that difference, against a copy of the shipped snapshots, and apply it, so the application's own
+ * services are exercised against the head the merge will produce. Nothing is applied when the source matches the history.
+ */
+async function applyPendingSourceSchema(db: Client) {
+	const copy = await releaseCopy();
+	try {
+		const before = new Set(await readdir(copy.folder));
+		const domain = new URL("../../packages/domain/", import.meta.url);
+		const config = join(copy.folder, "pending.config.mjs");
+		await writeFile(config, `export default ${JSON.stringify({ dialect: "postgresql", schema: new URL("src/schema.ts", domain).pathname, out: relative(domain.pathname, copy.folder), schemaFilter: ["payloadbay"], tablesFilter: ["!schema_migration"] })};\n`);
+		const generated = spawnSync(process.execPath, [new URL("node_modules/drizzle-kit/bin.cjs", domain).pathname, "generate", "--config", config], { cwd: domain.pathname, encoding: "utf8", env: { ...process.env, DATABASE_URL: "" } });
+		assert.equal(generated.status, 0, generated.stdout + generated.stderr);
+		const created = (await readdir(copy.folder)).filter((name) => !before.has(name) && /^[0-9]+_.*\.sql$/.test(name));
+		assert.ok(created.length <= 1, "one pending delta at most");
+		for (const name of created) for (const statement of (await readFile(join(copy.folder, name), "utf8")).split("--> statement-breakpoint")) if (statement.trim()) await db.query(statement);
+
+		return created.length;
+	} finally {
+		await copy.cleanup();
+	}
 }
 
 /** An operator's installation as the earliest released schema left it: two projects, binary events, executions and attempts. */
@@ -149,7 +174,8 @@ test("UP1 an existing database at the earliest release upgrades to head with its
 				workspaces: "0",
 			});
 
-			// The application reads upgraded data through its own services.
+			// The application reads upgraded data through its own services, on the head the merge will produce.
+			await applyPendingSourceSchema(db);
 			const actor = { userId: "fixture-owner" };
 			const requests = await listEvents(pool, actor, { projectId: seeded.projects[0].project });
 			assert.equal(requests.items.length, 3);

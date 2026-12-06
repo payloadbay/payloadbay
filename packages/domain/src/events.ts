@@ -59,7 +59,7 @@ export async function listEvents(
 	if (input.view === "attempts") {
 		const rows = (
 			await pool.query(
-				`SELECT a.id,e.id AS event_id,ep.project_id,e.endpoint_id,ep.name AS endpoint_name,a.started_at,a.status_code,a.network_error,a.ended_at,a.execution_id,a.execution_attempt,a.target_name,a.target_kind,octet_length(e.original_body) AS body_bytes,e.ingress_outcome,e.request_method,e.response_status,to_char(a.started_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id JOIN payloadbay.event e ON e.id=x.event_id JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id WHERE ep.project_id=ANY($1::uuid[]) AND ($2::uuid IS NULL OR e.endpoint_id=$2) AND ($3::timestamptz IS NULL OR (a.started_at,a.id)<($3::timestamptz,$4::uuid)) AND ($6::text[] IS NULL OR CASE WHEN a.ended_at IS NULL THEN 'running' WHEN a.status_code BETWEEN 200 AND 299 THEN 'delivered' ELSE 'delivery_failed' END=ANY($6::text[])) AND ($7::uuid IS NULL OR x.publication_id=$7) ORDER BY a.started_at DESC,a.id DESC LIMIT $5`,
+				`SELECT a.id,e.id AS event_id,ep.project_id,e.endpoint_id,ep.name AS endpoint_name,a.started_at,a.status_code,a.network_error,a.ended_at,a.execution_id,a.execution_attempt,a.target_name,a.target_kind,x.role,octet_length(e.original_body) AS body_bytes,e.ingress_outcome,e.request_method,e.response_status,to_char(a.started_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id JOIN payloadbay.event e ON e.id=x.event_id JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id WHERE ep.project_id=ANY($1::uuid[]) AND ($2::uuid IS NULL OR e.endpoint_id=$2) AND ($3::timestamptz IS NULL OR (a.started_at,a.id)<($3::timestamptz,$4::uuid)) AND ($6::text[] IS NULL OR CASE WHEN a.ended_at IS NULL THEN 'running' WHEN a.status_code BETWEEN 200 AND 299 THEN 'delivered' ELSE 'delivery_failed' END=ANY($6::text[])) AND ($7::uuid IS NULL OR x.publication_id=$7) ORDER BY a.started_at DESC,a.id DESC LIMIT $5`,
 				[projectIds, input.endpointId ?? null, after?.at ?? null, after?.id ?? null, parsed.data.limit + 1, states.length ? states : null, input.publicationId ?? null],
 			)
 		).rows;
@@ -77,6 +77,7 @@ export async function listEvents(
 				bodyBytes: row.body_bytes,
 				executionId: row.execution_id,
 				state: !row.ended_at ? "running" : row.status_code >= 200 && row.status_code < 300 ? "delivered" : "delivery_failed",
+				role: row.role as "primary" | "copy",
 				processingAttempts: row.execution_attempt,
 				deliveryAttempts: 1,
 				ingressOutcome: row.ingress_outcome,
@@ -89,7 +90,7 @@ export async function listEvents(
 
 	const rows = (
 		await pool.query(
-			`SELECT e.id,e.ingress_outcome,e.request_method,e.response_status,ep.project_id,e.endpoint_id,e.publication_id,e.received_at,octet_length(e.original_body) AS body_bytes,ep.name AS endpoint_name,latest.id AS execution_id,latest.state,latest.attempt_number,latest.publication_id AS processing_publication_id,(SELECT count(*)::int FROM payloadbay.execution_target et WHERE et.execution_id=latest.id) AS fanout_total,(SELECT count(*)::int FROM payloadbay.execution_target et WHERE et.execution_id=latest.id AND et.state='delivered') AS fanout_delivered,(SELECT count(*)::int FROM payloadbay.execution_target et WHERE et.execution_id=latest.id AND et.state='failed') AS fanout_failed,last_delivery.status_code AS delivery_status,last_delivery.ended_at AS delivery_ended_at,last_delivery.id AS delivery_id,(SELECT count(*)::int FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id WHERE x.event_id=e.id) AS delivery_attempts,to_char(e.received_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM payloadbay.event e JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id LEFT JOIN LATERAL(SELECT x.id,x.state,x.attempt_number,x.publication_id FROM payloadbay.execution x WHERE x.event_id=e.id ORDER BY x.created_at DESC,x.id DESC LIMIT 1)latest ON true LEFT JOIN LATERAL(SELECT a.id,a.status_code,a.ended_at FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id WHERE x.event_id=e.id ORDER BY a.started_at DESC,a.id DESC LIMIT 1)last_delivery ON true WHERE ep.project_id=ANY($1::uuid[]) AND ($2::uuid IS NULL OR e.endpoint_id=$2) AND ($3::timestamptz IS NULL OR (e.received_at,e.id)<($3::timestamptz,$4::uuid)) AND ($6::text[] IS NULL OR COALESCE(latest.state,e.ingress_outcome)=ANY($6::text[]) OR CASE WHEN last_delivery.ended_at IS NULL THEN NULL WHEN last_delivery.status_code BETWEEN 200 AND 299 THEN 'delivered' ELSE 'delivery_failed' END=ANY($6::text[])) AND ($7::uuid IS NULL OR COALESCE(latest.publication_id,e.publication_id)=$7) ORDER BY e.received_at DESC,e.id DESC LIMIT $5`,
+			`SELECT e.id,e.ingress_outcome,e.request_method,e.response_status,ep.project_id,e.endpoint_id,e.publication_id,e.received_at,octet_length(e.original_body) AS body_bytes,ep.name AS endpoint_name,latest.id AS execution_id,latest.state,latest.attempt_number,latest.publication_id AS processing_publication_id,(SELECT count(*)::int FROM payloadbay.execution_target et WHERE et.execution_id=latest.id) AS fanout_total,(SELECT count(*)::int FROM payloadbay.execution_target et WHERE et.execution_id=latest.id AND et.state='delivered') AS fanout_delivered,(SELECT count(*)::int FROM payloadbay.execution_target et WHERE et.execution_id=latest.id AND et.state='failed') AS fanout_failed,last_delivery.status_code AS delivery_status,last_delivery.ended_at AS delivery_ended_at,last_delivery.id AS delivery_id,(SELECT count(*)::int FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id WHERE x.event_id=e.id AND x.role='primary') AS delivery_attempts,to_char(e.received_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at FROM payloadbay.event e JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id LEFT JOIN LATERAL(SELECT x.id,x.state,x.attempt_number,x.publication_id FROM payloadbay.execution x WHERE x.event_id=e.id AND x.role='primary' ORDER BY x.created_at DESC,x.id DESC LIMIT 1)latest ON true LEFT JOIN LATERAL(SELECT a.id,a.status_code,a.ended_at FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id WHERE x.event_id=e.id AND x.role='primary' ORDER BY a.started_at DESC,a.id DESC LIMIT 1)last_delivery ON true WHERE ep.project_id=ANY($1::uuid[]) AND ($2::uuid IS NULL OR e.endpoint_id=$2) AND ($3::timestamptz IS NULL OR (e.received_at,e.id)<($3::timestamptz,$4::uuid)) AND ($6::text[] IS NULL OR COALESCE(latest.state,e.ingress_outcome)=ANY($6::text[]) OR CASE WHEN last_delivery.ended_at IS NULL THEN NULL WHEN last_delivery.status_code BETWEEN 200 AND 299 THEN 'delivered' ELSE 'delivery_failed' END=ANY($6::text[])) AND ($7::uuid IS NULL OR COALESCE(latest.publication_id,e.publication_id)=$7) ORDER BY e.received_at DESC,e.id DESC LIMIT $5`,
 			[projectIds, input.endpointId ?? null, after?.at ?? null, after?.id ?? null, parsed.data.limit + 1, states.length ? states : null, input.publicationId ?? null],
 		)
 	).rows;
@@ -138,14 +139,14 @@ export async function eventPayload(pool: Pool, actor: Actor, id: string) {
 }
 
 export async function eventDetails(pool: Pool, actor: Actor, id: string) {
-	const row = (await pool.query("SELECT e.id,e.metadata->'platform'->'protection' AS protection,e.ingress_outcome,e.request_method,e.response_status,e.endpoint_id,e.publication_id,e.received_at,e.content_type,octet_length(e.original_body) AS body_bytes,ep.project_id,ep.name AS endpoint_name FROM payloadbay.event e JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id WHERE e.id=$1", [id])).rows[0];
+	const row = (await pool.query("SELECT e.id,e.routing_decision,e.metadata->'platform'->'protection' AS protection,e.ingress_outcome,e.request_method,e.response_status,e.endpoint_id,e.publication_id,e.received_at,e.content_type,octet_length(e.original_body) AS body_bytes,ep.project_id,ep.name AS endpoint_name FROM payloadbay.event e JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id WHERE e.id=$1", [id])).rows[0];
 	if (!row) throw new AppError("not_found", 404, "Event unavailable");
 	const held = await requirePermission(pool, actor, { type: "project", id: row.project_id }, "metadata.read");
-	const executions = (await pool.query("SELECT id,publication_id,replay_of_id,state,attempt_number,max_attempts,due_at,created_at FROM payloadbay.execution WHERE event_id=$1 ORDER BY created_at DESC,id DESC LIMIT 200", [id])).rows;
+	const executions = (await pool.query("SELECT id,publication_id,replay_of_id,role,copy_of_id,routing_decision,state,attempt_number,max_attempts,due_at,created_at FROM payloadbay.execution WHERE event_id=$1 ORDER BY created_at DESC,id DESC LIMIT 200", [id])).rows;
 	const deliveryTargets = (await pool.query("SELECT et.execution_id,et.target_id,et.target_name,et.target_kind,et.state,et.attempts,et.due_at,et.last_status,et.last_error,et.final_reason,et.updated_at FROM payloadbay.execution_target et JOIN payloadbay.execution x ON x.id=et.execution_id WHERE x.event_id=$1 ORDER BY x.created_at DESC,x.id DESC,et.target_name,et.target_id LIMIT 1000", [id])).rows;
-	const latest = executions[0];
+	const latest = executions.find((execution) => execution.role === "primary");
 	const latestTargets = deliveryTargets.filter((target) => target.execution_id === latest?.id);
-	const attempts = (await pool.query("SELECT a.id,a.execution_id,a.operation_id,a.execution_attempt,a.generation,a.started_at,a.ended_at,a.status_code,a.network_error,a.duration_ms,a.target_id,a.target_name,a.target_kind FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id WHERE x.event_id=$1 ORDER BY a.started_at DESC,a.id DESC LIMIT 200", [id])).rows;
+	const attempts = (await pool.query("SELECT a.id,a.execution_id,a.operation_id,a.execution_attempt,a.generation,a.started_at,a.ended_at,a.status_code,a.network_error,a.duration_ms,a.target_id,a.target_name,a.target_kind,x.role FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id WHERE x.event_id=$1 ORDER BY a.started_at DESC,a.id DESC LIMIT 200", [id])).rows;
 
 	const processingAttempts = (await pool.query("SELECT a.execution_id,a.attempt_number,a.state,a.started_at,a.ended_at,CASE WHEN $2 THEN a.result ELSE NULL END AS result FROM payloadbay.processing_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id WHERE x.event_id=$1 ORDER BY a.started_at DESC,a.execution_id DESC,a.attempt_number DESC LIMIT 200", [id, held.has("payload.read")])).rows;
 
@@ -162,6 +163,15 @@ export async function eventDetails(pool: Pool, actor: Actor, id: string) {
 		method: row.request_method,
 		responseStatus: row.response_status,
 		executions,
+		routing: row.routing_decision ?? null,
+		copies: executions
+			.filter((execution) => execution.role === "copy")
+			.map((execution) => ({
+				executionId: execution.id as string,
+				primaryExecutionId: execution.copy_of_id as string | null,
+				state: execution.state as string,
+				target: ((execution.routing_decision?.targets?.[0] as { id: string; name: string; kind: string } | undefined) ?? null) as { id: string; name: string; kind: string } | null,
+			})),
 		processingAttempts,
 		protection: row.ingress_outcome === "reject" ? (row.protection ?? null) : null,
 		attempts,
