@@ -3,7 +3,8 @@ name: Single-container image
 # Pull requests and manual runs build and smoke-test the image without pushing. Publishing is driven by a GitHub Release:
 # publishing a release (not a draft) for a `v<semver>` tag validates the tag, the target commit and its CI result, then
 # the `publish` job waits for a required reviewer to approve the protected `release` environment. A pull request, a tag
-# push or a manual run never publishes.
+# push or a manual run never publishes. A release publishes two images of the same version: the application and the script
+# executor that a hosted instance runs under gVisor.
 on:
   pull_request:
     paths:
@@ -12,8 +13,14 @@ on:
       - deploy/Dockerfile.app
       - deploy/compose.single.yml
       - deploy/compose.single.image.yml
+      - deploy/compose.hosted.image.yml
+      - deploy/Dockerfile.executor
       - deploy/single/**
+      - apps/executor/**
+      - packages/contracts/src/**
+      - packages/script-sdk/src/**
       - scripts/release/smoke-single.sh
+      - scripts/release/smoke-executor.sh
       - scripts/release/resolve-release.sh
       - .github/workflows/single-container-image.yml
   release:
@@ -30,6 +37,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/payloadbay/payloadbay
+  EXECUTOR_IMAGE: ghcr.io/payloadbay/payloadbay-executor
 
 jobs:
   validate:
@@ -165,6 +173,40 @@ jobs:
           push: false
           cache-from: type=gha,scope=single-multiarch
           cache-to: type=gha,scope=single-multiarch,mode=max
+      - name: Build the amd64 executor image locally
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile.executor
+          target: runner
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: payloadbay-executor:ci
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.title=Payload Bay executor
+          cache-from: type=gha,scope=executor-amd64
+          cache-to: type=gha,scope=executor-amd64,mode=max
+      - name: Verify the executor non-root identity and its hosted fail-closed behavior
+        run: |
+          set -euo pipefail
+          user=$(docker image inspect --format '{{.Config.User}}' payloadbay-executor:ci)
+          if [[ "$user" != 'node' ]]; then echo 'The executor must use the non-root node identity.' >&2; exit 1; fi
+          scripts/release/smoke-executor.sh payloadbay-executor:ci
+      - name: Build the multi-architecture executor image without pushing
+        if: github.event_name != 'pull_request'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile.executor
+          target: runner
+          platforms: linux/amd64,linux/arm64
+          push: false
+          cache-from: type=gha,scope=executor-multiarch
+          cache-to: type=gha,scope=executor-multiarch,mode=max
 
   publish:
     name: Publish to GHCR (release, protected)
@@ -193,6 +235,9 @@ jobs:
             echo 'app<<EOF_TAGS'
             while read -r suffix; do [[ -n "$suffix" ]] && echo "${IMAGE}:${suffix}"; done <<< "$SUFFIXES"
             echo 'EOF_TAGS'
+            echo 'executor<<EOF_TAGS'
+            while read -r suffix; do [[ -n "$suffix" ]] && echo "${EXECUTOR_IMAGE}:${suffix}"; done <<< "$SUFFIXES"
+            echo 'EOF_TAGS'
           } >> "$GITHUB_OUTPUT"
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -204,10 +249,36 @@ jobs:
       - name: Refuse to overwrite an already published version
         run: |
           set -euo pipefail
-          if docker buildx imagetools inspect "${IMAGE}:${VERSION}" > /dev/null 2>&1; then
-            echo "${IMAGE}:${VERSION} already exists. A published version is never replaced; publish a new version instead." >&2
-            exit 1
-          fi
+          for image in "${IMAGE}" "${EXECUTOR_IMAGE}"; do
+            if docker buildx imagetools inspect "${image}:${VERSION}" > /dev/null 2>&1; then
+              echo "${image}:${VERSION} already exists. A published version is never replaced; publish a new version instead." >&2
+              exit 1
+            fi
+          done
+      - name: Build and push the multi-architecture executor image with SBOM and provenance
+        id: push-executor
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: deploy/Dockerfile.executor
+          target: runner
+          platforms: linux/amd64,linux/arm64
+          push: true
+          sbom: true
+          provenance: mode=max
+          tags: ${{ steps.tags.outputs.executor }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.version=${{ needs.validate.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.title=Payload Bay executor
+      - name: Attest build provenance for the executor digest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.EXECUTOR_IMAGE }}
+          subject-digest: ${{ steps.push-executor.outputs.digest }}
+          push-to-registry: true
       - name: Build and push the multi-architecture application image with SBOM and provenance
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -235,14 +306,21 @@ jobs:
       - name: Record the published coordinates
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
+          EXECUTOR_DIGEST: ${{ steps.push-executor.outputs.digest }}
           TAGS: ${{ steps.tags.outputs.app }}
+          EXECUTOR_TAGS: ${{ steps.tags.outputs.executor }}
         run: |
           {
             echo "Published ${IMAGE}@${DIGEST}"
+            echo "Published ${EXECUTOR_IMAGE}@${EXECUTOR_DIGEST}"
             echo
             echo 'Application tags:'
             echo '```text'
             echo "$TAGS"
             echo '```'
-            echo 'Set the package visibility to public once, then pin the digest above on the hosted instance.'
+            echo 'Executor tags:'
+            echo '```text'
+            echo "$EXECUTOR_TAGS"
+            echo '```'
+            echo 'Set both package visibilities to public once, then pin both digests above on the hosted instance (PAYLOADBAY_IMAGE and PAYLOADBAY_EXECUTOR_IMAGE).'
           } >> "$GITHUB_STEP_SUMMARY"

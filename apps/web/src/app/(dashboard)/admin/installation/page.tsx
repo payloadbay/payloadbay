@@ -16,6 +16,7 @@ import { useFeedbackToast } from "@lib/feedback";
 import type { ConfiguredInstallationSettings as InstallationSettings, InstallationHealth } from "@contracts/installation";
 
 const isolationLabels: Record<string, string> = { runc: "Standard", runsc: "Hardened", kata: "Hardened" };
+const observedLabels: Record<string, string> = { gvisor: "Confirmed from inside the script runner (gVisor)", none: "Not confirmed", unverified: "Set, but not checked from inside" };
 
 const kilobytes = (bytes: number) => `${(bytes / 1024).toLocaleString(undefined, { maximumFractionDigits: 3 })} KB`;
 
@@ -393,6 +394,12 @@ export default function InstallationPage() {
 								<dt className='text-muted'>Protection level</dt>
 								<dd>{isolationLabels[data.settings.executorMode] ?? "Standard"}</dd>
 							</div>
+							{data.health.executor.observedRuntime ? (
+								<div>
+									<dt className='text-muted'>Runtime check</dt>
+									<dd>{observedLabels[data.health.executor.observedRuntime] ?? "Not confirmed"}</dd>
+								</div>
+							) : null}
 						</dl>
 					</PageSection>
 

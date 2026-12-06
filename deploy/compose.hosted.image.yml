@@ -1,0 +1,105 @@
+# Hosted deployment from published, version-pinned images with scripts isolated under gVisor (runsc). Three containers:
+# PostgreSQL, the application (web server and worker in one container, applying the release migrations on start) and the
+# script executor, which is the only container started with the runsc runtime.
+#
+# Prerequisite: runsc is installed and registered as the Docker runtime named `runsc` on the host that runs this file; see
+# docs/deployment/executor.md. If it is not registered, Docker refuses to create the executor and nothing falls back to runc.
+#
+# Pin both images to the same release, ideally by digest:
+#   PAYLOADBAY_IMAGE=ghcr.io/payloadbay/payloadbay:<version>@sha256:<digest>
+#   PAYLOADBAY_EXECUTOR_IMAGE=ghcr.io/payloadbay/payloadbay-executor:<version>@sha256:<digest>
+# The defaults are the first alpha and are never `latest`.
+#
+# Isolation properties are fixed here, not operator settings: hosted mode, the runsc runtime, no Docker socket, no host mounts,
+# no published executor port, and an executor that has no database credential and shares no network with PostgreSQL. The
+# executor also refuses to start when it is told runsc but is not running under gVisor.
+x-restricted: &restricted
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  tmpfs: ["/tmp:size=134217728,mode=1777"]
+  pids_limit: 256
+  mem_limit: 1g
+  restart: unless-stopped
+
+x-runtime: &runtime
+  DATABASE_URL: postgres://payloadbay:${POSTGRES_PASSWORD:?}@${SERVICE_NAME_POSTGRES:-postgres}:5432/payloadbay
+  PUBLIC_URL: ${PUBLIC_URL:?Set the public HTTPS URL}
+  BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?}
+  PAYLOADBAY_ENCRYPTION_KEY: ${PAYLOADBAY_ENCRYPTION_KEY:?}
+  PAYLOADBAY_BOOTSTRAP_SECRET: ${PAYLOADBAY_BOOTSTRAP_SECRET:?}
+  PAYLOADBAY_EXECUTOR: enabled
+  EXECUTOR_URL: http://${SERVICE_NAME_EXECUTOR:-executor}:8080
+  PAYLOADBAY_EXECUTOR_TOKEN: ${PAYLOADBAY_EXECUTOR_TOKEN:?}
+  PAYLOADBAY_BROKER_SECRET: ${PAYLOADBAY_BROKER_SECRET:?}
+  PAYLOADBAY_EXECUTOR_RUNTIME: runsc
+  PAYLOADBAY_DEPLOYMENT_MODE: hosted
+  # Only for a database that an earlier build initialized without migration history; see docs/deployment/upgrades.md.
+  PAYLOADBAY_MIGRATION_BASELINE: ${PAYLOADBAY_MIGRATION_BASELINE:-}
+  # Mail goes through the useSend API when USESEND_API_KEY is set, otherwise through SMTP. Set one of the two.
+  EMAIL_FROM: ${EMAIL_FROM:-}
+  USESEND_BASE_URL: ${USESEND_BASE_URL:-}
+  USESEND_API_KEY: ${USESEND_API_KEY:-}
+  SMTP_HOST: ${SMTP_HOST:-}
+  SMTP_PORT: ${SMTP_PORT:-587}
+  SMTP_SECURE: ${SMTP_SECURE:-false}
+  SMTP_USER: ${SMTP_USER:-}
+  SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+  SMTP_FROM: ${SMTP_FROM:-}
+
+services:
+  postgres:
+    image: postgres:17.12-bookworm@sha256:1eff563f6c868b9b433566e9f3cf6e5c79fbd3b95bf70ec7277d376cdbfc50d7
+    environment:
+      POSTGRES_USER: payloadbay
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+      POSTGRES_DB: payloadbay
+    volumes: ["postgres:/var/lib/postgresql/data"]
+    networks: [data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U payloadbay -d payloadbay"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+  executor:
+    <<: *restricted
+    image: ${PAYLOADBAY_EXECUTOR_IMAGE:-ghcr.io/payloadbay/payloadbay-executor:0.1.0-alpha.1}
+    runtime: runsc
+    environment:
+      PAYLOADBAY_EXECUTOR_TOKEN: ${PAYLOADBAY_EXECUTOR_TOKEN:?}
+      PAYLOADBAY_EXECUTOR_RUNTIME: runsc
+      PAYLOADBAY_DEPLOYMENT_MODE: hosted
+      PAYLOADBAY_BROKER_URL: http://${SERVICE_NAME_PAYLOAD_BAY:-payload-bay}:8081/broker
+    expose: ["8080"]
+    networks: [scripts]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(async r=>{const h=await r.json();process.exit(r.ok&&h.ready&&h.observedRuntime==='gvisor'?0:1)}).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+  payload-bay:
+    <<: *restricted
+    image: ${PAYLOADBAY_IMAGE:-ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1}
+    environment: *runtime
+    expose: ["3000"]
+    networks: [data, scripts]
+    depends_on:
+      postgres: {condition: service_healthy}
+      executor: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+networks:
+  # PostgreSQL and the application only.
+  data:
+  # The application and the executor only. The executor has outbound access for script and notification fetches (private and
+  # special addresses are refused by the executor); it has no route to PostgreSQL.
+  scripts:
+
+volumes:
+  postgres:

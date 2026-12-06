@@ -109,6 +109,8 @@ test("RX04 executor source HTTP entrypoint enforces auth, contracts and byte-pre
 			ready: true,
 			runtime: "workerd",
 			configuredMode: "runc",
+			// This executor runs on the test host, which is not a gVisor sandbox.
+			observedRuntime: "none",
 			hostAttestation: false,
 		});
 		assert.equal((await fetch(url + "/execute", { method: "POST" })).status, 401);
