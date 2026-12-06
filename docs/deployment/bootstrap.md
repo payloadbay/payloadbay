@@ -32,7 +32,9 @@ fixture resources older than two hours (`--max-age-hours N`, `--dry-run` to prev
 `test-results/<run-id>`.
 
 `bun run db:push` applies the authoritative Drizzle schema to a disposable
-development database. Feature branches do not generate ordinary release migration
+development database. It initializes an empty database; running it again on an
+initialized one only refreshes runtime objects, so recreate the disposable
+database to apply schema source changes. Feature branches do not generate ordinary release migration
 files; master CI composes one merged migration from schema plus runtime behavior.
 The organization upgrade hook maps legacy workspaces before enforcing required
 lineage. Historical mechanism fixtures are separate from current-source seeds.

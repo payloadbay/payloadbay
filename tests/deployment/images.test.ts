@@ -50,6 +50,23 @@ test("non-root app standalone and executor runtime images start without host mou
 	}
 });
 
+test("the app image stops promptly on SIGTERM instead of waiting for SIGKILL", () => {
+	// The server runs as PID 1, where a process without its own SIGTERM handler ignores the signal and waits out the grace period.
+	const name = "pab-image-stop-" + randomUUID().slice(0, 8);
+	docker(["build", "--target", "smoke", "-f", "deploy/Dockerfile.app", "-t", "payloadbay-bootstrap/app:local", "."]);
+	try {
+		docker(["run", "-d", "--name", name, "payloadbay-bootstrap/app:local"]);
+		for (let i = 0; i < 100 && !/Ready/.test(docker(["logs", name])); i++) execFileSync("sleep", ["0.1"]);
+		const started = Date.now();
+		docker(["stop", "--time", "20", name]);
+		const seconds = (Date.now() - started) / 1000;
+		assert.ok(seconds < 5, `docker stop took ${seconds}s, so the server did not handle SIGTERM`);
+		assert.notEqual(docker(["inspect", "--format", "{{.State.ExitCode}}", name]), "137", "the container was killed instead of stopping");
+	} finally {
+		docker(["rm", "-f", name]);
+	}
+});
+
 test("U253 restricted worker image delivers accepted bytes through isolated executor", async () => {
 	const { withFixtures } = await import("../../scripts/tests/fixtures.ts");
 	const { prepareDevelopmentDatabase: migrate } = await import("../../packages/domain/src/development.ts");
