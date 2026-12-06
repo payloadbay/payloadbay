@@ -4,12 +4,12 @@ import type { ExecutorRuntime, ObservedRuntime } from "../../../packages/contrac
 
 /**
  * gVisor's sentry reports a fixed identity in /proc/version: a fake build date (Sun Jan 10 15:06:54 PST 2016) and a kernel release that
- * is 4.4.0 in older releases and `<x.y.z>-gvisor` (for example 4.19.0-gvisor) in current ones. The whole line must match, so a host
- * kernel, a runc container (which shows the host kernel) or a lookalike with another release does not. The container runtime itself is
- * chosen before this process starts, so this only looks at what the process can see from inside. Keep scripts/deploy/verify-gvisor-host.sh
- * in step with this pattern (a test compares them); it uses [0-9] rather than \d so that both accept the same text.
+ * ends in `-gvisor` (for example 4.19.0-gvisor). The release is not pinned, so a future gVisor kernel bump keeps working. The whole line
+ * must match, so a host kernel, a runc container (which shows the host kernel) or a lookalike without the suffix does not. The container
+ * runtime itself is chosen before this process starts, so this only looks at what the process can see from inside. Keep
+ * scripts/deploy/verify-gvisor-host.sh in step with this pattern (a test compares them).
  */
-export const gvisorVersionSignature = /^Linux version (4\.4\.0|[0-9]+\.[0-9]+\.[0-9]+-gvisor) #1 SMP Sun Jan 10 15:06:54 PST 2016$/;
+export const gvisorVersionSignature = /^Linux version [^ ]+-gvisor #1 SMP Sun Jan 10 15:06:54 PST 2016$/;
 
 /** The sentry's own kernel log (`dmesg`) begins with this line. */
 export const gvisorLogSignature = /Starting gVisor/;

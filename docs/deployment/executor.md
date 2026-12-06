@@ -198,9 +198,9 @@ to `payload-bay` on port 3000.
 
 `runtime: runsc` is a request to Docker, and a platform could drop it. The executor
 therefore checks its own environment at startup: gVisor reports a fixed identity in
-`/proc/version` (`Linux version 4.19.0-gvisor #1 SMP Sun Jan 10 15:06:54 PST 2016` in
-current releases; older ones report kernel `4.4.0` with the same date, and both are
-accepted, while any other kernel release is not) and starts its kernel log with "Starting gVisor". The
+`/proc/version` (`Linux version 4.19.0-gvisor #1 SMP Sun Jan 10 15:06:54 PST 2016`
+in the pinned release; any kernel release ending in `-gvisor` with that build date is
+accepted, anything else is not) and starts its kernel log with "Starting gVisor". The
 health response carries `observedRuntime` (`gvisor`, `none` or `unverified`), and the
 Installation page shows it as the runtime check. Rules:
 

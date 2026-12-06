@@ -16,9 +16,9 @@ checks_only=false
 [[ "${1:-}" == '--checks-only' ]] && checks_only=true
 image="${PAYLOADBAY_VERIFY_IMAGE:-alpine:3.22}"
 executor_image="${PAYLOADBAY_EXECUTOR_IMAGE:-}"
-# Keep this signature in step with apps/executor/src/runtime-probe.ts (a test compares them). Older gVisor releases report kernel
-# 4.4.0, current ones report <x.y.z>-gvisor (for example 4.19.0-gvisor); the fake build date is the same.
-gvisor_version_pattern='^Linux version (4\.4\.0|[0-9]+\.[0-9]+\.[0-9]+-gvisor) #1 SMP Sun Jan 10 15:06:54 PST 2016$'
+# Keep this signature in step with apps/executor/src/runtime-probe.ts (a test compares them). gVisor reports a release ending in -gvisor
+# (for example 4.19.0-gvisor) with a fixed fake build date; the release itself is not pinned.
+gvisor_version_pattern='^Linux version [^ ]+-gvisor #1 SMP Sun Jan 10 15:06:54 PST 2016$'
 
 failures=0
 warnings=0
@@ -61,7 +61,7 @@ if out=$(docker run "${contained[@]}" "$image" echo ok 2>&1) && [[ "$out" == 'ok
 in_box() { docker run "${contained[@]}" "$image" sh -c "$1" 2>&1; }
 
 version=$(in_box 'cat /proc/version')
-if [[ "$version" =~ $gvisor_version_pattern ]]; then pass "/proc/version is the gVisor signature ($version)"; else fail "/proc/version is not gVisor's fixed identity (4.4.0 or <x.y.z>-gvisor, build date Sun Jan 10 15:06:54 PST 2016): $version"; fi
+if [[ "$version" =~ $gvisor_version_pattern ]]; then pass "/proc/version is the gVisor signature ($version)"; else fail "/proc/version is not gVisor's fixed identity (<release>-gvisor, build date Sun Jan 10 15:06:54 PST 2016): $version"; fi
 box_kernel=$(in_box 'uname -r')
 if [[ -n "$box_kernel" && "$box_kernel" != "$(uname -r)" ]]; then pass "the container kernel ($box_kernel) is not the host kernel ($(uname -r))"; else fail "the container reports the host kernel: $box_kernel"; fi
 # gVisor's own log is readable with dmesg as root; the contained user above cannot read it, so use a root, capability-less run.
