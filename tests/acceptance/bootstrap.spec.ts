@@ -10,6 +10,20 @@ test("signed-out application root opens sign-in instead of a bootstrap landing p
 	await expect(page.getByRole("img", { name: "Payload Bay", exact: true })).toBeVisible();
 });
 
+test("application serves the brand favicon and declares icon links in the page head", async ({ page, request }) => {
+	const favicon = await request.get("/favicon.ico");
+	expect(favicon.status()).toBe(200);
+	expect(favicon.headers()["content-type"]).toMatch(/^image\/(x-icon|vnd\.microsoft\.icon)/);
+	expect((await favicon.body()).length).toBeGreaterThan(0);
+	await page.goto("/login");
+	await expect(page.locator('head link[rel="icon"][href^="/favicon.ico"]')).toHaveCount(1);
+	await expect(page.locator('head link[rel="icon"][type="image/svg+xml"]')).toHaveCount(1);
+	await expect(page.locator('head link[rel="apple-touch-icon"][href^="/apple-icon"]')).toHaveCount(1);
+	const icon = await request.get((await page.locator('head link[rel="icon"][type="image/svg+xml"]').getAttribute("href")) as string);
+	expect(icon.status()).toBe(200);
+	expect(icon.headers()["content-type"]).toContain("image/svg+xml");
+});
+
 test("image optimization rejects SVG and unapproved remote sources", async ({ request }) => {
 	for (const url of ["/brand/payloadbay-logo-dark-transparent.svg", "https://example.invalid/image.png"]) {
 		const response = await request.get("/_next/image?" + new URLSearchParams({ url, w: "384", q: "75" }));
