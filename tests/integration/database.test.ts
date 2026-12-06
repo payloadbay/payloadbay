@@ -368,6 +368,41 @@ test("U281 db push installs developer schema without release generation", async 
 	});
 });
 
+test("U323 db push initializes a fresh database without planning to drop its schema", async () => {
+	await withFixtures(async (f) => {
+		// drizzle-kit reports its own failures on stdout and exits 0, so the output is part of the contract.
+		const output = execFileSync(process.execPath, ["--import", "tsx", "scripts/database/push.ts"], { env: { ...process.env, NODE_ENV: "development", DATABASE_URL: f.databaseUrl }, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+		assert.doesNotMatch(output, /cannot drop schema|DROP SCHEMA|error:/i);
+		assert.match(output, /Changes applied/);
+		const db = new Client({ connectionString: f.databaseUrl });
+		await db.connect();
+		try {
+			assert.ok((await db.query("SELECT count(*)::int AS count FROM information_schema.tables WHERE table_schema='payloadbay' AND table_name <> 'schema_migration'")).rows[0].count >= 50, "every domain table must exist");
+			const second = execFileSync(process.execPath, ["--import", "tsx", "scripts/database/push.ts"], { env: { ...process.env, NODE_ENV: "development", DATABASE_URL: f.databaseUrl }, stdio: ["ignore", "pipe", "pipe"], encoding: "utf8" });
+			assert.match(second, /already initialized/);
+			assert.doesNotMatch(second, /error:/i);
+		} finally {
+			await db.end();
+		}
+	});
+});
+
+test("U324 db push fails when drizzle-kit cannot apply the schema", async () => {
+	await withFixtures(async (f) => {
+		const db = new Client({ connectionString: f.databaseUrl });
+		await db.connect();
+		try {
+			// A foreign object inside the managed schema that the planned statements collide with.
+			await db.query("CREATE SCHEMA payloadbay");
+			await db.query("CREATE TYPE payloadbay.installation AS ENUM ('x')");
+		} finally {
+			await db.end();
+		}
+
+		assert.throws(() => execFileSync(process.execPath, ["--import", "tsx", "scripts/database/push.ts"], { env: { ...process.env, NODE_ENV: "development", DATABASE_URL: f.databaseUrl }, stdio: "pipe" }), /did not complete/i);
+	});
+});
+
 test("U282 missing release artifacts fail before any database connection", async () => {
 	const missing = new URL("../fixtures/no-such-release-migrations/", import.meta.url);
 	await assert.rejects(migrateRelease("postgres://unavailable.invalid/never-connect", { directory: missing }), { code: "release_migrations_unavailable" });
