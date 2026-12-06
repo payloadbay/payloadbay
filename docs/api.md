@@ -340,7 +340,8 @@ an extra `x-payloadbay-delivery-role: copy` header. It follows the group's
 affects the event: the event status, `deliveryState`, delivery counts, the
 `executions` that decide it and the provider's response come from the primary only,
 so a copy that fails, retries or hangs cannot delay or fail the primary. A copy to a
-disabled target is skipped. Copies are still delivered at least once.
+disabled target is skipped. Copies are still delivered at least once, and each copy
+counts as an execution in usage, like a replay.
 
 **The decision is made once.** When an event is accepted, the group's rules are
 evaluated and the result is stored with the event as `routing_decision`
