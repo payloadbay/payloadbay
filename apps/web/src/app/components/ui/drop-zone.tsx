@@ -5,7 +5,6 @@ import { DropZone as AriaDropZone, FileTrigger } from "react-aria-components";
 import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@heroui/react";
 import { IconFile, IconCloudUpload, IconX } from "@tabler/icons-react";
-import "./catalog.css";
 
 export type DropZoneProps = {
 	label: string;
@@ -63,7 +62,7 @@ export function DropZone({ label, value, onChange, acceptedFileTypes = [], maxFi
 				aria-label={label}
 				aria-describedby={error ? errorId : undefined}
 				isDisabled={isDisabled}
-				className='pb-drop-zone'
+				className='border-border data-drop-target:border-accent data-drop-target:bg-accent-soft flex flex-col items-center justify-center gap-3 rounded-2xl border-2 border-dashed px-4 py-7 text-center transition-[border-color,background-color] duration-150 data-disabled:opacity-50 motion-reduce:transition-none'
 				onDrop={async (event) => {
 					try {
 						accept(await Promise.all(event.items.filter((item) => item.kind === "file").map((item) => item.getFile())));
@@ -92,10 +91,10 @@ export function DropZone({ label, value, onChange, acceptedFileTypes = [], maxFi
 					{error}
 				</p>
 			)}
-			<ul className='pb-file-list'>
+			<ul className='mt-3'>
 				<AnimatePresence initial={false}>
 					{value.map((file, index) => (
-						<motion.li layout key={`${file.name}-${file.size}-${file.lastModified}`} initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.2 } }} transition={{ layout: { type: "spring", bounce: 0.15, duration: 0.4 } }}>
+						<motion.li className='border-separator flex items-center gap-3 border-b p-2 text-[13px]' layout key={`${file.name}-${file.size}-${file.lastModified}`} initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, transition: { duration: 0.2 } }} transition={{ layout: { type: "spring", bounce: 0.15, duration: 0.4 } }}>
 							<IconFile size={18} />
 							<span className='min-w-0 flex-1 truncate'>{file.name}</span>
 							<span className='text-xs text-muted'>{new Intl.NumberFormat(undefined, { notation: "compact" }).format(file.size)} B</span>

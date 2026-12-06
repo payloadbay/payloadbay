@@ -6,16 +6,16 @@ for (const preference of ["system", "reduced"]) {
 		const page = await browser.newPage({ viewport: { width: 1024, height: 1000 }, reducedMotion: "reduce" });
 		await page.goto(`http://localhost:4173/${side}.html?motion=${preference}`);
 		await expect(page.locator("html")).toHaveAttribute("data-review-motion", preference);
-		const fill = page.locator(side === "pro" ? ".stepper__separator-fill" : ".pb-step-fill").first();
+		const fill = page.locator(side === "pro" ? ".stepper__separator-fill" : "[data-step-fill]").first();
 		expect(await fill.evaluate((element) => getComputedStyle(element).transitionDuration)).toBe("0.3s");
-		const title = page.locator(side === "pro" ? ".stepper__title" : ".pb-step-title").first();
+		const title = page.locator(side === "pro" ? ".stepper__title" : "[data-step-title]").first();
 		expect(await title.evaluate((element) => getComputedStyle(element).transitionDuration)).toBe("0.3s");
 		await page.getByRole("button", { name: "Continue", exact: true }).click();
 		if (side === "pro") {
 			expect(await page.locator('.stepper__indicator[data-status="complete"]').evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
 		} else {
 			const frames = await page
-				.locator(".pb-step-indicator")
+				.locator("[data-step-indicator]")
 				.first()
 				.evaluate(async (element) => {
 					const scales = [];
@@ -38,8 +38,8 @@ for (const preference of ["system", "reduced"]) {
 		await expect(page.locator('[data-slot="select-popover"]')).toHaveCount(0);
 		if (side === "replacement") {
 			await page.keyboard.press("Control+b");
-			expect(await page.locator(".pb-layout").evaluate((element) => getComputedStyle(element).transitionDuration)).toBe("0s");
-			const link = page.locator(".pb-desktop-sidebar").getByRole("link", { name: "Event log", exact: true });
+			expect(await page.locator("[data-side]").evaluate((element) => getComputedStyle(element).transitionDuration)).toBe("0s");
+			const link = page.locator("[data-side] > aside").getByRole("link", { name: "Event log", exact: true });
 			await link.scrollIntoViewIfNeeded();
 			await page.mouse.move(900, 0);
 			await page.waitForTimeout(100);

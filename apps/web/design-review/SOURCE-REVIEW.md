@@ -117,7 +117,7 @@ uses the close control; the native handle is decorative for assistive technology
 
 ## Loader (original)
 
-`components/ui/loader.tsx` and its rules in `catalog.css` are original code written
+`components/ui/loader.tsx` is original code written
 from the publicly documented behavior of indeterminate loaders (a labelled
 `role="status"`, a still frame under `prefers-reduced-motion`). No source or style
 from HeroUI Pro or any other commercial package was read or adapted for it. The

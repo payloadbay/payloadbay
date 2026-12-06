@@ -46,7 +46,7 @@ try {
 			console.log("CHECK", width, side, "emoji");
 			await page.goto(`http://localhost:4173/${side}.html?component=emoji-picker`);
 			await page.getByRole("button", { name: /Choose emoji/ }).click();
-			await page.locator(side === "catalog" ? ".pb-emoji-tone" : "[data-slot=emoji-picker-skin-tone-picker]").click();
+			await page.locator(side === "catalog" ? "button[aria-label='Select skin tone']" : "[data-slot=emoji-picker-skin-tone-picker]").click();
 			const tones = page.getByRole("dialog", { name: "Skin tone", exact: true });
 			await expect(tones).toBeVisible();
 			const option = tones.getByRole(side === "catalog" ? "radio" : "button", { name: side === "catalog" ? "Light skin tone" : "Light", exact: true });
@@ -58,7 +58,7 @@ try {
 			await option.click();
 			await expect(tones).toHaveCount(0);
 			await page.goto(`http://localhost:4173/${side}.html?component=navbar`);
-			const nav = page.locator(side === "catalog" ? ".pb-navbar" : ".navbar");
+			const nav = page.locator(side === "catalog" ? "header:has(nav[aria-label='Primary navigation'])" : ".navbar");
 			const background = await nav.evaluate((element) => {
 				const probe = document.createElement("span");
 				probe.style.background = "var(--background)";

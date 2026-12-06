@@ -62,21 +62,21 @@ try {
 	console.log("PASS TOC opens on hover and survives pointer movement into its content");
 
 	await show("segment");
-	const start = await page.locator(".pb-segment-indicator").boundingBox();
+	const start = await page.locator("[data-segment-indicator]").boundingBox();
 	await page.getByRole("radio", { name: "Archived", exact: true }).click();
 	const positions = await page.evaluate(async () => {
 		const values = [];
 		for (let index = 0; index < 20; index++) {
 			await new Promise(requestAnimationFrame);
-			values.push(document.querySelector(".pb-segment-indicator").getBoundingClientRect().x);
+			values.push(document.querySelector("[data-segment-indicator]").getBoundingClientRect().x);
 		}
 
 		return values;
 	});
-	const end = await page.locator(".pb-segment-indicator").boundingBox();
+	const end = await page.locator("[data-segment-indicator]").boundingBox();
 	expect(positions.some((x) => x > start.x + 1 && x < end.x - 1)).toBe(true);
 	await page.emulateMedia({ reducedMotion: "reduce" });
-	expect(await page.locator(".pb-segment-indicator").evaluate((element) => getComputedStyle(element).transitionProperty)).toBe("none");
+	expect(await page.locator("[data-segment-indicator]").evaluate((element) => getComputedStyle(element).transitionProperty)).toBe("none");
 	await page.emulateMedia({ reducedMotion: "no-preference" });
 	console.log("PASS segment has intermediate movement and honors reduced motion");
 
@@ -97,22 +97,22 @@ try {
 	console.log("PASS cell slider composes label/output inside the draggable field");
 
 	await show("kpi-group");
-	await expect(page.locator(".pb-kpi-chart .recharts-area-curve")).toHaveCount(2);
-	const cards = await page.locator(".pb-kpi").evaluateAll((elements) => elements.map((element) => ({ y: element.getBoundingClientRect().y, width: element.getBoundingClientRect().width })));
+	await expect(page.locator("[data-kpi-chart] .recharts-area-curve")).toHaveCount(2);
+	const cards = await page.locator("[data-kpi]").evaluateAll((elements) => elements.map((element) => ({ y: element.getBoundingClientRect().y, width: element.getBoundingClientRect().width })));
 	expect(cards[0].y).toBe(cards[1].y);
-	const unclipped = await page.locator(".pb-kpi-content").evaluateAll((elements) => elements.every((element) => [...element.children].every((child) => child.getBoundingClientRect().right <= element.getBoundingClientRect().right + 1)));
+	const unclipped = await page.locator("[data-kpi-content]").evaluateAll((elements) => elements.every((element) => [...element.children].every((child) => child.getBoundingClientRect().right <= element.getBoundingClientRect().right + 1)));
 	expect(unclipped).toBe(true);
 	expect(
 		await page
-			.locator(".pb-kpi-chart")
+			.locator("[data-kpi-chart]")
 			.first()
 			.evaluate((element) => getComputedStyle(element).maskImage),
 	).not.toBe("none");
 	console.log("PASS KPI grouped geometry and real gradient sparklines");
 
 	await show("file-tree");
-	await expect(page.locator(".pb-file-tree").first().locator(".pb-tree-guide")).toHaveCount(2);
-	const guide = await page.locator(".pb-file-tree").first().locator(".pb-tree-guide").first().boundingBox();
+	await expect(page.locator("[data-slot=file-tree]").first().locator("[data-tree-guide]")).toHaveCount(2);
+	const guide = await page.locator("[data-slot=file-tree]").first().locator("[data-tree-guide]").first().boundingBox();
 	expect(guide.width).toBe(1);
 	expect(guide.height).toBeGreaterThan(20);
 	console.log("PASS depth guides span nested file rows");
@@ -139,10 +139,10 @@ try {
 	await press.hover();
 	await page.mouse.down();
 	await page.waitForTimeout(300);
-	await expect(page.locator(".pb-press-ripple")).toHaveCount(1);
-	expect(await page.locator(".pb-press-ripple").evaluate((element) => Number(getComputedStyle(element).opacity))).toBeGreaterThan(0.05);
+	await expect(page.locator("[data-ripple]")).toHaveCount(1);
+	expect(await page.locator("[data-ripple]").evaluate((element) => Number(getComputedStyle(element).opacity))).toBeGreaterThan(0.05);
 	await page.mouse.up();
-	await expect(page.locator(".pb-press-ripple")).toHaveCount(0);
+	await expect(page.locator("[data-ripple]")).toHaveCount(0);
 	console.log("PASS ripple stays visible while held and fades after release");
 
 	await show("sheet");

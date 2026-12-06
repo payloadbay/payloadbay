@@ -55,10 +55,10 @@ try {
 		}
 
 		await check(`${width} radar web theme`, () => compare("radar-chart", () => ".recharts-polar-grid-concentric-polygon", ["stroke", "strokeOpacity"]));
-		await check(`${width} list row hover`, () => compare("list-view", (r) => (r ? "[data-slot=list-view-item]" : ".pb-list-view-item"), ["backgroundColor"], true));
-		await check(`${width} stepper surface`, () => compare("number-stepper", (r) => (r ? "[data-slot=number-stepper-group]" : ".pb-number-stepper"), ["backgroundColor", "padding", "borderWidth"]));
+		await check(`${width} list row hover`, () => compare("list-view", (r) => (r ? "[data-slot=list-view-item]" : "[data-list-view-item]"), ["backgroundColor"], true));
+		await check(`${width} stepper surface`, () => compare("number-stepper", (r) => (r ? "[data-slot=number-stepper-group]" : "[role=group]:has(button[aria-label^='Decrease'])"), ["backgroundColor", "padding", "borderWidth"]));
 		await check(`${width} resize line`, async () => {
-			await compare("resizable", (r) => (r ? "[data-slot=resizable-handle]" : ".pb-resize-handle"), ["width", "backgroundColor"]);
+			await compare("resizable", (r) => (r ? "[data-slot=resizable-handle]" : "[role=separator]"), ["width", "backgroundColor"]);
 			const local = pages[1].page;
 			const handle = local.getByRole("separator", { name: "Resize panels" });
 			const previous = await handle.getAttribute("aria-valuenow");
@@ -85,10 +85,10 @@ try {
 			await visit("carousel");
 			for (const { page, reference } of pages) {
 				await variant(page, "Carousel", "Thumbnails");
-				const button = page.locator(reference ? "[data-slot=carousel-thumbnail]" : ".pb-carousel-thumbnails > button").first();
+				const button = page.locator(reference ? "[data-slot=carousel-thumbnail]" : "[data-slot=carousel-thumbnail]").first();
 				const box = await button.boundingBox();
 				expect(box.width).toBeCloseTo(box.height, 0);
-				const viewport = await page.locator(reference ? "[data-slot=carousel-viewport]" : ".pb-carousel-viewport").boundingBox();
+				const viewport = await page.locator(reference ? "[data-slot=carousel-viewport]" : "[data-slot=carousel-viewport]").boundingBox();
 				const next = await page.getByRole("button", { name: "Next slide", exact: true }).boundingBox();
 				expect(Math.abs(next.y + next.height / 2 - viewport.y - viewport.height / 2)).toBeLessThanOrEqual(1);
 				await button.click();
@@ -99,7 +99,7 @@ try {
 			const results = [];
 			for (const { page, reference } of pages) {
 				await variant(page, "Timeline", "Centered Milestones");
-				results.push(await styles(page.locator(reference ? "[data-slot=timeline-marker]" : ".pb-timeline-marker").first(), ["borderWidth", "borderColor"]));
+				results.push(await styles(page.locator(reference ? "[data-slot=timeline-marker]" : "[data-timeline-marker]").first(), ["borderWidth", "borderColor"]));
 			}
 
 			expect(results[1]).toEqual(results[0]);
@@ -107,8 +107,8 @@ try {
 		await check(`${width} select value and arrow alignment`, async () => {
 			await visit("cell-select");
 			for (const { page, reference } of pages) {
-				const value = page.locator(reference ? "[data-slot=cell-select-value]" : ".pb-cell .select__value");
-				const indicator = page.locator(reference ? ".cell-select [data-slot=select-indicator]" : ".pb-cell .select__indicator");
+				const value = page.locator(reference ? "[data-slot=cell-select-value]" : "[data-slot=select-value]");
+				const indicator = page.locator(reference ? ".cell-select [data-slot=select-indicator]" : "[data-slot=select-indicator]");
 				const a = await value.boundingBox();
 				const b = await indicator.boundingBox();
 				expect(Math.abs(a.y + a.height / 2 - b.y - b.height / 2)).toBeLessThanOrEqual(1);
@@ -118,7 +118,7 @@ try {
 			await visit("inline-select");
 			const boxes = [];
 			for (const { page, reference } of pages) {
-				boxes.push(await page.locator(reference ? "[data-slot=inline-select-trigger]" : ".pb-inline-select").boundingBox());
+				boxes.push(await page.locator(reference ? "[data-slot=inline-select-trigger]" : "[data-slot=select-trigger]").boundingBox());
 			}
 
 			expect(boxes[1].width).toBeCloseTo(boxes[0].width, 0);
@@ -141,7 +141,7 @@ try {
 			const sizes = [];
 			for (const { page, reference, side } of pages) {
 				await page.getByRole("button", { name: "Choose emoji" }).click();
-				const popup = page.locator(reference ? "[data-slot=emoji-picker-popover]" : ".pb-emoji-popover");
+				const popup = page.locator(reference ? "[data-slot=emoji-picker-popover]" : "[role=dialog]:has([aria-label='Emoji grid'])");
 				await page.waitForTimeout(250);
 				const box = await popup.boundingBox();
 				sizes.push([box.width, box.height]);
@@ -149,7 +149,7 @@ try {
 				expect(triggerBox.width).toBeLessThanOrEqual(24);
 				expect(triggerBox.height).toBe(24);
 				const search = page.getByRole("searchbox", { name: "Search emoji" });
-				const tone = page.locator(reference ? "[data-slot=emoji-picker-skin-tone-picker]" : ".pb-emoji-tone");
+				const tone = page.locator(reference ? "[data-slot=emoji-picker-skin-tone-picker]" : "button[aria-label='Select skin tone']");
 				const a = await search.boundingBox();
 				const b = await tone.boundingBox();
 				expect(Math.abs(a.y + a.height / 2 - b.y - b.height / 2)).toBeLessThanOrEqual(2);
@@ -182,7 +182,7 @@ try {
 		await check(`${width} navbar has a functioning menu toggle`, async () => {
 			await visit("navbar");
 			for (const { page, reference } of pages) {
-				const toggle = page.locator(reference ? "[data-slot=navbar-menu-toggle]" : ".pb-navbar-toggle");
+				const toggle = page.locator(reference ? "[data-slot=navbar-menu-toggle]" : "button[aria-controls]:is([aria-label='Open menu'],[aria-label='Close menu'])");
 				await expect(toggle).toBeVisible();
 				await toggle.click();
 				const link = page.getByRole("link", { name: "Projects", exact: true }).last();
@@ -200,7 +200,7 @@ try {
 		await check(`${width} agenda weekday headings fit their columns`, async () => {
 			await visit("agenda");
 			for (const { page, reference } of pages) {
-				const headers = page.locator(reference ? "[data-slot=agenda-day-header]" : ".pb-agenda-day-heading");
+				const headers = page.locator(reference ? "[data-slot=agenda-day-header]" : "[data-slot=agenda-day-heading]");
 				await expect(headers).toHaveCount(7);
 				for (const header of await headers.all()) {
 					const fits = await header.evaluate((node) => {
@@ -221,11 +221,11 @@ try {
 			for (const { page, reference, side } of pages) {
 				await variant(page, "Agenda", "Day");
 				await page.waitForTimeout(200);
-				const day = page.locator(reference ? "[data-slot=agenda-day-column]" : ".pb-agenda-day");
-				const body = page.locator(reference ? "[data-slot=agenda-time-grid]" : ".pb-agenda-scroll");
+				const day = page.locator(reference ? "[data-slot=agenda-day-column]" : "[data-slot=agenda-day-column]");
+				const body = page.locator(reference ? "[data-slot=agenda-time-grid]" : "[data-slot=agenda-time-grid]");
 				const grid = await body.boundingBox();
 				const column = await day.boundingBox();
-				const header = page.locator(reference ? "[data-slot=agenda-week-header]" : ".pb-agenda-day-headers");
+				const header = page.locator(reference ? "[data-slot=agenda-week-header]" : "[data-slot=agenda-day-headers]");
 				const beforeHeader = await header.boundingBox();
 				const originalScroll = await body.evaluate((node) => node.scrollTop);
 				await body.evaluate((node) => {
@@ -243,7 +243,7 @@ try {
 				await page.mouse.move(x, y);
 				await page.mouse.down();
 				await page.mouse.move(x, y + hourHeight, { steps: 8 });
-				const preview = page.locator(reference ? ".agenda__create-preview" : ".pb-agenda-create-preview");
+				const preview = page.locator(reference ? ".agenda__create-preview" : "[data-slot=agenda-create-preview]");
 				// The installed Pro hides the preview on small screens, but the gesture still creates.
 				if (width > 640 || !reference) {
 					await expect(preview).toBeVisible();
@@ -251,7 +251,7 @@ try {
 				}
 
 				await page.mouse.up();
-				const created = page.locator(reference ? "[data-slot=agenda-event]" : ".pb-agenda-event").filter({ hasText: "New event" });
+				const created = page.locator(reference ? "[data-slot=agenda-event]" : "[data-slot=agenda-event]").filter({ hasText: "New event" });
 				await expect(created).toHaveCount(1);
 				await expect.poll(async () => Math.round((await created.boundingBox()).height)).toBe(hourHeight);
 				expect(await body.evaluate((node) => getComputedStyle(node).scrollbarWidth)).toBe("none");

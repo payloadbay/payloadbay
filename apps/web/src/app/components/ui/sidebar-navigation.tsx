@@ -5,7 +5,6 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { Button, Tooltip } from "@heroui/react";
 import { IconArrowLeft } from "@tabler/icons-react";
 import { Link } from "react-aria-components";
-import "./primitives.css";
 
 export type SidebarItem = {
 	id: string;
@@ -28,23 +27,29 @@ export type SidebarNavigationProps = {
 
 export function SidebarNavigation({ label, title, collapsed, side = "left", groups, activeId, back, onNavigate }: SidebarNavigationProps) {
 	return (
-		<nav aria-label={label} className='pb-navigation'>
+		<nav aria-label={label} data-collapsed={collapsed} className='group/nav text-foreground'>
 			{back && (
-				<Button variant='ghost' className='pb-scope-back' aria-label={back.accessibleLabel} onPress={back.onPress}>
+				<Button variant='ghost' className='m-3 max-w-[calc(100%-24px)] group-data-[collapsed=true]/nav:m-1 group-data-[collapsed=true]/nav:my-2 group-data-[collapsed=true]/nav:w-[38px] group-data-[collapsed=true]/nav:min-w-[38px] group-data-[collapsed=true]/nav:p-0' aria-label={back.accessibleLabel} onPress={back.onPress}>
 					<IconArrowLeft size={16} />
-					<span>{back.label}</span>
+					<span className='group-data-[collapsed=true]/nav:hidden'>{back.label}</span>
 				</Button>
 			)}
-			{title && <h3 className='pb-navigation-title'>{title}</h3>}
+			{title && <h3 className='m-0 px-8 pt-8 pb-6 text-lg font-semibold group-data-[collapsed=true]/nav:hidden'>{title}</h3>}
 			{groups.map((group) => (
 				<section key={group.label} aria-label={group.label}>
-					{group.label && <p className='pb-navigation-group'>{group.label}</p>}
-					<div className='pb-navigation-items'>
+					{group.label && <p className='text-muted m-0 px-5 py-2 text-xs group-data-[collapsed=true]/nav:hidden'>{group.label}</p>}
+					<div className='flex flex-col gap-0.5 px-3 pb-3 group-data-[collapsed=true]/nav:px-1 group-data-[collapsed=true]/nav:py-2'>
 						{group.items.map((item) => (
 							<Tooltip key={item.id} delay={0} isDisabled={!collapsed}>
-								<Link href={item.href} aria-label={item.label} aria-current={activeId === item.id ? "page" : undefined} className='pb-navigation-item' onClick={(event) => onNavigate?.(event, item)}>
+								<Link
+									href={item.href}
+									aria-label={item.label}
+									aria-current={activeId === item.id ? "page" : undefined}
+									className='text-muted hover:bg-default hover:text-foreground aria-[current=page]:bg-default aria-[current=page]:text-foreground flex h-9 min-h-9 w-full items-center justify-start gap-3 rounded-xl px-3 py-2 text-sm font-normal no-underline -outline-offset-2 group-data-[collapsed=true]/nav:size-[38px] group-data-[collapsed=true]/nav:justify-center group-data-[collapsed=true]/nav:p-0 [&_svg]:size-4 [&_svg]:shrink-0'
+									onClick={(event) => onNavigate?.(event, item)}
+								>
 									{item.icon}
-									<span className='pb-navigation-label'>{item.label}</span>
+									<span className='group-data-[collapsed=true]/nav:hidden'>{item.label}</span>
 								</Link>
 								<Tooltip.Content placement={side === "left" ? "right" : "left"}>{item.label}</Tooltip.Content>
 							</Tooltip>

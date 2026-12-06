@@ -44,10 +44,25 @@ Request-protection screens share `ConditionBuilder`
 field-specific operators and a read-only expression preview. Persist and execute
 the validated contract tree, never the preview text.
 
-Each component imports its scoped stylesheet as needed. Classes use `pb-`, CSS
-custom properties use `--pb-`; theme defaults come from public HeroUI tokens.
-`SetupSteps` accepts paired `--pb-step-accent` and `--pb-step-foreground` values.
-Never change only the background token when customizing the completed state.
+Components carry no stylesheet. HeroUI decides how controls look; local
+components style themselves with Tailwind utility classes in `className`, HeroUI
+props/slots and `data-*` state variants (`data-[collapsed=true]:`, `group-data-…`),
+and use responsive variants (`md:`, `max-sm:`) for mobile and desktop differences.
+There are no `pb-*` classes, no `!important` and no `@keyframes` files: motion
+uses Tailwind's `animate-*`/`transition-*`, HeroUI's own keyframes or the `motion`
+library, with `motion-reduce:` variants. Inline `style` is reserved for dynamic
+values and only sets a CSS custom property that a Tailwind arbitrary value reads
+(for example `--navigation-width`). Tailwind utilities sit in a higher CSS layer than
+HeroUI component styles, so overriding a HeroUI default needs no `!important`.
+Merge a caller's `className` with `cn` from `@lib/cn`. The only stylesheets are
+`styles/brand-theme.css` (the HeroUI theme token block, regenerated from the brand
+repository) and `styles/globals.css` (Tailwind and HeroUI imports, font, body);
+re-pasting the theme block restyles every component. Tests and scripts select by
+role, label or `data-slot`/`data-*` attributes, not by class names.
+`SetupSteps` accepts paired `--pb-step-accent` and `--pb-step-foreground` custom
+properties. Never change only the background token when customizing the completed
+state. `DashboardLayout` takes `pageScroll` for the application shell (document
+scroll with a sticky header); without it the page scrolls inside the layout box.
 
 Example composition (provide your resource data and routing handler):
 

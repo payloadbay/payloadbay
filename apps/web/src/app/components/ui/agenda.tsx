@@ -7,7 +7,7 @@ import { useLocale } from "react-aria-components";
 import { Segment } from "./segment";
 import { Button } from "@heroui/react";
 import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
-import "./catalog.css";
+import { cn } from "@lib/cn";
 
 export type AgendaEvent = {
 	id: string;
@@ -60,10 +60,6 @@ function wallTime(date: Date, zone: string) {
 
 function instant(date: Date, zone: string) {
 	return new CalendarDateTime(date.getFullYear(), date.getMonth() + 1, date.getDate(), date.getHours(), date.getMinutes(), date.getSeconds(), date.getMilliseconds()).toDate(zone);
-}
-
-function timeOffset(minutes: number) {
-	return `calc(var(--pb-agenda-hour-height) * ${minutes / 60})`;
 }
 
 function dayKey(date: Date) {
@@ -123,9 +119,16 @@ function eventLanes(events: AgendaEvent[], day: Date) {
 	return entries;
 }
 
-function EventButton({ event, onEventPress, selectedEventId }: { event: AgendaEvent; onEventPress?: (event: AgendaEvent) => void; selectedEventId?: string | null }) {
+type EventButtonProps = {
+	event: AgendaEvent;
+	onEventPress?: (event: AgendaEvent) => void;
+	selectedEventId?: string | null;
+	span?: boolean;
+};
+
+function EventButton({ event, onEventPress, selectedEventId, span = false }: EventButtonProps) {
 	return (
-		<Button size='sm' variant='ghost' aria-pressed={selectedEventId === event.id} className='pb-agenda-event-label' style={{ color: event.color ?? "var(--accent)" }} onPress={() => onEventPress?.(event)}>
+		<Button size='sm' variant='ghost' aria-pressed={selectedEventId === event.id} className={cn("block h-auto min-h-[22px] max-w-full truncate px-1 py-0.5 text-left text-[11px] text-(--agenda-event-color) max-md:text-[10px]", span && "w-full rounded bg-[color-mix(in_srgb,currentColor_12%,transparent)]")} style={{ "--agenda-event-color": event.color ?? "var(--accent)" } as CSSProperties} onPress={() => onEventPress?.(event)}>
 			{event.title}
 		</Button>
 	);
@@ -153,8 +156,8 @@ function SpanEvents({ events, days, onEventPress, selectedEventId, gutter = fals
 			occupied[lane] = end;
 
 			return (
-				<div key={event.id} style={{ gridColumn: `${start + 1} / ${end + 1}`, gridRow: lane + 1 }}>
-					<EventButton event={event} onEventPress={onEventPress} selectedEventId={selectedEventId} />
+				<div key={event.id} className='col-(--grid-column) row-(--grid-row)' style={{ "--grid-column": `${start + 1} / ${end + 1}`, "--grid-row": lane + 1 } as CSSProperties}>
+					<EventButton span event={event} onEventPress={onEventPress} selectedEventId={selectedEventId} />
 				</div>
 			);
 		})
@@ -162,16 +165,7 @@ function SpanEvents({ events, days, onEventPress, selectedEventId, gutter = fals
 	if (!spans.length) return null;
 
 	return (
-		<div
-			className='pb-agenda-spans'
-			style={{
-				gridColumn: "1 / -1",
-				paddingInlineStart: gutter ? "var(--pb-agenda-gutter)" : 0,
-				display: "grid",
-				gridTemplateColumns: `repeat(${days.length},minmax(0,1fr))`,
-				gap: 2,
-			}}
-		>
+		<div className={cn("col-span-full grid grid-cols-[repeat(var(--agenda-columns),minmax(0,1fr))] gap-0.5 py-0.5", gutter && "ps-(--agenda-gutter)")} style={{ "--agenda-columns": days.length } as CSSProperties}>
 			{spans}
 		</div>
 	);
@@ -260,7 +254,7 @@ function AgendaCalendar({ events, date, onDateChange, view, onViewChange, onEven
 
 	useEffect(() => {
 		if (scroll.current && lastScrollKey.current !== scrollKey) {
-			scroll.current.scrollTop = Math.max(0, (now.getHours() - 1) * parseFloat(getComputedStyle(scroll.current).getPropertyValue("--pb-agenda-hour-height")));
+			scroll.current.scrollTop = Math.max(0, (now.getHours() - 1) * parseFloat(getComputedStyle(scroll.current).getPropertyValue("--agenda-hour-height")));
 			lastScrollKey.current = scrollKey;
 		}
 	}, [scrollKey, now]);
@@ -315,7 +309,7 @@ function AgendaCalendar({ events, date, onDateChange, view, onViewChange, onEven
 	}
 
 	function dragStart(event: PointerEvent<HTMLElement>, entry: AgendaEvent) {
-		const resize = Boolean((event.target as HTMLElement).closest(".pb-agenda-resize"));
+		const resize = Boolean((event.target as HTMLElement).closest("[data-slot=agenda-resize]"));
 		if (!(resize ? canResize : canMove) || event.button !== 0 || !event.isPrimary) return;
 		event.stopPropagation();
 		event.preventDefault();
@@ -333,10 +327,10 @@ function AgendaCalendar({ events, date, onDateChange, view, onViewChange, onEven
 	function dragMove(event: PointerEvent<HTMLElement>) {
 		const active = drag.current;
 		if (!active) return;
-		const day = event.currentTarget.closest<HTMLElement>(".pb-agenda-day");
+		const day = event.currentTarget.closest<HTMLElement>("[data-slot=agenda-day-column]");
 		const hourHeight = (day?.clientHeight ?? 1440) / 24;
 		const vertical = Math.round(((event.clientY - active.y) / hourHeight) * 12) * 5 * 60_000;
-		const dayWidth = event.currentTarget.closest(".pb-agenda-day")?.getBoundingClientRect().width ?? 100;
+		const dayWidth = event.currentTarget.closest("[data-slot=agenda-day-column]")?.getBoundingClientRect().width ?? 100;
 		const horizontal = Math.round((event.clientX - active.x) / dayWidth);
 		active.moved ||= Math.hypot(event.clientX - active.x, event.clientY - active.y) > 5;
 		const start = active.resize ? active.event.start : addDays(new Date(active.event.start.getTime() + vertical), horizontal);
@@ -376,7 +370,9 @@ function AgendaCalendar({ events, date, onDateChange, view, onViewChange, onEven
 
 	return (
 		<section
-			className='pb-agenda'
+			className='flex h-[600px] flex-col overflow-hidden rounded-xl [--agenda-gutter:58px] [--agenda-hour-height:60px] max-sm:[--agenda-hour-height:48px]'
+			style={{ "--agenda-columns": days.length } as CSSProperties}
+			data-slot='agenda'
 			data-view={mode}
 			aria-label='Calendar agenda'
 			onKeyDown={(key) => {
@@ -387,21 +383,23 @@ function AgendaCalendar({ events, date, onDateChange, view, onViewChange, onEven
 				} else if (key.key === "Escape" && !creation.current) onEventSelect?.(null);
 			}}
 		>
-			<header>
-				<h2 className='font-semibold' aria-live='polite'>
+			<header className='flex flex-nowrap items-center justify-between gap-3 px-4 pt-4 pb-1 max-sm:flex-wrap'>
+				<h2 className='flex-1 text-[20px] font-medium whitespace-nowrap max-sm:w-auto max-sm:text-[14px]' aria-live='polite'>
 					{heading}
 				</h2>
-				<Segment
-					label='Calendar view'
-					value={mode}
-					onChange={(key) => {
-						const next = String(key) as AgendaView;
-						setLocalView(next);
-						onViewChange?.(next);
-					}}
-					items={["day", "week", "month"].map((value) => ({ id: value, label: value[0].toUpperCase() + value.slice(1) }))}
-				/>
-				<div className='pb-agenda-navigation'>
+				<div className='max-sm:order-3 [&_[role=radio]]:px-2.5 [&_[role=radio]]:py-1 [&_[role=radio]]:text-xs [&_[role=radiogroup]]:h-8'>
+					<Segment
+						label='Calendar view'
+						value={mode}
+						onChange={(key) => {
+							const next = String(key) as AgendaView;
+							setLocalView(next);
+							onViewChange?.(next);
+						}}
+						items={["day", "week", "month"].map((value) => ({ id: value, label: value[0].toUpperCase() + value.slice(1) }))}
+					/>
+				</div>
+				<div className='flex items-center gap-1'>
 					<Button isIconOnly size='sm' variant='ghost' aria-label='Previous period' onPress={() => move(-1)}>
 						<IconChevronLeft size={16} />
 					</Button>
@@ -414,9 +412,9 @@ function AgendaCalendar({ events, date, onDateChange, view, onViewChange, onEven
 				</div>
 			</header>
 			{mode === "list" ? (
-				<div className='pb-agenda-list'>
+				<div>
 					{days.map((day) => (
-						<section key={dayKey(day)}>
+						<section key={dayKey(day)} className='border-separator border-b p-4'>
 							<h3 className='text-sm font-medium'>{day.toLocaleDateString(locale, { weekday: "long", month: "short", day: "numeric" })}</h3>
 							{eventsOn(shownEvents, day).length ? (
 								eventsOn(shownEvents, day).map((event) => (
@@ -432,14 +430,14 @@ function AgendaCalendar({ events, date, onDateChange, view, onViewChange, onEven
 					))}
 				</div>
 			) : mode === "month" ? (
-				<div className='pb-agenda-month'>
+				<div>
 					{Array.from({ length: 6 }, (_, week) => {
 						const weekDays = days.slice(week * 7, week * 7 + 7);
 
 						return (
-							<div className='pb-agenda-month-week' key={week}>
+							<div className='border-separator grid grid-cols-7 border-b' data-slot='agenda-month-week' key={week}>
 								{weekDays.map((day) => (
-									<section key={dayKey(day)} data-muted={day.getMonth() !== current.getMonth()} aria-label={day.toDateString()}>
+									<section key={dayKey(day)} className='border-separator min-h-[100px] border-r border-b p-1 data-[muted=true]:opacity-50 max-md:min-h-20 max-md:p-0.5' data-muted={day.getMonth() !== current.getMonth()} aria-label={day.toDateString()}>
 										<Button variant='ghost' size='sm' onPress={() => onCreate?.(day, new Date(day.getTime() + 3600_000))} aria-label={`Add event ${day.toDateString()}`} className={dayKey(day) === dayKey(now) ? "text-accent" : ""}>
 											{day.getDate()}
 										</Button>
@@ -457,26 +455,28 @@ function AgendaCalendar({ events, date, onDateChange, view, onViewChange, onEven
 				</div>
 			) : (
 				<>
-					<div className='pb-agenda-day-headers' style={{ gridTemplateColumns: `var(--pb-agenda-gutter) repeat(${days.length}, minmax(0, 1fr))` }}>
+					<div className='border-separator grid grid-cols-[var(--agenda-gutter)_repeat(var(--agenda-columns),minmax(0,1fr))] border-b' data-slot='agenda-day-headers'>
 						<div />
 						{days.map((day) => (
-							<div className='pb-agenda-day-heading' key={dayKey(day)} data-weekend={[0, 6].includes(day.getDay())}>
-								<span className='pb-agenda-weekday'>{day.toLocaleDateString(locale, { weekday: "short" })}</span>
-								<span className='pb-agenda-date' data-today={dayKey(day) === dayKey(now)}>
+							<div className={cn("flex items-center justify-center gap-1.5 px-0.5 py-2.5 text-center text-[12px] font-normal", mode === "week" && "max-sm:h-12 max-sm:flex-col max-sm:gap-1 max-sm:py-1")} key={dayKey(day)} data-slot='agenda-day-heading' data-weekend={[0, 6].includes(day.getDay())}>
+								<span className='text-muted max-sm:text-[10px]'>{day.toLocaleDateString(locale, { weekday: "short" })}</span>
+								<span className='text-muted data-[today=true]:bg-danger data-[today=true]:text-danger-foreground data-[today=true]:rounded-full data-[today=true]:px-1 data-[today=true]:font-semibold' data-today={dayKey(day) === dayKey(now)}>
 									{day.getDate()}
 								</span>
 							</div>
 						))}
 					</div>
 					<SpanEvents selectedEventId={selectedEventId} events={shownEvents} days={days} onEventPress={onEventPress} gutter />
-					<div className='pb-agenda-scroll' ref={scroll}>
-						<div className='pb-agenda-week' style={{ gridTemplateColumns: `var(--pb-agenda-gutter) repeat(${days.length}, minmax(0, 1fr))` }}>
-							<div className='pb-agenda-hours'>
+					<div className='min-h-0 flex-1 overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden' data-slot='agenda-time-grid' ref={scroll}>
+						<div className='grid grid-cols-[var(--agenda-gutter)_repeat(var(--agenda-columns),minmax(0,1fr))]'>
+							<div className='text-muted relative flex flex-col text-[12px]'>
 								{Array.from({ length: 24 }, (_, hour) => (
-									<span key={hour}>{new Date(2000, 0, 1, hour).toLocaleTimeString(locale, { hour: "numeric" })}</span>
+									<span key={hour} className='h-(--agenda-hour-height) shrink-0 pe-2 text-end text-[11px] leading-none max-sm:text-[9px]'>
+										{new Date(2000, 0, 1, hour).toLocaleTimeString(locale, { hour: "numeric" })}
+									</span>
 								))}
 								{days.some((day) => dayKey(day) === dayKey(now)) && (
-									<span className='pb-agenda-current-label' style={{ top: timeOffset(now.getHours() * 60 + now.getMinutes()) }}>
+									<span className='bg-danger text-danger-foreground absolute end-px z-[4] -translate-y-1/2 rounded-md p-0.5 text-[10px] whitespace-nowrap top-[calc(var(--agenda-hour-height)*var(--at))]' style={{ "--at": (now.getHours() * 60 + now.getMinutes()) / 60 } as CSSProperties}>
 										{now.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" })}
 									</span>
 								)}
@@ -484,7 +484,8 @@ function AgendaCalendar({ events, date, onDateChange, view, onViewChange, onEven
 							{days.map((day) => (
 								<div
 									key={dayKey(day)}
-									className='pb-agenda-day'
+									className='border-separator data-[weekend=true]:bg-default/40 relative h-[calc(var(--agenda-hour-height)*24)] touch-pan-y border-s bg-[repeating-linear-gradient(to_bottom,transparent_0,transparent_calc(var(--agenda-hour-height)_-_1px),var(--separator)_calc(var(--agenda-hour-height)_-_1px),var(--separator)_var(--agenda-hour-height))]'
+									data-slot='agenda-day-column'
 									onPointerDown={(pointer) => createStart(pointer, day)}
 									onPointerMove={createMove}
 									onPointerUp={createEnd}
@@ -495,14 +496,21 @@ function AgendaCalendar({ events, date, onDateChange, view, onViewChange, onEven
 									data-weekend={[0, 6].includes(day.getDay())}
 									aria-label={day.toDateString()}
 								>
-									{days.some((entry) => dayKey(entry) === dayKey(now)) && <span className={dayKey(day) === dayKey(now) ? "pb-agenda-now" : "pb-agenda-time-line"} style={{ top: timeOffset(now.getHours() * 60 + now.getMinutes()) }} aria-label={dayKey(day) === dayKey(now) ? "Current time" : undefined} />}
+									{days.some((entry) => dayKey(entry) === dayKey(now)) && (
+										<span
+											className={dayKey(day) === dayKey(now) ? "top-[calc(var(--agenda-hour-height)*var(--at))] bg-danger pointer-events-none absolute inset-x-0 z-[3] h-0.5 before:absolute before:top-[-2px] before:left-[-3px] before:size-1.5 before:rounded-full before:bg-danger before:content-['']" : "pointer-events-none absolute inset-x-0 top-[calc(var(--agenda-hour-height)*var(--at))] z-[2] h-px bg-danger/30"}
+											data-slot={dayKey(day) === dayKey(now) ? "agenda-now" : undefined}
+											style={{ "--at": (now.getHours() * 60 + now.getMinutes()) / 60 } as CSSProperties}
+											aria-label={dayKey(day) === dayKey(now) ? "Current time" : undefined}
+										/>
+									)}
 									{onCreate &&
 										Array.from({ length: 24 }, (_, hour) => (
 											<button
 												key={hour}
 												type='button'
-												className='pb-agenda-time-slot sr-only focus:not-sr-only'
-												style={{ top: timeOffset(hour * 60) }}
+												className='outline-focus pointer-events-none absolute top-[calc(var(--agenda-hour-height)*var(--at))] h-(--agenda-hour-height) w-full opacity-0 focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:outline-2 focus-visible:-outline-offset-2'
+												style={{ "--at": hour } as CSSProperties}
 												aria-label={`Add event ${day.toDateString()} ${hour}:00`}
 												onClick={() => {
 													const time = new Date(day);
@@ -511,7 +519,16 @@ function AgendaCalendar({ events, date, onDateChange, view, onViewChange, onEven
 												}}
 											/>
 										))}
-									{selection && dayKey(selection.day) === dayKey(day) && <motion.div className='pb-agenda-create-preview' initial={{ opacity: 0, scale: reducedMotion ? 1 : 0.96 }} animate={{ opacity: 0.6, scale: 1 }} transition={{ duration: 0.15 }} style={{ top: timeOffset(selection.from), height: timeOffset(selection.until - selection.from) }} />}
+									{selection && dayKey(selection.day) === dayKey(day) && (
+										<motion.div
+											className='border-accent bg-accent-soft pointer-events-none absolute inset-x-0.5 top-[calc(var(--agenda-hour-height)*var(--from))] z-[4] h-[calc(var(--agenda-hour-height)*var(--span))] rounded-md border border-dashed'
+											data-slot='agenda-create-preview'
+											initial={{ opacity: 0, scale: reducedMotion ? 1 : 0.96 }}
+											animate={{ opacity: 0.6, scale: 1 }}
+											transition={{ duration: 0.15 }}
+											style={{ "--from": selection.from / 60, "--span": (selection.until - selection.from) / 60 } as CSSProperties}
+										/>
+									)}
 									{eventLanes(
 										eventsOn(shownEvents, day).filter((event) => !event.allDay && event.end.getTime() - event.start.getTime() < 86400_000),
 										day,
@@ -525,7 +542,8 @@ function AgendaCalendar({ events, date, onDateChange, view, onViewChange, onEven
 											<button
 												type='button'
 												key={event.id}
-												className='pb-agenda-event'
+												className='border-s-(--agenda-event-accent) bg-[color-mix(in_srgb,var(--agenda-event-accent)_15%,transparent)] text-foreground focus-visible:outline-focus absolute top-[calc(var(--agenda-hour-height)*var(--from))] left-[calc(var(--lane)/var(--lanes)*100%+2px)] z-[1] h-[calc(var(--agenda-hour-height)*var(--span))] w-[calc(100%/var(--lanes)-4px)] flex min-h-5 min-w-0 flex-col overflow-hidden rounded-md border-s-3 px-2 py-1 text-left text-[12px] focus-visible:outline-2 max-sm:px-1 max-sm:py-0.5 max-sm:text-[9px] data-[editable=true]:cursor-grab data-[editable=true]:touch-none data-[editable=true]:active:cursor-grabbing data-[editable=true]:data-[dragging=false]:transition-[top,height] data-[editable=true]:data-[dragging=false]:duration-[240ms] data-[editable=true]:data-[dragging=false]:ease-[cubic-bezier(0.16,1,0.3,1)] motion-reduce:data-[editable=true]:data-[dragging=false]:transition-none'
+												data-slot='agenda-event'
 												onPointerDown={(pointer) => dragStart(pointer, event)}
 												onPointerMove={dragMove}
 												onPointerUp={dragEnd}
@@ -544,12 +562,11 @@ function AgendaCalendar({ events, date, onDateChange, view, onViewChange, onEven
 												data-dragging={Boolean(preview)}
 												style={
 													{
-														top: timeOffset(top),
-														height: timeOffset(bottom - top),
-														left: `calc(${(lane / lanes) * 100}% + 2px)`,
-														width: `calc(${100 / lanes}% - 4px)`,
-														"--pb-agenda-event-accent": event.color ?? "var(--accent)",
-														backgroundColor: `color-mix(in srgb, ${event.color ?? "var(--accent)"} 15%, transparent)`,
+														"--from": top / 60,
+														"--span": (bottom - top) / 60,
+														"--lane": lane,
+														"--lanes": lanes,
+														"--agenda-event-accent": event.color ?? "var(--accent)",
 													} as CSSProperties
 												}
 												onClick={() => {
@@ -557,11 +574,11 @@ function AgendaCalendar({ events, date, onDateChange, view, onViewChange, onEven
 													suppressClick.current = false;
 												}}
 											>
-												<span className='font-medium'>{event.title}</span>
-												<time dateTime={event.start.toISOString()}>
+												<span className='w-full shrink-0 truncate font-medium'>{event.title}</span>
+												<time className='text-muted max-w-full shrink-0 truncate text-[10px] max-sm:hidden' dateTime={event.start.toISOString()}>
 													{event.start.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" })} - {event.end.toLocaleTimeString(locale, { hour: "numeric", minute: "2-digit" })}
 												</time>
-												{canResize && <span className='pb-agenda-resize' aria-hidden='true' />}
+												{canResize && <span className='absolute inset-x-0 bottom-0 h-2 cursor-row-resize after:absolute after:bottom-0.5 after:left-[calc(50%_-_12px)] after:h-0.5 after:w-6 after:rounded-full after:bg-(--agenda-event-accent) after:opacity-0 after:content-[""] hover:after:opacity-60 active:after:opacity-60 max-sm:hidden' data-slot='agenda-resize' aria-hidden='true' />}
 											</button>
 										);
 									})}

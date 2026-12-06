@@ -297,7 +297,7 @@ function Example({ id, variant = "default" }: { id: string; variant?: string }) 
 				break;
 			case "resizable":
 				body = (
-					<Resizable orientation={variant === "vertical" ? "vertical" : "horizontal"} style={{ height: 240 }}>
+					<Resizable orientation={variant === "vertical" ? "vertical" : "horizontal"} className='h-60'>
 						<Resizable.Panel defaultSize={35} minSize={20}>
 							<div className='h-full bg-default p-4'>Resources</div>
 						</Resizable.Panel>
@@ -555,7 +555,6 @@ function Example({ id, variant = "default" }: { id: string; variant?: string }) 
 			case "app-layout":
 				body = (
 					<DashboardLayout
-						className='pb-review-layout'
 						background='var(--background)'
 						fullscreen={false}
 						brand='Payload Bay'

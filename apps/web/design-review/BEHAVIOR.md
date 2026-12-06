@@ -112,7 +112,7 @@ movement still stop. This intentionally updates the earlier connector assertion.
 The replacement gallery imports six implementations plus the overlay-coordination
 hook from `src/app/components/ui/`. Shared components accept caller-owned items,
 content and callbacks. Synthetic context, routes, permission fixtures and the demo
-unsaved-edit prompt remain in the gallery. CSS uses a scoped `pb-` namespace.
+unsaved-edit prompt remain in the gallery. Styling is Tailwind utilities on the components.
 Mobile drawer width and background are passed to the actual panel rather than
 mutating document-wide variables. The mobile menu receives expanded navigation
 even when the desktop rail was collapsed. Product screens now use the shared library; Pro and its installer have been removed.

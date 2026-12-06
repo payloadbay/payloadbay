@@ -1,6 +1,6 @@
 "use client";
 
-import { Children, isValidElement, useEffect, useState, type ReactNode } from "react";
+import { Children, isValidElement, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Button, Tooltip, toast } from "@heroui/react";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
 import { Streamdown } from "streamdown";
@@ -9,7 +9,9 @@ import remarkGfm from "remark-gfm";
 import remarkBreaks from "remark-breaks";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { BundledLanguage, ThemedToken } from "shiki/bundle/web";
-import "./catalog.css";
+
+const markdownClass =
+	"text-sm leading-normal wrap-anywhere [&>*+*]:mt-2 [&_a]:text-inherit [&_a]:underline [&_blockquote]:border-l-[3px] [&_blockquote]:border-border [&_blockquote]:pl-4 [&_blockquote]:text-muted [&_blockquote]:italic [&_h1]:text-xl [&_h1]:leading-7 [&_h1]:font-semibold [&_h2]:text-lg [&_h2]:leading-[1.35] [&_h2]:font-semibold [&_h3]:text-base [&_h3]:leading-[1.35] [&_h3]:font-semibold [&_ol]:list-decimal [&_ol]:pl-6 [&_table]:w-full [&_table]:table-auto [&_table]:border-collapse [&_table]:overflow-auto [&_td]:border [&_td]:border-border [&_td]:px-3 [&_td]:py-2 [&_th]:border [&_th]:border-border [&_th]:bg-surface-secondary [&_th]:px-3 [&_th]:py-2 [&_ul]:list-disc [&_ul]:pl-6 [&_:not(pre)>code]:rounded-sm [&_:not(pre)>code]:bg-default [&_:not(pre)>code]:px-1 [&_:not(pre)>code]:py-0.5 [&_:not(pre)>code]:font-mono";
 
 export interface CodeBlockProps {
 	code: string;
@@ -63,9 +65,9 @@ export function CodeBlock({ code, language = "text", title, lineNumbers = false 
 	const displayed = code.endsWith("\n") && lines.at(-1)?.every((token) => token.content === "") ? lines.slice(0, -1) : lines;
 
 	return (
-		<figure className='pb-code-block'>
-			<figcaption>
-				<span>{title ?? language}</span>
+		<figure className='bg-surface-secondary my-2 overflow-hidden rounded-2xl border-0'>
+			<figcaption className='text-foreground flex items-center justify-between px-3 pt-2 text-sm'>
+				<span className='text-muted text-xs uppercase'>{title ?? language}</span>
 				<Tooltip>
 					<Button
 						isIconOnly
@@ -90,17 +92,17 @@ export function CodeBlock({ code, language = "text", title, lineNumbers = false 
 					<Tooltip.Content>{copied ? "Copied" : "Copy code"}</Tooltip.Content>
 				</Tooltip>
 			</figcaption>
-			<pre tabIndex={0} aria-label={`${language} code`}>
+			<pre className='max-h-105 overflow-auto px-3 py-2 font-mono text-[13px] leading-relaxed [tab-size:4]' tabIndex={0} aria-label={`${language} code`}>
 				<code>
 					{displayed.map((line, index) => (
-						<span className='pb-code-line' key={index}>
+						<span key={index}>
 							{lineNumbers && (
-								<span className='pb-line-number' aria-hidden='true'>
+								<span className='text-muted mr-4 inline-block min-w-[3ch] text-right select-none' aria-hidden='true'>
 									{index + 1}
 								</span>
 							)}
 							{line.map((token, part) => (
-								<span key={part} style={{ color: "color" in token && typeof token.color === "string" ? token.color : undefined }}>
+								<span key={part} className='text-(--token-color)' style={{ "--token-color": "color" in token && typeof token.color === "string" ? token.color : undefined } as CSSProperties}>
 									{token.content}
 								</span>
 							))}
@@ -116,7 +118,7 @@ export function CodeBlock({ code, language = "text", title, lineNumbers = false 
 export function Markdown({ children, streaming = false, isAnimating = false }: { children: string; streaming?: boolean; isAnimating?: boolean }) {
 	if (streaming)
 		return (
-			<div className='pb-markdown'>
+			<div className={markdownClass}>
 				<Streamdown mode='streaming' isAnimating={isAnimating} skipHtml controls={false} remarkPlugins={[remarkGfm, remarkBreaks]}>
 					{children}
 				</Streamdown>
@@ -124,7 +126,7 @@ export function Markdown({ children, streaming = false, isAnimating = false }: {
 		);
 
 	return (
-		<div className='pb-markdown'>
+		<div className={markdownClass}>
 			<ReactMarkdown
 				remarkPlugins={[remarkGfm, remarkBreaks]}
 				skipHtml

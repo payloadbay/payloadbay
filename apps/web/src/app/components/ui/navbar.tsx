@@ -2,9 +2,9 @@
 
 import { useEffect, useId, useRef, useState, type ReactNode, type RefObject } from "react";
 import { Button } from "@heroui/react";
+import { cn } from "@lib/cn";
 import { IconMenu2, IconX } from "@tabler/icons-react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import "./catalog.css";
 
 export interface NavbarProps {
 	brand: ReactNode;
@@ -33,7 +33,7 @@ export function Navbar({ brand, links, actions, activeHref, hideOnScroll = false
 		document.body.style.overflow = "hidden";
 
 		const fit = () => {
-			if (header.current) header.current.style.setProperty("--pb-navbar-menu-height", `${Math.max(0, innerHeight - header.current.getBoundingClientRect().bottom)}px`);
+			if (header.current) header.current.style.setProperty("--navbar-menu-height", `${Math.max(0, innerHeight - header.current.getBoundingClientRect().bottom)}px`);
 		};
 
 		fit();
@@ -78,13 +78,14 @@ export function Navbar({ brand, links, actions, activeHref, hideOnScroll = false
 		return () => query.removeEventListener("change", resize);
 	}, []);
 
-	function Links() {
+	function Links({ mobile = false }: { mobile?: boolean }) {
 		return (
 			<>
 				{links.map((link) => (
 					<a
 						key={link.href}
 						href={link.href}
+						className={mobile ? "hover:bg-default aria-[current=page]:text-accent rounded-lg p-3 text-base" : "text-muted aria-[current=page]:bg-default aria-[current=page]:text-foreground rounded-lg px-3 py-2 text-sm"}
 						aria-current={link.href === activeHref ? "page" : undefined}
 						onClick={(event) => {
 							setOpen(false);
@@ -102,14 +103,20 @@ export function Navbar({ brand, links, actions, activeHref, hideOnScroll = false
 	}
 
 	return (
-		<motion.header ref={header} className={`pb-navbar ${className}`} data-position={position} animate={{ y: hideOnScroll && hidden && !open ? "-100%" : 0 }} transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 400, damping: 40 }}>
+		<motion.header
+			ref={header}
+			className={cn("border-separator bg-background relative z-40 flex min-h-14 items-center gap-6 border-b px-4 py-2 data-[position=floating]:border-border data-[position=floating]:shadow-surface data-[position=floating]:m-2 data-[position=floating]:rounded-2xl data-[position=floating]:border", className)}
+			data-position={position}
+			animate={{ y: hideOnScroll && hidden && !open ? "-100%" : 0 }}
+			transition={reduced ? { duration: 0 } : { type: "spring", stiffness: 400, damping: 40 }}
+		>
 			<div className='font-semibold'>{brand}</div>
-			<nav className='pb-navbar-links' aria-label='Primary navigation'>
-				{Links()}
+			<nav className='hidden gap-5 text-[13px] md:flex' aria-label='Primary navigation'>
+				{Links({})}
 			</nav>
 			<div className='ml-auto flex items-center gap-2'>
 				{actions}
-				<Button ref={toggle} className='pb-navbar-toggle' isIconOnly variant='ghost' aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} aria-controls={menuId} onPress={() => setOpen((current) => !current)}>
+				<Button ref={toggle} isIconOnly variant='ghost' aria-label={open ? "Close menu" : "Open menu"} aria-expanded={open} aria-controls={menuId} onPress={() => setOpen((current) => !current)}>
 					{open ? <IconX size={18} /> : <IconMenu2 size={18} />}
 				</Button>
 			</div>
@@ -118,7 +125,7 @@ export function Navbar({ brand, links, actions, activeHref, hideOnScroll = false
 					<motion.nav
 						ref={menu}
 						id={menuId}
-						className='pb-navbar-mobile'
+						className='border-separator bg-surface absolute inset-x-0 top-full flex h-[var(--navbar-menu-height,calc(100dvh-56px))] max-h-[var(--navbar-menu-height,calc(100dvh-56px))] flex-col gap-2 overflow-auto border-t px-4 py-5'
 						aria-label='Mobile navigation'
 						initial={reduced ? { opacity: 0 } : { opacity: 0, y: -8 }}
 						animate={{ opacity: 1, y: 0 }}
@@ -145,7 +152,7 @@ export function Navbar({ brand, links, actions, activeHref, hideOnScroll = false
 							}
 						}}
 					>
-						{Links()}
+						{Links({ mobile: true })}
 					</motion.nav>
 				)}
 			</AnimatePresence>

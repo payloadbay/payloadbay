@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { Button, Card, Chip, Input, Label, TextField } from "@heroui/react";
 
 export const steps = ["Owner identity", "Verify email"];
@@ -123,7 +123,7 @@ export function ChartLegend({ definitions }: { definitions: Metric[] }) {
 		<div className='my-4 flex flex-wrap gap-4 text-xs'>
 			{definitions.map((metric) => (
 				<span key={metric.key} className='flex items-center gap-2'>
-					<span className='size-2 rounded-full' style={{ background: metric.color }} />
+					<span className='size-2 rounded-full bg-(--dot)' style={{ "--dot": metric.color } as CSSProperties} />
 					{metric.label}
 				</span>
 			))}

@@ -76,7 +76,7 @@ try {
 			console.log("PASS", width, side, "positioned slash menu");
 			// Hover feedback is visible before a press.
 			await page.goto(`http://localhost:4173/${side}.html?component=cell-slider`);
-			await page.locator(side === "catalog-pro" ? ".cell-slider" : ".pb-cell-slider").hover();
+			await page.locator(side === "catalog-pro" ? ".cell-slider" : "[role=group]:has([role=slider])").hover();
 			await expect.poll(async () => Number(await page.getByRole("slider").evaluate((node) => getComputedStyle(node, "::after").opacity))).toBeGreaterThan(0);
 			console.log("PASS", width, side, "slider hover indicator");
 		}

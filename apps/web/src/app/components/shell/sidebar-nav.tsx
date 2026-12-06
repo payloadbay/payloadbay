@@ -58,7 +58,7 @@ export function ShellNavigation({ model, pathname, collapsed, onSearch, onBrowse
 
 	return (
 		<div className='flex h-full min-h-0 flex-col'>
-			<div className='dashboard-navigation-header flex flex-col gap-3 px-3 py-4'>
+			<div data-navigation-header className='flex flex-col gap-3 px-3 py-4'>
 				<NavigationSearch collapsed={collapsed} onSearch={onSearch} />
 				{scoped && (
 					<Button variant='ghost' size='sm' isIconOnly={collapsed} aria-label={"Back to " + parentScope.type} onPress={() => onBrowse(parentScope)}>

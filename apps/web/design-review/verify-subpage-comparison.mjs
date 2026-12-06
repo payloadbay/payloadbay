@@ -14,10 +14,10 @@ try {
 				page.on("pageerror", (error) => errors.push(error.message));
 				await page.goto(`${base}/page-layouts.html?subpage=1&example=${example}&version=${version}`);
 				await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
-				await expect(page.locator(".sc-subpage > header h1")).toBeVisible();
+				await expect(page.locator("[data-subpage] > header h1")).toBeVisible();
 				expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1)).toBe(true);
 				await expect(page.locator('[data-slot="app-section-header"]')).toHaveCount(version === "current" ? 0 : example === "security" ? 1 : example === "account" ? 2 : 3);
-				expect(await page.locator(".pb-layout-header").evaluate((element) => getComputedStyle(element).outlineStyle)).toBe("dotted");
+				expect(await page.locator("[data-side] > header").evaluate((element) => getComputedStyle(element).outlineStyle)).toBe("dotted");
 				if (version === "proposed") {
 					const headers = page.locator('[data-slot="app-section-header"]');
 					for (const header of await headers.all()) {
@@ -57,9 +57,9 @@ try {
 	await expect(page.frameLocator('iframe[title="proposed subpage"]').getByRole("heading", { name: "Profile", exact: true })).toBeVisible();
 	await expect(page.frameLocator('iframe[title="current subpage"]').getByRole("heading", { name: "Profile", exact: true })).toHaveCount(0);
 	await page.getByText("Show layout boundaries", { exact: true }).click();
-	await expect(page.frameLocator('iframe[title="proposed subpage"]').locator(".sc-example")).not.toHaveAttribute("data-marks", "true");
+	await expect(page.frameLocator('iframe[title="proposed subpage"]').locator("[data-version]")).not.toHaveAttribute("data-marks", "true");
 	await page.getByText("Show layout boundaries", { exact: true }).click();
-	await expect(page.frameLocator('iframe[title="proposed subpage"]').locator(".sc-example")).toHaveAttribute("data-marks", "true");
+	await expect(page.frameLocator('iframe[title="proposed subpage"]').locator("[data-version]")).toHaveAttribute("data-marks", "true");
 	await page.waitForTimeout(300);
 	await page.screenshot({ path: `${output}/comparison.png`, fullPage: true });
 	expect(errors).toEqual([]);

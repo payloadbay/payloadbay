@@ -136,7 +136,7 @@ export function ParityFixtures({ id }: { id: string }) {
 							Read panel state
 						</Button>
 					</div>
-					<Resizable autoSaveId='parity-panels' orientation='vertical' style={{ height: 240 }}>
+					<Resizable autoSaveId='parity-panels' orientation='vertical' className='h-60'>
 						<Resizable.Panel panelRef={upperPanel} id='top' defaultSize={40} minSize={10} collapsible collapsedSize={0} onCollapse={() => setMessage("Collapsed")} onExpand={() => setMessage("Expanded")}>
 							<p className='p-4'>Persistent upper panel</p>
 						</Resizable.Panel>

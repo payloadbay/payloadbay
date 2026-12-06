@@ -33,7 +33,7 @@ test("customers manage connected sign-in methods and restart authentication on d
 		await expect(page.getByRole("button", { name: "Connect Google", exact: true })).toBeVisible();
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 		await page.evaluate(() => window.scrollTo(0, 0));
-		expect((await page.locator(".pb-layout-header").boundingBox())?.y).toBe(0);
+		expect((await page.getByRole("banner").boundingBox())?.y).toBe(0);
 		await page.screenshot({ path: test.info().outputPath(`connected-sign-in-${width}.png`), fullPage: true, animations: "disabled" });
 	}
 

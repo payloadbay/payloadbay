@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Avatar, Breadcrumbs, Button, Card, Description, Input, Label, ListBox, Select, Switch, TextField } from "@heroui/react";
 import { IconBell, IconCode, IconFingerprint, IconKey, IconMenu2, IconSearch, IconShield, IconUser, IconFilter, IconGauge } from "@tabler/icons-react";
 import { AppSection } from "@components/ui/app-section";
@@ -237,7 +237,7 @@ export function SubpageExample() {
 			</Button>
 		) : undefined;
 	const heading = proposed ? (
-		<header className='sc-page-heading' data-new-heading>
+		<header className='flex flex-wrap items-start justify-between gap-4' data-new-heading>
 			<div>{title}</div>
 			{action}
 		</header>
@@ -249,7 +249,11 @@ export function SubpageExample() {
 	);
 
 	return (
-		<div className='sc-example' data-marks={marked ? "true" : undefined} data-version={proposed ? "proposed" : "current"}>
+		<div
+			className='group/example [&[data-marks=true]>div>header]:outline-2 [&[data-marks=true]>div>header]:outline-dotted [&[data-marks=true]>div>header]:outline-muted [&[data-marks=true]>div>header]:-outline-offset-3 [&[data-marks=true]>div>aside]:outline-2 [&[data-marks=true]>div>aside]:outline-dotted [&[data-marks=true]>div>aside]:outline-muted [&[data-marks=true]>div>aside]:-outline-offset-3 [&[data-marks=true][data-version=proposed]_[data-new-heading]]:outline-1 [&[data-marks=true][data-version=proposed]_[data-slot=app-section-header]]:outline-1 [&[data-marks=true][data-version=proposed]_[data-new-heading]]:outline-dashed [&[data-marks=true][data-version=proposed]_[data-slot=app-section-header]]:outline-dashed [&[data-marks=true][data-version=proposed]_[data-new-heading]]:outline-accent [&[data-marks=true][data-version=proposed]_[data-slot=app-section-header]]:outline-accent [&[data-marks=true][data-version=proposed]_[data-new-heading]]:outline-offset-4 [&[data-marks=true][data-version=proposed]_[data-slot=app-section-header]]:outline-offset-4'
+			data-marks={marked ? "true" : undefined}
+			data-version={proposed ? "proposed" : "current"}
+		>
 			<DashboardLayout
 				open={open}
 				onOpenChange={setOpen}
@@ -262,7 +266,7 @@ export function SubpageExample() {
 						<Button isIconOnly variant='ghost' aria-label='Toggle navigation' onPress={toggle}>
 							<IconMenu2 size={20} />
 						</Button>
-						<img src='./layout-brand.svg' alt='Payload Bay' className='pl-brand' />
+						<img src='./layout-brand.svg' alt='Payload Bay' className='h-7 w-auto max-w-[165px] md:h-[30px] md:max-w-[190px]' />
 						<div className='ml-auto flex items-center gap-2'>
 							<Button isIconOnly variant='ghost' aria-label='Notifications' isDisabled>
 								<IconBell size={20} />
@@ -275,7 +279,7 @@ export function SubpageExample() {
 				)}
 				navigation={(collapsed) => (
 					<>
-						<div className='pl-nav-search'>
+						<div className='px-4 pt-5 pb-2'>
 							<Button variant='secondary' className='w-full justify-start' isDisabled>
 								<IconSearch size={18} />
 								{!collapsed && "Search…"}
@@ -344,15 +348,15 @@ export function SubpageExample() {
 					</>
 				)}
 			>
-				<main className='sc-main'>
-					<nav className='sc-breadcrumbs' aria-label='Breadcrumbs'>
+				<main className='m-auto w-full max-w-6xl min-w-0 px-1 py-4 md:p-6 lg:p-10'>
+					<nav className='mb-6 group-data-[marks=true]/example:outline-2 group-data-[marks=true]/example:outline-dotted group-data-[marks=true]/example:outline-muted group-data-[marks=true]/example:outline-offset-6' aria-label='Breadcrumbs'>
 						<Breadcrumbs>
 							<Breadcrumbs.Item>Overview</Breadcrumbs.Item>
 							{example.id !== "account" && <Breadcrumbs.Item>Acme</Breadcrumbs.Item>}
 							<Breadcrumbs.Item>{example.id === "account" ? "Account settings" : example.id === "security" ? "Security" : "Request protection"}</Breadcrumbs.Item>
 						</Breadcrumbs>
 					</nav>
-					<section className={`sc-subpage ${example.id === "account" ? "sc-account" : ""}`} data-subpage>
+					<section className={`flex min-w-0 flex-col gap-6 ${example.id === "account" ? "max-w-xl" : ""}`} data-subpage>
 						{heading}
 						<SettingsContent id={example.id} proposed={proposed} />
 					</section>
@@ -385,17 +389,8 @@ function FitPreview({ id, version, marks, device }: FitPreviewProps) {
 	const scale = Math.min(1, available / width);
 
 	return (
-		<div ref={container} className='sc-iframe-track' style={{ height: 1050 * scale }}>
-			<iframe
-				title={`${version} subpage`}
-				src={`?subpage=1&example=${id}&version=${version}&marks=${marks ? 1 : 0}`}
-				style={{
-					width,
-					transform: `scale(${scale})`,
-					transformOrigin: "top left",
-					marginLeft: Math.max(0, (available - width * scale) / 2),
-				}}
-			/>
+		<div ref={container} className='h-(--track-height) overflow-x-auto rounded-xl border border-border' style={{ "--track-height": `${1050 * scale}px` } as CSSProperties}>
+			<iframe title={`${version} subpage`} src={`?subpage=1&example=${id}&version=${version}&marks=${marks ? 1 : 0}`} className='m-auto ml-(--track-offset) block h-[1050px] w-(--frame-width) origin-top-left scale-(--frame-scale) border-0' style={{ "--frame-width": `${width}px`, "--frame-scale": scale, "--track-offset": `${Math.max(0, (available - width * scale) / 2)}px` } as CSSProperties} />
 		</div>
 	);
 }
@@ -410,12 +405,12 @@ export function SubpageComparison() {
 	const versions = mode === "side" ? ["current", "proposed"] : [mode];
 
 	return (
-		<div className='pl-workbench'>
+		<div className='flex min-h-dvh flex-col gap-4 p-4 md:p-6'>
 			<header>
 				<h1 className='text-xl font-semibold'>Subpage consistency / current and proposed</h1>
 				<p className='text-muted mt-2 text-sm'>The outer shell already exists. Compare only the page and card sections beneath it.</p>
 			</header>
-			<div className='pl-review-controls'>
+			<div className='grid grid-cols-1 gap-4 md:grid-cols-[minmax(240px,2fr)_minmax(190px,1fr)_minmax(140px,1fr)]'>
 				<Pick label='Actual subpage' value={id} options={examples} onChange={setId} />
 				<Pick
 					label='Compare'
@@ -437,8 +432,8 @@ export function SubpageComparison() {
 					onChange={setDevice}
 				/>
 			</div>
-			<div className='sc-key'>
-				<Switch isSelected={marks} onChange={setMarks}>
+			<div className='flex flex-wrap items-center gap-x-6 gap-y-4 text-[13px] text-muted'>
+				<Switch isSelected={marks} onChange={setMarks} className='flex flex-row items-center gap-3'>
 					<Switch.Control>
 						<Switch.Thumb />
 					</Switch.Control>
@@ -446,20 +441,20 @@ export function SubpageComparison() {
 						<Label>Show layout boundaries</Label>
 					</Switch.Content>
 				</Switch>
-				<span>
-					<i className='sc-key-existing' />
+				<span className='flex items-center gap-2'>
+					<i className='inline-block h-[15px] w-[22px] border-2 border-dotted border-muted' />
 					Gray dotted: existing shared shell
 				</span>
-				<span>
-					<i className='sc-key-new' />
+				<span className='flex items-center gap-2'>
+					<i className='inline-block h-[15px] w-[22px] border border-dashed border-accent' />
 					Blue dashed: shared AppSection headers
 				</span>
 			</div>
 			<p className='text-muted text-sm'>{selected.note}</p>
-			<div className={`sc-comparison ${mode === "side" ? "sc-two" : ""}`}>
+			<div className={`grid grid-cols-[minmax(0,1fr)] gap-5 ${mode === "side" ? "min-[901px]:grid-cols-2" : ""}`}>
 				{versions.map((version) => (
-					<section className='sc-column' key={version}>
-						<header>
+					<section className='min-w-0' key={version}>
+						<header className='mb-3 flex items-center justify-between gap-3 text-[13px]'>
 							<h2 className='font-semibold'>{version === "current" ? "Current / independently assembled sections" : "Proposed / shared page and section structure"}</h2>
 							<a href={`?subpage=1&example=${id}&version=${version}&marks=${marks ? 1 : 0}`} className='button button--ghost button--sm' target='_blank' rel='noreferrer'>
 								Open full width

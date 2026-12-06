@@ -5,7 +5,6 @@ import { Button, Kbd, Modal, SearchField } from "@heroui/react";
 import { IconSearch } from "@tabler/icons-react";
 import { Autocomplete, Menu, MenuItem, useFilter } from "react-aria-components";
 import { useReducedMotion } from "motion/react";
-import "./primitives.css";
 
 export type CommandItem = { id: string; label: string; icon?: ReactNode };
 
@@ -63,7 +62,6 @@ export function CommandSearch({ open, onOpenChange, items, onAction, hideLaunche
 				</Button>
 			)}
 			<Modal.Backdrop
-				className='pb-command-backdrop'
 				data-motion={reduced ? "reduced" : "enabled"}
 				isOpen={open}
 				onOpenChange={(value) => {
@@ -71,26 +69,28 @@ export function CommandSearch({ open, onOpenChange, items, onAction, hideLaunche
 					if (!value) setQuery("");
 				}}
 			>
-				<Modal.Container placement='top' size='lg' className='pb-command-container'>
-					<Modal.Dialog className='pb-command' aria-label='Search pages and resources'>
+				<Modal.Container placement='top' size='lg' className='pt-[15vh]'>
+					<Modal.Dialog className='border-border bg-surface max-h-[70dvh] w-[min(576px,calc(100vw-32px))] max-w-xl gap-0 overflow-hidden rounded-2xl border p-0' aria-label='Search pages and resources'>
 						<Modal.Heading className='sr-only'>Search pages and resources</Modal.Heading>
-						<p className='pb-command-caption'>Pages and resources</p>
+						<p className='text-muted m-0 px-4 pt-2.5 text-xs leading-5'>Pages and resources</p>
 						<Autocomplete inputValue={query} onInputChange={setQuery} filter={contains}>
-							<SearchField aria-label='Search pages and resources' variant='secondary' autoFocus className='pb-command-search'>
-								<SearchField.Group>
+							<SearchField aria-label='Search pages and resources' variant='secondary' autoFocus className='border-separator border-b px-2'>
+								<SearchField.Group className='rounded-none border-0 bg-transparent shadow-none focus-within:ring-0 data-[focus-within=true]:ring-0'>
 									<SearchField.Input
+										className='h-11 bg-transparent p-2 text-sm'
 										placeholder='Search pages and resources…'
 										onKeyDownCapture={(event) => {
 											if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) event.stopPropagation();
 										}}
 									/>
-									<SearchField.ClearButton aria-label='Clear search' />
+									<SearchField.ClearButton aria-label='Clear search' className='bg-transparent' />
 								</SearchField.Group>
 							</SearchField>
-							<div className='pb-command-results'>
-								<p className='pb-command-group'>Jump to</p>
+							<div className='overflow-y-auto px-2 pt-1 pb-2'>
+								<p className='text-muted m-0 p-2 text-xs leading-4'>Jump to</p>
 								<Menu
 									aria-label='Search results'
+									className='p-0 outline-none'
 									onAction={(key) => {
 										onAction(String(key));
 										setOpen(false);
@@ -99,7 +99,7 @@ export function CommandSearch({ open, onOpenChange, items, onAction, hideLaunche
 									renderEmptyState={() => <p className='p-3 text-sm text-muted'>No matching pages or resources.</p>}
 								>
 									{items.map((item) => (
-										<MenuItem key={item.id} id={item.id} textValue={item.label} className='pb-command-item'>
+										<MenuItem key={item.id} id={item.id} textValue={item.label} className='data-[focused]:bg-default [&_svg]:text-muted flex h-9 min-h-9 cursor-pointer items-center gap-2.5 rounded-lg p-2 text-sm outline-none [&_svg]:shrink-0'>
 											{item.icon}
 											<span>{item.label}</span>
 											<span className='ml-auto text-xs text-muted'>Jump to</span>

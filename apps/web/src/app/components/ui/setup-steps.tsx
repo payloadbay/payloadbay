@@ -2,7 +2,7 @@
 
 import type { CSSProperties, ReactNode } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
-import "./primitives.css";
+import { cn } from "@lib/cn";
 
 export interface SetupStep {
 	id: string;
@@ -29,7 +29,7 @@ export function SetupSteps({ currentStep, items, size = "md", reduceMotion, clas
 	const duration = reduced ? 0 : 0.3;
 
 	return (
-		<ol aria-label='Setup progress' className={`pb-steps ${className}`} style={style} data-size={size} data-orientation={orientation} data-motion={reduced ? "reduced" : "enabled"}>
+		<ol aria-label='Setup progress' className={cn("relative m-0 flex list-none p-0", size === "sm" ? "[--indicator:22px]" : size === "lg" ? "[--indicator:36px]" : "[--indicator:28px]", orientation === "vertical" && "flex-col items-stretch gap-0", className)} style={style} data-size={size} data-orientation={orientation} data-motion={reduced ? "reduced" : "enabled"}>
 			{items.map((item, index) => {
 				const step = typeof item === "string" ? { id: item, title: item } : item;
 				const title = step.title;
@@ -38,14 +38,15 @@ export function SetupSteps({ currentStep, items, size = "md", reduceMotion, clas
 				const active = index === Math.floor(currentStep);
 
 				return (
-					<li key={step.id} aria-current={active ? "step" : undefined} className='pb-step'>
+					<li key={step.id} aria-current={active ? "step" : undefined} className={cn("relative z-1 flex min-w-0 flex-1 flex-col items-center gap-1.5", orientation === "vertical" && "min-h-18 flex-row items-start justify-start gap-3")}>
 						{index < items.length - 1 && (
-							<span aria-hidden='true' className='pb-step-connector'>
-								<span className='pb-step-fill' style={{ transform: `${orientation === "vertical" ? "scaleY" : "scaleX"}(${progress})` }} />
+							<span aria-hidden='true' className={cn("bg-separator absolute overflow-hidden", orientation === "vertical" ? "top-7 left-[13px] h-[calc(100%-28px)] w-0.5" : "top-[calc(var(--indicator)/2-1px)] left-[calc(50%+var(--indicator)/2)] h-0.5 w-[calc(100%-var(--indicator))]")}>
+								<span data-step-fill='' className={cn("block size-full bg-(--pb-step-accent,var(--accent)) transition-transform duration-300 ease-[ease]", orientation === "vertical" ? "origin-top scale-y-(--progress)" : "origin-left scale-x-(--progress)")} style={{ "--progress": progress } as CSSProperties} />
 							</span>
 						)}
 						<motion.span
-							className='pb-step-indicator'
+							data-step-indicator=''
+							className={cn("flex size-(--indicator) items-center justify-center rounded-full border-2 text-[12px] focus-visible:outline-2 focus-visible:outline-offset-3 focus-visible:outline-focus aria-disabled:cursor-not-allowed aria-disabled:opacity-50 [&>span]:flex [&>span]:items-center [&>span]:justify-center", onStepChange && !step.isDisabled && "cursor-pointer")}
 							role={onStepChange ? "button" : undefined}
 							tabIndex={onStepChange && !step.isDisabled ? 0 : undefined}
 							aria-disabled={step.isDisabled || undefined}
@@ -80,9 +81,9 @@ export function SetupSteps({ currentStep, items, size = "md", reduceMotion, clas
 								</motion.span>
 							</AnimatePresence>
 						</motion.span>
-						<span className={complete || active ? "pb-step-title text-xs font-medium text-foreground" : "pb-step-title text-xs text-muted"}>
+						<span data-step-title='' className={cn("text-xs transition-colors duration-300", complete || active ? "text-foreground font-medium" : "text-muted", orientation === "vertical" && "pt-1.5 text-start")}>
 							{title}
-							{step.description && <span className='pb-step-description'>{step.description}</span>}
+							{step.description && <span className='text-muted mt-1 block font-normal'>{step.description}</span>}
 						</span>
 					</li>
 				);

@@ -4,7 +4,6 @@ import { useCallback, useEffect, useState, isValidElement, type ReactNode } from
 import useEmblaCarousel from "embla-carousel-react";
 import { Button } from "@heroui/react";
 import { IconChevronLeft, IconChevronRight } from "@tabler/icons-react";
-import "./catalog.css";
 
 export interface CarouselProps {
 	slides: ReactNode[];
@@ -49,7 +48,7 @@ export function Carousel({ slides, label, loop = false, thumbnails, direction = 
 
 	return (
 		<section
-			className='pb-carousel'
+			className='relative min-w-0'
 			dir={direction}
 			aria-label={label}
 			aria-roledescription='carousel'
@@ -66,39 +65,39 @@ export function Carousel({ slides, label, loop = false, thumbnails, direction = 
 				}
 			}}
 		>
-			<div className='pb-carousel-stage'>
-				<div className='pb-carousel-viewport' ref={ref}>
-					<div className='pb-carousel-track'>
+			<div className='relative'>
+				<div className='overflow-hidden rounded-xl' data-slot='carousel-viewport' ref={ref}>
+					<div className='flex touch-pan-y touch-pinch-zoom'>
 						{slides.map((slide, index) => (
-							<div className='pb-carousel-slide' key={isValidElement(slide) ? (slide.key ?? index) : index} role='group' aria-roledescription='slide' aria-label={`${index + 1} of ${slides.length}`} inert={selected !== index}>
+							<div className='min-w-0 flex-[0_0_100%]' key={isValidElement(slide) ? (slide.key ?? index) : index} role='group' aria-roledescription='slide' aria-label={`${index + 1} of ${slides.length}`} inert={selected !== index}>
 								{slide}
 							</div>
 						))}
 					</div>
 				</div>
-				<div className='pb-carousel-controls'>
-					<Button isIconOnly variant='secondary' size='sm' aria-label='Previous slide' isDisabled={!canPrevious} onPress={() => api?.scrollPrev()}>
+				<div className='pointer-events-none absolute inset-0'>
+					<Button isIconOnly variant='secondary' size='sm' className='pointer-events-auto absolute top-1/2 z-[1] -translate-y-1/2 start-3' aria-label='Previous slide' isDisabled={!canPrevious} onPress={() => api?.scrollPrev()}>
 						<IconChevronLeft size={18} />
 					</Button>
 
-					<Button isIconOnly variant='secondary' size='sm' aria-label='Next slide' isDisabled={!canNext} onPress={() => api?.scrollNext()}>
+					<Button isIconOnly variant='secondary' size='sm' className='pointer-events-auto absolute top-1/2 z-[1] -translate-y-1/2 end-3' aria-label='Next slide' isDisabled={!canNext} onPress={() => api?.scrollNext()}>
 						<IconChevronRight size={18} />
 					</Button>
 				</div>
 			</div>
 			{!thumbnails && (
-				<div role='group' aria-label='Choose slide' className='pb-carousel-dots'>
+				<div role='group' aria-label='Choose slide' className='mt-4 flex justify-center gap-2'>
 					{slides.map((_, index) => (
-						<Button key={index} isIconOnly size='sm' variant='ghost' className='pb-carousel-dot' aria-label={`Go to slide ${index + 1}`} aria-current={selected === index ? "true" : undefined} onPress={() => api?.scrollTo(index)}>
-							<span />
+						<Button key={index} isIconOnly size='sm' variant='ghost' className='group size-6 min-h-6 min-w-6 p-2' aria-label={`Go to slide ${index + 1}`} aria-current={selected === index ? "true" : undefined} onPress={() => api?.scrollTo(index)}>
+							<span className='bg-muted group-aria-[current=true]:bg-accent size-2 rounded-full transition-[background-color,width] duration-150 motion-reduce:transition-none' />
 						</Button>
 					))}
 				</div>
 			)}
 			{thumbnails && (
-				<div className='pb-carousel-thumbnails' role='group' aria-label='Slide previews'>
+				<div className='-mx-1 mt-4 flex gap-3 overflow-x-auto p-1' role='group' aria-label='Slide previews'>
 					{slides.map((_, index) => (
-						<Button key={index} variant='ghost' aria-label={`Preview slide ${index + 1}`} aria-current={selected === index ? "true" : undefined} onPress={() => api?.scrollTo(index)}>
+						<Button key={index} variant='ghost' className='size-16 flex-[0_0_64px] overflow-hidden rounded-[calc(var(--radius)*2)] p-0 opacity-100 hover:bg-transparent hover:opacity-85 aria-[current=true]:shadow-[0_0_0_2px_var(--accent)]' data-slot='carousel-thumbnail' aria-label={`Preview slide ${index + 1}`} aria-current={selected === index ? "true" : undefined} onPress={() => api?.scrollTo(index)}>
 							{thumbnails[index] ?? index + 1}
 						</Button>
 					))}

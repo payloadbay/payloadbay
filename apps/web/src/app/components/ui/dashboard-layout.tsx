@@ -4,10 +4,12 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Button, Drawer } from "@heroui/react";
 import { IconMenu2 } from "@tabler/icons-react";
 import { useReducedMotion } from "motion/react";
-import "./primitives.css";
+import { cn } from "@lib/cn";
 
 export type DashboardLayoutProps = {
 	fullscreen?: boolean;
+	/** Let the page scroll with the document and keep the header sticky (the application shell). Default keeps the page inside the layout box. */
+	pageScroll?: boolean;
 	className?: string;
 	navigation: (collapsed: boolean) => ReactNode;
 	children: ReactNode;
@@ -24,7 +26,7 @@ export type DashboardLayoutProps = {
 	reduceMotion?: boolean;
 };
 
-export function DashboardLayout({ navigation, children, brand, header, navigationLabel, open, onClosed, onOpenChange: setOpen, fullscreen = true, side = "left", width = 240, mobileWidth = "min(80vw, 500px)", background = "var(--surface)", reduceMotion, className = "" }: DashboardLayoutProps) {
+export function DashboardLayout({ navigation, children, brand, header, navigationLabel, open, onClosed, onOpenChange: setOpen, fullscreen = true, pageScroll = false, side = "left", width = 240, mobileWidth = "min(80vw, 500px)", background = "var(--surface)", reduceMotion, className = "" }: DashboardLayoutProps) {
 	const [collapsed, setCollapsed] = useState(false);
 
 	const systemReduced = useReducedMotion();
@@ -35,7 +37,7 @@ export function DashboardLayout({ navigation, children, brand, header, navigatio
 		const onKey = (event: KeyboardEvent) => {
 			if ((event.ctrlKey || event.metaKey) && event.key === "b") {
 				event.preventDefault();
-				if (window.matchMedia("(min-width: 769px)").matches) setCollapsed((value) => !value);
+				if (window.matchMedia("(min-width: 768px)").matches) setCollapsed((value) => !value);
 				else setOpen(!open);
 			}
 		};
@@ -46,7 +48,7 @@ export function DashboardLayout({ navigation, children, brand, header, navigatio
 	}, [setOpen, open]);
 
 	useEffect(() => {
-		const media = window.matchMedia("(max-width: 768px)");
+		const media = window.matchMedia("(max-width: 767.98px)");
 
 		const onChange = () => {
 			if (!media.matches) setOpen(false);
@@ -78,44 +80,58 @@ export function DashboardLayout({ navigation, children, brand, header, navigatio
 	const content = navigation(collapsed);
 
 	function toggleNavigation() {
-		if (window.matchMedia("(min-width: 769px)").matches) setCollapsed((value) => !value);
+		if (window.matchMedia("(min-width: 768px)").matches) setCollapsed((value) => !value);
 		else setOpen(!open);
 	}
 
 	return (
-		<div className={`pb-layout ${className ?? ""} ${collapsed ? "pb-layout-collapsed" : ""} ${fullscreen ? "pb-layout-fullscreen" : ""}`} data-side={side} data-motion={reduced ? "reduced" : "enabled"} style={{ "--pb-navigation-width": `${width}px`, "--pb-navigation-background": background } as CSSProperties}>
-			<aside className='pb-desktop-sidebar' aria-label={`${navigationLabel} sidebar`}>
+		<div
+			className={cn(
+				"group/layout grid grid-cols-[minmax(0,1fr)] grid-rows-[60px_minmax(0,1fr)] overflow-hidden rounded-2xl border border-border bg-background",
+				"h-96 md:grid-cols-[var(--navigation-width)_minmax(0,1fr)] md:transition-[grid-template-columns] md:duration-200",
+				"data-[motion=reduced]:transition-none data-[side=right]:md:grid-cols-[minmax(0,1fr)_var(--navigation-width)]",
+				"data-[collapsed=true]:md:grid-cols-[48px_minmax(0,1fr)] data-[collapsed=true]:data-[side=right]:md:grid-cols-[minmax(0,1fr)_48px]",
+				fullscreen && "h-dvh w-full rounded-none border-0",
+				pageScroll && "h-auto min-h-dvh grid-rows-[auto_minmax(0,1fr)] overflow-visible",
+				className,
+			)}
+			data-side={side}
+			data-collapsed={collapsed}
+			data-motion={reduced ? "reduced" : "enabled"}
+			style={{ "--navigation-width": `${width}px`, "--navigation-background": background } as CSSProperties}
+		>
+			<aside className={cn("hidden min-w-0 shrink-0 overflow-auto border-r border-border bg-(--navigation-background) md:col-start-1 md:row-span-full md:block group-data-[side=right]/layout:md:col-start-2", pageScroll && "md:sticky md:top-0 md:h-dvh md:self-start")} aria-label={`${navigationLabel} sidebar`}>
 				{content}
 			</aside>
-			<header className='pb-layout-header'>
+			<header className={cn("col-start-1 row-start-1 flex h-[60px] min-w-0 items-center gap-3 border-b border-border bg-background p-3 md:col-start-2 group-data-[side=right]/layout:md:col-start-1", pageScroll && "sticky top-0 z-40 h-auto border-0 p-0")}>
 				{header ? (
 					header(toggleNavigation)
 				) : (
 					<>
-						<Button isIconOnly variant='ghost' size='sm' aria-label='Open navigation' className='pb-layout-toggle' onPress={toggleNavigation}>
+						<Button isIconOnly variant='ghost' size='sm' aria-label='Open navigation' className='md:hidden' onPress={toggleNavigation}>
 							<IconMenu2 size={18} />
 						</Button>
 						<span className='font-medium'>{brand}</span>
 					</>
 				)}
 			</header>
-			<div className='pb-layout-body'>
-				<div className='pb-layout-page'>{children}</div>
+			<div className='col-start-1 row-start-2 flex min-h-0 min-w-0 md:col-start-2 group-data-[side=right]/layout:md:col-start-1'>
+				<div className={cn("min-w-0 flex-1 overflow-auto p-4", pageScroll && "overflow-visible p-0")}>{children}</div>
 			</div>
 			<Drawer.Backdrop
 				isOpen={open}
 				onOpenChange={setOpen}
-				className='pb-navigation-backdrop'
+				className='bg-background/55 backdrop-blur-sm transition-none data-[entering=true]:opacity-100 data-[exiting=true]:opacity-100'
 				onEnter={(element) => animateNavigation(element, true)}
 				onExit={async (element) => {
 					await animateNavigation(element, false);
 					onClosed();
 				}}
 			>
-				<Drawer.Content placement={side} className='pb-navigation-sheet' data-motion={reduced ? "reduced" : "enabled"}>
-					<Drawer.Dialog style={{ "--pb-navigation-mobile-width": mobileWidth, "--pb-navigation-background": background } as CSSProperties} className='pb-navigation-dialog' aria-label={navigationLabel}>
+				<Drawer.Content placement={side} className='top-[var(--dashboard-viewport-top,0px)] bottom-auto m-0 h-[var(--dashboard-viewport-height,100dvh)] max-h-[var(--dashboard-viewport-height,100dvh)] w-screen max-w-none rounded-none border-0 bg-transparent p-0 data-[motion=reduced]:animate-none data-[motion=reduced]:transition-none' data-motion={reduced ? "reduced" : "enabled"}>
+					<Drawer.Dialog style={{ "--navigation-mobile-width": mobileWidth, "--navigation-background": background } as CSSProperties} className='h-full w-(--navigation-mobile-width) max-w-screen translate-none gap-0 rounded-none border-e border-border bg-(--navigation-background) p-0 transition-none data-[placement=right]:border-e-0 data-[placement=right]:border-s' aria-label={navigationLabel}>
 						<Drawer.Heading className='sr-only'>{navigationLabel}</Drawer.Heading>
-						<Drawer.Body className='pb-navigation-body'>
+						<Drawer.Body className='w-full max-w-none overflow-y-auto bg-(--navigation-background) p-0 **:data-navigation-header:pt-14'>
 							{navigation(false)}
 							<Drawer.CloseTrigger aria-label='Close navigation' className='absolute right-3 top-3' />
 						</Drawer.Body>

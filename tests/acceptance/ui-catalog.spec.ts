@@ -67,7 +67,7 @@ test("emoji categories retain global search and the selected skin tone", async (
 	await expect(page.getByRole("option", { name: "🍇", exact: true })).toBeVisible();
 	await page.getByPlaceholder("Search emoji…").fill("thumbs up");
 	await expect(categories.getByRole("radio", { name: "All emoji", exact: true })).toBeChecked();
-	await page.locator(".pb-emoji-tone").click();
+	await page.getByRole("button", { name: "Select skin tone", exact: true }).click();
 	await page.getByRole("radio", { name: "Medium dark skin tone", exact: true }).click();
 	await page.getByRole("option", { name: "👍🏾", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Choose emoji", exact: true })).toContainText("👍🏾");
@@ -82,8 +82,8 @@ test("count charts expose readable traffic and job tooltip values", async ({ pag
 		const box = await chart.boundingBox();
 		if (!box) throw Error("Chart has no visible bounds");
 		await chart.hover({ position: { x: box.width / 2, y: box.height / 2 } });
-		await expect(section.locator(".pb-traffic-tooltip")).toBeVisible();
-		await expect(section.locator(".pb-traffic-tooltip-row").first()).toContainText(/\d/);
+		await expect(section.locator("[data-traffic-tooltip]")).toBeVisible();
+		await expect(section.locator("[data-traffic-tooltip-row]").first()).toContainText(/\d/);
 	}
 });
 
@@ -128,7 +128,7 @@ test("agenda emits caller-owned create, move, resize, select and delete events",
 		start: "2026-10-20T09:15:00.000Z",
 		end: "2026-10-20T10:15:00.000Z",
 	});
-	const grip = event.locator(".pb-agenda-resize");
+	const grip = event.locator("[data-slot=agenda-resize]");
 	await grip.hover();
 	const box = await grip.boundingBox();
 	if (!box) throw Error("Agenda resize grip is not visible");
@@ -153,13 +153,13 @@ test("agenda emits caller-owned create, move, resize, select and delete events",
 		{ kind: "delete", id: "review" },
 		{ kind: "select", id: null },
 	]);
-	await expect(page.locator(".pb-agenda-now")).toHaveCSS("height", "2px");
-	await expect(page.locator(".pb-agenda-now")).toHaveCSS("width", await page.locator(".pb-agenda-day").evaluate((node) => `${node.clientWidth}px`));
+	await expect(page.locator("[data-slot=agenda-now]")).toHaveCSS("height", "2px");
+	await expect(page.locator("[data-slot=agenda-now]")).toHaveCSS("width", await page.locator("[data-slot=agenda-day-column]").evaluate((node) => `${node.clientWidth}px`));
 
 	await page.getByRole("button", { name: "All-day release", exact: true }).click();
 	await expect(page.getByRole("button", { name: "All-day release", exact: true })).toHaveAttribute("aria-pressed", "true");
-	const day = await page.locator(".pb-agenda-day").boundingBox();
-	const scroll = await page.locator(".pb-agenda-scroll").boundingBox();
+	const day = await page.locator("[data-slot=agenda-day-column]").boundingBox();
+	const scroll = await page.locator("[data-slot=agenda-time-grid]").boundingBox();
 	if (!day || !scroll) throw Error("Agenda day is not visible");
 	const beforeCreate = (await calls()).length;
 	await page.mouse.move(day.x + day.width * 0.7, scroll.y + scroll.height / 2);
@@ -173,9 +173,9 @@ test("agenda emits caller-owned create, move, resize, select and delete events",
 	await page.getByRole("button", { name: "Today", exact: true }).click();
 	expect((await calls()).at(-1)?.kind).toBe("date");
 	await page.getByRole("radio", { name: "Month", exact: true }).click();
-	await expect(page.locator(".pb-agenda-month-week > section")).toHaveCount(42);
+	await expect(page.locator("[data-slot=agenda-month-week] > section")).toHaveCount(42);
 	await page
-		.locator(".pb-agenda-month-week > section")
+		.locator("[data-slot=agenda-month-week] > section")
 		.nth(10)
 		.getByRole("button", { name: /Add event/ })
 		.click();
@@ -198,7 +198,7 @@ test("copy, carousel, TOC and mobile keyboard actions produce visible results", 
 	await page.getByRole("button", { name: "Previous slide", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Go to slide 1", exact: true })).toHaveAttribute("aria-current", "true");
 	await page.goto(origin + "/catalog.html?component=floating-toc");
-	await page.locator(".pb-toc-bars").hover();
+	await page.locator("[data-slot=toc-bars]").hover();
 	await page.getByRole("navigation", { name: "Table of contents", exact: true }).getByRole("link", { name: "Configuration", exact: true }).click();
 	await expect(page.getByRole("status")).toHaveText("toc-configuration");
 	await page.goto(origin + "/catalog.html?fixture=stepper");

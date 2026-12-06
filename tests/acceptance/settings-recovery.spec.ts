@@ -548,7 +548,7 @@ test("UX77 OAuth providers are edited in the dashboard while SMTP stays deployme
 	await expect(page.getByRole("grid", { name: "Sign-in providers" })).toContainText("synthetic-review-client");
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.evaluate(() => window.scrollTo(0, 700));
-	const chrome = page.locator(".dashboard-app-layout > .pb-layout-header");
+	const chrome = page.getByRole("banner");
 	await expect(chrome).toBeInViewport();
 	const background = await chrome.locator(":scope > div").evaluate((element) => getComputedStyle(element).backgroundColor);
 	expect(background).not.toBe("rgba(0, 0, 0, 0)");

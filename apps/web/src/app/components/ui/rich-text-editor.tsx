@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { EditorContent, useEditor, useEditorState, type JSONContent } from "@tiptap/react";
 import { createPortal } from "react-dom";
 import { BubbleMenu, FloatingMenu } from "@tiptap/react/menus";
@@ -10,8 +10,13 @@ import Placeholder from "@tiptap/extension-placeholder";
 import CharacterCount from "@tiptap/extension-character-count";
 import StarterKit from "@tiptap/starter-kit";
 import { Button, Tooltip } from "@heroui/react";
+import { cn } from "@lib/cn";
 import { IconBold, IconItalic, IconStrikethrough, IconList, IconListNumbers, IconH2, IconCode, IconArrowBackUp, IconArrowForwardUp } from "@tabler/icons-react";
-import "./catalog.css";
+
+const toolbarClass = "flex flex-nowrap gap-0.5 overflow-x-auto p-2 [&>button]:shrink-0";
+
+const contentClass =
+	"min-h-40 max-h-100 overflow-auto p-4 text-sm leading-[1.7] outline-none [&_h2]:text-xl [&_h2]:font-semibold [&_ol]:list-decimal [&_ol]:pl-6 [&_p.is-editor-empty:first-child]:before:pointer-events-none [&_p.is-editor-empty:first-child]:before:float-left [&_p.is-editor-empty:first-child]:before:h-0 [&_p.is-editor-empty:first-child]:before:text-muted [&_p.is-editor-empty:first-child]:before:content-[attr(data-placeholder)] [&_pre]:rounded-lg [&_pre]:bg-default [&_pre]:p-3 [&_ul]:list-disc [&_ul]:pl-6";
 
 export interface EditorSuggestion {
 	id: string;
@@ -106,7 +111,14 @@ export function RichTextEditor({ value, onChange, label, isReadOnly = false, pla
 		content: value,
 		editable: !isReadOnly,
 		immediatelyRender: false,
-		editorProps: { attributes: { "aria-label": label, role: "textbox", "aria-multiline": "true" } },
+		editorProps: {
+			attributes: {
+				class: contentClass,
+				"aria-label": label,
+				role: "textbox",
+				"aria-multiline": "true",
+			},
+		},
 		onUpdate: ({ editor: current }) => onChange(current.getJSON()),
 	});
 	const state = useEditorState({
@@ -194,9 +206,9 @@ export function RichTextEditor({ value, onChange, label, isReadOnly = false, pla
 	];
 
 	return (
-		<div className='pb-rich-editor'>
+		<div className='border-border bg-surface focus-within:border-focus overflow-hidden rounded-2xl border'>
 			{!isReadOnly && (
-				<div role='toolbar' aria-label={`${label} formatting`} className='pb-editor-toolbar'>
+				<div role='toolbar' aria-label={`${label} formatting`} className={cn(toolbarClass, "border-separator border-b")}>
 					{actions.map(({ label: action, Icon, active, run }) => (
 						<Tooltip key={action}>
 							<Button size='sm' isIconOnly variant={active ? "secondary" : "ghost"} aria-label={action} aria-pressed={active} isDisabled={!editor || (action === "Undo" && !state?.canUndo) || (action === "Redo" && !state?.canRedo)} onPress={run}>
@@ -209,28 +221,33 @@ export function RichTextEditor({ value, onChange, label, isReadOnly = false, pla
 			)}
 			{editor && !isReadOnly && bubbleMenu && (
 				<BubbleMenu editor={editor}>
-					<div className='pb-editor-toolbar rounded-xl border border-border bg-surface p-1'>{bubbleMenu}</div>
+					<div className={cn(toolbarClass, "border-border bg-surface rounded-xl border p-1")}>{bubbleMenu}</div>
 				</BubbleMenu>
 			)}
 			{editor && !isReadOnly && floatingMenu && (
 				<FloatingMenu editor={editor}>
-					<div className='pb-editor-toolbar rounded-xl border border-border bg-surface p-1'>{floatingMenu}</div>
+					<div className={cn(toolbarClass, "border-border bg-surface rounded-xl border p-1")}>{floatingMenu}</div>
 				</FloatingMenu>
 			)}
 			<EditorContent editor={editor} />
 			{suggestion &&
 				suggestion.items.length > 0 &&
 				createPortal(
-					<div role='listbox' aria-label='Editor commands' className='pb-editor-suggestions' style={{ left: Math.max(8, Math.min(innerWidth - 248, suggestion.clientRect?.()?.left ?? 0)), top: Math.max(8, Math.min(innerHeight - 200, (suggestion.clientRect?.()?.bottom ?? 0) + 6)) }}>
+					<div
+						role='listbox'
+						aria-label='Editor commands'
+						className='border-border bg-overlay shadow-overlay fixed top-(--suggestion-top) left-(--suggestion-left) z-100 max-h-60 w-60 max-w-[calc(100vw-16px)] min-w-45 overflow-auto rounded-xl border p-1'
+						style={{ "--suggestion-left": `${Math.max(8, Math.min(innerWidth - 248, suggestion.clientRect?.()?.left ?? 0))}px`, "--suggestion-top": `${Math.max(8, Math.min(innerHeight - 200, (suggestion.clientRect?.()?.bottom ?? 0) + 6))}px` } as CSSProperties}
+					>
 						{suggestion.items.map((item, index) => (
-							<button key={item.id} type='button' role='option' aria-selected={selected === index} onMouseDown={(event) => event.preventDefault()} onClick={() => suggestion.command(item)}>
+							<button key={item.id} type='button' role='option' aria-selected={selected === index} className='aria-selected:bg-default block w-full rounded-lg px-3 py-2 text-start' onMouseDown={(event) => event.preventDefault()} onClick={() => suggestion.command(item)}>
 								{item.title}
 							</button>
 						))}
 					</div>,
 					document.body,
 				)}
-			<div className='pb-editor-footer'>
+			<div className='border-separator text-muted border-t px-4 py-2 text-[12px] leading-[inherit]'>
 				{state?.characters ?? 0}
 				{maxLength ? ` / ${maxLength}` : ""} characters
 			</div>

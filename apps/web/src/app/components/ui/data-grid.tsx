@@ -2,11 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import { Checkbox, SearchField, Table } from "@heroui/react";
+import { cn } from "@lib/cn";
 import { IconGripVertical, IconChevronRight } from "@tabler/icons-react";
 import { Button } from "@heroui/react";
 import { useDragAndDrop, type Selection, type SortDescriptor } from "react-aria-components";
 import { Virtualizer, TableLayout } from "react-aria-components/Virtualizer";
-import "./catalog.css";
 
 export type DataGridColumn<T> = {
 	key: keyof T & string;
@@ -85,15 +85,14 @@ export function DataGrid<T extends { id: string }>({ label, rows, columns, selec
 		return () => observer.disconnect();
 	}, [columns, selectionMode, onReorder]);
 
+	function pinnedClass(column: DataGridColumn<T>) {
+		if (!column.pinned) return undefined;
+
+		return cn("bg-surface sticky z-[2]", column.pinned === "start" ? "start-(--pin-offset)" : "end-(--pin-offset)");
+	}
+
 	function pinnedStyle(column: DataGridColumn<T>): CSSProperties | undefined {
-		return column.pinned
-			? {
-					position: "sticky",
-					[column.pinned === "start" ? "insetInlineStart" : "insetInlineEnd"]: offsets[column.key] ?? 0,
-					zIndex: 2,
-					background: "var(--surface)",
-				}
-			: undefined;
+		return column.pinned ? ({ "--pin-offset": `${offsets[column.key] ?? 0}px` } as CSSProperties) : undefined;
 	}
 
 	const [query, setQuery] = useState("");
@@ -142,9 +141,9 @@ export function DataGrid<T extends { id: string }>({ label, rows, columns, selec
 					</Table.Cell>
 				)}
 				{columns.map((column) => (
-					<Table.Cell key={column.key} style={pinnedStyle(column)}>
+					<Table.Cell key={column.key} className={pinnedClass(column)} style={pinnedStyle(column)}>
 						{({ isExpanded, level }) => (
-							<div className='flex items-center gap-1' style={getChildren && column.key === treeColumn ? { paddingInlineStart: (level - 1) * 16 } : undefined}>
+							<div className='flex items-center gap-1 ps-(--tree-indent)' style={getChildren && column.key === treeColumn ? ({ "--tree-indent": `${(level - 1) * 16}px` } as CSSProperties) : undefined}>
 								{getChildren &&
 									column.key === treeColumn &&
 									(children.length ? (
@@ -165,7 +164,7 @@ export function DataGrid<T extends { id: string }>({ label, rows, columns, selec
 	}
 
 	return (
-		<div className='pb-data-grid' ref={root}>
+		<div className='flex min-w-0 flex-col gap-3' ref={root}>
 			{searchable && (
 				<SearchField aria-label={`Search ${label}`} value={query} onChange={setQuery} variant='secondary'>
 					<SearchField.Group>
@@ -176,7 +175,7 @@ export function DataGrid<T extends { id: string }>({ label, rows, columns, selec
 				</SearchField>
 			)}
 			<Table>
-				<Table.ScrollContainer style={virtualized ? { height, overflow: "auto" } : undefined}>
+				<Table.ScrollContainer className={virtualized ? "h-(--grid-height) overflow-auto" : undefined} style={virtualized ? ({ "--grid-height": `${height}px` } as CSSProperties) : undefined}>
 					<Table.ResizableContainer className='overflow-x-auto'>
 						<GridViewport virtualized={virtualized} rowHeight={rowHeight}>
 							<Table.Content
@@ -205,7 +204,7 @@ export function DataGrid<T extends { id: string }>({ label, rows, columns, selec
 										</Table.Column>
 									)}
 									{columns.map((column, index) => (
-										<Table.Column id={column.key} key={column.key} isRowHeader={index === 0} allowsSorting={column.isSortable !== false} minWidth={80} width={column.width} data-grid-column={column.key} style={pinnedStyle(column)}>
+										<Table.Column id={column.key} key={column.key} isRowHeader={index === 0} allowsSorting={column.isSortable !== false} minWidth={80} width={column.width} data-grid-column={column.key} className={pinnedClass(column)} style={pinnedStyle(column)}>
 											{({ sortDirection }) => (
 												<>
 													<Table.SortableColumnHeader sortDirection={sortDirection}>{column.label}</Table.SortableColumnHeader>

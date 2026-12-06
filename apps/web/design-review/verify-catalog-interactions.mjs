@@ -86,8 +86,8 @@ export async function verifyCatalogInteractions(page, origin = "http://localhost
 		await expect(page.getByRole("radio", { name: "Paused", exact: true })).toBeChecked();
 		await expect
 			.poll(async () => {
-				const label = await page.locator(".pb-segment-item[data-selected]").boundingBox();
-				const indicator = await page.locator(".pb-segment-indicator").boundingBox();
+				const label = await page.locator("[data-segment-item][data-selected]").boundingBox();
+				const indicator = await page.locator("[data-segment-indicator]").boundingBox();
 
 				return Math.abs(label.width - indicator.width);
 			})
@@ -101,7 +101,7 @@ export async function verifyCatalogInteractions(page, origin = "http://localhost
 		await page.getByRole("slider", { name: "Hue" }).press("ArrowRight");
 		await page.getByRole("textbox", { name: "Hex color" }).fill("#ff0000");
 		await page.getByRole("textbox", { name: "Hex color" }).press("Tab");
-		await expect(page.locator(".pb-color-value")).toHaveText("#FF0000");
+		await expect(page.getByRole("button", { name: "Accent" })).toContainText("#FF0000");
 		await page.keyboard.press("Escape");
 	});
 
@@ -109,10 +109,10 @@ export async function verifyCatalogInteractions(page, origin = "http://localhost
 		await show("carousel");
 		await expect(page.getByRole("button", { name: "Previous slide" })).toBeDisabled();
 		await page.getByRole("region", { name: "Project tips" }).getByRole("button", { name: "Next slide" }).click();
-		await expect(page.getByRole("region", { name: "Project tips" }).locator(".pb-carousel-slide:not([inert])")).toContainText("Process");
+		await expect(page.getByRole("region", { name: "Project tips" }).locator("[aria-roledescription=slide]:not([inert])")).toContainText("Process");
 		await page.getByRole("region", { name: "Project tips" }).focus();
 		await page.keyboard.press("ArrowRight");
-		await expect(page.getByRole("region", { name: "Project tips" }).locator(".pb-carousel-slide:not([inert])")).toContainText("Deliver");
+		await expect(page.getByRole("region", { name: "Project tips" }).locator("[aria-roledescription=slide]:not([inert])")).toContainText("Deliver");
 		await page.getByRole("region", { name: "Project tips" }).getByRole("button", { name: "Go to slide 3" }).click();
 		await expect(page.getByRole("region", { name: "Project tips" }).getByRole("button", { name: "Next slide" })).toBeDisabled();
 	});
@@ -124,7 +124,7 @@ export async function verifyCatalogInteractions(page, origin = "http://localhost
 			const frames = [];
 			for (let i = 0; i < 12; i++) {
 				await new Promise(requestAnimationFrame);
-				for (const animation of document.getAnimations()) if (animation.effect?.target?.classList?.contains("pb-file-tree")) frames.push(animation.effect.getComputedTiming().progress);
+				for (const animation of document.getAnimations()) if (animation.effect?.target?.dataset?.slot === "file-tree") frames.push(animation.effect.getComputedTiming().progress);
 			}
 
 			return frames;
@@ -160,7 +160,7 @@ export async function verifyCatalogInteractions(page, origin = "http://localhost
 			const file = join(directory, "dropped.json");
 			await writeFile(file, "{}");
 			session = await page.context().newCDPSession(page);
-			const zone = page.locator(".pb-drop-zone").first();
+			const zone = page.getByLabel("Upload fixtures", { exact: true }).first();
 			await zone.scrollIntoViewIfNeeded();
 			const bounds = await zone.boundingBox();
 			if (!bounds) throw Error("File drop target has no visible bounds");
@@ -257,15 +257,15 @@ export async function verifyCatalogInteractions(page, origin = "http://localhost
 	await check("agenda", async () => {
 		await show("agenda");
 		await page.getByRole("radio", { name: "Month", exact: true }).click();
-		await expect(page.locator(".pb-agenda-month-week > section")).toHaveCount(42);
+		await expect(page.locator("[data-slot=agenda-month-week] > section")).toHaveCount(42);
 		await page.getByRole("radio", { name: "Day", exact: true }).click();
-		await expect(page.locator(".pb-agenda-day")).toHaveCount(1);
+		await expect(page.locator("[data-slot=agenda-day-column]")).toHaveCount(1);
 	});
 
 	await check("emoji-picker", async () => {
 		await show("emoji-picker");
 		await page.getByRole("button", { name: "Choose emoji" }).click();
-		await expect(page.locator(".pb-emoji-grid")).toBeVisible();
+		await expect(page.locator("[aria-label='Emoji grid']")).toBeVisible();
 		const emojiSearch = page.getByRole("searchbox", { name: "Search emoji" });
 		await emojiSearch.fill("rocket");
 		await page.getByRole("option", { name: "🚀", exact: true }).first().click();
@@ -281,9 +281,18 @@ export async function verifyCatalogInteractions(page, origin = "http://localhost
 	await check("text-shimmer-motion", async () => {
 		await show("text-shimmer");
 		await page.emulateMedia({ reducedMotion: "reduce" });
-		expect(await page.locator(".pb-text-shimmer").evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+		const shimmer = page.locator('[data-review-component="text-shimmer"] [data-active]').first();
+
+		const sampleShimmer = async () => {
+			const first = await shimmer.evaluate((element) => getComputedStyle(element).backgroundPosition);
+			await page.waitForTimeout(250);
+
+			return [first, await shimmer.evaluate((element) => getComputedStyle(element).backgroundPosition)];
+		};
+
+		await expect.poll(() => shimmer.evaluate((element) => getComputedStyle(element).backgroundImage)).toBe("none");
 		await page.emulateMedia({ reducedMotion: "no-preference" });
-		expect(await page.locator(".pb-text-shimmer").evaluate((element) => getComputedStyle(element).animationName)).toBe("pb-shimmer");
+		await expect.poll(async () => (await sampleShimmer()).every((value, index, all) => value === all[0])).toBe(false);
 	});
 	await check("loader", async () => {
 		await show("loader");
@@ -298,16 +307,26 @@ export async function verifyCatalogInteractions(page, origin = "http://localhost
 		expect(await width("Loading ring sm accent")).toBe(16);
 		expect(await width("Loading ring md accent")).toBe(24);
 		expect(await width("Loading ring lg accent")).toBe(40);
-		const part = loaders.first().locator(".pb-loader-part").first();
+		const part = loaders.first().locator("[data-loader-part]").first();
+
+		const sample = async () => {
+			const first = await part.evaluate((element) => getComputedStyle(element).transform);
+			await page.waitForTimeout(250);
+
+			return [first, await part.evaluate((element) => getComputedStyle(element).transform)];
+		};
+
 		await page.emulateMedia({ reducedMotion: "reduce" });
-		expect(await part.evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
+		await page.waitForTimeout(100);
+		const still = await sample();
+		expect(still[0]).toBe(still[1]);
 		await page.emulateMedia({ reducedMotion: "no-preference" });
-		expect(await part.evaluate((element) => getComputedStyle(element).animationName)).toBe("pb-loader-spin");
+		await expect.poll(async () => (await sample()).every((value, index, all) => value === all[0])).toBe(false);
 		for (const variant of ["dots", "pulse", "wave", "classic", "scan"]) {
 			await section.getByRole("button", { name: /Loader example/ }).click();
 			await page.getByRole("option", { name: variant[0].toUpperCase() + variant.slice(1), exact: true }).click();
 			await expect(section.getByRole("status", { name: `Loading ${variant} md success`, exact: true })).toBeVisible();
-			expect(await section.locator(`.pb-loader[data-variant="${variant}"]`).count()).toBe(18);
+			expect(await section.locator(`[role=status][data-variant="${variant}"]`).count()).toBe(18);
 		}
 	});
 	expect(errors).toEqual([]);

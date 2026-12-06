@@ -3,7 +3,6 @@
 import { useContext, useEffect, type ReactNode } from "react";
 
 import { Dialog, Focusable, OverlayTriggerStateContext, Popover, PreviewTrigger } from "react-aria-components";
-import "./catalog.css";
 
 function EscapeDismissal() {
 	const state = useContext(OverlayTriggerStateContext);
@@ -30,7 +29,7 @@ function PreviewButton({ label }: { label: string }) {
 		<Focusable>
 			<button
 				type='button'
-				className='pb-hover-trigger'
+				className='text-accent underline underline-offset-3'
 				onPointerEnter={(event) => {
 					// A first mouse hover must also open before React Aria has recorded an input modality.
 					if (event.pointerType === "mouse") state?.open();
@@ -56,8 +55,8 @@ export function HoverCard({ label, children, openDelay = 700, closeDelay = 300 }
 	return (
 		<PreviewTrigger delay={openDelay} closeDelay={closeDelay}>
 			<PreviewButton label={label} />
-			<Popover placement='top' offset={8} className='pb-hover-popover'>
-				<Dialog aria-label={`${label} details`} className='pb-hover-card'>
+			<Popover placement='top' offset={8} className='bg-overlay shadow-overlay origin-(--trigger-anchor-point) rounded-2xl outline-none data-entering:animate-[heroui-overlay-enter-95-y_150ms_ease-out] data-exiting:animate-[heroui-overlay-exit_100ms_ease-out] motion-reduce:animate-none in-data-[reduce-motion=true]:animate-none'>
+				<Dialog aria-label={`${label} details`} className='w-[min(320px,calc(100vw-32px))] p-4 text-sm outline-none'>
 					<EscapeDismissal />
 					{children}
 				</Dialog>
