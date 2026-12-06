@@ -22,6 +22,7 @@ export async function probeExecutor(config: Pick<ServerConfig, "executorUrl"> & 
 			state: "disabled",
 			runtime: null,
 			configuredMode: null,
+			observedRuntime: null,
 			isolation: "not_applicable",
 			hostAttestation: false,
 		};
@@ -54,6 +55,7 @@ export async function probeExecutor(config: Pick<ServerConfig, "executorUrl"> & 
 			state: ready ? (isolation === "degraded" ? "degraded" : "ready") : "not_ready",
 			runtime: result.runtime,
 			configuredMode: result.configuredMode,
+			observedRuntime: result.observedRuntime ?? null,
 			isolation,
 			hostAttestation: false,
 		};
@@ -62,6 +64,7 @@ export async function probeExecutor(config: Pick<ServerConfig, "executorUrl"> & 
 			state: "unavailable",
 			runtime: null,
 			configuredMode: null,
+			observedRuntime: null,
 			isolation: "not_applicable",
 			hostAttestation: false,
 		};

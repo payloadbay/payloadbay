@@ -14,6 +14,16 @@ export const hardenedExecutorRuntimes: readonly ExecutorRuntime[] = ["runsc", "k
 
 export const executorRuntimeSchema = z.enum(executorRuntimes);
 
+/**
+ * What the executor itself can observe: `gvisor` (a gVisor signature is present), `none` (no hardened signature, ordinary Docker or a
+ * runtime setting the platform did not apply) or `unverified` (Kata, which is not probed). Never host attestation.
+ */
+export const observedRuntimes = ["gvisor", "none", "unverified"] as const;
+
+export type ObservedRuntime = (typeof observedRuntimes)[number];
+
+export const observedRuntimeSchema = z.enum(observedRuntimes);
+
 export const installationSettingsSchema = z.object({
 	smtpConfigured: z.boolean(),
 	oauthProviders: z.array(z.string()),
@@ -31,6 +41,7 @@ export const executorHealthSchema = z.object({
 	ready: z.boolean(),
 	runtime: z.literal("workerd"),
 	configuredMode: executorRuntimeSchema,
+	observedRuntime: observedRuntimeSchema.optional(),
 	hostAttestation: z.literal(false),
 });
 
@@ -41,6 +52,7 @@ export const installationHealthSchema = z.object({
 		state: z.enum(["ready", "degraded", "not_ready", "unavailable", "disabled"]),
 		runtime: z.literal("workerd").nullable(),
 		configuredMode: executorRuntimeSchema.nullable(),
+		observedRuntime: observedRuntimeSchema.nullable(),
 		isolation: z.enum(["hardened", "standard", "degraded", "not_applicable"]),
 		hostAttestation: z.literal(false),
 	}),

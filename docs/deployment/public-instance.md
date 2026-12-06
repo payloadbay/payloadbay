@@ -62,6 +62,10 @@ way when someone leaves.
 - **Updates to secrets.** Rotating `PAYLOADBAY_ENCRYPTION_KEY` makes stored
   header values unreadable. Re-enter them afterwards.
 - **Scripted endpoints** need the executor and are not part of the single
-  container. Do not offer them to people you do not trust.
+  container. A hosted instance that offers them runs
+  `deploy/compose.hosted.image.yml`, which starts the executor under gVisor (`runsc`)
+  and refuses scripts otherwise; install and verify gVisor on the host first, see
+  [executor modes](executor.md#hosted-stack-with-gvisor-published-images). Do not
+  offer scripts on ordinary Docker to people you do not trust.
 - **Alpha status.** State it to your invitees. Expect rough edges, no uptime
   guarantee, and breaking changes between alpha versions.

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { removeRunResources } from "./docker-resources.ts";
 import { resolve } from "node:path";
 import { createServer } from "node:net";
 import { execFileSync, spawnSync } from "node:child_process";
@@ -94,6 +95,11 @@ if (!files.length) throw Error("Empty test selection");
 const grep = mode === "file" && args[0] === "--name" ? args[1] : undefined;
 if (mode === "file" && args.length && (!grep || args.length !== 2)) throw Error("Expected --name followed by test name");
 const runId = process.env.PAB_TEST_RUN_ID ?? randomUUID();
+// Child test processes inherit the run id, label their Docker resources with it and share one executor image.
+// This runner removes whatever the run still holds when it ends. It has no signal handler on purpose:
+// it blocks in spawnSync, so each test process handles SIGINT/SIGTERM itself and `bun run test:clean` sweeps the rest.
+process.env.PAB_TEST_RUN_ID = runId;
+process.on("exit", () => removeRunResources(runId));
 const reports = `test-results/${runId}`;
 const coverageFile = resolve(`${reports}/unit/coverage/lcov.info`);
 const lanes = testLanes;

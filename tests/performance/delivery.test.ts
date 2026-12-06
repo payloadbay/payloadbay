@@ -5,6 +5,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir, availableParallelism, totalmem, loadavg } from "node:os";
 import { randomUUID } from "node:crypto";
+import { labelArgs, resolveRun } from "../../scripts/tests/docker-resources.ts";
 import { setTimeout as sleep } from "node:timers/promises";
 import { withFixtures } from "../../scripts/tests/fixtures.ts";
 import { database } from "../../packages/domain/src/db.ts";
@@ -47,9 +48,9 @@ test("PF01 real HTTP ingress and critical delivery meet fixture latency targets 
 			await writeFile(join(directory, file + ".dockerignore"), ignored);
 		}
 
-		docker(["build", "--target", "smoke", "-f", join(directory, "Dockerfile.app"), "-t", appImage, "."]);
+		docker(["build", ...labelArgs(resolveRun().id), "--target", "smoke", "-f", join(directory, "Dockerfile.app"), "-t", appImage, "."]);
 		builtImages.push(appImage);
-		docker(["build", "-f", join(directory, "Dockerfile.worker"), "-t", workerImage, "."]);
+		docker(["build", ...labelArgs(resolveRun().id), "-f", join(directory, "Dockerfile.worker"), "-t", workerImage, "."]);
 		builtImages.push(workerImage);
 		await withFixtures(async (fixture) => {
 			await prepareDevelopmentDatabase(fixture.databaseUrl);

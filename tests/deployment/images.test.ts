@@ -2,13 +2,26 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { labelArgs, resolveRun } from "../../scripts/tests/docker-resources.ts";
+
+const labels = labelArgs(resolveRun().id);
+const builtImages = ["payloadbay-bootstrap/executor:local", "payloadbay-bootstrap/app:local", "payloadbay-bootstrap/worker:local"];
+
+// Remove the images this file built; layer cache keeps the next build fast.
+test.after(() => {
+	for (const image of builtImages) {
+		try {
+			docker(["image", "rm", image]);
+		} catch {}
+	}
+});
 
 const docker = (args: string[]) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 test("non-root app standalone and executor runtime images start without host mounts", async () => {
-	docker(["build", "-f", "deploy/Dockerfile.executor", "-t", "payloadbay-bootstrap/executor:local", "."]);
+	docker(["build", ...labels, "-f", "deploy/Dockerfile.executor", "-t", "payloadbay-bootstrap/executor:local", "."]);
 	assert.match(docker(["run", "--rm", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "payloadbay-bootstrap/executor:local", "--version"]), /2026-10-13/);
-	docker(["build", "--target", "smoke", "-f", "deploy/Dockerfile.app", "-t", "payloadbay-bootstrap/app:local", "."]);
+	docker(["build", ...labels, "--target", "smoke", "-f", "deploy/Dockerfile.app", "-t", "payloadbay-bootstrap/app:local", "."]);
 	const name = "pab-image-" + randomUUID().slice(0, 8);
 	try {
 		docker(["run", "-d", "--rm", "--name", name, "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--tmpfs", "/tmp:size=16777216", "-p", "127.0.0.1::3000", "payloadbay-bootstrap/app:local"]);
@@ -63,7 +76,7 @@ test("U253 restricted worker image delivers accepted bytes through isolated exec
 	const { fixtureEnvironment } = await import("../helpers/fixture-environment.ts");
 	const { compileSource, executeSource } = await import("../../packages/domain/src/executor-client.ts");
 	const { receiveIngress } = await import("../../packages/domain/src/ingress.ts");
-	docker(["build", "-f", "deploy/Dockerfile.worker", "-t", "payloadbay-bootstrap/worker:local", "."]);
+	docker(["build", ...labels, "-f", "deploy/Dockerfile.worker", "-t", "payloadbay-bootstrap/worker:local", "."]);
 	await withFixtures(async (f) => {
 		await migrate(f.databaseUrl);
 		const pool = database(f.databaseUrl);
