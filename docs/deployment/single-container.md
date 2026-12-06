@@ -22,8 +22,9 @@ Read the limits below before using it.
 Scripted endpoints need the full [operator installation](README.md), which adds
 the executor. Forwarding endpoints do not use it. Because no executor runs here,
 there is no script runtime to harden; an instance that must run customer scripts
-needs the separate executor service with a hardened runtime, see
-[executor modes](executor.md#hosted-deployment-on-coolify).
+needs the separate executor service with a hardened runtime: the published
+[hosted stack](executor.md#hosted-stack-with-gvisor-published-images)
+(`deploy/compose.hosted.image.yml`) runs it under gVisor.
 
 ## Configure
 

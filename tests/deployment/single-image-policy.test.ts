@@ -46,6 +46,7 @@ test("SI01 the workflow builds on pull requests, publishes only on a published r
 	assert.ok(workflow.on.pull_request.paths.includes("deploy/Dockerfile.single"));
 	assert.ok(workflow.on.pull_request.paths.includes("deploy/compose.single.image.yml"));
 	assert.ok(workflow.on.pull_request.paths.includes("scripts/release/resolve-release.sh"));
+	for (const path of ["deploy/Dockerfile.executor", "deploy/compose.hosted.image.yml", "scripts/release/smoke-executor.sh", "apps/executor/**"]) assert.ok(workflow.on.pull_request.paths.includes(path), `${path} triggers the image workflow`);
 	assert.ok("workflow_dispatch" in workflow.on);
 	assert.equal(workflow.on.workflow_dispatch === null || workflow.on.workflow_dispatch === undefined, true, "a manual run takes no inputs and cannot ask to publish");
 	assert.doesNotMatch(source, /inputs\./);
@@ -54,7 +55,7 @@ test("SI01 the workflow builds on pull requests, publishes only on a published r
 test("SI02 only the publish job pushes, and the build and test job never does", () => {
 	assert.equal(build.steps.filter(pushing).length, 0);
 	assert.ok(build.steps.some((step) => step.with?.load === true));
-	assert.equal(publish.steps.filter(pushing).length, 1);
+	assert.equal(publish.steps.filter(pushing).length, 2, "the application and the executor image");
 	assert.equal(validate.steps.filter(pushing).length, 0);
 	assert.equal(publish.steps.filter((step) => step.uses?.startsWith("docker/login-action@")).length, 1);
 	assert.equal(build.steps.filter((step) => step.uses?.startsWith("docker/login-action@")).length, 0);
@@ -103,14 +104,8 @@ test("SI05 permissions are minimal and elevated scopes exist only where needed",
 
 test("SI06 the published image is multi-architecture with SBOM, provenance, attestation and OCI labels, and never an unconditional latest", () => {
 	const pushes = publish.steps.filter(pushing);
-	assert.deepEqual(
-		pushes.map((step) => step.with?.file),
-		["deploy/Dockerfile.single"],
-	);
-	assert.deepEqual(
-		pushes.map((step) => step.with?.tags),
-		["${{ steps.tags.outputs.app }}"],
-	);
+	assert.deepEqual(pushes.map((step) => step.with?.file).sort(), ["deploy/Dockerfile.executor", "deploy/Dockerfile.single"]);
+	assert.deepEqual(pushes.map((step) => step.with?.tags).sort(), ["${{ steps.tags.outputs.app }}", "${{ steps.tags.outputs.executor }}"]);
 	for (const push of pushes) {
 		assert.equal(push.with?.platforms, "linux/amd64,linux/arm64");
 		assert.equal(push.with?.sbom, true);
@@ -120,10 +115,98 @@ test("SI06 the published image is multi-architecture with SBOM, provenance, atte
 		assert.match(String(push.with?.labels), /version=\$\{\{ needs\.validate\.outputs\.version \}\}/);
 	}
 
-	assert.equal(publish.steps.filter((step) => step.uses?.startsWith("actions/attest-build-provenance@") && step.with?.["push-to-registry"] === true).length, 1);
+	assert.equal(publish.steps.filter((step) => step.uses?.startsWith("actions/attest-build-provenance@") && step.with?.["push-to-registry"] === true).length, 2, "one attestation per image digest");
 	assert.match(source, /IMAGE: ghcr\.io\/payloadbay\/payloadbay\n/);
 	assert.doesNotMatch(source, /latest/, "latest is decided only by resolve-release.sh");
 	assert.match(publish.steps.map((step) => step.run ?? "").join("\n"), /imagetools inspect .* already exists/s);
+});
+
+test("SI19 the executor image is built, smoke-tested, tagged and published under the same gates as the application image", () => {
+	assert.match(source, /EXECUTOR_IMAGE: ghcr\.io\/payloadbay\/payloadbay-executor\n/);
+	const executorPush = publish.steps.find((step) => pushing(step) && step.with?.file === "deploy/Dockerfile.executor")!;
+	assert.equal(executorPush.with?.target, "runner");
+	assert.equal(executorPush.with?.platforms, "linux/amd64,linux/arm64");
+	assert.equal(executorPush.with?.sbom, true);
+	assert.equal(executorPush.with?.provenance, "mode=max");
+	assert.match(String(executorPush.with?.labels), /licenses=AGPL-3\.0-only/);
+	assert.match(String(executorPush.with?.labels), /version=\$\{\{ needs\.validate\.outputs\.version \}\}/);
+	// The executor tags come from the same resolved suffix list as the application tags, so a prerelease never gets latest or a major tag.
+	const tagsStep = publish.steps.find((step) => step.run?.includes("EOF_TAGS"))!;
+	assert.match(tagsStep.run!, /\$\{IMAGE\}:\$\{suffix\}/);
+	assert.match(tagsStep.run!, /\$\{EXECUTOR_IMAGE\}:\$\{suffix\}/);
+	assert.equal([...source.matchAll(/\$SUFFIXES/g)].length, 2);
+	// Both versions are checked before either is pushed, and pushing the executor never happens in the build job.
+	const order = publish.steps.map((step) => (pushing(step) ? "push" : (step.run ?? "").includes("imagetools inspect") ? "check" : "other"));
+	assert.ok(order.indexOf("check") < order.indexOf("push"));
+	assert.match(publish.steps.find((step) => step.run?.includes("imagetools inspect"))!.run!, /EXECUTOR_IMAGE/);
+	assert.equal(build.steps.filter((step) => step.with?.file === "deploy/Dockerfile.executor" && pushing(step)).length, 0);
+	assert.ok(build.steps.some((step) => step.with?.file === "deploy/Dockerfile.executor" && step.with?.load === true));
+	assert.ok(build.steps.some((step) => step.if === "github.event_name != 'pull_request'" && step.with?.file === "deploy/Dockerfile.executor" && step.with?.platforms === "linux/amd64,linux/arm64" && !pushing(step)));
+	assert.match(build.steps.map((step) => step.run ?? "").join("\n"), /scripts\/release\/smoke-executor\.sh/);
+});
+
+test("SI20 the hosted compose file pins the isolation properties and reaches the executor over a network the database is not on", () => {
+	type Service = {
+		image?: string;
+		runtime?: string;
+		environment?: Record<string, string>;
+		networks?: string[];
+		ports?: unknown;
+		volumes?: string[];
+		privileged?: boolean;
+		read_only?: boolean;
+		cap_drop?: string[];
+		security_opt?: string[];
+		depends_on?: Record<string, { condition: string }>;
+	};
+
+	const compose = yaml("deploy/compose.hosted.image.yml") as { services: Record<string, Service>; networks: Record<string, unknown> };
+	const text = readFileSync("deploy/compose.hosted.image.yml", "utf8");
+	assert.deepEqual(Object.keys(compose.services).sort(), ["executor", "payload-bay", "postgres"]);
+	const { executor, postgres } = compose.services;
+	const app = compose.services["payload-bay"];
+	assert.equal(executor.runtime, "runsc");
+	assert.equal(executor.environment?.PAYLOADBAY_EXECUTOR_RUNTIME, "runsc");
+	assert.equal(executor.environment?.PAYLOADBAY_DEPLOYMENT_MODE, "hosted");
+	assert.equal(app.environment?.PAYLOADBAY_EXECUTOR_RUNTIME, "runsc");
+	assert.equal(app.environment?.PAYLOADBAY_DEPLOYMENT_MODE, "hosted");
+	assert.equal(app.environment?.PAYLOADBAY_EXECUTOR, "enabled");
+	assert.equal(app.runtime, undefined, "only the executor uses the hardened runtime");
+	assert.match(executor.image!, /^\$\{PAYLOADBAY_EXECUTOR_IMAGE:-ghcr\.io\/payloadbay\/payloadbay-executor:\d+\.\d+\.\d+(-[a-z]+\.\d+)?\}$/);
+	assert.match(app.image!, /^\$\{PAYLOADBAY_IMAGE:-ghcr\.io\/payloadbay\/payloadbay:\d+\.\d+\.\d+(-[a-z]+\.\d+)?\}$/);
+	assert.match(postgres.image!, /@sha256:[0-9a-f]{64}$/);
+	assert.doesNotMatch(text.replace(/^\s*#.*$/gm, ""), /latest|docker\.sock|privileged|network_mode|pid: host|\/var\/run/);
+	for (const service of [executor, app]) {
+		assert.equal(service.read_only, true);
+		assert.deepEqual(service.cap_drop, ["ALL"]);
+		assert.deepEqual(service.security_opt, ["no-new-privileges:true"]);
+	}
+
+	for (const service of Object.values(compose.services)) {
+		assert.equal(service.ports, undefined, "nothing is published on a host port from the compose file");
+		assert.equal(service.privileged, undefined);
+	}
+
+	assert.equal(executor.volumes, undefined, "the executor has no mounts");
+	assert.deepEqual(executor.networks, ["scripts"]);
+	assert.deepEqual(postgres.networks, ["data"]);
+	assert.deepEqual(app.networks?.slice().sort(), ["data", "scripts"]);
+	assert.deepEqual(Object.keys(compose.networks).sort(), ["data", "scripts"]);
+	assert.equal(app.depends_on?.executor.condition, "service_healthy");
+	for (const secret of ["DATABASE_URL", "BETTER_AUTH_SECRET", "PAYLOADBAY_ENCRYPTION_KEY", "PAYLOADBAY_BOOTSTRAP_SECRET", "PAYLOADBAY_BROKER_SECRET", "SMTP_PASSWORD", "USESEND_API_KEY"]) assert.equal(executor.environment?.[secret], undefined, `the executor must not receive ${secret}`);
+	assert.deepEqual(Object.keys(executor.environment ?? {}).sort(), ["PAYLOADBAY_BROKER_URL", "PAYLOADBAY_DEPLOYMENT_MODE", "PAYLOADBAY_EXECUTOR_RUNTIME", "PAYLOADBAY_EXECUTOR_TOKEN"]);
+	assert.match(String(executor.environment?.PAYLOADBAY_BROKER_URL), /:8081\/broker$/);
+	assert.match(JSON.stringify((executor as { healthcheck?: unknown }).healthcheck), /observedRuntime==='gvisor'/);
+});
+
+test("SI21 the executor smoke script proves that hosted mode refuses runc and a runsc label without gVisor", () => {
+	const script = readFileSync("scripts/release/smoke-executor.sh", "utf8");
+	assert.match(script, /PAYLOADBAY_DEPLOYMENT_MODE=hosted/);
+	assert.match(script, /requires PAYLOADBAY_EXECUTOR_RUNTIME=runsc or kata/);
+	assert.match(script, /not running under gVisor/);
+	assert.match(script, /--read-only --cap-drop ALL --security-opt no-new-privileges:true/);
+	assert.match(script, /real gVisor isolation is not covered/);
+	assert.doesNotMatch(script, /--privileged|docker\.sock/);
 });
 
 test("SI07 the build job smoke-tests the loaded image against a throwaway PostgreSQL", () => {

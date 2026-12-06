@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { gvisorVersionSignature, observeRuntime, requireIsolation } from "../../apps/executor/src/runtime-probe.ts";
 import { executorIsolation, readExecutorRuntime, readServerConfig } from "../../packages/domain/src/config.ts";
 import { compileSource, executeSource } from "../../packages/domain/src/executor-client.ts";
 import { probeExecutor } from "../../packages/domain/src/installation.ts";
@@ -123,4 +125,60 @@ test("deployment preflight accepts kata and fails without silent fallback", () =
 	expect(() => executorRuntime("gvisor")).toThrow("one of runc, runsc, kata");
 	expect(validateRuntime("kata", { kata: {}, runc: {} })).toBe("kata");
 	expect(() => validateRuntime("kata", { runc: {} })).toThrow("not registered");
+});
+
+const gvisorVersion = "Linux version 4.4.0 #1 SMP Sun Jan 10 15:06:54 PST 2016\n";
+const hostVersion = "Linux version 6.12.118+deb13-amd64 (debian-kernel@lists.debian.org) #1 SMP PREEMPT_DYNAMIC Debian 6.12.118-1\n";
+
+const sources = (procVersion: string, kernelLog = "") => ({ procVersion: async () => procVersion, kernelLog: async () => kernelLog });
+
+test("runtime observation recognizes gVisor from the fixed kernel identity or its kernel log, and never guesses otherwise", async () => {
+	expect(await observeRuntime("runsc", sources(gvisorVersion))).toBe("gvisor");
+	expect(await observeRuntime("runsc", sources(hostVersion, "[    0.000000] Starting gVisor...\n"))).toBe("gvisor");
+	expect(await observeRuntime("runsc", sources(hostVersion))).toBe("none");
+	expect(await observeRuntime("runc", sources(hostVersion))).toBe("none");
+	expect(await observeRuntime("runsc", sources(""))).toBe("none");
+	expect(await observeRuntime("kata", sources(hostVersion))).toBe("unverified");
+});
+
+test("a hosted executor configured for runsc refuses to start unless gVisor is observed", async () => {
+	await expect(requireIsolation({ deploymentMode: "hosted", configured: "runsc", sources: sources(hostVersion) })).rejects.toThrow("not running under gVisor");
+	expect(await requireIsolation({ deploymentMode: "hosted", configured: "runsc", sources: sources(gvisorVersion) })).toBe("gvisor");
+	expect(await requireIsolation({ deploymentMode: "hosted", configured: "kata", sources: sources(hostVersion) })).toBe("unverified");
+	// A self-hosted operator is told what was observed rather than refused.
+	expect(await requireIsolation({ deploymentMode: "self-hosted", configured: "runsc", sources: sources(hostVersion) })).toBe("none");
+	expect(await requireIsolation({ configured: "runc", sources: sources(hostVersion) })).toBe("none");
+});
+
+test("the executor health response and the installation probe carry the observed runtime", async () => {
+	const reply = {
+		protocolVersion: 1,
+		sdkVersion: "1",
+		compatibilityDate: "2026-07-01",
+		ready: true,
+		runtime: "workerd",
+		configuredMode: "runsc",
+		hostAttestation: false,
+	};
+	expect(executorHealthSchema.safeParse(reply).success).toBe(true);
+	for (const observedRuntime of ["gvisor", "none", "unverified"]) expect(executorHealthSchema.safeParse({ ...reply, observedRuntime }).success).toBe(true);
+	expect(executorHealthSchema.safeParse({ ...reply, observedRuntime: "runsc" }).success).toBe(false);
+	const server = Bun.serve({ port: 0, fetch: () => Response.json({ ...reply, observedRuntime: "gvisor" }) });
+	const legacy = Bun.serve({ port: 0, fetch: () => Response.json(reply) });
+	try {
+		expect(await probeExecutor({ executorUrl: `http://127.0.0.1:${server.port}`, deploymentMode: "hosted" })).toMatchObject({ state: "ready", isolation: "hardened", observedRuntime: "gvisor" });
+		expect(await probeExecutor({ executorUrl: `http://127.0.0.1:${legacy.port}`, deploymentMode: "hosted" })).toMatchObject({ state: "ready", observedRuntime: null });
+		expect(await probeExecutor({ executorUrl: "http://127.0.0.1:1", deploymentMode: "hosted" })).toMatchObject({ observedRuntime: null });
+		expect(await probeExecutor({ executorUrl: "http://127.0.0.1:1", executorEnabled: false })).toMatchObject({ observedRuntime: null });
+	} finally {
+		await server.stop(true);
+		await legacy.stop(true);
+	}
+});
+
+test("the host verification script checks for the same gVisor signature as the executor", () => {
+	const script = readFileSync("scripts/deploy/verify-gvisor-host.sh", "utf8");
+	expect(script).toContain(`gvisor_version='${gvisorVersion.trim()}'`);
+	expect(gvisorVersionSignature.test(gvisorVersion)).toBe(true);
+	expect(script.replace(/^\s*#.*$/gm, "")).not.toMatch(/\bsudo\b/);
 });

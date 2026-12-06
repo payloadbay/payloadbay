@@ -16,6 +16,11 @@ For a smaller setup that runs the app and worker in one container and builds
 from source, see [single-container deployment](single-container.md). It supports
 forwarding to health-checked targets but not scripted endpoints.
 
+To run scripted endpoints on a hosted instance, use the
+[hosted stack with gVisor](executor.md#hosted-stack-with-gvisor-published-images):
+the application image plus the published executor image, with the executor under
+the `runsc` runtime on a host where gVisor is installed.
+
 To expose an instance publicly with invitation-only sign-up, follow the
 [public instance checklist](public-instance.md).
 

@@ -73,42 +73,156 @@ state.
 
 ## Installing gVisor on a Docker host
 
-Install `runsc` for your distribution (https://gvisor.dev/docs/user_guide/install/),
-then register it and check it:
+This is a host change made by the host administrator. Registering a runtime adds
+the name `runsc` and leaves the default runtime (`runc`) unchanged, so existing
+containers are not touched; only a container that asks for `runtime: runsc` uses
+gVisor. Nothing in Payload Bay needs a Docker socket.
 
-```sh
-sudo runsc install                  # writes the runtime into /etc/docker/daemon.json
-sudo systemctl restart docker       # restarts containers unless live-restore is on
-docker info --format '{{json .Runtimes}}' | grep runsc
-docker run --rm --runtime=runsc hello-world
-docker run --rm --runtime=runsc alpine dmesg | head -3    # shows gVisor's own kernel log
-```
+1. Record the current state and keep a rollback copy:
 
-`runsc install` adds this entry; write it by hand if you manage `daemon.json`
-yourself:
+   ```sh
+   docker info --format 'runtimes={{json .Runtimes}} default={{.DefaultRuntime}} live-restore={{.LiveRestoreEnabled}}'
+   sudo cat /etc/docker/daemon.json
+   sudo cp -a /etc/docker/daemon.json /etc/docker/daemon.json.pre-runsc 2>/dev/null || true
+   ```
 
-```json
-{ "runtimes": { "runsc": { "path": "/usr/local/bin/runsc" } } }
-```
+2. Download a dated gVisor release (not `latest`, so the install is reproducible;
+   find the current one on https://gvisor.dev/docs/user_guide/install/) into an
+   empty directory and verify its checksum before extracting. The `.bz2` archive
+   needs no extra package; the `.zstd` archive needs `zstd`.
+
+   ```sh
+   set -euo pipefail
+   GVISOR_RELEASE=20261130.0   # example: use the release you reviewed
+   URL=https://storage.googleapis.com/gvisor/releases/release/${GVISOR_RELEASE}/$(uname -m)
+   WORK=$(mktemp -d) && cd "$WORK"
+   curl -fsSLO "${URL}/gvisor.tar.bz2" -O "${URL}/gvisor.tar.bz2.sha512"
+   sha512sum -c gvisor.tar.bz2.sha512          # must print: gvisor.tar.bz2: OK
+   tar -tvjf gvisor.tar.bz2                     # runsc, containerd-shim-runsc-v1 and gvisor-bin/
+   ```
+
+   The checksum file comes from the same server as the archive. Also compare it
+   with a value you recorded from a second source, or use the signed APT
+   repository from the vendor page instead.
+
+3. Install the binaries together and register the runtime:
+
+   ```sh
+   sudo tar -xjf gvisor.tar.bz2 -C /usr/local/bin
+   runsc --version
+   sudo /usr/local/bin/runsc install            # merges the runtime into /etc/docker/daemon.json
+   sudo systemctl reload docker                 # re-reads runtimes without restarting containers
+   docker info --format '{{json .Runtimes}}'    # must list runsc
+   ```
+
+   `runsc install` adds this entry; write it by hand if you manage `daemon.json`
+   yourself, and validate the JSON before reloading:
+
+   ```json
+   { "runtimes": { "runsc": { "path": "/usr/local/bin/runsc" } } }
+   ```
+
+   If `runsc` is not listed after the reload, restart Docker. That is the
+   disruptive step: unless `live-restore` is on, it stops and restarts every
+   container on the host, so schedule it. Containers with a restart policy come
+   back by themselves.
+
+4. Verify without sudo. From a checkout, `scripts/deploy/verify-gvisor-host.sh`
+   runs read-only host checks, one `docker run --runtime=runsc` smoke and
+   escape-attempt sanity checks (no Docker socket visible, `mount` refused, read-only
+   root, no host processes or `/proc/kcore`). With
+   `PAYLOADBAY_EXECUTOR_IMAGE=<published executor image>` it also starts the real
+   executor under runsc in hosted mode and requires it to report that it observed
+   gVisor. These are sanity checks, not a security audit.
+
+5. Roll back by restoring the `daemon.json` copy, reloading (or restarting)
+   Docker and removing `/usr/local/bin/runsc`, `containerd-shim-runsc-v1` and
+   `gvisor-bin`. Stop any stack that uses `runtime: runsc` first; Docker refuses
+   to create it afterwards, with no fallback.
 
 Then set `PAYLOADBAY_EXECUTOR_RUNTIME=runsc` and recreate the executor service
 (`docker compose up -d --force-recreate executor`). Installing a runtime or
 restarting an existing container does not change its runtime. `bun run
 sandbox:check` runs the preflight for the selected runtime on a build host.
-gVisor needs a Linux host that supports its ptrace or KVM platform; some VPS
-images and nested-virtualisation setups cannot run `runsc`, and Kata also needs
-hardware virtualisation. Run the checks on the real host.
+gVisor needs a Linux host that supports one of its platforms; some VPS images and
+nested-virtualisation setups cannot run `runsc`, and Kata also needs hardware
+virtualisation. Run the checks on the real host.
 
 The executor runs a real script at startup and answers readiness only afterwards,
 so a runtime that cannot run `workerd` fails the health check instead of serving.
 Expect extra CPU cost on syscall-heavy work, and load test before opening a hosted
-instance.
+instance. Real behavior under gVisor (the `workerd` run, resource limits,
+performance) is verified only by running the stack on a host with `runsc`; the
+repository's automated tests run under ordinary Docker.
+
+## Hosted stack with gVisor (published images)
+
+`deploy/compose.hosted.image.yml` runs three containers from released images:
+
+| Service | Image | Runtime | Networks |
+| --- | --- | --- | --- |
+| `postgres` | pinned PostgreSQL | default | `data` |
+| `payload-bay` | `ghcr.io/payloadbay/payloadbay` (web server and worker, applies migrations on start) | default | `data`, `scripts` |
+| `executor` | `ghcr.io/payloadbay/payloadbay-executor` | `runsc` | `scripts` |
+
+How the parts reach each other: the app and worker call `http://executor:8080`
+with the bearer token `PAYLOADBAY_EXECUTOR_TOKEN`; the executor calls the worker
+broker at `http://payload-bay:8081/broker` with a per-request token derived from
+`PAYLOADBAY_BROKER_SECRET`. The `scripts` network joins only those two containers,
+so the executor has no route to PostgreSQL and holds no database or auth secret.
+Neither port is published on the host. The executor keeps outbound internet access
+for script and notification fetches (the executor itself refuses private,
+link-local and special addresses); add host firewall rules for the executor's
+network if you need a stricter egress policy.
+
+No container holds a Docker socket, and none is needed: the executor does not
+start containers. Each execution is a `workerd` process inside the one executor
+container, which is what runs under gVisor.
+
+The isolation properties are fixed in the file, not variables: hosted mode, the
+`runsc` runtime on the executor, a read-only root filesystem, dropped capabilities
+and `no-new-privileges`. Set the two image variables to the same release, by digest
+where possible, together with the secrets used by the single-container stack plus
+`PAYLOADBAY_EXECUTOR_TOKEN` and `PAYLOADBAY_BROKER_SECRET` (`openssl rand -hex 24`):
+
+```sh
+PAYLOADBAY_IMAGE=ghcr.io/payloadbay/payloadbay:<version>@sha256:<digest> \
+PAYLOADBAY_EXECUTOR_IMAGE=ghcr.io/payloadbay/payloadbay-executor:<version>@sha256:<digest> \
+docker compose --env-file /secure/payloadbay.env -f deploy/compose.hosted.image.yml up -d
+```
+
+On Coolify, select this file for a Docker Compose application and assign the domain
+to `payload-bay` on port 3000.
+
+### How the runtime is proven
+
+`runtime: runsc` is a request to Docker, and a platform could drop it. The executor
+therefore checks its own environment at startup: gVisor reports a fixed Linux 4.4.0
+identity in `/proc/version` and starts its kernel log with "Starting gVisor". The
+health response carries `observedRuntime` (`gvisor`, `none` or `unverified`), and the
+Installation page shows it as the runtime check. Rules:
+
+- Hosted with `PAYLOADBAY_EXECUTOR_RUNTIME=runc`: the executor refuses to start.
+- Hosted with `runsc` but no gVisor observed: the executor refuses to start
+  ("not running under gVisor"). The worker then fails its startup probe, the app
+  returns `executor_unavailable`, and the Compose health check, which also requires
+  `observedRuntime` to be `gvisor`, keeps the app from starting.
+- Kata is accepted as configured and reported as `unverified`; it is not probed.
+- Self-hosted instances are told what was observed and are not refused.
+
+This guards against a runtime setting that was not applied. It is not host
+attestation: a process that has already escaped the sandbox could lie, and
+`hostAttestation` stays `false`. CI proves the refusal paths under ordinary Docker
+(`scripts/release/smoke-executor.sh`); it cannot prove isolation under real gVisor.
 
 ## Hosted deployment on Coolify
 
 What the shipped Compose files do:
 
-- `deploy/compose.single.yml`, the single-container stack the Coolify guide uses,
+- `deploy/compose.hosted.image.yml` is the hosted stack from published images and
+  is the supported way to run scripts on a hosted instance (see
+  [Hosted stack with gVisor](#hosted-stack-with-gvisor-published-images)).
+- `deploy/compose.single.yml`, the single-container stack without scripts,
   sets `PAYLOADBAY_EXECUTOR: disabled`. The web server and worker share one
   container and **no executor runs at all**, in any runtime. There is no Docker
   socket in the app and no per-script container to harden. A hosted
@@ -123,11 +237,13 @@ What the shipped Compose files do:
 Realistic options for a Coolify-hosted instance that must run customer scripts:
 
 1. **Executor on the same Coolify server.** Install gVisor on that server (above),
-   deploy `deploy/compose.yml` as a Docker Compose resource, and set
+   deploy `deploy/compose.hosted.image.yml` (or, for a full multi-service stack,
+   `deploy/compose.yml`) as a Docker Compose resource, and set
    `PAYLOADBAY_DEPLOYMENT_MODE=hosted` and `PAYLOADBAY_EXECUTOR_RUNTIME=runsc` on
    the resource. Coolify runs the stack with that host's Docker, so the `runtime:`
-   key applies to the executor container only. Registering the runtime restarts
-   Docker, which restarts everything on that server, so schedule it. Confirm on a
+   key applies to the executor container only. Registering the runtime needs only a
+   Docker reload; if a restart is needed it restarts everything on that server, so
+   schedule it. Confirm on a
    staging resource that `docker inspect` shows `HostConfig.Runtime` as `runsc`;
    this has not been verified against every Coolify version.
 2. **Executor on a dedicated server.** If the Coolify host cannot or should not run
@@ -177,6 +293,10 @@ the technical detail to this document.
   one (runc); hosted instances refuse to run scripts there. The isolation mode shows
   Standard for runc and Hardened for runsc or kata. It is the configured mode, not a
   host attestation; the executor reports its configuration only.
+- Runtime check: whether the executor itself confirmed gVisor from inside
+  ("Confirmed from inside the script runner (gVisor)"), "Not confirmed" on ordinary
+  Docker, or "Set, but not checked from inside" for Kata. It is an in-container
+  observation, not host attestation.
 - Background delivery: Active when a delivery worker has checked in within the last
   60 seconds, otherwise Not seen recently.
 - Email delivery: reports whether the SMTP connection and authentication verify.
