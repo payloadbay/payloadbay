@@ -16,8 +16,9 @@ checks_only=false
 [[ "${1:-}" == '--checks-only' ]] && checks_only=true
 image="${PAYLOADBAY_VERIFY_IMAGE:-alpine:3.22}"
 executor_image="${PAYLOADBAY_EXECUTOR_IMAGE:-}"
-# Keep this signature in step with apps/executor/src/runtime-probe.ts (a test compares them).
-gvisor_version='Linux version 4.4.0 #1 SMP Sun Jan 10 15:06:54 PST 2016'
+# Keep this signature in step with apps/executor/src/runtime-probe.ts (a test compares them). Older gVisor releases report kernel
+# 4.4.0, current ones report <x.y.z>-gvisor (for example 4.19.0-gvisor); the fake build date is the same.
+gvisor_version_pattern='^Linux version (4\.4\.0|[0-9]+\.[0-9]+\.[0-9]+-gvisor) #1 SMP Sun Jan 10 15:06:54 PST 2016$'
 
 failures=0
 warnings=0
@@ -41,7 +42,7 @@ if [[ "$default_runtime" == 'runc' ]]; then pass 'the default runtime is still r
 if command -v runsc > /dev/null; then pass "runsc found: $(runsc --version 2> /dev/null | head -n1)"; else warn 'runsc is not on this user PATH (Docker uses the path in daemon.json; this is only informational)'; fi
 if command -v containerd-shim-runsc-v1 > /dev/null; then pass 'containerd-shim-runsc-v1 found on PATH'; else warn 'containerd-shim-runsc-v1 is not on this user PATH (needed only for containerd-managed runsc)'; fi
 live_restore=$(docker info --format '{{.LiveRestoreEnabled}}' 2> /dev/null)
-echo "INFO  live-restore: ${live_restore:-unknown} (when false, restarting Docker restarts every container)"
+echo "INFO  live-restore: ${live_restore:-unknown} (if false, restarting Docker restarts every container)"
 echo "INFO  host kernel: $(uname -r), cgroup driver: $(docker info --format '{{.CgroupDriver}} v{{.CgroupVersion}}' 2> /dev/null)"
 socket_mounts=$(docker ps --format '{{.Names}}' 2> /dev/null | while read -r container; do docker inspect --format '{{.Name}} {{range .Mounts}}{{.Source}} {{end}}' "$container" 2> /dev/null; done | grep -c 'docker.sock' || true)
 echo "INFO  running containers that mount docker.sock: ${socket_mounts} (the Payload Bay stack mounts none)"
@@ -60,12 +61,12 @@ if out=$(docker run "${contained[@]}" "$image" echo ok 2>&1) && [[ "$out" == 'ok
 in_box() { docker run "${contained[@]}" "$image" sh -c "$1" 2>&1; }
 
 version=$(in_box 'cat /proc/version')
-if [[ "$version" == "$gvisor_version"* ]]; then pass '/proc/version is the gVisor signature'; else fail "/proc/version is not gVisor's fixed 4.4.0 identity: $version"; fi
+if [[ "$version" =~ $gvisor_version_pattern ]]; then pass "/proc/version is the gVisor signature ($version)"; else fail "/proc/version is not gVisor's fixed identity (4.4.0 or <x.y.z>-gvisor, build date Sun Jan 10 15:06:54 PST 2016): $version"; fi
 box_kernel=$(in_box 'uname -r')
 if [[ -n "$box_kernel" && "$box_kernel" != "$(uname -r)" ]]; then pass "the container kernel ($box_kernel) is not the host kernel ($(uname -r))"; else fail "the container reports the host kernel: $box_kernel"; fi
 # gVisor's own log is readable with dmesg as root; the contained user above cannot read it, so use a root, capability-less run.
 log=$(docker run --rm --runtime=runsc --cap-drop ALL --network none "$image" dmesg 2>&1 | head -n 5)
-if [[ "$log" == *gVisor* ]]; then pass 'dmesg shows the gVisor kernel log'; else warn "dmesg did not mention gVisor (the /proc/version check above is the one the executor relies on): ${log:0:120}"; fi
+if [[ "$log" == *gVisor* ]]; then pass 'dmesg shows the gVisor kernel log'; else warn "dmesg did not mention gVisor (some gVisor releases refuse the read; the /proc/version check above is the one the executor relies on): ${log:0:120}"; fi
 
 echo '== Escape-attempt sanity checks (must all be refused or empty)'
 if out=$(in_box 'ls /var/run/docker.sock /run/docker.sock'); [[ "$out" == *'No such file'* ]]; then pass 'no Docker socket is visible in the container'; else fail "a Docker socket path is visible: $out"; fi

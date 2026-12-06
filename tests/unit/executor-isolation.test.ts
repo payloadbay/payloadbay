@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { gvisorVersionSignature, observeRuntime, requireIsolation } from "../../apps/executor/src/runtime-probe.ts";
 import { executorIsolation, readExecutorRuntime, readServerConfig } from "../../packages/domain/src/config.ts";
@@ -127,13 +128,18 @@ test("deployment preflight accepts kata and fails without silent fallback", () =
 	expect(() => validateRuntime("kata", { runc: {} })).toThrow("not registered");
 });
 
-const gvisorVersion = "Linux version 4.4.0 #1 SMP Sun Jan 10 15:06:54 PST 2016\n";
+const gvisorVersion = "Linux version 4.19.0-gvisor #1 SMP Sun Jan 10 15:06:54 PST 2016\n";
+const oldGvisorVersion = "Linux version 4.4.0 #1 SMP Sun Jan 10 15:06:54 PST 2016\n";
+const lookalikeVersions = ["Linux version 5.15.0-generic #1 SMP Sun Jan 10 15:06:54 PST 2016\n", "Linux version 4.4.0-gvisor-evil #1 SMP Sun Jan 10 15:06:54 PST 2016\n", "Linux version 4.19.0-gvisor #1 SMP Sun Jan 10 15:06:54 PST 2017\n", "Linux version 4.19.0-gvisor #1 SMP Sun Jan 10 15:06:54 PST 2016 extra\n", "Linux version 6.12.0-gvisor (builder@host) #1 SMP Sun Jan 10 15:06:54 PST 2016\n", "prefix Linux version 4.4.0 #1 SMP Sun Jan 10 15:06:54 PST 2016\n"];
 const hostVersion = "Linux version 6.12.118+deb13-amd64 (debian-kernel@lists.debian.org) #1 SMP PREEMPT_DYNAMIC Debian 6.12.118-1\n";
 
 const sources = (procVersion: string, kernelLog = "") => ({ procVersion: async () => procVersion, kernelLog: async () => kernelLog });
 
 test("runtime observation recognizes gVisor from the fixed kernel identity or its kernel log, and never guesses otherwise", async () => {
 	expect(await observeRuntime("runsc", sources(gvisorVersion))).toBe("gvisor");
+	expect(await observeRuntime("runsc", sources(oldGvisorVersion))).toBe("gvisor");
+	expect(await observeRuntime("runsc", sources(gvisorVersion.trim()))).toBe("gvisor");
+	for (const lookalike of lookalikeVersions) expect(await observeRuntime("runsc", sources(lookalike))).toBe("none");
 	expect(await observeRuntime("runsc", sources(hostVersion, "[    0.000000] Starting gVisor...\n"))).toBe("gvisor");
 	expect(await observeRuntime("runsc", sources(hostVersion))).toBe("none");
 	expect(await observeRuntime("runc", sources(hostVersion))).toBe("none");
@@ -178,7 +184,16 @@ test("the executor health response and the installation probe carry the observed
 
 test("the host verification script checks for the same gVisor signature as the executor", () => {
 	const script = readFileSync("scripts/deploy/verify-gvisor-host.sh", "utf8");
-	expect(script).toContain(`gvisor_version='${gvisorVersion.trim()}'`);
-	expect(gvisorVersionSignature.test(gvisorVersion)).toBe(true);
+	expect(script).toContain(`gvisor_version_pattern='${gvisorVersionSignature.source}'`);
+	expect(gvisorVersionSignature.test(gvisorVersion.trim())).toBe(true);
+	expect(gvisorVersionSignature.test(oldGvisorVersion.trim())).toBe(true);
+	expect(gvisorVersionSignature.test(hostVersion)).toBe(false);
+	// The shell check uses the same pattern as an extended regular expression; confirm it agrees on every sample.
+	const pattern = /gvisor_version_pattern='([^']+)'/.exec(script)?.[1] ?? "";
+	for (const [sample, expected] of [[gvisorVersion, true], [oldGvisorVersion, true], [hostVersion, false], ...lookalikeVersions.map((value) => [value, false] as const)] as const) {
+		const matched = spawnSync("bash", ["-c", '[[ "$1" =~ $2 ]]', "bash", sample.trim(), pattern]).status === 0;
+		expect(matched).toBe(expected);
+	}
+
 	expect(script.replace(/^\s*#.*$/gm, "")).not.toMatch(/\bsudo\b/);
 });
