@@ -426,7 +426,6 @@ export function SecretBindings({ availability, projectId, scope, bindings, onCha
 												))}
 											</fieldset>
 										)}
-										<p className='text-muted text-xs'>Stored encrypted in this project. Rotate by creating another version with the same key.</p>
 										<div className='flex gap-2'>
 											<Button type='submit' isDisabled={busy}>
 												{busy ? "Creating…" : "Create secret version"}

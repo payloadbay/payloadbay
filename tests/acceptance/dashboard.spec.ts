@@ -1,7 +1,7 @@
 import { chooseOption } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
 import { browserOrganization } from "../helpers/browser-auth.ts";
-import { resetBrowserData } from "../helpers/browser-data.ts";
+import { resetBrowserData, markInstallationConfigured } from "../helpers/browser-data.ts";
 
 test.beforeEach(resetBrowserData);
 
@@ -13,6 +13,7 @@ test("U60 setup explains service errors and retry recovers", async ({ page }) =>
 	});
 	await page.goto("/setup");
 	await expect(page.getByRole("heading", { name: "Set up Payload Bay" })).toBeVisible();
+	await expect(page.getByRole("link", { name: "Sign in", exact: true })).toHaveCount(0);
 	await expect(page.getByRole("alertdialog", { name: "Setup unavailable", exact: true })).toContainText("Check the database and SMTP configuration");
 	unavailable = false;
 	await page.getByRole("button", { name: "Retry setup check" }).click();
@@ -199,6 +200,7 @@ test("U64 local theme fonts and icons render without remote requests", async ({ 
 	page.on("request", (r) => {
 		if (!["127.0.0.1", "localhost"].includes(new URL(r.url()).hostname)) remote.push(r.url());
 	});
+	await markInstallationConfigured();
 	await page.goto("/login");
 	await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
 	const theme = await page.evaluate(async () => {
@@ -1469,7 +1471,7 @@ test("U159 job administration exposes safe metadata and denies lower rights", as
 		await expect(chart).toBeVisible();
 		await chart.hover();
 		await page.screenshot({ path: test.info().outputPath("jobs-desktop.png"), fullPage: true });
-		await expect(page.getByText("Provider acknowledgement latency is not measured.", { exact: true })).toBeVisible();
+		await expect(page.getByText("Provider acknowledgement latency is not measured.", { exact: true })).toHaveCount(0);
 		await page.setViewportSize({ width: 390, height: 844 });
 		await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 		await page.screenshot({ path: test.info().outputPath("jobs-mobile.png"), fullPage: true });
@@ -1512,7 +1514,7 @@ test("U160 job screen distinguishes due backlog age and excludes future or pause
 		await pool.query("UPDATE payloadbay.endpoint SET paused=true WHERE id=$1", [route.id]);
 		await page.getByRole("button", { name: "Refresh", exact: true }).click();
 		await expect(grid).toContainText("No executions are waiting for delivery.");
-		await expect(page.getByText("Provider acknowledgement latency is not measured.", { exact: true })).toBeVisible();
+		await expect(page.getByText("Provider acknowledgement latency is not measured.", { exact: true })).toHaveCount(0);
 	} finally {
 		await pool.end();
 	}
@@ -2204,6 +2206,7 @@ test("UX78 saved assertion scripts can be restored and run against the current h
 test("UX88 sign-in cooldown disables resend and survives reload until its deadline", async ({ page }) => {
 	await page.clock.install();
 	await page.setViewportSize({ width: 390, height: 844 });
+	await markInstallationConfigured();
 	await page.goto("/login");
 	await page.getByLabel("Email address", { exact: true }).fill("viewer@preview.payloadbay.test");
 	await page.getByRole("button", { name: "Send sign-in code", exact: true }).click();

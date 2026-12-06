@@ -248,7 +248,7 @@ export default function AccountPage() {
 			</PageSection>
 
 			{(loadingProviders || providersUnavailable || signInProviders.length > 0) && (
-				<PageSection card icon={<IconLogin size={20} />} title='Connected sign-in methods' description='Connect a provider to your account. Email codes remain available.'>
+				<PageSection card icon={<IconLogin size={20} />} title='Connected sign-in methods' description='Connect a provider to your account.'>
 					{loadingProviders ? (
 						<LoadingState label='Loading sign-in methods…' />
 					) : providersUnavailable ? (
@@ -300,7 +300,7 @@ export default function AccountPage() {
 					)}
 				</PageSection>
 			)}
-			<PageSection card icon={<IconFingerprint size={20} />} title='Security and passkeys' description='Sign in with your device or security key. Email codes remain available for recovery.'>
+			<PageSection card icon={<IconFingerprint size={20} />} title='Security and passkeys' description='Sign in with your device or security key.'>
 				{loadingKeys ? (
 					<LoadingState label='Loading passkeys…' />
 				) : keysUnavailable ? (

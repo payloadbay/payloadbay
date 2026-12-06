@@ -232,27 +232,13 @@ export function AuthPanel({ setup = false, loginHint, initialEmail, returnTo = "
 		<>
 			<Card.Header className='items-center gap-2 text-center'>
 				<h1 className='text-2xl font-semibold'>{sent ? "Check your email" : setup ? (stage === "name" ? "Set up Payload Bay" : stage === "secret" ? "Confirm this installation" : "Where should we send your code?") : registrationEnabled ? "Welcome to Payload Bay" : "Welcome back"}</h1>
-				<Card.Description>
-					{sent ? (
-						<>
-							Enter the six-digit code sent to
-							<strong className='text-foreground mt-1 block font-medium [overflow-wrap:anywhere]'>{email}</strong>
-							<span className='mt-1 block'>The code expires in five minutes.</span>
-						</>
-					) : setup ? (
-						stage === "name" ? (
-							"Create the first instance owner. What should we call you?"
-						) : stage === "secret" ? (
-							"Enter the setup secret from your server configuration."
-						) : (
-							"We will email a six-digit code to verify the owner account."
-						)
-					) : registrationEnabled ? (
-						"Sign in or create your organization with a code sent to your email. No password required."
-					) : (
-						"Sign in with a code sent to your email. No password required."
-					)}
-				</Card.Description>
+				{sent && (
+					<Card.Description>
+						Enter the six-digit code sent to
+						<strong className='text-foreground mt-1 block font-medium [overflow-wrap:anywhere]'>{email}</strong>
+						<span className='mt-1 block'>The code expires in five minutes.</span>
+					</Card.Description>
+				)}
 			</Card.Header>
 			<Card.Content className='flex flex-col gap-6'>
 				{setup && <SetupSteps currentStep={["name", "secret", "email", "code"].indexOf(stage)} items={["Your name", "Setup secret", "Email", "Verify"]} />}

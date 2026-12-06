@@ -90,7 +90,7 @@ export default function InvitationPage({ params }: { params: Promise<{ token: st
 		<>
 			<Card.Header className='items-center gap-2 text-center'>
 				<h1 className='text-2xl font-semibold'>Join Payload Bay</h1>
-				<Card.Description>Invitation for {invitation.email}. Access is added only after you accept.</Card.Description>
+				<Card.Description>Invitation for {invitation.email}</Card.Description>
 			</Card.Header>
 			<Card.Content>
 				<ul className='flex flex-col gap-2'>

@@ -66,7 +66,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 	return (
 		<Page
 			title='Audit log'
-			description='Actions in this scope, newest first. Private event content and secret values are excluded.'
+			description='Actions in this scope, newest first.'
 			actions={
 				<Button variant='secondary' onPress={refresh} isDisabled={pending}>
 					<IconRefresh aria-hidden='true' size={18} />

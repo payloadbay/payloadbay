@@ -24,10 +24,9 @@ const runtimeNames: Record<string, string> = { runc: "ordinary Docker (runc)", r
 function containmentSummary(data: Record<string, unknown>) {
 	const mode = typeof data.configuredMode === "string" ? data.configuredMode : "runc";
 	const name = runtimeNames[mode] ?? mode;
-	if (data.isolation === "hardened") return `Configured mode: ${name}. Script execution has container and resource limits plus a hardened runtime. This is configuration, not host attestation.`;
-	if (data.isolation === "degraded") return `Configured mode: ${name}. This hosted instance requires a hardened runtime, so script execution is refused until one is configured.`;
+	if (data.isolation === "degraded") return `Configured mode: ${name}. Script execution is refused until a hardened runtime is configured.`;
 
-	return `Configured mode: ${name}. Script execution has container and resource limits; additional host isolation is optional.`;
+	return `Configured mode: ${name}.`;
 }
 
 export function NotificationInbox({ scope, label = "Notifications" }: { scope?: Scope; label?: string }) {

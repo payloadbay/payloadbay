@@ -28,7 +28,7 @@ You need Docker with Compose, a PostgreSQL password and a few secrets. The singl
 
 The first owner proves they control the server with `PAYLOADBAY_BOOTSTRAP_SECRET` from your env file, and signs in with an emailed code. The server must be able to send email, so configure SMTP first. This is available only until setup completes.
 
-In the dashboard, open `/setup` and follow the four steps: your name, the setup secret, your email address, then the six-digit code (valid for five minutes). The last button creates the owner and signs you in.
+In the dashboard, open any page: until the first owner exists, every page opens `/setup`. Follow the four steps: your name, the setup secret, your email address, then the six-digit code (valid for five minutes). The last button creates the owner and signs you in. After that, `/setup` is closed and leads to sign-in.
 
 Through the API, send the same three requests. Browser-style requests need an `Origin` header equal to `PUBLIC_URL` and `x-payloadbay-csrf: 1`; `GET /api/v1/bootstrap` returns `{"configured": false}` while setup is pending.
 

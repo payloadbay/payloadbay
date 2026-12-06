@@ -104,7 +104,6 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 						</Switch.Content>
 						<Description className='mt-1 ps-0'>Members need a passkey on their account to access this organization.</Description>
 					</Switch>
-					<p className='text-muted mt-4 text-sm'>Email-code sign-in stays available. Members only need to register a passkey.</p>
 					<Link href='/account' className='button button--secondary button--sm mt-3'>
 						Manage your passkeys
 					</Link>

@@ -325,6 +325,6 @@ test("DT08 the event inspector shows which rule matched and which targets were c
 	const routing = inspector.getByRole("region", { name: "Routing decision" });
 	await expect(routing).toContainText('Rule 1 "Preview 42" matched. Sent to Primary app, with a copy to Office laptop.');
 	await expect(routing.getByRole("list", { name: "Copies" })).toContainText("Office laptop");
-	await expect(routing).toContainText("A copy never changes whether this event counts as delivered.");
+	await expect(routing).not.toContainText("A copy never changes whether this event counts as delivered.");
 	await expect(inspector.getByRole("checkbox", { name: /Choose the targets again/ })).not.toBeChecked();
 });

@@ -66,7 +66,6 @@ export default function OnboardingPage() {
 		<>
 			<Card.Header>
 				<Card.Title>Create your organization</Card.Title>
-				<Card.Description>Your organization owns its workspaces and projects. You can invite collaborators after setup.</Card.Description>
 			</Card.Header>
 			<Card.Content>
 				<Form onSubmit={create} className='flex flex-col gap-4'>

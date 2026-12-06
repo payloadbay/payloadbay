@@ -881,7 +881,6 @@ export function EventBrowser({ projectId, endpointId, embedded = false }: { proj
 															))}
 														</ul>
 													)}
-													<p className='text-muted text-xs'>A copy never changes whether this event counts as delivered.</p>
 												</section>
 											)}
 											{detail.delivery && (

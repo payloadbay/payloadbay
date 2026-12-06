@@ -112,7 +112,8 @@ Coolify can proxy the app's exposed port 3000 on the service network. Configure 
 proxy for the public URL, forwarded request headers and long-lived SSE responses.
 The executor, worker broker and database are not published host ports.
 
-Open `/setup` for the one-time owner flow and supply the bootstrap secret. Email
+Until the first owner exists every page redirects to `/setup`, the one-time owner flow;
+afterwards `/setup` redirects to `/login`. Supply the bootstrap secret there. Email
 codes must arrive through the configured SMTP transport. After verification, the
 instance creates its default organization/workspace; public signup remains off
 unless organization onboarding was explicitly selected.

@@ -137,7 +137,7 @@ export function NotificationRules({ projectId, workspaceId }: { projectId?: stri
 	return (
 		<Page
 			title='Failure notification rules'
-			description={<>No default failure alerts. Thresholds count distinct failed operations, not repeated retry attempts. {workspaceId && "Workspace rules count across all projects in this workspace."}</>}
+			description='No default failure alerts.'
 			actions={
 				rules.length > 0 && (
 					<Button onPress={() => edit(null)}>
@@ -340,7 +340,7 @@ export function NotificationRules({ projectId, workspaceId }: { projectId?: stri
 			) : (
 				<EmptyState
 					title='No failure notification rules'
-					description='Failures stay visible in event history. Enable a threshold only where notifications matter to this project.'
+					description='Create a threshold to be notified of failures.'
 					icon={<IconBell />}
 					action={
 						<Button onPress={() => edit(null)}>

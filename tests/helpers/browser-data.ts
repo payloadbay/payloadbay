@@ -48,3 +48,15 @@ export async function clearLoginCooldown() {
 		await pool.end();
 	}
 }
+
+/** Sign-in is only offered once an installation has an owner; tests that open /login without signing in need that state. */
+export async function markInstallationConfigured() {
+	const url = process.env.DATABASE_URL;
+	if (!url || !/^\/case_[0-9a-f]+$/.test(new URL(url).pathname)) throw Error("Installation setup requires a disposable case database");
+	const pool = database(url);
+	try {
+		await pool.query("INSERT INTO payloadbay.installation(bootstrap_state) VALUES('complete') ON CONFLICT(singleton) DO UPDATE SET bootstrap_state='complete'");
+	} finally {
+		await pool.end();
+	}
+}

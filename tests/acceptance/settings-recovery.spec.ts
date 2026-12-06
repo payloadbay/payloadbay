@@ -86,7 +86,7 @@ test("UX43 job administration retries a transient snapshot failure using the act
 	await page.getByRole("button", { name: "Retry", exact: true }).click();
 	await expect(page.getByRole("grid", { name: "Platform jobs", exact: true })).toBeVisible();
 	await expect(page.getByText("Job status is unavailable.", { exact: true })).toHaveCount(0);
-	await expect(page.getByText("Provider acknowledgement latency is not measured.", { exact: true })).toBeVisible();
+	await expect(page.getByText("Provider acknowledgement latency is not measured.", { exact: true })).toHaveCount(0);
 });
 
 test("UX44 installation health recovers after an outage and can be refreshed without exposing credentials", async ({ page }) => {

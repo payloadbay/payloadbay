@@ -51,14 +51,14 @@ export default function JobsPage() {
 	if (!authorized)
 		return (
 			<Page title='Jobs and queues'>
-				<NoAccessState title='Job administration is restricted' description='Instance-level job access is required. Project access does not grant instance administration.' />
+				<NoAccessState title='Job administration is restricted' description='Instance-level job access is required.' />
 			</Page>
 		);
 
 	return (
 		<Page
 			title='Jobs and queues'
-			description='Operational health across the installation. Customer content stays in its own scope.'
+			description='Operational health across the installation.'
 			actions={
 				<Button variant='secondary' onPress={() => setRevision((value) => value + 1)}>
 					<IconRefresh aria-hidden='true' size={18} />
@@ -117,9 +117,8 @@ export default function JobsPage() {
 								</Table.Content>
 							</Table.ScrollContainer>
 						</Table>
-						<p className='text-muted mt-3 text-sm'>Provider acknowledgement latency is not measured.</p>
 					</PageSection>
-					<PageSection title='Platform jobs' description='Recent background jobs, with active work first. Customer payloads, secrets and error contents are never shown here.' className='min-w-0'>
+					<PageSection title='Platform jobs' description='Recent background jobs, with active work first.' className='min-w-0'>
 						<Table>
 							<Table.ScrollContainer>
 								<Table.Content aria-label='Platform jobs' className='w-full min-w-160'>

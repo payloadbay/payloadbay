@@ -96,7 +96,7 @@ export default function NotificationPreferencesPage() {
 	}
 
 	return (
-		<Page title='Notification settings' description={`Choose how failure rules notify you at ${me.user.email}. These subscriptions affect only your account.`}>
+		<Page title='Notification settings' description={`Choose how failure rules notify you at ${me.user.email}.`}>
 			{loading ? (
 				<LoadingState label='Loading preferences…' />
 			) : error && preferences.length === 0 ? (
@@ -159,7 +159,7 @@ export default function NotificationPreferencesPage() {
 					</Table.ScrollContainer>
 				</Table>
 			) : (
-				<PageSection title='Choose what should notify you' description='No failure rules are configured yet. Create a threshold on a workspace or project, then choose how to be notified here. Alerts stay off until you subscribe; your inbox stays available.'>
+				<PageSection title='Choose what should notify you' description='No failure rules are configured yet. Create a threshold on a workspace or project, then choose how to be notified here.'>
 					{[...workspaces, ...projects].some((resource) => resource.permissions.includes("notifications.rules.manage")) && (
 						<Table>
 							<Table.ScrollContainer>

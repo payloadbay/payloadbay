@@ -1,13 +1,17 @@
 import { chooseOption } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
 import { nextFixture } from "../helpers/next-fixture.ts";
+import { markInstallationConfigured, resetBrowserData } from "../helpers/browser-data.ts";
+import { ensureBrowserOwner, commandHeaders } from "../helpers/browser-auth.ts";
 
 test("signed-out application root opens sign-in instead of a bootstrap landing page", async ({ page }) => {
+	await markInstallationConfigured();
 	await page.route("**/api/v1/**", (route) => route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { code: "unauthenticated", message: "Sign in required" } }) }));
 	await page.goto("/");
 	await expect(page).toHaveURL(/\/login$/, { timeout: 15000 });
 	await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
 	await expect(page.getByRole("img", { name: "Payload Bay", exact: true })).toBeVisible();
+	await expect(page.getByRole("link", { name: /set up payload bay/i })).toHaveCount(0);
 });
 
 test("image optimization rejects SVG and unapproved remote sources", async ({ request }) => {
@@ -379,7 +383,8 @@ test("L01 sign-in hint is opt-in plain text without a demo account selector", as
 	test.setTimeout(120000);
 	const hint = "Try these accounts:\nInstance owner: owner@example.test\nProject viewer: viewer@example.test\n<script>not executable</script>";
 	for (const options of [{ loginHint: hint }, { loginHint: "   " }, { preview: true }]) {
-		await nextFixture(async ({ url }) => {
+		await nextFixture(async ({ url, db }) => {
+			await db.query("INSERT INTO payloadbay.installation(bootstrap_state) VALUES('complete') ON CONFLICT(singleton) DO UPDATE SET bootstrap_state='complete'");
 			try {
 				await page.goto(url + "/login");
 				await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
@@ -401,4 +406,45 @@ test("L01 sign-in hint is opt-in plain text without a demo account selector", as
 			}
 		}, options);
 	}
+});
+
+test("an unconfigured installation sends every page to setup while API, ingress and brand files stay reachable", async ({ page }) => {
+	test.setTimeout(120000);
+	await nextFixture(async ({ url, db }) => {
+		try {
+			for (const path of ["/", "/login", "/onboarding", "/workspaces"]) {
+				await page.goto(url + path);
+				await expect(page).toHaveURL(/\/setup$/);
+				await expect(page.getByLabel("Your name")).toBeVisible();
+			}
+
+			for (const path of ["/api/v1/health", "/ingress/unknown-route", "/brand/payloadbay-logo-dark-transparent.svg"]) {
+				const response = await page.request.get(url + path, { maxRedirects: 0 });
+				expect(response.status() >= 300 && response.status() < 400, path).toBe(false);
+			}
+
+			await db.query("INSERT INTO payloadbay.installation(bootstrap_state) VALUES('complete') ON CONFLICT(singleton) DO UPDATE SET bootstrap_state='complete'");
+			await page.goto(url + "/setup");
+			await expect(page).toHaveURL(/\/login$/);
+			await expect(page.getByLabel("Email address")).toBeVisible();
+			await page.goto(url + "/login");
+			await expect(page).toHaveURL(/\/login$/);
+		} finally {
+			await page.goto("about:blank");
+		}
+	});
+});
+
+test("first install runs setup, then closes it for signed-in and signed-out visitors", async ({ page }) => {
+	await resetBrowserData();
+	await page.goto("/login");
+	await expect(page).toHaveURL(/\/setup$/);
+	await ensureBrowserOwner(page);
+	await page.goto("/setup");
+	await expect(page).toHaveURL(/\/$/);
+	await page.request.post("/api/auth/sign-out", { headers: commandHeaders(), data: {} });
+	await page.context().clearCookies();
+	await page.goto("/setup");
+	await expect(page).toHaveURL(/\/login$/);
+	await expect(page.getByLabel("Email address")).toBeVisible();
 });

@@ -16,7 +16,7 @@ export default function AuthLayout({ children }: AppLayoutProps) {
 					<PreviewNotice />
 				</div>
 			)}
-			<AuthFrame preview={preview}>{children}</AuthFrame>
+			<AuthFrame>{children}</AuthFrame>
 		</>
 	);
 }

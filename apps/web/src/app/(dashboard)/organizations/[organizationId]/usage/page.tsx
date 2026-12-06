@@ -79,7 +79,7 @@ export default function OrganizationUsagePage({ params }: { params: Promise<{ or
 	return (
 		<Page
 			title='Usage and limits'
-			description='Operational counts for this organization. Retries count as attempts; a replay creates a new execution.'
+			description='Operational counts for this organization.'
 			actions={
 				<Button variant='secondary' onPress={() => setAttempt((value) => value + 1)}>
 					Refresh
@@ -116,7 +116,7 @@ export default function OrganizationUsagePage({ params }: { params: Promise<{ or
 			) : (
 				<>
 					<p className='text-muted text-sm'>
-						Usage window: {new Date(data.usage.from).toLocaleString()} – {new Date(data.usage.to).toLocaleString()}. Window end is excluded.
+						Usage window: {new Date(data.usage.from).toLocaleString()} – {new Date(data.usage.to).toLocaleString()}.
 					</p>
 					<Table>
 						<Table.ScrollContainer>
@@ -138,7 +138,7 @@ export default function OrganizationUsagePage({ params }: { params: Promise<{ or
 							</Table.Content>
 						</Table.ScrollContainer>
 					</Table>
-					<PageSection title='Current limits' description='Instance operators manage these limits. Work that was already accepted is kept.'>
+					<PageSection title='Current limits' description='Limits that apply to this organization.'>
 						{(data.policy.limits.workspaces !== null || data.policy.limits.projects !== null || data.usage.admission !== null) && (
 							<div className='mb-4 grid gap-5 sm:grid-cols-2'>
 								{data.policy.limits.workspaces !== null && <LimitMeter label='Workspaces' used={data.usage.resources.workspaces} limit={data.policy.limits.workspaces} unit='workspaces' />}
@@ -176,7 +176,7 @@ export default function OrganizationUsagePage({ params }: { params: Promise<{ or
 						</Table>
 						{data.policy.limits.admission && (
 							<p className='text-muted text-sm'>
-								Acceptance window (UTC): {data.policy.limits.admission.from} – {data.policy.limits.admission.to}. This window does not reset automatically.
+								Acceptance window (UTC): {data.policy.limits.admission.from} – {data.policy.limits.admission.to}.
 							</p>
 						)}
 					</PageSection>

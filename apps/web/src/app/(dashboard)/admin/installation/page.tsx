@@ -271,7 +271,6 @@ export default function InstallationPage() {
 	return (
 		<Page
 			title='Installation'
-			description='Check the status and settings of this installation. Credentials stay private.'
 			actions={
 				<Button variant='secondary' onPress={() => setRevision((value) => value + 1)}>
 					<IconRefresh aria-hidden='true' size={18} />
@@ -285,7 +284,7 @@ export default function InstallationPage() {
 				<LoadingState label='Loading installation' />
 			) : (
 				<>
-					<PageSection card icon={<IconHeartbeat size={20} />} title='Service health' description={`Last checked ${new Date(data.health.checkedAt).toLocaleString()}. A working status does not guarantee that every delivery will succeed.`}>
+					<PageSection card icon={<IconHeartbeat size={20} />} title='Service health' description={`Last checked ${new Date(data.health.checkedAt).toLocaleString()}`}>
 						<Table>
 							<Table.ScrollContainer>
 								<Table.Content aria-label='Service health' className='w-full min-w-80'>
@@ -349,7 +348,6 @@ export default function InstallationPage() {
 															</ListBox.Item>
 														</ListBox>
 													</Select.Popover>
-													<Description>Open sign-up lets anyone with a verified email create their own organization.</Description>
 												</Select>
 												{policyGroups.map((group) => (
 													<section key={group.title} className='flex flex-col gap-3'>
@@ -388,7 +386,7 @@ export default function InstallationPage() {
 							</Modal.Dialog>
 						</Modal.Container>
 					</Modal.Backdrop>
-					<PageSection card icon={<IconShieldLock size={20} />} title='Script execution' description='How strongly your scripts are kept apart from the rest of the system.'>
+					<PageSection card icon={<IconShieldLock size={20} />} title='Script execution'>
 						<dl className='grid gap-4 sm:grid-cols-2'>
 							<div>
 								<dt className='text-muted'>Protection level</dt>
@@ -407,7 +405,6 @@ export default function InstallationPage() {
 						card
 						icon={<IconLogin size={20} />}
 						title='Sign-in providers'
-						description='Email-code sign-in stays available.'
 						actions={
 							<Button
 								variant='secondary'
@@ -597,7 +594,6 @@ export default function InstallationPage() {
 						card
 						icon={<IconAdjustments size={20} />}
 						title='Configuration'
-						description='Settings apply to all workspaces and projects.'
 						actions={
 							<Button
 								variant='secondary'

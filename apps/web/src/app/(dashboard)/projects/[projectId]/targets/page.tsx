@@ -827,7 +827,7 @@ function RoutingOverview({ group, canEdit, onEdit }: { group: Group; canEdit: bo
 				)}
 			</div>
 			{empty ? (
-				<p className='text-muted text-sm'>No rules. {modeLabels[group.mode].description} Add rules to send some events to a different target, to copy events to another target, or to pick a healthy target at random.</p>
+				<p className='text-muted text-sm'>No rules.</p>
 			) : (
 				<>
 					<ol className='flex list-decimal flex-col gap-1 pl-5 text-sm'>
@@ -984,7 +984,6 @@ function ActionFields({ group, action, onChange, withGroupSetting = false, label
 									</Checkbox.Content>
 								</Checkbox>
 							))}
-						<Description>The main target decides whether the event counts as delivered. A copy never changes that, even when it fails.</Description>
 					</CheckboxGroup>
 				</>
 			)}
@@ -1044,7 +1043,6 @@ function RoutingDialog({ group, onClose, onSaved }: { group: Group; onClose: () 
 		<FormModal title={"Routing for " + group.name} onClose={onClose} busy={busy} wide>
 			<Modal.Body>
 				<Form id='routing-form' onSubmit={submit} className='flex flex-col gap-4'>
-					<p className='text-muted text-sm'>Rules are checked from the top. The first rule that matches decides where the event goes. The choice is made when the event arrives and is kept when you replay it.</p>
 					{rules.length === 0 && <p className='text-sm'>No rules yet. Every event follows the setting below.</p>}
 					<ol className='flex flex-col gap-4'>
 						{rules.map((rule, index) => (
