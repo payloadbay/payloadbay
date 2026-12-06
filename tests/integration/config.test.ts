@@ -223,6 +223,7 @@ test("EX01 a disabled executor needs no executor secrets and rejects script work
 		state: "disabled",
 		runtime: null,
 		configuredMode: null,
+		observedRuntime: null,
 		isolation: "not_applicable",
 		hostAttestation: false,
 	});
