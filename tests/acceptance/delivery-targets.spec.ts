@@ -250,22 +250,22 @@ test("DT07 routing rules are edited in order, saved, shown in plain language and
 	await dialog.getByLabel("Name (optional)").fill("Preview 42");
 	await dialog.getByRole("textbox", { name: "Header name" }).fill("x-preview");
 	await dialog.getByRole("textbox", { name: "Value" }).fill("42");
-	await chooseOption(dialog.getByRole("button", { name: /Then/ }).first(), "primary_copy");
+	await chooseOption(dialog.getByRole("group", { name: "Rule 1" }).getByRole("button", { name: /Then/ }), "primary_copy");
 	await expect(dialog.getByRole("checkbox", { name: "Office laptop" })).toBeVisible();
 	await dialog.getByRole("checkbox", { name: "Office laptop" }).check();
 
 	await dialog.getByRole("button", { name: "Add rule" }).click();
-	await chooseOption(dialog.getByRole("button", { name: /^When/ }).nth(1), "body");
+	await chooseOption(dialog.getByRole("group", { name: "Rule 2" }).getByRole("button", { name: /When/ }), "body");
 	await dialog.getByRole("textbox", { name: "Field path" }).fill("pull_request.number");
-	await chooseOption(dialog.getByRole("button", { name: /^Condition/ }).nth(1), "exists");
+	await chooseOption(dialog.getByRole("group", { name: "Rule 2" }).getByRole("button", { name: /Condition/ }), "exists");
 	await expect(dialog.getByRole("textbox", { name: "Value" })).toHaveCount(1);
 	await dialog.getByRole("button", { name: "Move rule 2 up" }).click();
 	await expect(dialog.getByRole("group", { name: "Rule 1" }).getByRole("textbox", { name: "Field path" })).toBeVisible();
 	await dialog.getByRole("button", { name: "Move rule 1 down" }).click();
 	await expect(dialog.getByRole("group", { name: "Rule 1" }).getByRole("textbox", { name: "Header name" })).toBeVisible();
 
-	await chooseOption(dialog.getByRole("button", { name: /Then/ }).last(), "first_healthy");
-	await chooseOption(dialog.getByRole("button", { name: /Try first/ }), "runner");
+	await chooseOption(dialog.getByRole("group", { name: "When no rule matches" }).getByRole("button", { name: /Then/ }), "first_healthy");
+	await chooseOption(dialog.getByRole("group", { name: "When no rule matches" }).getByRole("button", { name: /Try first/ }), "runner");
 	await dialog.getByRole("button", { name: "Save routing" }).click();
 	await expect(dialog).toHaveCount(0);
 

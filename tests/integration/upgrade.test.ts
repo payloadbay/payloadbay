@@ -48,7 +48,16 @@ async function applyPendingSourceSchema(db: Client) {
 		const before = new Set(await readdir(copy.folder));
 		const domain = new URL("../../packages/domain/", import.meta.url);
 		const config = join(copy.folder, "pending.config.mjs");
-		await writeFile(config, `export default ${JSON.stringify({ dialect: "postgresql", schema: new URL("src/schema.ts", domain).pathname, out: relative(domain.pathname, copy.folder), schemaFilter: ["payloadbay"], tablesFilter: ["!schema_migration"] })};\n`);
+		await writeFile(
+			config,
+			`export default ${JSON.stringify({
+				dialect: "postgresql",
+				schema: new URL("src/schema.ts", domain).pathname,
+				out: relative(domain.pathname, copy.folder),
+				schemaFilter: ["payloadbay"],
+				tablesFilter: ["!schema_migration"],
+			})};\n`,
+		);
 		const generated = spawnSync(process.execPath, [new URL("node_modules/drizzle-kit/bin.cjs", domain).pathname, "generate", "--config", config], { cwd: domain.pathname, encoding: "utf8", env: { ...process.env, DATABASE_URL: "" } });
 		assert.equal(generated.status, 0, generated.stdout + generated.stderr);
 		const created = (await readdir(copy.folder)).filter((name) => !before.has(name) && /^[0-9]+_.*\.sql$/.test(name));

@@ -568,7 +568,7 @@ test("RT10 replay re-uses the stored decision by default and re-evaluates only o
 
 test("RT11 routing is validated strictly when it is written", async () => {
 	const app = await application();
-	await fixture(async ({ pool, db, groupId, scope }) => {
+	await fixture(async ({ pool, groupId, scope }) => {
 		const real = await http(pool, groupId, "real", app, 1);
 		const copyTarget = await http(pool, groupId, "other", app, 2);
 
