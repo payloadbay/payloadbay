@@ -5,6 +5,8 @@ const nextConfig: NextConfig = {
 	output: "standalone",
 	productionBrowserSourceMaps: testCoverage,
 	experimental: { serverSourceMaps: testCoverage },
+	// The static CI lane type-checks everything; a test build only needs the compiled app.
+	typescript: { ignoreBuildErrors: testCoverage },
 	webpack(config) {
 		// Minification can inline imported bodies across source boundaries, leaving
 		// executed handlers without a remappable V8 function range. Coverage builds
