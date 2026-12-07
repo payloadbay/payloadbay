@@ -18,7 +18,12 @@ export interface CoverageProvenance {
 	testCount: number;
 	testFiles: string[];
 	/** Present when the owner ran as one of several parallel jobs that each ran a part of the same test files. */
-	shard?: { index: number; total: number };
+	shard?: {
+		index: number;
+		total: number;
+		/** Tests or files in the whole plan. */ planned?: number;
+		/** The tests or files this shard ran. */ ran?: string[];
+	};
 }
 
 /** A sharded owner is complete only when every shard 1..total reported exactly once; an unsharded owner reports once. */
@@ -34,6 +39,11 @@ export function validateShards(owner: string, provenance: CoverageProvenance[]) 
 	if (!Number.isInteger(total) || !total || total < 2 || provenance.some((value) => value.shard?.total !== total)) throw Error("Coverage shards of " + owner + " disagree about the shard count");
 	const indexes = provenance.map((value) => value.shard?.index).sort((a, b) => (a ?? 0) - (b ?? 0));
 	if (indexes.length !== total || indexes.some((index, position) => index !== position + 1)) throw Error("Coverage requires every shard of " + owner + " exactly once");
+	// Shards that report what they ran must together run the whole plan, each test or file once.
+	const ran = provenance.flatMap((value) => value.shard?.ran ?? []);
+	const planned = provenance[0].shard?.planned;
+	if (provenance.some((value) => value.shard?.planned !== planned || !value.shard?.ran?.length)) throw Error("Coverage shards of " + owner + " must report their plan");
+	if (new Set(ran).size !== ran.length || ran.length !== planned) throw Error("Coverage shards of " + owner + " must run every test exactly once");
 }
 
 /** Include untested executable source; declaration-only modules have no runtime. */
@@ -150,7 +160,7 @@ export function mergeCoverageArtifacts(folder: string, threshold: Threshold, roo
 	let unitLcov = "";
 	for (const owner of ["unit", "component", "node", "executor", "browser", "deployment"]) {
 		const matches = names.filter((name) => ("/" + name).endsWith("/" + owner + "/coverage/provenance.json"));
-		if (!matches.length || (owner !== "browser" && matches.length !== 1)) throw Error("Expected one complete coverage owner: " + owner);
+		if (!matches.length || (owner !== "browser" && owner !== "node" && matches.length !== 1)) throw Error("Expected one complete coverage owner: " + owner);
 		const loaded = matches.map((match) => {
 			const metadataPath = resolve(folder, match);
 			const metadata = JSON.parse(readFileSync(metadataPath, "utf8")) as CoverageProvenance;

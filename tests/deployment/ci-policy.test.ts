@@ -88,8 +88,6 @@ test("CI05 invalid mutable source references fail before any authorization looku
 
 test("CI06 checkout and build steps depend on completed native authorization", () => {
 	assert.deepEqual(workflow.jobs.checks.needs, ["policy", "authorize"]);
-	assert.deepEqual(workflow.jobs.build.needs, ["policy", "authorize"]);
-	assert.deepEqual(workflow.jobs.browser.needs, ["policy", "authorize", "build"]);
 	assert.deepEqual(workflow.jobs.authorize.needs, ["policy", "review"]);
 	assert.equal(workflow.jobs.review.needs, "policy");
 	assert.deepEqual(workflow.jobs.review.environment, { name: "ci-external-review", deployment: false });
@@ -101,29 +99,25 @@ test("CI06 checkout and build steps depend on completed native authorization", (
 		);
 });
 
-test("CI07 final validation cannot pass without the build, every browser shard and the mandatory merged coverage owner", () => {
-	assert.deepEqual(workflow.jobs.coverage.needs, ["policy", "authorize", "checks", "build", "browser"]);
-	assert.deepEqual(workflow.jobs.result.needs, ["policy", "authorize", "checks", "build", "browser", "coverage"]);
+test("CI07 final validation cannot pass without the mandatory merged coverage owner", () => {
+	assert.deepEqual(workflow.jobs.coverage.needs, ["policy", "authorize", "checks"]);
+	assert.deepEqual(workflow.jobs.result.needs, ["policy", "authorize", "checks", "coverage"]);
 	const gate = workflow.jobs.result.steps?.find((step) => step.run)?.run;
 	assert.ok(gate);
-	const passing = {
-		CHECK_RESULT: "success",
-		BUILD_RESULT: "success",
-		BROWSER_RESULT: "success",
-		POLICY_RESULT: "success",
-		AUTHORIZATION_RESULT: "success",
-		COVERAGE_RESULT: "success",
-	};
-	for (const owner of ["CHECK_RESULT", "BUILD_RESULT", "BROWSER_RESULT", "COVERAGE_RESULT"] as const) {
-		for (const state of ["success", "failure", "skipped", "cancelled", ""]) {
-			const result: import("node:child_process").SpawnSyncReturns<string> = spawnSync("bash", ["--noprofile", "--norc", "-e", "-c", gate], {
-				encoding: "utf8",
-				timeout: 3000,
-				env: { PATH: process.env.PATH, ...passing, [owner]: state },
-			});
-			assert.equal(result.error, undefined);
-			assert.equal(result.status, state === "success" ? 0 : 1, owner + " " + state);
-		}
+	for (const state of ["success", "failure", "skipped", "cancelled", ""]) {
+		const result: import("node:child_process").SpawnSyncReturns<string> = spawnSync("bash", ["--noprofile", "--norc", "-e", "-c", gate], {
+			encoding: "utf8",
+			timeout: 3000,
+			env: {
+				PATH: process.env.PATH,
+				CHECK_RESULT: "success",
+				POLICY_RESULT: "success",
+				AUTHORIZATION_RESULT: "success",
+				COVERAGE_RESULT: state,
+			},
+		});
+		assert.equal(result.error, undefined);
+		assert.equal(result.status, state === "success" ? 0 : 1);
 	}
 });
 

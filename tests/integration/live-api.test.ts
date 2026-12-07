@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { sourceFiles } from "../../scripts/tests/source-files.ts";
 import { requestContext, expectedVersion } from "../../packages/domain/src/request-context.ts";
 
 const options = { origin: "https://payloadbay.example.test", authenticate: async () => ({ userId: "fixture-operator", active: true, transport: "cookie" as const }) };
@@ -437,9 +438,8 @@ test("U155a installation OpenAPI publishes the actual project request schema and
 
 test("U155b OpenAPI covers exactly the versioned HTTP operations and their required path parameters", async () => {
 	const { openApiDocument } = await import("../../packages/contracts/src/openapi.ts");
-	const { execFileSync } = await import("node:child_process");
 	const { readFileSync } = await import("node:fs");
-	const files = execFileSync("rg", ["--files", "apps/web/src/app/api/v1"], { encoding: "utf8" }).trim().split("\n");
+	const files = sourceFiles("apps/web/src/app/api/v1");
 	const expected: string[] = [];
 	const document = openApiDocument() as { paths: Record<string, Record<string, { parameters?: { in: string; name: string; required: boolean }[] }>> };
 	for (const file of files.filter((file) => file.endsWith("/route.ts"))) {
@@ -469,11 +469,10 @@ test("U155b OpenAPI covers exactly the versioned HTTP operations and their requi
 
 test("U155c documented commands expose every JSON body and required concurrency or replay header", async () => {
 	const { openApiDocument } = await import("../../packages/contracts/src/openapi.ts");
-	const { execFileSync } = await import("node:child_process");
 	const { readFileSync } = await import("node:fs");
 	const ts = await import("typescript");
 	const document = openApiDocument() as { paths: Record<string, Record<string, { requestBody?: { required: boolean; content: Record<string, { schema: unknown }> }; parameters: { in: string; name: string; required: boolean }[] }>> };
-	const files = execFileSync("rg", ["--files", "apps/web/src/app/api/v1"], { encoding: "utf8" }).trim().split("\n");
+	const files = sourceFiles("apps/web/src/app/api/v1");
 	for (const file of files.filter((file) => file.endsWith("/route.ts"))) {
 		const path = file
 			.replace("apps/web/src/app", "")
@@ -514,11 +513,10 @@ test("U155c documented commands expose every JSON body and required concurrency 
 
 test("U155d OpenAPI exposes actual GET filters including repeated statuses and required UTC windows", async () => {
 	const { openApiDocument } = await import("../../packages/contracts/src/openapi.ts");
-	const { execFileSync } = await import("node:child_process");
 	const { readFileSync } = await import("node:fs");
 	const ts = await import("typescript");
 	const document = openApiDocument();
-	const files = execFileSync("rg", ["--files", "apps/web/src/app/api/v1"], { encoding: "utf8" }).trim().split("\n");
+	const files = sourceFiles("apps/web/src/app/api/v1");
 	for (const file of files.filter((file) => file.endsWith("/route.ts"))) {
 		const path = file
 			.replace("apps/web/src/app", "")

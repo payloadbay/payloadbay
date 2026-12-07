@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile, readFile, rm, access, mkdir } from "node:fs/promises";
 import { resolve, relative, dirname } from "node:path";
 import { build, transform } from "esbuild";
+import { listedTests, junitDurations, planNodeShards, planShards } from "../../scripts/tests/shards.ts";
 import { evaluateCoverage, validateCoverageProvenance, validateShards, runtimeCoverageSources, coveredRevision, type CoverageProvenance } from "../../scripts/tests/merge-coverage.ts";
 import { runNodeCoverage, mergeNodeCoverage, browserSourcePath, convertBrowserCoverage } from "../../scripts/tests/coverage.ts";
 
@@ -825,7 +826,7 @@ const shardOwner = (shard?: { index: number; total: number }): CoverageProvenanc
 	complete: true,
 	testCount: 5,
 	testFiles: ["tests/acceptance/a.spec.ts"],
-	...(shard ? { shard } : {}),
+	...(shard ? { shard: { ...shard, planned: shard.total, ran: ["test " + shard.index] } } : {}),
 });
 
 test("an unsharded coverage owner must report exactly once", () => {
@@ -847,4 +848,119 @@ test("shards that disagree about the count, or mix sharded and whole runs, are r
 	assert.throws(() => validateShards("browser", [shardOwner({ index: 1, total: 2 }), shardOwner()]), /disagree about the shard count/);
 	const ten = Array.from({ length: 10 }, (_, position) => shardOwner({ index: position + 1, total: 10 }));
 	assert.doesNotThrow(() => validateShards("browser", ten));
+});
+
+test("shards must report their plan and together run every test exactly once", () => {
+	const all = [1, 2].map((index) => shardOwner({ index, total: 2 }));
+	assert.doesNotThrow(() => validateShards("node", all));
+	assert.throws(() => validateShards("node", [all[0], { ...all[1], shard: { index: 2, total: 2 } }]), /must report their plan/);
+	assert.throws(
+		() =>
+			validateShards("node", [
+				all[0],
+				{
+					...all[1],
+					shard: {
+						index: 2,
+						total: 2,
+						planned: 3,
+						ran: ["test 2"],
+					},
+				},
+			]),
+		/must report their plan/,
+	);
+	assert.throws(
+		() =>
+			validateShards("node", [
+				all[0],
+				{
+					...all[1],
+					shard: {
+						index: 2,
+						total: 2,
+						planned: 2,
+						ran: ["test 1"],
+					},
+				},
+			]),
+		/every test exactly once/,
+	);
+});
+
+test("shard planning balances by recorded duration, keeps the plan stable and falls back to the average", () => {
+	const items = ["a", "b", "c", "d", "e"];
+	const plan = planShards(items, 2, {
+		a: 10,
+		b: 6,
+		c: 5,
+		d: 4,
+		e: 3,
+	});
+	assert.deepEqual(
+		plan.map((group) => group.items),
+		[
+			["a", "d"],
+			["b", "c", "e"],
+		],
+	);
+	assert.deepEqual(
+		plan.map((group) => group.load),
+		[14, 14],
+	);
+	assert.deepEqual(
+		planShards([...items].reverse(), 2, {
+			a: 10,
+			b: 6,
+			c: 5,
+			d: 4,
+			e: 3,
+		}),
+		plan,
+	);
+	// Nothing recorded: an even split by count. Partly recorded: unknown items weigh the mean of the known ones.
+	assert.deepEqual(
+		planShards(items, 2).map((group) => group.items.length),
+		[3, 2],
+	);
+	assert.deepEqual(
+		planShards(["slow", "x", "y"], 2, { slow: 9 }).map((group) => group.items),
+		[["slow", "y"], ["x"]],
+	);
+	assert.equal(planShards(items, 3).flatMap((group) => group.items).length, items.length);
+});
+
+test("node shards keep the files that build the web app together and weigh the build once", () => {
+	const files = ["a.test.ts", "b.test.ts", "live.test.ts", "preview.test.ts", "c.test.ts"];
+	const plan = planNodeShards(
+		files,
+		["live.test.ts", "preview.test.ts"],
+		2,
+		{
+			"a.test.ts": 100,
+			"b.test.ts": 100,
+			"c.test.ts": 100,
+			"live.test.ts": 10,
+			"preview.test.ts": 10,
+		},
+		190,
+	);
+	const withBuild = plan.filter((shard) => shard.includes("live.test.ts"));
+	assert.equal(withBuild.length, 1);
+	assert.ok(withBuild[0].includes("preview.test.ts"));
+	assert.deepEqual([...plan.flat()].sort(), [...files].sort());
+	assert.deepEqual(
+		plan.map((shard) => shard.length),
+		[2, 3],
+	);
+});
+
+test("playwright listings and junit reports share one `file › title` key", () => {
+	const listing = "TAP version 13\nListing tests:\n  a.spec.ts:7:1 › first\n  b.spec.ts:20:2 › group › second & third\nTotal: 2 tests in 2 files\n";
+	assert.deepEqual(listedTests(listing), [
+		{ line: "a.spec.ts:7:1 › first", key: "a.spec.ts › first" },
+		{ line: "b.spec.ts:20:2 › group › second & third", key: "b.spec.ts › group › second & third" },
+	]);
+	const xml = '<testcase name="first" classname="a.spec.ts" time="2.84">\n</testcase><testcase name="group › second &amp; third" classname="b.spec.ts" time="0.04">';
+	assert.deepEqual(junitDurations(xml), { "a.spec.ts › first": 2.8, "b.spec.ts › group › second & third": 0 });
 });

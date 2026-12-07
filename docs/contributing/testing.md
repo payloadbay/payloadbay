@@ -39,8 +39,22 @@ test("a step is current", async () => {
 
 Wrap interactions in `await act(async () => ...)`. A component that imports `next/navigation` or another Next module needs that module replaced in the test before the component is imported.
 
-## Browser shards
+## Shards
 
-CI builds the instrumented web app once and shares it with four browser jobs. Each job runs one quarter of the tests (`PAB_TEST_SHARD=2/4`) against its own database and server. A spec file can be split across shards only when each of its tests starts from a reset database, which a file declares with `test.describe.configure({ mode: "parallel" })`. The coverage merge requires every shard to report exactly once.
+CI runs the `browser` lane as six parallel jobs and the `node` lane as three. Each job builds or starts what it needs, with its own database and server, and runs one slice (`PAB_TEST_SHARD=2/6`). Slices are balanced by the seconds recorded in `tests/config/durations.json`: browser tests are placed one by one, node files whole, and the node files that build the web app stay together so one slice pays for the build. Anything without a recorded duration counts as the average, so an empty file splits evenly by count.
 
-To run one shard locally: `PAB_TEST_SHARD=2/4 bun run test:browser`.
+A browser spec file can be split across slices only when each of its tests starts from a reset database, which a file declares with `test.describe.configure({ mode: "parallel" })`. The coverage merge requires every shard to report exactly once and every test or file to run exactly once.
+
+To run one slice locally: `PAB_TEST_SHARD=2/6 bun run test:browser`.
+
+### Refresh the durations
+
+After tests are added or get much slower, record fresh timings from a green CI run:
+
+```sh
+gh run download <run-id> -p 'ci-browser-*' -p 'ci-node-*' -D /tmp/durations
+bun scripts/tests/update-durations.ts /tmp/durations
+bun x prettier --write tests/config/durations.json
+```
+
+Browser shards report per-test seconds (`junit.xml`), node shards per-file seconds (`durations.json`).
