@@ -1,22 +1,58 @@
 "use client";
 
 import { useLiveSubscription } from "@components/live-subscription";
-import { LoadingState } from "@components/ui/page-state";
-import { useFeedbackToast } from "@lib/feedback";
+import { ListSkeleton } from "@components/ui/page-state";
+import { RelativeTime } from "@components/ui/relative-time";
+import { notify } from "@lib/feedback";
+import { severityStatus } from "@lib/status";
 import { useEffect, useState, useCallback, useId } from "react";
-import { Badge, Button, Popover, ScrollShadow, Chip, Dropdown, Label, Tooltip } from "@heroui/react";
-
-import { IconBell, IconAlertTriangle, IconAlertOctagon, IconCheck, IconX, IconClockPause } from "@tabler/icons-react";
+import { Badge, Button, Chip, Dropdown, Label, Popover, ScrollShadow } from "@heroui/react";
+import { Link } from "react-aria-components";
+import { IconAlertOctagon, IconAlertTriangle, IconArrowRight, IconBell, IconBellCog, IconChevronDown, IconInfoCircle, IconX } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
 
 type Scope = { type: "instance" | "organization" | "workspace" | "project"; id: string };
+type Severity = "info" | "warning" | "critical";
 type Notice = {
 	id: string;
 	subject: string;
-	severity: "info" | "warning" | "critical";
+	severity: Severity;
 	kind: string;
+	scope?: Scope;
 	scopeName?: string;
+	firstSeen?: string;
+	lastSeen?: string;
 	data: Record<string, unknown>;
+};
+
+/** Severity icons and text tones; labels and colours come from `severityStatus` in `@lib/status`. */
+const severities: Record<
+	Severity,
+	{
+		label: string;
+		color: "default" | "warning" | "danger";
+		icon: typeof IconBell;
+		tone: string;
+	}
+> = {
+	info: {
+		label: severityStatus.info.label,
+		color: severityStatus.info.color as "default" | "warning" | "danger",
+		icon: IconInfoCircle,
+		tone: "text-muted",
+	},
+	warning: {
+		label: severityStatus.warning.label,
+		color: severityStatus.warning.color as "default" | "warning" | "danger",
+		icon: IconAlertTriangle,
+		tone: "text-warning",
+	},
+	critical: {
+		label: severityStatus.critical.label,
+		color: severityStatus.critical.color as "default" | "warning" | "danger",
+		icon: IconAlertOctagon,
+		tone: "text-danger",
+	},
 };
 
 const runtimeNames: Record<string, string> = { runc: "ordinary Docker (runc)", runsc: "gVisor (runsc)", kata: "Kata Containers (kata)" };
@@ -24,12 +60,34 @@ const runtimeNames: Record<string, string> = { runc: "ordinary Docker (runc)", r
 function containmentSummary(data: Record<string, unknown>) {
 	const mode = typeof data.configuredMode === "string" ? data.configuredMode : "runc";
 	const name = runtimeNames[mode] ?? mode;
-	if (data.isolation === "hardened") return `Configured mode: ${name}. Script execution has container and resource limits plus a hardened runtime. This is configuration, not host attestation.`;
-	if (data.isolation === "degraded") return `Configured mode: ${name}. This hosted instance requires a hardened runtime, so script execution is refused until one is configured.`;
+	if (data.isolation === "hardened") return `Configured mode: ${name}. Scripts run with container and resource limits plus a hardened runtime.`;
+	if (data.isolation === "degraded") return `Configured mode: ${name}. This hosted instance needs a hardened runtime, so scripts don't run until one is configured.`;
 
-	return `Configured mode: ${name}. Script execution has container and resource limits; additional host isolation is optional.`;
+	return `Configured mode: ${name}. Scripts run with container and resource limits; extra host isolation is optional.`;
 }
 
+function summary(item: Notice) {
+	if (item.kind === "executor.containment-advice") return containmentSummary(item.data);
+	if (typeof item.data.observedCount === "number") return `${item.data.observedCount} failed operations in ${item.data.windowSeconds} seconds (rule: ${item.data.threshold}).`;
+	if (typeof item.data.message === "string") return item.data.message;
+
+	return "A notification rule needs attention.";
+}
+
+/** Where to fix it: the page the notice is about. */
+function source(item: Notice): { label: string; href: string } | null {
+	if (item.kind === "executor.containment-advice") return { label: "Open Installation", href: "/admin/installation" };
+	if (item.scope?.type === "project") return { label: "Open events", href: "/projects/" + item.scope.id + "/events" };
+	if (item.scope?.type === "workspace") return { label: "Open workspace", href: "/workspaces/" + item.scope.id };
+	if (item.scope?.type === "organization") return { label: "Open organization", href: "/organizations/" + item.scope.id };
+
+	return null;
+}
+
+/**
+ * The bell: a count badge coloured by the highest active severity, and a panel listing active
+ * notifications with Acknowledge and Snooze.
+ */
 export function NotificationInbox({ scope, label = "Notifications" }: { scope?: Scope; label?: string }) {
 	const descriptionId = useId();
 
@@ -41,10 +99,8 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 	const [items, setItems] = useState<Notice[]>([]);
 	const [selected, setSelected] = useState<string | null>(null);
 	const [loading, setLoading] = useState(true);
-	const [error, setError] = useState("");
+	const [error, setError] = useState(false);
 	const [busy, setBusy] = useState<string | null>(null);
-
-	useFeedbackToast(error, "", { error: "Notifications error", success: "Success" });
 
 	const scopeType = scope?.type;
 	const scopeId = scope?.id;
@@ -53,20 +109,20 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 
 	const receive = useCallback((items: Notice[]) => {
 		setItems(items);
-		setError("");
+		setError(false);
 		setLoading(false);
 	}, []);
 
-	const failed = useCallback((cause: unknown) => {
-		setError(cause instanceof Error ? cause.message : "Notifications unavailable");
+	const failed = useCallback(() => {
+		setError(true);
 		setLoading(false);
 	}, []);
 
 	const load = useCallback(async () => {
 		try {
 			receive(await fetchData());
-		} catch (cause) {
-			failed(cause);
+		} catch {
+			failed();
 		}
 	}, [fetchData, receive, failed]);
 
@@ -78,8 +134,8 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 				(data) => {
 					if (active) receive(data);
 				},
-				(cause) => {
-					if (active) failed(cause);
+				() => {
+					if (active) failed();
 				},
 			);
 
@@ -98,124 +154,131 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 		};
 	}, [fetchData, receive, failed, scope?.type, scope?.id, subscribe]);
 
-	async function snooze(id: string, minutes: number) {
-		setBusy(id);
+	async function act(item: Notice, action: "snooze" | "dismiss", minutes?: number) {
+		setBusy(item.id);
 		try {
-			await api("/notifications/" + id + "/snooze", { method: "POST", json: { minutes } });
+			await api("/notifications/" + item.id + "/" + action, action === "snooze" ? { method: "POST", json: { minutes } } : { method: "POST" });
 			await load();
 			document.getElementById(closeControlId)?.focus({ preventScroll: true });
-		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not snooze notification");
+		} catch {
+			notify.failed(action === "snooze" ? "Couldn't snooze the notification" : "Couldn't acknowledge the notification", { retry: () => void act(item, action, minutes) });
 		} finally {
 			setBusy(null);
 		}
 	}
 
-	async function dismiss(id: string) {
-		setBusy(id);
-		try {
-			await api("/notifications/" + id + "/dismiss", { method: "POST" });
-			await load();
-			document.getElementById(closeControlId)?.focus({ preventScroll: true });
-		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not dismiss notification");
-		} finally {
-			setBusy(null);
-		}
-	}
-
-	const critical = items.some((item) => item.severity === "critical");
-	const warning = items.some((item) => item.severity === "warning");
-	const Icon = critical ? IconAlertOctagon : warning ? IconAlertTriangle : IconBell;
-	const severity = critical ? "critical" : warning ? "warning" : "info";
+	const severity: Severity = items.some((item) => item.severity === "critical") ? "critical" : items.some((item) => item.severity === "warning") ? "warning" : "info";
 	const description = loading ? "Loading notifications." : items.length > 0 ? `${items.length} active notification${items.length === 1 ? "" : "s"}. Highest severity: ${severity}.` : error ? "Notifications unavailable." : "No active notifications.";
 
 	return (
 		<Popover isOpen={open} onOpenChange={setOpen}>
-			<Button isIconOnly variant='ghost' aria-label={label} aria-describedby={descriptionId} onPress={() => setOpen(true)} className={"relative " + (critical ? "text-danger" : warning ? "text-warning" : "text-accent")}>
+			<Button isIconOnly variant='ghost' size='sm' aria-label={label} aria-describedby={descriptionId} onPress={() => setOpen(true)} className='text-muted relative'>
 				<span id={descriptionId} className='sr-only'>
 					{description}
 				</span>
 				<Badge.Anchor>
-					<Icon size={20} aria-hidden='true' />
+					<IconBell size={20} aria-hidden='true' className='size-5' />
 					{items.length > 0 && (
-						<Badge size='sm' color='accent' aria-label='Active notification count'>
+						<Badge size='sm' color={severities[severity].color} aria-label='Active notification count' className='translate-x-2.5 -translate-y-0.5'>
 							{items.length}
 						</Badge>
 					)}
 				</Badge.Anchor>
 			</Button>
 
-			<Popover.Content placement='bottom end' className='w-[calc(100vw-2rem)] max-w-md'>
-				<Popover.Dialog aria-label={label} className='flex max-h-[min(36rem,calc(100dvh-8rem))] flex-col'>
-					<header className='mb-3 flex items-center justify-between gap-3'>
-						<Popover.Heading>{label}</Popover.Heading>
-						<Button id={closeControlId} isIconOnly size='sm' variant='ghost' aria-label='Close notifications' onPress={() => setOpen(false)}>
+			<Popover.Content placement='bottom end' className='w-[calc(100vw-1rem)] max-w-[400px] p-0'>
+				<Popover.Dialog aria-label={label} className='flex max-h-[min(36rem,calc(100dvh-5rem))] flex-col p-0'>
+					<header className='border-separator flex shrink-0 items-center gap-2 border-b px-4 py-3'>
+						<Popover.Heading className='text-base font-semibold'>{label}</Popover.Heading>
+						{items.length > 0 && (
+							<Chip size='sm' variant='soft'>
+								{items.length} active
+							</Chip>
+						)}
+						<Button id={closeControlId} isIconOnly size='sm' variant='ghost' aria-label='Close notifications' className='ml-auto' onPress={() => setOpen(false)}>
 							<IconX size={18} />
 						</Button>
 					</header>
-					<ScrollShadow className='-mx-1 flex min-h-0 flex-col gap-4 px-1 py-1'>
+					<ScrollShadow className='flex min-h-0 flex-col'>
 						{loading ? (
-							<LoadingState label='Loading notifications…' />
+							<div className='p-4'>
+								<ListSkeleton rows={3} label='Loading notifications' />
+							</div>
 						) : error ? (
-							<div className='flex flex-col items-start gap-3'>
-								<p>Notifications unavailable.</p>
-								<Button variant='secondary' onPress={() => void load()}>
-									Retry loading notifications
+							<div className='flex flex-col items-start gap-3 p-4'>
+								<p className='m-0 text-sm'>Notifications unavailable.</p>
+								<Button size='sm' variant='secondary' onPress={() => void load()}>
+									Try again
 								</Button>
 							</div>
 						) : (
-							items.length === 0 && <p className='text-muted'>No active notifications.</p>
+							items.length === 0 && <p className='text-muted m-0 px-4 py-6 text-center text-sm'>No active notifications.</p>
 						)}
-						{items.map((item) => (
-							<article key={item.id} className='border-border border-b pb-4 last:border-b-0 last:pb-0'>
-								<Button aria-label={item.subject} variant='ghost' className='h-auto w-full justify-start whitespace-normal px-2 py-2 text-left' onPress={() => setSelected(selected === item.id ? null : item.id)} aria-expanded={selected === item.id}>
-									<span className='flex min-w-0 flex-col gap-2'>
-										<span>{item.subject}</span>
-										<span className='flex flex-wrap items-center gap-2'>
-											<Chip size='sm' color={item.severity === "critical" ? "danger" : item.severity === "warning" ? "warning" : "accent"}>
-												{item.severity}
+						{items.map((item) => {
+							const meta = severities[item.severity] ?? severities.info;
+							const target = source(item);
+
+							return (
+								<article key={item.id} className='border-separator flex gap-3 border-b px-4 py-3 last:border-b-0'>
+									<meta.icon size={18} aria-hidden='true' className={"mt-2 shrink-0 " + meta.tone} />
+									<div className='flex min-w-0 flex-1 flex-col gap-1.5'>
+										<Button aria-label={item.subject} aria-expanded={selected === item.id} variant='ghost' className='-mx-2 h-auto min-h-0 justify-start px-2 py-1 text-left text-sm font-medium whitespace-normal' onPress={() => setSelected(selected === item.id ? null : item.id)}>
+											{item.subject}
+										</Button>
+										<div className='text-muted flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs'>
+											<Chip size='sm' variant='soft' color={meta.color}>
+												{meta.label}
 											</Chip>
-											{item.scopeName && <span className='text-muted text-xs'>{item.scopeName}</span>}
-										</span>
-									</span>
-								</Button>
-								{selected === item.id && item.kind === "executor.containment-advice" && (
-									<>
-										<p className='text-muted mt-2 text-sm'>{containmentSummary(item.data)}</p>
-										<p className='mt-3 text-sm'>{typeof item.data.instructions === "string" ? item.data.instructions : ""}</p>
-									</>
-								)}
-								{selected === item.id && item.kind !== "executor.containment-advice" && <p className='text-muted mt-2 text-sm'>{typeof item.data.observedCount === "number" ? `${item.data.observedCount} failed operations in ${item.data.windowSeconds} seconds. Your configured threshold is ${item.data.threshold}.` : typeof item.data.message === "string" ? item.data.message : "A configured notification condition needs attention."}</p>}
-								<div className='mt-3 flex items-center justify-end gap-2'>
-									<Dropdown>
-										<Button isIconOnly size='sm' variant='secondary' aria-label={"Snooze notification " + item.subject} isDisabled={busy !== null}>
-											<IconClockPause size={18} aria-hidden='true' />
-										</Button>
-										<Dropdown.Popover placement='bottom end'>
-											<Dropdown.Menu aria-label='Snooze duration' onAction={(key) => void snooze(item.id, Number(key))}>
-												<Dropdown.Item id='15' textValue='15 minutes'>
-													<Label>15 minutes</Label>
-												</Dropdown.Item>
-												<Dropdown.Item id='60' textValue='One hour'>
-													<Label>One hour</Label>
-												</Dropdown.Item>
-												<Dropdown.Item id='1440' textValue='One day'>
-													<Label>One day</Label>
-												</Dropdown.Item>
-											</Dropdown.Menu>
-										</Dropdown.Popover>
-									</Dropdown>
-									<Tooltip>
-										<Button isIconOnly size='sm' variant='secondary' isDisabled={busy !== null} aria-label={"Dismiss notification " + item.subject} onPress={() => void dismiss(item.id)}>
-											<IconCheck size={18} aria-hidden='true' />
-										</Button>
-										<Tooltip.Content>Dismiss</Tooltip.Content>
-									</Tooltip>
-								</div>
-							</article>
-						))}
+											{item.scopeName && <span className='min-w-0 truncate'>{item.scopeName}</span>}
+											{(item.lastSeen ?? item.firstSeen) && <RelativeTime value={(item.lastSeen ?? item.firstSeen)!} />}
+										</div>
+										{selected === item.id && (
+											<div className='flex flex-col gap-2 text-sm'>
+												<p className='text-muted m-0'>{summary(item)}</p>
+												{item.kind === "executor.containment-advice" && typeof item.data.instructions === "string" && <p className='m-0'>{item.data.instructions}</p>}
+											</div>
+										)}
+										{target && (
+											<Link href={target.href} className='text-accent flex w-fit items-center gap-1 text-xs no-underline hover:underline' onClick={() => setOpen(false)}>
+												{target.label}
+												<IconArrowRight size={14} aria-hidden='true' />
+											</Link>
+										)}
+										<div className='mt-1 flex items-center gap-2'>
+											<Button size='sm' variant='secondary' isDisabled={busy !== null} aria-label={"Acknowledge notification " + item.subject} onPress={() => void act(item, "dismiss")}>
+												Acknowledge
+											</Button>
+											<Dropdown>
+												<Button size='sm' variant='ghost' aria-label={"Snooze notification " + item.subject} isDisabled={busy !== null}>
+													Snooze
+													<IconChevronDown size={14} aria-hidden='true' />
+												</Button>
+												<Dropdown.Popover placement='bottom start'>
+													<Dropdown.Menu aria-label='Snooze duration' onAction={(key) => void act(item, "snooze", Number(key))}>
+														<Dropdown.Item id='15' textValue='15 minutes'>
+															<Label>15 minutes</Label>
+														</Dropdown.Item>
+														<Dropdown.Item id='60' textValue='One hour'>
+															<Label>One hour</Label>
+														</Dropdown.Item>
+														<Dropdown.Item id='1440' textValue='One day'>
+															<Label>One day</Label>
+														</Dropdown.Item>
+													</Dropdown.Menu>
+												</Dropdown.Popover>
+											</Dropdown>
+										</div>
+									</div>
+								</article>
+							);
+						})}
 					</ScrollShadow>
+					<footer className='border-separator flex shrink-0 items-center border-t px-4 py-2.5'>
+						<Link href='/account/notifications' className='text-muted hover:text-foreground flex items-center gap-1.5 text-xs no-underline' onClick={() => setOpen(false)}>
+							<IconBellCog size={16} aria-hidden='true' />
+							Notification settings
+						</Link>
+					</footer>
 				</Popover.Dialog>
 			</Popover.Content>
 		</Popover>

@@ -1,18 +1,55 @@
 "use client";
 
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
-import { useState, useEffect, type ReactNode } from "react";
+import { useState, useEffect, useMemo, useCallback, type ReactNode } from "react";
 import { RouterProvider } from "react-aria-components";
+import { IconCopy, IconLogout } from "@tabler/icons-react";
 import { DashboardLayout } from "@components/ui/dashboard-layout";
-import { CommandSearch } from "@components/ui/command-search";
+import { CommandSearch, type CommandItem } from "@components/ui/command-search";
 import { useNavigationSearch } from "@components/ui/use-navigation-search";
 import { api } from "@lib/api-client";
+import { notify } from "@lib/feedback";
 import { useDashboard } from "./dashboard-context";
-import { buildNavigationModel, routeIdFromPath, type BrowseTarget } from "./navigation-model";
-import { buildBreadcrumbs } from "./route-labels";
+import { buildNavigationModel, routeIdFromPath, scopeIcons } from "./navigation-model";
 import { ShellNavigation } from "./sidebar-nav";
-import { ShellBreadcrumbs } from "./shell-breadcrumbs";
+import { ScopeCaption } from "./shell-breadcrumbs";
 import { ShellHeader } from "./shell-header";
+import { useSignOut } from "./account-menu";
+
+const ORGANIZATION_KEY = "payloadbay:organization";
+const RECENT_PROJECTS_KEY = "payloadbay:recent-projects";
+const RECENT_SEARCH_KEY = "payloadbay:recent-search";
+
+/** A small per-browser list (recent places, last organization). Storage failures only lose the memory. */
+function useStoredList(key: string) {
+	const [value, setValue] = useState<string[]>(() => {
+		try {
+			const parsed: unknown = JSON.parse(window.localStorage.getItem(key) ?? "[]");
+
+			return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+		} catch {
+			return [];
+		}
+	});
+
+	const push = useCallback(
+		(id: string, limit = 8) =>
+			setValue((current) => {
+				if (current[0] === id) return current;
+				const next = [id, ...current.filter((item) => item !== id)].slice(0, limit);
+				try {
+					window.localStorage.setItem(key, JSON.stringify(next));
+				} catch {
+					// Private mode or a full quota: keep the list for this session only.
+				}
+
+				return next;
+			}),
+		[key],
+	);
+
+	return [value, push] as const;
+}
 
 /** Keeps the visual viewport size available to CSS so mobile browser chrome cannot hide controls. */
 function useVisualViewportVariables() {
@@ -38,7 +75,7 @@ function useVisualViewportVariables() {
 	}, []);
 }
 
-/** The name of the ingress route in the URL, for the sidebar title and breadcrumbs. */
+/** The name of the ingress route in the URL, for the scope bar and the sidebar's scope card. */
 function useRouteName(routeId: string | undefined, fail: (cause: unknown) => void) {
 	const [metadata, setMetadata] = useState<{ id: string; name: string } | null>(null);
 
@@ -59,9 +96,33 @@ function useRouteName(routeId: string | undefined, fail: (cause: unknown) => voi
 	return metadata;
 }
 
+/** Routes of the project in view, for Ctrl K. Loaded when search opens. */
+function useProjectRoutes(projectId: string | undefined, enabled: boolean) {
+	const [routes, setRoutes] = useState<{ projectId: string; items: Array<{ id: string; name: string }> } | null>(null);
+
+	useEffect(() => {
+		if (!enabled || !projectId || routes?.projectId === projectId) return;
+		let active = true;
+		api<Array<{ id: string; name: string }>>("/projects/" + projectId + "/endpoints").then(
+			(items) => {
+				if (active) setRoutes({ projectId, items });
+			},
+			() => {
+				if (active) setRoutes({ projectId, items: [] });
+			},
+		);
+
+		return () => {
+			active = false;
+		};
+	}, [projectId, enabled, routes?.projectId]);
+
+	return routes && routes.projectId === projectId ? routes.items : [];
+}
+
 /**
- * The single signed-in frame: header, sidebar, breadcrumbs, command search and the page
- * column. Every page under the dashboard route group renders inside it.
+ * The single signed-in frame: scope bar, scope sidebar, command search and the page column. Every page
+ * under the dashboard route group renders inside it.
  */
 export function DashboardShell({ children, preview = false }: { children: ReactNode; preview?: boolean }) {
 	const router = useRouter();
@@ -72,10 +133,13 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 	const state = useDashboard();
 	const { searchOpen, navigationOpen, onSearchOpenChange: setSearchOpen, onNavigationOpenChange, onNavigationClosed } = useNavigationSearch();
 
-	// Browsing to a parent scope lasts until the dashboard data is next refreshed (i.e. the next navigation).
-	const [browsing, setBrowsing] = useState<{ state: typeof state; target: BrowseTarget }>({ state, target: null });
+	const [organizationMemory, rememberOrganization] = useStoredList(ORGANIZATION_KEY);
+	const [recentProjectIds, rememberProject] = useStoredList(RECENT_PROJECTS_KEY);
+	const [recentSearch, rememberSearch] = useStoredList(RECENT_SEARCH_KEY);
 
-	const browse = browsing.state === state ? browsing.target : null;
+	const [widened, setWidened] = useState(false);
+
+	const signOut = useSignOut();
 
 	const rawRouteId = routeIdFromPath(pathname);
 
@@ -95,29 +159,115 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 		data: state,
 		pathname,
 		search,
-		browse,
 		routeName: routeMetadata && routeMetadata.id === rawRouteId ? routeMetadata.name : undefined,
+		preferredOrganizationId: organizationMemory[0],
 	});
-	const breadcrumbs = buildBreadcrumbs({
-		pathname,
-		organization: model.currentOrganization,
-		workspace: model.currentWorkspace,
-		project: model.currentProject,
-		routeId: model.routeId,
-		routeName: routeMetadata?.name,
-		routeAddress: model.routeAddress,
-		routeSection: model.routeSection,
-		routeSectionLabel: model.routeLinks.find((item) => item.id === model.routeSection)?.label,
-	});
+
+	const organizationId = model.currentOrganization?.id;
+	const projectId = model.currentProject?.id;
+
+	useEffect(() => {
+		if (organizationId) rememberOrganization(organizationId, 1);
+	}, [organizationId, rememberOrganization]);
+
+	useEffect(() => {
+		if (projectId) rememberProject(projectId);
+	}, [projectId, rememberProject]);
+
+	const routes = useProjectRoutes(projectId, searchOpen);
+
+	// The search tag is the project, workspace or organization in view; Backspace widens to everything.
+	const tag = model.currentProject ? { kind: "project" as const, id: model.currentProject.id, label: model.currentProject.name } : model.currentWorkspace ? { kind: "workspace" as const, id: model.currentWorkspace.id, label: model.currentWorkspace.name } : model.currentOrganization && model.kind === "organization" ? { kind: "organization" as const, id: model.currentOrganization.id, label: model.currentOrganization.name } : null;
+	const scope = widened ? null : tag;
+	const ScopeIcon = tag ? scopeIcons[tag.kind] : null;
+
+	const commandItems = useMemo<CommandItem[]>(() => {
+		const RouteIcon = scopeIcons.route;
+
+		const inScope = (scopeIds: string[]) => (scope ? scopeIds.includes(scope.id) : true) || (scopeIds[0] === model.kind && (model.kind === "instance" || model.kind === "account"));
+
+		return [
+			...routes.map((route) => ({
+				id: "r-" + route.id,
+				label: route.name,
+				icon: <RouteIcon />,
+				context: "Route · " + (model.currentProject?.name ?? "Project"),
+				kind: "place" as const,
+				inScope: true,
+			})),
+			...model.searchLinks.map((link) => ({
+				id: link.id,
+				label: link.label,
+				icon: <link.icon />,
+				context: link.kind === "page" ? "Page · " + link.context : link.context,
+				kind: link.kind,
+				inScope: inScope(link.scopeIds),
+			})),
+			{
+				id: "action-copy-link",
+				label: "Copy link to this page",
+				icon: <IconCopy />,
+				kind: "action" as const,
+				keywords: ["share", "url"],
+				inScope: true,
+			},
+			{
+				id: "action-sign-out",
+				label: "Sign out",
+				icon: <IconLogout />,
+				kind: "action" as const,
+				keywords: ["log out", "logout"],
+				inScope: true,
+			},
+		];
+	}, [routes, model.searchLinks, model.currentProject?.name, model.kind, scope]);
 
 	function navigate(href: string) {
 		setSearchOpen(false);
 		if (!window.dispatchEvent(new CustomEvent("payloadbay:before-navigate", { detail: { href }, cancelable: true }))) return;
 		onNavigationOpenChange(false);
 		router.push(href);
-		setBrowsing({ state, target: null });
-		setSearchOpen(false);
 	}
+
+	function runCommand(id: string) {
+		rememberSearch(id, 5);
+		if (id === "action-copy-link") {
+			navigator.clipboard.writeText(window.location.href).then(
+				() => notify.done("Link copied"),
+				() => notify.failed("Couldn't copy the link"),
+			);
+
+			return;
+		}
+
+		if (id === "action-sign-out") {
+			void signOut();
+
+			return;
+		}
+
+		const route = id.startsWith("r-") && projectId ? "/projects/" + projectId + "/routes/" + id.slice(2) + "?section=overview" : undefined;
+		const link = model.searchLinks.find((entry) => entry.id === id);
+		const href = route ?? link?.href;
+		if (href) navigate(href);
+	}
+
+	// With no results, Ctrl K offers the event log of the project in view (or of every project) with the query.
+	const projectEvents = model.currentProject?.permissions.includes("metadata.read") ? model.currentProject : undefined;
+	const eventSearch =
+		model.kind === "instance" || model.kind === "account"
+			? undefined
+			: {
+					context: "Opens Events" + (projectEvents ? " in " + projectEvents.name : ""),
+					onSearch: (query: string) => navigate((projectEvents ? "/projects/" + projectEvents.id + "/events" : "/events") + "?q=" + encodeURIComponent(query)),
+				};
+
+	const scopeBar = {
+		model,
+		data: state,
+		recentProjectIds,
+		onNavigate: navigate,
+	};
 
 	return (
 		<RouterProvider navigate={navigate}>
@@ -125,27 +275,45 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 				pageScroll
 				brand='Payload Bay'
 				navigationLabel='Dashboard navigation'
-				width={256}
+				width={248}
+				mobileWidth='min(320px, 86vw)'
+				background='var(--background)'
 				open={navigationOpen}
 				onOpenChange={onNavigationOpenChange}
 				onClosed={onNavigationClosed}
-				navigation={(collapsed) => <ShellNavigation model={model} pathname={pathname} collapsed={collapsed} onSearch={() => setSearchOpen(true)} onBrowse={(target) => setBrowsing({ state, target })} onNavigate={navigate} />}
-				header={(toggleNavigation) => <ShellHeader me={state.me} preview={preview} onToggleNavigation={toggleNavigation} />}
+				navigation={(collapsed, placement) => <ShellNavigation model={model} data={state} collapsed={collapsed} placement={placement} recentProjectIds={recentProjectIds} onNavigate={navigate} />}
+				header={(toggleNavigation) => (
+					<ShellHeader
+						{...scopeBar}
+						me={state.me}
+						preview={preview}
+						onToggleNavigation={toggleNavigation}
+						onSearch={() => {
+							setWidened(false);
+							setSearchOpen(true);
+						}}
+					/>
+				)}
 			>
-				<main className='mx-auto w-full max-w-6xl min-w-0 p-4 sm:p-6 lg:p-10'>
-					<ShellBreadcrumbs items={breadcrumbs} />
+				<main className='mx-auto w-full max-w-6xl min-w-0 px-4 py-5 sm:px-6 lg:px-8 lg:py-7'>
+					<ScopeCaption model={model} onNavigate={navigate} />
 					{children}
 				</main>
 			</DashboardLayout>
 			<CommandSearch
 				open={searchOpen}
-				onOpenChange={setSearchOpen}
-				hideLauncher
-				items={model.searchItems.map((item) => ({ id: item.id, label: item.label, icon: <item.icon size={18} /> }))}
-				onAction={(id) => {
-					const item = model.searchItems.find((entry) => entry.id === id);
-					if (item) navigate(item.href);
+				onOpenChange={(open) => {
+					if (open) setWidened(false);
+					setSearchOpen(open);
 				}}
+				hideLauncher
+				items={commandItems}
+				scope={scope && ScopeIcon ? { label: scope.label, icon: <ScopeIcon size={14} aria-hidden='true' /> } : null}
+				onClearScope={() => setWidened(true)}
+				wideLabel={tag && tag.kind !== "organization" ? model.currentOrganization?.name : undefined}
+				recentIds={recentSearch}
+				eventSearch={eventSearch}
+				onAction={runCommand}
 			/>
 		</RouterProvider>
 	);

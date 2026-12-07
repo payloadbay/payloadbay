@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 import { buildNavigationModel, routeIdFromPath, type DashboardData } from "../../apps/web/src/app/components/shell/navigation-model.ts";
-import { administrationLabel, buildBreadcrumbs } from "../../apps/web/src/app/components/shell/route-labels.ts";
+import { administrationLabel, extraPageLabel } from "../../apps/web/src/app/components/shell/route-labels.ts";
 
 const all = ["members.manage", "metadata.read", "code.read", "tokens.manage", "endpoints.configure", "audit.read", "notifications.rules.manage", "secrets.manage", "code.test", "jobs.read", "settings.manage"] as never[];
 
@@ -42,149 +42,107 @@ const data: DashboardData = {
 	],
 };
 
-const none = { get: () => null };
-
-function model(pathname: string, extra: { browse?: Parameters<typeof buildNavigationModel>[0]["browse"]; section?: string; routeName?: string } = {}) {
+function model(pathname: string, extra: { section?: string; projectId?: string; routeName?: string } = {}) {
 	return buildNavigationModel({
 		data,
 		pathname,
-		search: { get: (name: string) => (name === "section" ? (extra.section ?? null) : null) },
-		browse: extra.browse ?? null,
+		search: {
+			get: (name: string) => (name === "section" ? (extra.section ?? null) : name === "projectId" ? (extra.projectId ?? null) : null),
+		},
 		routeName: extra.routeName,
 	});
 }
 
-test("instance pages show the global navigation and administration search items", () => {
-	const instance = model("/projects");
-	expect(instance.scoped).toBe(false);
-	expect(instance.globalLinks.map((link) => link.id)).toContain("instance-members");
-	expect(instance.searchItems.map((item) => item.id)).toEqual(expect.arrayContaining(["instance-audit", "instance-jobs", "installation", "o-o1", "w-w1", "p1", "pm-p1"]));
-	expect(instance.parentScope).toEqual({ type: "instance" });
+const groupItems = (result: ReturnType<typeof model>) => result.groups.map((group) => group.items.map((item) => item.id));
+
+test("pages outside the hierarchy sit in the organization and can go up to the instance", () => {
+	const projects = model("/projects");
+	expect(projects.kind).toBe("organization");
+	expect(projects.scopeName).toBe("Org");
+	expect(projects.activeId).toBe("projects");
+	expect(projects.pageLabel).toBe("Projects");
+	expect(projects.up).toEqual({ label: "Up to Instance", href: "/organizations" });
+	expect(projects.groups.map((group) => group.label)).toEqual(["", "Configure", "Access"]);
+	expect(groupItems(projects)[0]).toEqual(["organization-overview", "projects", "organization", "events", "organization-usage"]);
 });
 
-test("a project page resolves its ancestry and contextual groups", () => {
-	const project = model("/projects/p1/events");
-	expect(project.scoped).toBe(true);
+test("instance pages list administration and lead back to the organization", () => {
+	const instance = model("/organizations");
+	expect(instance.kind).toBe("instance");
+	expect(instance.trail.map((segment) => segment.label)).toEqual(["Instance"]);
+	expect(instance.up).toEqual({ label: "Back to Org", href: "/" });
+	expect(groupItems(instance)[1]).toEqual(["instance-members", "instance-audit", "instance-jobs", "notification-modules", "installation"]);
+
+	const channel = model("/admin/notification-channels/c1");
+	expect(channel.activeId).toBe("notification-modules");
+	expect(channel.pageLabel).toBe("Notification module");
+	expect(channel.pageParent).toEqual({ label: "Notification modules", href: "/admin/notification-channels" });
+});
+
+test("a project page resolves its ancestry, its groups and the way up", () => {
+	const project = model("/projects/p1/targets");
+	expect(project.kind).toBe("project");
 	expect(project.currentOrganization?.id).toBe("o1");
 	expect(project.currentWorkspace?.id).toBe("w1");
-	expect(project.scopeTitle).toBe("Proj");
-	expect(project.parentScope).toEqual({ type: "workspace", id: "w1" });
-	expect(project.groups.map((group) => group.label)).toEqual(["Settings", "Observe and troubleshoot", "Publish and history", "Automation"]);
-	expect(project.groups[3].items.map((item) => item.id)).toEqual(["project-notifications"]);
-	expect(project.groups[1].items.map((item) => item.id)).toEqual(expect.arrayContaining(["project-events", "scoped-audit"]));
-	expect(project.groups[0].items.map((item) => item.id)).toContain("project-targets");
+	expect(project.trail.map((segment) => segment.href)).toEqual(["/organizations/o1", "/workspaces/w1", "/projects/p1"]);
+	expect(project.activeId).toBe("project-targets");
+	expect(project.pageLabel).toBe("Destinations");
+	expect(project.up).toEqual({ label: "Up to Space", href: "/workspaces/w1" });
+	expect(groupItems(project)).toEqual([
+		["project-overview", "project-targets", "project-events"],
+		["project-code", "project-protection", "project-notifications"],
+		["project-members", "project-api-keys", "project-audit"],
+	]);
+	expect(model("/projects/p1").pageLabel).toBeUndefined();
 });
 
-test("a route page lists route sections and the middleware link with the route title", () => {
-	const route = model("/projects/p1/routes/r1", { section: "events", routeName: "Orders" });
+test("a route page lists route sections under the route's name", () => {
+	const route = model("/projects/p1/routes/r1", { section: "scripts", routeName: "Orders" });
 	expect(routeIdFromPath("/projects/p1/routes/r1")).toBe("r1");
-	expect(route.routeSection).toBe("events");
-	expect(route.scopeTitle).toBe("Orders");
-	expect(route.parentScope).toEqual({ type: "project", id: "p1" });
+	expect(route.kind).toBe("route");
+	expect(route.scopeName).toBe("Orders");
+	expect(route.routeSection).toBe("scripts");
 	expect(route.routeAddress).toBe("/projects/p1/routes/r1");
-
-	const ids = route.groups.flatMap((group) => group.items.map((item) => item.id));
-	expect(ids).toEqual(expect.arrayContaining(["overview", "protection", "middleware", "history"]));
-	expect(model("/code/endpoint/r1").routeSection).toBe("middleware");
-	expect(model("/projects/p1/routes/r1").scopeTitle).toBe("Ingress route");
+	expect(route.trail.at(-1)).toMatchObject({ kind: "route", label: "Orders", href: "/projects/p1/routes/r1?section=overview" });
+	expect(route.up).toEqual({ label: "Up to Proj", href: "/projects/p1" });
+	expect(groupItems(route)).toEqual([["overview", "events", "playground"], ["code", "middleware", "test", "secrets", "history"], ["protection"]]);
+	expect(model("/projects/p1/routes/r1").scopeName).toBe("Route");
+	expect(model("/projects/p1/routes/r1/protection").routeSection).toBe("protection");
+	expect(model("/code/endpoint/r1", { projectId: "p1" })).toMatchObject({ kind: "route", routeSection: "middleware" });
 });
 
-test("browsing to a parent scope replaces the current scope without route links", () => {
-	const browsed = model("/projects/p1/routes/r1", { browse: { type: "project", id: "p1" } });
-	expect(browsed.routeLinks).toEqual([]);
-	expect(browsed.scopeTitle).toBe("Proj");
-	expect(model("/projects", { browse: { type: "workspace", id: "w1" } }).scopeTitle).toBe("Space");
-	expect(model("/projects", { browse: { type: "organization", id: "o1" } }).parentScope).toEqual({ type: "instance" });
-	expect(model("/workspaces/w1").parentScope).toEqual({ type: "organization", id: "o1" });
+test("account pages show the account and lead back to the organization", () => {
+	const account = model("/account/notifications");
+	expect(account.kind).toBe("account");
+	expect(account.scopeName).toBe("Ada Owner");
+	expect(account.pageLabel).toBe("Notification settings");
+	expect(account.up).toEqual({ label: "Back to Org", href: "/" });
+	expect(groupItems(account)).toEqual([["account", "personal-notifications", "personal-api-keys"]]);
 });
 
 test("viewers without permissions only see unrestricted links", () => {
-	const limited: DashboardData = { ...data, me: { ...data.me, permissions: [] }, projects: [{ ...data.projects[0], permissions: [] }] };
-	const result = buildNavigationModel({
-		data: limited,
-		pathname: "/projects/p1",
-		search: none,
-		browse: null,
-	});
-	expect(result.admin).toBe(false);
-	expect(result.groups.flatMap((group) => group.items.filter((item) => item.visible).map((item) => item.id))).toEqual(["project-overview"]);
-	expect(result.searchItems.map((item) => item.id)).not.toContain("instance-audit");
+	const limited: DashboardData = {
+		...data,
+		me: { ...data.me, permissions: [] },
+		organizations: [{ ...data.organizations[0], permissions: [] }],
+		projects: [{ ...data.projects[0], permissions: [] }],
+	};
+	const result = buildNavigationModel({ data: limited, pathname: "/projects/p1", search: { get: () => null } });
+	expect(result.instanceAccess).toBe(false);
+	expect(groupItems(result)).toEqual([["project-overview"]]);
+	expect(result.searchLinks.map((item) => item.id)).not.toContain("instance-audit");
+	expect(result.searchLinks.map((item) => item.id)).not.toContain("project-targets-p1");
 });
 
-test("breadcrumb ladder labels every kind of page", () => {
-	const crumbs = (pathname: string, extra: Partial<Parameters<typeof buildBreadcrumbs>[0]> = {}) =>
-		buildBreadcrumbs({
-			pathname,
-			routeAddress: "",
-			routeSection: "overview",
-			...extra,
-		}).map((item) => item.label);
+test("search lists every place and page the viewer can open", () => {
+	const ids = model("/").searchLinks.map((item) => item.id);
+	expect(ids).toEqual(expect.arrayContaining(["o-o1", "w-w1", "p1", "project-targets-p1", "instance-audit", "installation", "personal-api-keys"]));
+});
 
-	const organization = { id: "o1", name: "Org" };
-	const workspace = { id: "w1", name: "Space" };
-	const project = { id: "p1", name: "Proj" };
-
-	expect(crumbs("/")).toEqual(["Overview"]);
-	expect(buildBreadcrumbs({ pathname: "/", routeAddress: "", routeSection: "" })[0].href).toBeUndefined();
-	expect(buildBreadcrumbs({ pathname: "/projects", routeAddress: "", routeSection: "" })[0].href).toBe("/");
-	expect(crumbs("/projects")).toEqual(["Overview", "Projects"]);
-	expect(crumbs("/workspaces")).toEqual(["Overview", "Workspaces"]);
-	expect(crumbs("/organizations")).toEqual(["Overview", "Organizations"]);
-	expect(crumbs("/events")).toEqual(["Overview", "Events"]);
-	expect(crumbs("/account/notifications")).toEqual(["Overview", "Notification settings"]);
-	expect(crumbs("/account/api-keys")).toEqual(["Overview", "Personal API keys"]);
-	expect(crumbs("/account")).toEqual(["Overview", "Account settings"]);
-	expect(crumbs("/admin/members")).toEqual(["Overview", "Instance members"]);
-	expect(crumbs("/admin/audit")).toEqual(["Overview", "Audit log"]);
-	expect(crumbs("/admin/jobs")).toEqual(["Overview", "Jobs and queues"]);
-	expect(crumbs("/admin/installation")).toEqual(["Overview", "Installation"]);
-	expect(crumbs("/admin/email")).toEqual(["Overview", "Instance customization"]);
-	expect(crumbs("/admin/other")).toEqual(["Overview", "Administration"]);
-	expect(crumbs("/admin/notification-channels")).toEqual(["Overview", "Notification modules"]);
-	expect(crumbs("/admin/notification-channels/c1")).toEqual(["Overview", "Notification modules", "Notification module"]);
-	expect(crumbs("/code/shared")).toEqual(["Overview", "Shared code"]);
-	expect(crumbs("/organizations/o1/usage", { organization })).toEqual(["Overview", "Org", "Usage and limits"]);
-	expect(crumbs("/organizations/o1/security", { organization })).toEqual(["Overview", "Org", "Security"]);
-	expect(crumbs("/organizations/o1/api-keys", { organization })).toEqual(["Overview", "Org", "API keys"]);
-	expect(crumbs("/organizations/o1/members", { organization })).toEqual(["Overview", "Org", "Organization members"]);
-	expect(crumbs("/workspaces/w1/members", { organization, workspace })).toEqual(["Overview", "Org", "Space", "Workspace members"]);
-	expect(crumbs("/workspaces/w1/audit", { organization, workspace })).toEqual(["Overview", "Org", "Space", "Audit log"]);
-	expect(crumbs("/workspaces/w1/notifications", { organization, workspace })).toEqual(["Overview", "Org", "Space", "Notification rules"]);
-	expect(crumbs("/projects/p1/protection", { organization, workspace, project })).toEqual(["Overview", "Org", "Space", "Proj", "Request protection"]);
-	expect(crumbs("/projects/p1/members", { organization, workspace, project })).toEqual(["Overview", "Org", "Space", "Proj", "Project members"]);
-	expect(crumbs("/projects/p1/targets", { organization, workspace, project })).toEqual(["Overview", "Org", "Space", "Proj", "Delivery targets"]);
-	expect(crumbs("/code/project/p1", { organization, workspace, project })).toEqual(["Overview", "Org", "Space", "Proj", "Code and middleware"]);
-	expect(crumbs("/projects/p1", { organization, workspace, project })).toEqual(["Overview", "Org", "Space", "Proj"]);
-
-	const route = buildBreadcrumbs({
-		pathname: "/projects/p1/routes/r1",
-		project,
-		routeId: "r1",
-		routeName: "Orders",
-		routeAddress: "/projects/p1/routes/r1",
-		routeSection: "events",
-		routeSectionLabel: "Route events",
-	});
-	expect(route.map((item) => item.label)).toEqual(["Overview", "Proj", "Orders", "Route events"]);
-	expect(route.at(-1)?.href).toBeUndefined();
-	expect(route[2].href).toBe("/projects/p1/routes/r1");
-	expect(
-		buildBreadcrumbs({
-			pathname: "/code/endpoint/r1",
-			project,
-			routeId: "r1",
-			routeAddress: "",
-			routeSection: "middleware",
-		}).map((item) => item.label),
-	).toEqual(["Overview", "Proj", "Ingress route", "Middleware"]);
-	expect(
-		buildBreadcrumbs({
-			pathname: "/projects/p1/routes/r1",
-			project,
-			routeId: "r1",
-			routeAddress: "",
-			routeSection: "gone",
-		}).at(-1)?.label,
-	).toBe("Scripts");
+test("administration pages without a sidebar item are still labeled", () => {
 	expect(administrationLabel("/admin/jobs")).toBe("Jobs and queues");
+	expect(administrationLabel("/admin/email")).toBe("Instance customization");
+	expect(administrationLabel("/admin/other")).toBe("Administration");
+	expect(extraPageLabel("/projects")).toBeUndefined();
+	expect(extraPageLabel("/admin/notification-channels/c1")?.parent?.href).toBe("/admin/notification-channels");
 });
