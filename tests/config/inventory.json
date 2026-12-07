@@ -15,6 +15,7 @@
 		"tests/integration/fixtures.test.ts": "node",
 		"tests/executor/feasibility.test.ts": "executor",
 		"tests/acceptance/bootstrap.spec.ts": "browser",
+		"tests/acceptance/coverage-paths.spec.ts": "browser",
 		"tests/deployment/images.test.ts": "deployment",
 		"tests/unit/contracts.test.ts": "unit",
 		"tests/integration/database.test.ts": "node",
