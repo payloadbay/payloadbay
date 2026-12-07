@@ -632,7 +632,14 @@ function groupAttempts(attempts: Attempt[]): AttemptGroup[] {
 
 const outcomeBar = { delivered: "bg-success", failed: "bg-danger", pending: "bg-warning" } as const;
 
-function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }: { detail: EventDetailData; revision: number; selectedId: string | null; onSelect: (id: string | null) => void }) {
+type OutgoingPanelProps = {
+	detail: EventDetailData;
+	revision: number;
+	selectedId: string | null;
+	onSelect: (id: string | null) => void;
+};
+
+function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }: OutgoingPanelProps) {
 	const [filter, setFilter] = useState<"all" | "failed" | "delivered">("all");
 	const [attempt, setAttempt] = useState<AttemptDetail | null>(null);
 
