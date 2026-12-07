@@ -2600,6 +2600,8 @@ test.describe("mobile request protection", () => {
 		const toast = page.getByRole("alertdialog", { name: "Couldn't save request protection", exact: true });
 		await expect(toast).toContainText("Synthetic concurrent edit");
 		await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Block browser-like clients");
+		// On a phone the bottom toast covers the dialog footer, so dismiss it before retrying.
+		await closeToasts(page);
 		await dialog.getByRole("button", { name: "Add filter", exact: true }).click();
 		await expect(dialog).toHaveCount(0);
 		await expect(page.getByRole("grid", { name: "Request filter rules", exact: true })).toContainText("Block browser-like clients");
