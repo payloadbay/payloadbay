@@ -80,19 +80,22 @@ import { nextFixture } from "../helpers/next-fixture.ts";
 test("U321 preview warning is shown by runtime mode and absent outside previews", async () => {
 	await nextFixture(
 		async (f) => {
+			// A fresh installation sends every page to setup; sign-in shows once setup is complete.
+			await f.db.query("INSERT INTO payloadbay.installation(bootstrap_state) VALUES('complete') ON CONFLICT(singleton) DO UPDATE SET bootstrap_state='complete'");
 			const html = await (await fetch(f.url + "/login")).text();
-			assert.match(html, /Disposable PR preview/);
+			assert.match(html, /PR preview: demo data resets on redeploy/);
 			assert.doesNotMatch(html, /Demo access/);
 			assert.doesNotMatch(html, /aria-label="Sign-in information"/);
 			assert.equal((await fetch(f.url + "/api/preview/receiver", { method: "POST", body: "synthetic event" })).status, 204);
-			assert.match(html, /Do not use production credentials or sensitive data/);
+			assert.match(html, /never real credentials/);
 		},
 		{ preview: true },
 	);
 	await nextFixture(
 		async (f) => {
+			await f.db.query("INSERT INTO payloadbay.installation(bootstrap_state) VALUES('complete') ON CONFLICT(singleton) DO UPDATE SET bootstrap_state='complete'");
 			const html = await (await fetch(f.url + "/login")).text();
-			assert.doesNotMatch(html, /Disposable PR preview/);
+			assert.doesNotMatch(html, /PR preview/);
 			assert.match(html, /Optional operator sign-in information/);
 			assert.equal((await fetch(f.url + "/api/preview/receiver", { method: "POST" })).status, 404);
 		},

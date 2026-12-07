@@ -440,7 +440,7 @@ test("U116 event inspector displays HTML payload as escaped text", async ({ page
 	// The mobile event cards carry their own selection checkbox.
 	const selectRow = storedEvents.getByRole("listitem").filter({ hasText: "Inspector route" }).getByRole("checkbox");
 	const selectionBar = page.getByRole("toolbar", { name: "Selection", exact: true });
-	await selectRow.click();
+	await selectRow.press("Space");
 	await expect(selectRow).toBeChecked();
 	await expect(selectionBar).toContainText("1 selected");
 	await selectionBar.getByRole("button", { name: "Replay 1 event…", exact: true }).click();
@@ -674,7 +674,7 @@ test("U83 route editor binds helper version and supports editable file imports",
 	await expect(
 		page
 			.getByRole("listbox", { name: "Suggest" })
-			.getByRole("listitem", { name: /@shared\/Messages/ })
+			.getByRole("option", { name: /@shared\/Messages/ })
 			.first(),
 	).toBeVisible();
 	await page.keyboard.press("Escape");
@@ -1047,7 +1047,11 @@ test("account registers a passkey, signs in with it and removes it", async ({ pa
 	await page.getByRole("button", { name: "Account menu" }).click();
 	await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
 	await expect(page).toHaveURL(/\/login$/);
-	await page.getByRole("button", { name: "Sign in with a passkey", exact: true }).click();
+	// The virtual authenticator answers the email field's passkey autofill at once, so sign-in can finish before the button is pressed.
+	await page
+		.getByRole("button", { name: "Sign in with a passkey", exact: true })
+		.click({ timeout: 3000 })
+		.catch(() => undefined);
 	await expect(page).toHaveURL(/\/$/);
 	await page.goto("/account");
 	await page.getByRole("button", { name: "Actions for Review device", exact: true }).click();
@@ -1360,8 +1364,8 @@ test("project-only preview reviewers cannot navigate into workspace or instance 
 	await page.setViewportSize({ width: 390, height: 844 });
 	await signInBrowser(page, "project-admin@preview.payloadbay.test");
 	await page.goto("/projects");
-	await expect(page.getByRole("listitem").filter({ hasText: "Demo integrations" })).toBeVisible();
-	await expect(page.getByRole("listitem").filter({ hasText: "Admin-only example" })).toHaveCount(0);
+	await expect(page.getByRole("main").getByText("Demo integrations", { exact: true })).toBeVisible();
+	await expect(page.getByRole("main").getByText("Admin-only example", { exact: true })).toHaveCount(0);
 	await page.goto("/projects/" + projectId);
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
 	const menu = page.getByRole("dialog", { name: "Dashboard navigation", exact: true });
@@ -2516,14 +2520,16 @@ test.describe("mobile request protection", () => {
 		// Keyboard drag and drop moves focus through labelled drop positions; step down to the one after the next filter.
 		const dropLabel = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
 
+		const afterFirst = new RegExp("^Insert (between|after) " + rules[0].name);
+
 		await expect.poll(dropLabel).toMatch(/^Insert /);
-		for (let step = 0; step < 4 && !(await dropLabel()).startsWith("Insert between " + rules[0].name + " and"); step++) {
+		for (let step = 0; step < 6 && !afterFirst.test(await dropLabel()); step++) {
 			const current = await dropLabel();
 			await page.keyboard.press("ArrowDown");
 			await expect.poll(dropLabel).not.toBe(current);
 		}
 
-		expect(await dropLabel()).toMatch(new RegExp("^Insert (between|after) " + rules[0].name));
+		expect(await dropLabel()).toMatch(afterFirst);
 		await page.keyboard.press("Enter");
 		await expect(table.getByRole("row").nth(1)).toContainText(rules[0].name);
 		await expect.poll(firstSaved).toBe(rules[0].name);
