@@ -19,6 +19,37 @@ Copy states what the user can do and what happened; technical detail belongs in
 `docs/` and is linked. See the UI copy rule in
 [Payload Bay UI/UX rules](../../docs/contributing/ui-ux-rules.md).
 
+## UI design rules
+
+Read [Payload Bay UI/UX rules](../../docs/contributing/ui-ux-rules.md) and the
+[component catalog](src/app/components/ui/README.md) before UI work. These are
+not optional:
+
+1. Reuse before building. Tables, charts over time, KPI numbers, status chips,
+   IDs/URLs, dates, filters, row menus and dialogs use the shared component.
+   Never build a page-local version; extend the shared one instead.
+2. Nothing clips. Check every changed screen at 390 px and 1280 px. Text
+   truncates with an ellipsis and a tooltip; tab bars fit or become a Select;
+   tables become card rows on mobile, never sideways scroll.
+3. Cards in one row have the same height, on one grid with 16 px gutters.
+4. One status vocabulary. Take labels and colors from the status dictionary;
+   never invent a new name or color for an existing state.
+5. One locale. Dates, numbers and validation messages use the app locale
+   (`I18nProvider` + shared formatters), never the browser locale.
+6. Short copy. One-line descriptions, nothing explained that isn't on the page,
+   no internals. A dialog's title matches its button ("New project").
+7. Messages never shift the layout. Field errors are one line under the field;
+   action results and failures are toasts (with Undo or Try again); an ongoing
+   problem with a resource is one compact alert at the top. No big inline
+   success/error boxes.
+8. Destructive actions live in the ⋯ menu and open a confirm dialog that names
+   the object. No inline trash buttons.
+9. Every state is designed: loading, empty (with the real next step), filtered
+   empty, error, no access. A blank page is a bug.
+10. Sidebar items always have an icon, one per concept, on desktop and mobile.
+11. Done means seen: render the screen at both widths in every state before
+    calling the work finished.
+
 ## HeroUI workflow
 
 Read [Payload Bay UI/UX rules](../../docs/contributing/ui-ux-rules.md) before UI work. They
@@ -86,3 +117,11 @@ ownership and navigation guards as well as its visible slots. Check controls at
 viewport edges: a document-width check alone can pass when overflow clips them.
 Scope action tests to the page or navigation landmark when both contain the same
 link; do not rely on a vendor's private classes or collection roles.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

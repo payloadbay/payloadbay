@@ -1,108 +1,51 @@
 "use client";
 
-import Link from "next/link";
-import Image from "next/image";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { Avatar, Button, Dropdown, Header, Label } from "@heroui/react";
-import { IconBell, IconBook, IconKey, IconLogout, IconMenu2, IconSettings } from "@tabler/icons-react";
+import { Button, Kbd } from "@heroui/react";
+import { IconFingerprint, IconLayoutSidebar, IconMenu2, IconSearch } from "@tabler/icons-react";
+import { Link } from "react-aria-components";
 import { PreviewNotice } from "@components/preview-notice";
 import { NotificationInbox } from "@components/notification-inbox";
-import { useFeedbackToast } from "@lib/feedback";
 import type { MeProfile } from "@types";
+import { ScopeBar, type ScopeBarProps } from "./shell-breadcrumbs";
 
-function initialsOf(name: string) {
-	return (
-		name
-			.trim()
-			.split(/\s+/)
-			.slice(0, 2)
-			.map((part) => part[0])
-			.join("")
-			.toUpperCase() || "?"
-	);
-}
+export type ShellHeaderProps = ScopeBarProps & {
+	me: MeProfile;
+	preview: boolean;
+	onToggleNavigation: () => void;
+	onSearch: () => void;
+};
 
-/** Preview notice, navigation toggle, brand, inbox and account menu. */
-export function ShellHeader({ me, preview, onToggleNavigation }: { me: MeProfile; preview: boolean; onToggleNavigation: () => void }) {
-	const router = useRouter();
-
-	const [error, setError] = useState("");
-
-	useFeedbackToast(error, "", { error: "Dashboard error" });
-
-	async function signOut() {
-		setError("");
-		try {
-			const result = await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-			if (!result.ok) throw Error("Could not sign out. Please retry.");
-			router.replace("/login");
-			router.refresh();
-		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not sign out. Please retry.");
-		}
-	}
-
+/** The top bar: navigation toggle, scope bar, search launcher (Ctrl K) and the notification bell. */
+export function ShellHeader({ me, preview, onToggleNavigation, onSearch, ...scopeBar }: ShellHeaderProps) {
 	return (
 		<div className='bg-background w-full'>
 			{preview && <PreviewNotice />}
-			<div className='bg-background border-border flex min-h-16 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b px-4 py-3 sm:px-6'>
-				<div className='flex min-w-0 items-center gap-2'>
-					<Button isIconOnly variant='ghost' aria-label='Toggle navigation' onPress={onToggleNavigation}>
-						<IconMenu2 size={18} />
-					</Button>
-					<Link href='/' aria-label='Payload Bay home' className='shrink-0'>
-						<Image src='/brand/payloadbay-logo-dark-transparent.svg' alt='Payload Bay' width={160} height={35} priority className='hidden min-[360px]:block' />
-						<Image src='/brand/payloadbay-icon-dark-transparent.svg' alt='Payload Bay' width={32} height={32} priority className='min-[360px]:hidden' />
-					</Link>
-				</div>
+			<div className='border-separator flex h-14 min-w-0 items-center gap-1 border-b px-2 md:h-13 md:gap-2 md:pr-4 md:pl-3'>
+				<Button isIconOnly variant='ghost' size='sm' aria-label='Toggle navigation' className='text-muted shrink-0' onPress={onToggleNavigation}>
+					<IconMenu2 size={20} aria-hidden='true' className='md:hidden' />
+					<IconLayoutSidebar size={18} aria-hidden='true' className='max-md:hidden' />
+				</Button>
 
-				<div className='flex shrink-0 items-center gap-2'>
+				<ScopeBar {...scopeBar} />
+
+				<div className='ml-auto flex shrink-0 items-center gap-1 md:gap-1.5'>
 					{me.passkeyEnrollmentRequired && (
-						<Link href='/account' className='button button--secondary button--sm'>
-							Add required passkey
+						<Link href='/account' aria-label='Add required passkey' className='button button--secondary button--sm'>
+							<IconFingerprint size={16} aria-hidden='true' />
+							<span className='max-sm:hidden'>Add required passkey</span>
 						</Link>
 					)}
+					<Button variant='ghost' aria-label='Search or jump to' aria-haspopup='dialog' className='bg-field text-muted hidden h-8 w-64 justify-start gap-2 rounded-xl px-2.5 text-[13px] font-normal shadow-[inset_0_0_0_1px_var(--field-border)] md:flex lg:w-[260px]' onPress={onSearch}>
+						<IconSearch size={16} aria-hidden='true' className='shrink-0' />
+						<span className='min-w-0 flex-1 truncate text-left'>Search or jump to…</span>
+						<Kbd className='shrink-0'>
+							<Kbd.Content>Ctrl K</Kbd.Content>
+						</Kbd>
+					</Button>
+					<Button isIconOnly variant='ghost' size='sm' aria-label='Search or jump to' aria-haspopup='dialog' className='text-muted md:hidden' onPress={onSearch}>
+						<IconSearch size={20} aria-hidden='true' />
+					</Button>
 					<NotificationInbox />
-					<Dropdown>
-						<Dropdown.Trigger aria-label='Account menu' className='rounded-full outline-offset-4'>
-							<Avatar size='sm'>
-								<Avatar.Fallback>{initialsOf(me.user.name)}</Avatar.Fallback>
-							</Avatar>
-						</Dropdown.Trigger>
-						<Dropdown.Popover placement='bottom end' className='w-64 max-w-[calc(100vw-2rem)]'>
-							<Dropdown.Menu aria-label='Account actions'>
-								<Dropdown.Section>
-									<Header className='flex flex-col gap-1 px-2 py-2'>
-										<span className='truncate font-medium'>{me.user.name}</span>
-										<span className='text-muted truncate text-xs'>{me.user.email}</span>
-									</Header>
-									<Dropdown.Item id='notification-preferences' textValue='Notification settings' href='/account/notifications'>
-										<IconBell size={18} aria-hidden='true' />
-										<Label>Notification settings</Label>
-									</Dropdown.Item>
-									<Dropdown.Item id='account' textValue='Account settings' href='/account'>
-										<IconSettings size={18} aria-hidden='true' />
-										<Label>Account settings</Label>
-									</Dropdown.Item>
-
-									<Dropdown.Item id='api-keys' textValue='Personal API keys' href='/account/api-keys'>
-										<IconKey size={18} aria-hidden='true' />
-										<Label>Personal API keys</Label>
-									</Dropdown.Item>
-									<Dropdown.Item id='api-docs' textValue='API documentation' href='/docs/api'>
-										<IconBook size={18} aria-hidden='true' />
-										<Label>API documentation</Label>
-									</Dropdown.Item>
-
-									<Dropdown.Item className='text-danger' id='sign-out' textValue='Sign out' onAction={() => void signOut()}>
-										<IconLogout size={18} aria-hidden='true' />
-										<Label>Sign out</Label>
-									</Dropdown.Item>
-								</Dropdown.Section>
-							</Dropdown.Menu>
-						</Dropdown.Popover>
-					</Dropdown>
 				</div>
 			</div>
 		</div>

@@ -2,7 +2,8 @@
 
 import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import { Button, Skeleton, Spinner } from "@heroui/react";
-import { IconAlertTriangle, IconLock } from "@tabler/icons-react";
+import { IconAlertTriangle, IconLock, IconMapPinOff } from "@tabler/icons-react";
+import Link from "next/link";
 import { Loader } from "@components/ui/loader";
 import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 import { usePrefersReducedMotion } from "@lib/use-prefers-reduced-motion";
@@ -42,27 +43,33 @@ export type SkeletonStateProps = {
 
 export type TableSkeletonProps = SkeletonStateProps & {
 	columns?: number;
+	/** Column widths in px (`null` = flexible), for a skeleton shaped like the real table. Overrides `columns`. */
+	widths?: (number | null)[];
+	/** 44 px rows instead of 52 px, like a dense `ResourceTable`. */
+	dense?: boolean;
 };
 
 /**
  * Placeholder with the shape of a table while rows load. Row height is fixed so the real table
  * does not shift the page. The labelled status region is the only content assistive technology reads.
  */
-export function TableSkeleton({ label = "Loading…", rows = 5, columns = 3, className = "" }: TableSkeletonProps) {
-	const template = { "--columns": `minmax(0, 1.6fr) repeat(${Math.max(columns - 1, 0)}, minmax(0, 1fr))` } as CSSProperties;
+export function TableSkeleton({ label = "Loading…", rows = 5, columns = 3, widths, dense = false, className = "" }: TableSkeletonProps) {
+	const columnCount = widths?.length || columns;
+	const grid = widths?.length ? widths.map((width) => (width ? `${width}px` : "minmax(0, 1fr)")).join(" ") : `minmax(0, 1.6fr) repeat(${Math.max(columns - 1, 0)}, minmax(0, 1fr))`;
+	const template = { "--columns": grid } as CSSProperties;
 
 	return (
 		<div role='status' aria-live='polite' aria-busy='true' className={`w-full ${className}`}>
 			<span className='sr-only'>{label}</span>
 			<div aria-hidden='true' className='border-border bg-surface flex flex-col overflow-hidden rounded-xl border'>
 				<div className='border-border grid h-10 grid-cols-(--columns) items-center gap-4 border-b px-4' style={template}>
-					{Array.from({ length: columns }, (_, column) => (
+					{Array.from({ length: columnCount }, (_, column) => (
 						<Bone key={column} className='h-3 w-2/5 rounded' />
 					))}
 				</div>
 				{Array.from({ length: rows }, (_, row) => (
-					<div key={row} className='border-border grid h-12 grid-cols-(--columns) items-center gap-4 border-b px-4 last:border-b-0' style={template}>
-						{Array.from({ length: columns }, (_, column) => (
+					<div key={row} className={`border-border grid grid-cols-(--columns) items-center gap-4 border-b px-4 last:border-b-0 ${dense ? "h-11" : "h-13"}`} style={template}>
+						{Array.from({ length: columnCount }, (_, column) => (
 							<Bone key={column} className={`h-3 rounded ${column === 0 ? "w-3/4" : "w-1/2"}`} />
 						))}
 					</div>
@@ -97,14 +104,21 @@ export type EmptyStateProps = {
 	description: ReactNode;
 	icon?: ReactNode;
 	action?: ReactNode;
+	/** Real next steps under the description: route URLs, a test command, suggestions. */
+	children?: ReactNode;
 	/** Drop the dashed frame when the state already sits inside a card. */
 	bare?: boolean;
 	className?: string;
 };
 
 /** Nothing to show yet: states what is missing and, when possible, how to create it. */
-export function EmptyState({ title, description, icon, action, bare = false, className = "" }: EmptyStateProps) {
-	return <ResourceEmptyState className={`${bare ? "" : "border-border rounded-xl border border-dashed py-12"} ${className}`} title={title} description={description} icon={icon} action={action} />;
+export function EmptyState({ title, description, icon, action, children, bare = false, className = "" }: EmptyStateProps) {
+	return (
+		<div className={`flex flex-col items-center gap-4 ${bare ? "" : "border-border rounded-2xl border border-dashed py-12"} ${className}`}>
+			<ResourceEmptyState title={title} description={description} icon={icon} action={action} />
+			{children && <div className='flex w-full max-w-xl min-w-0 flex-col gap-3 px-4'>{children}</div>}
+		</div>
+	);
 }
 
 export type ErrorStateProps = {
@@ -112,6 +126,8 @@ export type ErrorStateProps = {
 	description?: ReactNode;
 	onRetry?: () => void;
 	retryLabel?: string;
+	/** A second way out, for example a link to the event log. */
+	secondaryAction?: ReactNode;
 	size?: PageStateSize;
 };
 
@@ -119,7 +135,7 @@ export type ErrorStateProps = {
  * Failed load with a recovery action. The failure is explained once, here; callers must not
  * also raise a toast for the same load error.
  */
-export function ErrorState({ title, description, onRetry, retryLabel = "Retry", size = "panel" }: ErrorStateProps) {
+export function ErrorState({ title, description, onRetry, retryLabel = "Try again", secondaryAction, size = "panel" }: ErrorStateProps) {
 	return (
 		<div role='alert' className={`flex w-full items-center justify-center ${heights[size]}`}>
 			<ResourceEmptyState
@@ -127,10 +143,15 @@ export function ErrorState({ title, description, onRetry, retryLabel = "Retry", 
 				description={description ?? "Check your connection and try again."}
 				icon={<IconAlertTriangle aria-hidden='true' className='text-danger' />}
 				action={
-					onRetry && (
-						<Button variant='secondary' onPress={onRetry}>
-							{retryLabel}
-						</Button>
+					(onRetry || secondaryAction) && (
+						<div className='flex flex-wrap items-center justify-center gap-2'>
+							{secondaryAction}
+							{onRetry && (
+								<Button variant='secondary' onPress={onRetry}>
+									{retryLabel}
+								</Button>
+							)}
+						</div>
 					)
 				}
 			/>
@@ -147,4 +168,30 @@ export type NoAccessStateProps = {
 /** The signed-in user lacks the permission for this page. Not a failure, so no retry. */
 export function NoAccessState({ title, description, action }: NoAccessStateProps) {
 	return <ResourceEmptyState role='alert' className='border-border rounded-xl border border-dashed py-12' title={title} description={description} icon={<IconLock aria-hidden='true' />} action={action} />;
+}
+
+export type NotFoundStateProps = {
+	/** "Project not found" */
+	title: ReactNode;
+	/** Where to go instead. */
+	backHref: string;
+	backLabel: string;
+};
+
+/** An unknown resource, URL or section. Never a blank page, and no retry: retrying can't help. */
+export function NotFoundState({ title, backHref, backLabel }: NotFoundStateProps) {
+	return (
+		<div className='flex min-h-[50dvh] w-full items-center justify-center'>
+			<ResourceEmptyState
+				title={title}
+				description='It may have been deleted, or the link is wrong.'
+				icon={<IconMapPinOff aria-hidden='true' />}
+				action={
+					<Link href={backHref} className='button button--secondary'>
+						{backLabel}
+					</Link>
+				}
+			/>
+		</div>
+	);
 }

@@ -15,6 +15,7 @@
 		"tests/integration/fixtures.test.ts": "node",
 		"tests/executor/feasibility.test.ts": "executor",
 		"tests/acceptance/bootstrap.spec.ts": "browser",
+		"tests/acceptance/coverage-paths.spec.ts": "browser",
 		"tests/deployment/images.test.ts": "deployment",
 		"tests/unit/contracts.test.ts": "unit",
 		"tests/integration/database.test.ts": "node",
@@ -69,6 +70,7 @@
 		"tests/integration/protection.test.ts": "node",
 		"tests/unit/test-feedback.test.ts": "unit",
 		"tests/unit/shell-layout.test.ts": "unit",
+		"tests/unit/shortcuts.test.ts": "unit",
 		"tests/unit/duration.test.ts": "unit",
 		"tests/unit/docker-resources.test.ts": "unit",
 		"tests/acceptance/delivery-targets.spec.ts": "browser"

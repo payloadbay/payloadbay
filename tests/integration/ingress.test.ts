@@ -528,6 +528,64 @@ test("overview aggregates exact traffic and keeps projects outside membership pr
 	});
 });
 
+test("overview counts the events the Needs attention tab lists, and none when every delivery succeeded after retries", async () => {
+	const { dashboardOverview } = await import("../../packages/domain/src/overview.ts");
+	const { listEvents } = await import("../../packages/domain/src/events.ts");
+	const { eventStatus, isNeedsAttention } = await import("../../apps/web/src/app/components/events/event-model.ts");
+	await ingressFixture(accepting, async ({ pool, db, key, scope }) => {
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','project',$1,'custom',ARRAY['metadata.read'])", [scope.project]);
+		await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		for (let index = 0; index < 4; index++)
+			await receiveIngress(
+				pool,
+				{
+					key,
+					body: Buffer.from("event " + index),
+					headers: {},
+					method: "POST",
+					url: "https://fixture.test",
+				},
+				options,
+			);
+		const actor = { userId: "fixture-owner" };
+		const executions = (await db.query("SELECT id FROM payloadbay.execution ORDER BY created_at,id")).rows.map((row) => row.id as string);
+		assert.equal(executions.length, 4);
+
+		const attempt = async (execution: string, number: number, status: number | null) => {
+			await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation) VALUES($1,'delivery','fixture','{}',1) ON CONFLICT DO NOTHING", [execution]);
+			await db.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,started_at,ended_at,status_code) VALUES($1,'delivery',$2,1,now()-interval '2 seconds',now()-interval '1 second',$3)", [execution, number, status]);
+		};
+
+		const attention = async () => {
+			const page = await listEvents(pool, actor, { states: ["failed_terminal", "delivery_failed", "retry_wait"], limit: 100 });
+
+			return page.items.filter((item) => isNeedsAttention(eventStatus(item))).length;
+		};
+
+		// Every event delivered, one of them only after two failed attempts: nothing needs attention.
+		for (const execution of executions) await db.query("UPDATE payloadbay.execution SET state='succeeded' WHERE id=$1", [execution]);
+		await attempt(executions[0], 1, 500);
+		await attempt(executions[0], 2, 503);
+		await attempt(executions[0], 3, 204);
+		await attempt(executions[1], 1, 204);
+		const healthy = await dashboardOverview(pool, actor);
+		assert.equal(healthy.totals.events, 4);
+		assert.equal(healthy.totals.eventsNeedingAttention, 0);
+		assert.equal(healthy.totals.failed, 2, "attempt totals still count every failed attempt");
+		assert.equal(await attention(), 0);
+
+		// One event ends failed, one waits for a retry.
+		await attempt(executions[2], 1, 500);
+		await db.query("UPDATE payloadbay.execution SET state='failed_terminal' WHERE id=$1", [executions[2]]);
+		await attempt(executions[3], 1, 500);
+		await db.query("UPDATE payloadbay.execution SET state='retry_wait' WHERE id=$1", [executions[3]]);
+		const failing = await dashboardOverview(pool, actor);
+		assert.equal(failing.totals.events, 4);
+		assert.equal(failing.totals.eventsNeedingAttention, 2);
+		assert.equal(await attention(), failing.totals.eventsNeedingAttention, "the alert count equals the rows on the Needs attention tab");
+	});
+});
+
 test("bounded handler failures remain visible without granting delivery authority", async () => {
 	const { listEvents } = await import("../../packages/domain/src/events.ts");
 	await ingressFixture('throw new Error("private runtime detail");', async ({ pool, db, key, scope }) => {

@@ -3,6 +3,7 @@
 import type { ComponentProps, CSSProperties, ReactElement, ReactNode } from "react";
 import { ResponsiveContainer, AreaChart as RAreaChart, BarChart as RBarChart, ComposedChart as RComposedChart, LineChart as RLineChart, PieChart as RPieChart, RadarChart as RRadarChart, RadialBarChart as RRadialChart, CartesianGrid, XAxis, YAxis, Area, Bar, Line, Pie, Radar, RadialBar, PolarGrid, PolarAngleAxis, PolarRadiusAxis, Legend, Cell, Tooltip } from "recharts";
 import { cn } from "@lib/cn";
+import { formatCompact, formatNumber } from "@lib/format";
 
 export type ChartProps = {
 	children: ReactElement;
@@ -65,7 +66,7 @@ function DefaultTooltip(props: ComponentProps<typeof Tooltip>) {
 				active && payload?.length ? (
 					<ChartTooltip title={label}>
 						{payload.map((entry) => (
-							<ChartTooltipRow key={String(entry.dataKey ?? entry.name)} label={entry.name} color={entry.color ?? entry.payload?.fill ?? entry.fill ?? entry.stroke} value={typeof entry.value === "number" ? entry.value.toLocaleString() : String(entry.value ?? "")} />
+							<ChartTooltipRow key={String(entry.dataKey ?? entry.name)} label={entry.name} color={entry.color ?? entry.payload?.fill ?? entry.fill ?? entry.stroke} value={typeof entry.value === "number" ? formatNumber(entry.value) : String(entry.value ?? "")} />
 						))}
 					</ChartTooltip>
 				) : null
@@ -84,7 +85,7 @@ function HorizontalAxis(props: ComponentProps<typeof XAxis>) {
 }
 
 function VerticalAxis(props: ComponentProps<typeof YAxis>) {
-	return <YAxis tick={{ fill: "var(--muted)", fontSize: 10 }} width={60} tickFormatter={(value) => new Intl.NumberFormat(undefined, { notation: "compact" }).format(Number(value))} {...props} />;
+	return <YAxis tick={{ fill: "var(--muted)", fontSize: 10 }} width={60} tickFormatter={(value) => formatCompact(Number(value))} {...props} />;
 }
 
 type FrameOptions = { height?: number; label: string; className?: string };

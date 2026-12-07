@@ -16,7 +16,7 @@ test("U180 U181 notification attention describes severity and follows real scope
 	const attention = page.getByRole("button", { name: "Notifications", exact: true });
 	await attention.click();
 	const initial = page.getByRole("dialog", { name: "Notifications", exact: true });
-	await initial.getByRole("button", { name: "Dismiss notification Scripts run under gVisor (runsc) containment", exact: true }).click();
+	await initial.getByRole("button", { name: "Acknowledge notification Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await initial.getByRole("button", { name: "Close notifications", exact: true }).click();
 	await expect(attention).toHaveAccessibleDescription("No active notifications.");
 	const pool = database(process.env.DATABASE_URL!);
@@ -38,8 +38,8 @@ test("U180 U181 notification attention describes severity and follows real scope
 		for (const [index, severity] of (["critical", "warning", "info"] as const).entries()) {
 			await attention.click();
 			const dialog = page.getByRole("dialog", { name: "Notifications", exact: true });
-			await dialog.getByRole("button", { name: `Dismiss notification Fixture ${severity} condition`, exact: true }).click();
-			await expect(dialog.getByRole("heading", { name: `Fixture ${severity} condition`, exact: true })).toHaveCount(0);
+			await dialog.getByRole("button", { name: `Acknowledge notification Fixture ${severity} condition`, exact: true }).click();
+			await expect(dialog.getByRole("button", { name: `Fixture ${severity} condition`, exact: true })).toHaveCount(0);
 			await dialog.getByRole("button", { name: "Close notifications", exact: true }).click();
 			await expect(dialog).toHaveCount(0);
 			const remaining = 2 - index;
@@ -59,21 +59,22 @@ test("UX72 notification snooze persists after navigation and returns after expir
 	const subject = "Scripts run under gVisor (runsc) containment";
 	await expect(dialog.getByRole("button", { name: subject, exact: true })).toBeVisible();
 	const snooze = dialog.getByRole("button", { name: "Snooze notification " + subject });
-	// Read both rectangles in the same frame: the popover scales while entering.
-	const iconOffset = await snooze.evaluate((button) => {
-		const control = button.getBoundingClientRect();
-		const icon = button.querySelector("svg")!.getBoundingClientRect();
+	// Snooze is a labelled menu button now; it must stay inside the mobile viewport.
+	await expect(snooze).toHaveText("Snooze");
+	await expect
+		.poll(async () => {
+			const box = await snooze.boundingBox();
 
-		return Math.abs(control.x + control.width / 2 - icon.x - icon.width / 2);
-	});
-	expect(iconOffset).toBeLessThan(2);
+			return box !== null && box.x >= 0 && box.x + box.width <= 390;
+		})
+		.toBe(true);
 	await page.screenshot({ path: "/tmp/pab-mobile-review-notifications.png", animations: "disabled" });
 	await dialog.getByRole("button", { name: subject, exact: true }).click();
 	await expect(dialog).toContainText("Configured mode:");
 	await snooze.click();
 	await page.screenshot({ path: "/tmp/pab-mobile-review-snooze.png", animations: "disabled" });
 	await page
-		.getByRole("menu", { name: "Snooze notification " + subject })
+		.getByRole("menu", { name: "Snooze notification " + subject, exact: true })
 		.getByRole("menuitem", { name: "One hour", exact: true })
 		.click();
 	await expect(dialog.getByRole("button", { name: subject, exact: true })).toHaveCount(0);

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Select, ListBox, Label, Chip } from "@heroui/react";
+import { StatusChip } from "@components/ui/status-chip";
 import { api } from "@lib/api-client";
 import { useFeedbackToast } from "@lib/feedback";
 
@@ -64,18 +65,14 @@ export function PublicationPicker({ endpointId, value, onChange, originalId, all
 					)}
 					{originalId && !versions.some((version) => version.id === originalId) && (
 						<ListBox.Item id={originalId} textValue='Original version'>
-							Original version<Chip size='sm'>Original</Chip>
+							Original version
 							<ListBox.ItemIndicator />
 						</ListBox.Item>
 					)}
 					{versions.map((version, index) => (
 						<ListBox.Item key={version.id} id={version.id} textValue={"v" + version.version_number}>
 							<span>v{version.version_number}</span>
-							{version.active && (
-								<Chip size='sm' color='success' variant='soft'>
-									Active
-								</Chip>
-							)}
+							{version.active && <StatusChip domain='publication' status='current' />}
 							{index === 0 && (
 								<Chip size='sm' variant='soft'>
 									Latest

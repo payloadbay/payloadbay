@@ -11,7 +11,8 @@ export type DashboardLayoutProps = {
 	/** Let the page scroll with the document and keep the header sticky (the application shell). Default keeps the page inside the layout box. */
 	pageScroll?: boolean;
 	className?: string;
-	navigation: (collapsed: boolean) => ReactNode;
+	/** Renders the navigation for the desktop sidebar (`collapsed` = icon rail) and for the mobile drawer. */
+	navigation: (collapsed: boolean, placement: "sidebar" | "drawer") => ReactNode;
 	children: ReactNode;
 	brand: ReactNode;
 	header?: (toggleNavigation: () => void) => ReactNode;
@@ -77,7 +78,7 @@ export function DashboardLayout({ navigation, children, brand, header, navigatio
 			.catch(() => {});
 	}
 
-	const content = navigation(collapsed);
+	const content = navigation(collapsed, "sidebar");
 
 	function toggleNavigation() {
 		if (window.matchMedia("(min-width: 768px)").matches) setCollapsed((value) => !value);
@@ -90,7 +91,7 @@ export function DashboardLayout({ navigation, children, brand, header, navigatio
 				"group/layout grid grid-cols-[minmax(0,1fr)] grid-rows-[60px_minmax(0,1fr)] overflow-hidden rounded-2xl border border-border bg-background",
 				"h-96 md:grid-cols-[var(--navigation-width)_minmax(0,1fr)] md:transition-[grid-template-columns] md:duration-200",
 				"data-[motion=reduced]:transition-none data-[side=right]:md:grid-cols-[minmax(0,1fr)_var(--navigation-width)]",
-				"data-[collapsed=true]:md:grid-cols-[48px_minmax(0,1fr)] data-[collapsed=true]:data-[side=right]:md:grid-cols-[minmax(0,1fr)_48px]",
+				"data-[collapsed=true]:md:grid-cols-[56px_minmax(0,1fr)] data-[collapsed=true]:data-[side=right]:md:grid-cols-[minmax(0,1fr)_56px]",
 				fullscreen && "h-dvh w-full rounded-none border-0",
 				pageScroll && "h-auto min-h-dvh grid-rows-[auto_minmax(0,1fr)] overflow-visible",
 				className,
@@ -100,7 +101,7 @@ export function DashboardLayout({ navigation, children, brand, header, navigatio
 			data-motion={reduced ? "reduced" : "enabled"}
 			style={{ "--navigation-width": `${width}px`, "--navigation-background": background } as CSSProperties}
 		>
-			<aside className={cn("hidden min-w-0 shrink-0 overflow-auto border-r border-border bg-(--navigation-background) md:col-start-1 md:row-span-full md:block group-data-[side=right]/layout:md:col-start-2", pageScroll && "md:sticky md:top-0 md:h-dvh md:self-start")} aria-label={`${navigationLabel} sidebar`}>
+			<aside className={cn("hidden min-w-0 shrink-0 overflow-auto border-r border-separator bg-(--navigation-background) md:col-start-1 md:row-span-full md:block group-data-[side=right]/layout:md:col-start-2", pageScroll && "md:sticky md:top-0 md:h-dvh md:self-start")} aria-label={`${navigationLabel} sidebar`}>
 				{content}
 			</aside>
 			<header className={cn("col-start-1 row-start-1 flex h-[60px] min-w-0 items-center gap-3 border-b border-border bg-background p-3 md:col-start-2 group-data-[side=right]/layout:md:col-start-1", pageScroll && "sticky top-0 z-40 h-auto border-0 p-0")}>
@@ -132,7 +133,7 @@ export function DashboardLayout({ navigation, children, brand, header, navigatio
 					<Drawer.Dialog style={{ "--navigation-mobile-width": mobileWidth, "--navigation-background": background } as CSSProperties} className='h-full w-(--navigation-mobile-width) max-w-screen translate-none gap-0 rounded-none border-e border-border bg-(--navigation-background) p-0 transition-none data-[placement=right]:border-e-0 data-[placement=right]:border-s' aria-label={navigationLabel}>
 						<Drawer.Heading className='sr-only'>{navigationLabel}</Drawer.Heading>
 						<Drawer.Body className='w-full max-w-none overflow-y-auto bg-(--navigation-background) p-0 **:data-navigation-header:pt-14'>
-							{navigation(false)}
+							{navigation(false, "drawer")}
 							<Drawer.CloseTrigger aria-label='Close navigation' className='absolute right-3 top-3' />
 						</Drawer.Body>
 					</Drawer.Dialog>

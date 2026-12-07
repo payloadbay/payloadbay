@@ -12,6 +12,8 @@ export type SidebarItem = {
 	href: string;
 	pageId?: string;
 	icon: ReactNode;
+	/** A count, dot or chip at the end of the row. */
+	trailing?: ReactNode;
 };
 
 export type SidebarNavigationProps = {
@@ -23,11 +25,13 @@ export type SidebarNavigationProps = {
 	activeId?: string;
 	back?: { label: string; accessibleLabel: string; onPress: () => void };
 	onNavigate?: (event: MouseEvent, item: SidebarItem) => void;
+	/** Row height: 32 px in the desktop sidebar, 40 px touch rows in the mobile drawer. */
+	size?: "md" | "lg";
 };
 
-export function SidebarNavigation({ label, title, collapsed, side = "left", groups, activeId, back, onNavigate }: SidebarNavigationProps) {
+export function SidebarNavigation({ label, title, collapsed, side = "left", groups, activeId, back, onNavigate, size = "md" }: SidebarNavigationProps) {
 	return (
-		<nav aria-label={label} data-collapsed={collapsed} className='group/nav text-foreground'>
+		<nav aria-label={label} data-collapsed={collapsed} className='group/nav text-foreground flex flex-col'>
 			{back && (
 				<Button variant='ghost' className='m-3 max-w-[calc(100%-24px)] group-data-[collapsed=true]/nav:m-1 group-data-[collapsed=true]/nav:my-2 group-data-[collapsed=true]/nav:w-[38px] group-data-[collapsed=true]/nav:min-w-[38px] group-data-[collapsed=true]/nav:p-0' aria-label={back.accessibleLabel} onPress={back.onPress}>
 					<IconArrowLeft size={16} />
@@ -36,20 +40,25 @@ export function SidebarNavigation({ label, title, collapsed, side = "left", grou
 			)}
 			{title && <h3 className='m-0 px-8 pt-8 pb-6 text-lg font-semibold group-data-[collapsed=true]/nav:hidden'>{title}</h3>}
 			{groups.map((group) => (
-				<section key={group.label} aria-label={group.label}>
-					{group.label && <p className='text-muted m-0 px-5 py-2 text-xs group-data-[collapsed=true]/nav:hidden'>{group.label}</p>}
-					<div className='flex flex-col gap-0.5 px-3 pb-3 group-data-[collapsed=true]/nav:px-1 group-data-[collapsed=true]/nav:py-2'>
+				<section key={group.label || "primary"} aria-label={group.label || label}>
+					{group.label && <p className='text-muted m-0 truncate px-2.5 pt-3.5 pb-1.5 text-[11px] font-medium tracking-wide group-data-[collapsed=true]/nav:hidden'>{group.label}</p>}
+					{group.label && <hr aria-hidden='true' className='border-separator mx-2 my-2 hidden group-data-[collapsed=true]/nav:block' />}
+					<div className='flex flex-col gap-0.5'>
 						{group.items.map((item) => (
 							<Tooltip key={item.id} delay={0} isDisabled={!collapsed}>
 								<Link
 									href={item.href}
 									aria-label={item.label}
 									aria-current={activeId === item.id ? "page" : undefined}
-									className='text-muted hover:bg-default hover:text-foreground aria-[current=page]:bg-default aria-[current=page]:text-foreground flex h-9 min-h-9 w-full items-center justify-start gap-3 rounded-xl px-3 py-2 text-sm font-normal no-underline -outline-offset-2 group-data-[collapsed=true]/nav:size-[38px] group-data-[collapsed=true]/nav:justify-center group-data-[collapsed=true]/nav:p-0 [&_svg]:size-4 [&_svg]:shrink-0'
+									data-size={size}
+									className='group/item text-foreground/80 hover:bg-default hover:text-foreground aria-[current=page]:bg-default aria-[current=page]:text-foreground flex h-8 min-h-8 w-full min-w-0 items-center justify-start gap-2.5 rounded-[10px] px-2.5 text-[13.5px] font-normal no-underline -outline-offset-2 aria-[current=page]:font-medium data-[size=lg]:h-10 data-[size=lg]:min-h-10 data-[size=lg]:text-sm group-data-[collapsed=true]/nav:mx-auto group-data-[collapsed=true]/nav:size-9 group-data-[collapsed=true]/nav:justify-center group-data-[collapsed=true]/nav:p-0 [&_svg]:size-[18px] [&_svg]:shrink-0'
 									onClick={(event) => onNavigate?.(event, item)}
 								>
-									{item.icon}
-									<span className='group-data-[collapsed=true]/nav:hidden'>{item.label}</span>
+									<span aria-hidden='true' className='text-muted group-aria-[current=page]/item:text-foreground flex shrink-0 items-center'>
+										{item.icon}
+									</span>
+									<span className='min-w-0 flex-1 truncate group-data-[collapsed=true]/nav:hidden'>{item.label}</span>
+									{item.trailing && <span className='text-muted ml-auto flex shrink-0 items-center text-[11px] group-data-[collapsed=true]/nav:hidden'>{item.trailing}</span>}
 								</Link>
 								<Tooltip.Content placement={side === "left" ? "right" : "left"}>{item.label}</Tooltip.Content>
 							</Tooltip>

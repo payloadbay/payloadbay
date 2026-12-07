@@ -1,252 +1,253 @@
-# Payload Bay UI/UX principles
+# Payload Bay UI/UX rules
 
-These are reusable composition principles, not a feature checklist or a claim
-that the current app satisfies them. The concrete dashboard findings remain in
-`../internal/ux-audit.md`; the navigation direction below was approved by the maintainer.
+These rules apply to every screen in `apps/web`. They come from a full review of the dashboard (December 2026), in which every page was audited and redesigned. Each rule names what to do and the mistake it prevents. Screen-specific requirements belong in the feature specification, not here.
 
-## UI copy
+Before UI work, read this file, the component catalog (`apps/web/src/app/components/ui/README.md`) and the HeroUI v3 docs for the components you use.
 
-Never explain technical internals in end-user UI. Do not show environment
-variable names, container, runtime, queue or executor jargon, or implementation
-details. Copy states what the user can do and what happened. Technical detail
-belongs in the documentation under `docs/`, and the UI links to it where help is
-useful. Errors name the outcome and the next step, not the failing component.
+## 1. Principles
 
-## Context and hierarchy
+1. **Answer the user's question first.** Every page exists for one or two questions ("Is anything broken?", "Did my webhook arrive?"). Put the answer at the top, then the detail.
+2. **One pattern per job.** The same thing looks, reads and behaves the same everywhere: same component, same word, same color, same icon.
+3. **Show, don't explain.** Show real data, real next steps and real consequences instead of paragraphs about how the system works.
+4. **Nothing moves, clips or disappears unexpectedly.** No layout shift from messages, no text running out of its box, no blank pages.
+5. **Done means seen.** A screen is finished when it has been rendered and checked at phone and desktop width in all its states, not when its controls exist.
 
-Use breadcrumbs for navigable ancestors so users can return directly to a parent
-resource. Give breadcrumbs the available width; preserve the first and nearest
-levels, collapsing middle ancestors into a navigable menu when space is tight.
-Global navigation stays separate from resource settings. Group settings
-by task; keep the active group expanded and expose in-page subsections only for
-the active page. Search must support direct navigation across authorized pages
-and resources, as well as contextual settings; label its scope explicitly.
+## 2. Components
 
-Make the current scope obvious. Place settings beside the resource they affect,
-and distinguish personal preferences from shared administration. Reveal relevant
-choices progressively instead of mixing every scope into a flat menu. A resource
-context replaces irrelevant global controls; do not repeat its ancestry as a
-second navigation block when breadcrumbs already provide that path. Default
-resource task groups open and distinguish menu Back from page navigation.
+**Do**
 
-Browsing a navigation hierarchy, opening a destination and jumping within a page
-are different actions. Give them distinct controls and predictable back behavior.
-Keep the same information architecture across desktop and mobile, adapting its
-presentation rather than removing capabilities.
+- Use HeroUI v3 (`@heroui/react`) controls and their semantic variants. Use `secondary` inputs inside cards and dialogs.
+- Use the shared component for each repeated pattern (see the catalog):
 
-Resource overview headers identify the resource with its type and name. Settings
-and task pages begin with the task title; breadcrumbs supply their ancestry. Do
-not add duplicate back buttons, scope-name preheaders or unrelated category labels
-above those titles. Keep optional descriptions below the title and header actions
-aligned consistently across equivalent pages.
+  | Pattern                             | Shared component                                      |
+  | ----------------------------------- | ----------------------------------------------------- |
+  | Tables and lists of records         | `ResourceTable`                                       |
+  | Charts over time                    | `TimeHistogram`                                       |
+  | Numbers with trend                  | `KPI` (with sparkline, trend chip, meter)             |
+  | States                              | `StatusChip` + the status dictionary                  |
+  | IDs, URLs, tokens                   | `CopyableValue`                                       |
+  | Dates and numbers                   | `RelativeTime` + the app formatters                   |
+  | Search and filters                  | `FilterBar`, `QuickTabs`, `SelectionBar`              |
+  | Row actions                         | `RowMenu`                                             |
+  | Create / confirm / one-time secret  | `CreateDialog`, `ConfirmDialog`, `SecretRevealDialog` |
+  | Side-by-side cards                  | `BentoGrid`                                           |
+  | Loading / empty / error / no access | `page-state`                                          |
 
-## Search and command navigation
+- If a shared component is only planned or lacks a variant, build or extend it in `components/ui/` and add it to the catalog.
 
-Cross-application search is a dedicated command palette: a focused overlay with
-its own input, results and available actions. A search field or icon is a launcher,
-not an inline filter that replaces the navigation menu with a search list. Keep the search launcher clearly visible on its own contrasting surface in navigation,
-including on mobile. Keep the command overlay and results separate from the menu. If launched
-while navigation is open, close the drawer before opening the palette rather
-than stacking competing overlays.
+**Don't**
 
-Make result intent explicit, such as Jump to a resource or Run an action. Show
-enough resource type and context to distinguish destinations, provide clear/reset
-and dismiss controls, and support keyboard selection. Preserve the working page
-when search is dismissed and apply unsaved-change protection before navigation.
-Collection-local filters remain beside their collection; they are a different
-interaction from cross-application command search.
+- Hand-build a table, chart, status chip, copy button or date formatter inside a page. (21 pages each had their own table, and none used the existing `DataGrid`.)
+- Recreate a HeroUI style by hand, or reach for a native control (`<select>`, browser validation) where HeroUI has one.
+- Use HeroUI Pro or another commercial UI package.
 
-## Collections and editing
+## 3. Layout
 
-Choose layout from the task: tables for scanning/comparing repeated records,
-cards for summaries, and dedicated working areas for complex editing. Keep
-collection search, filters and actions together; use consistent row actions.
-Bulk-selection presets choose records without unexpectedly changing the visible
-collection filters. Keep selection criteria and the eventual action distinct.
-Use category tabs only when there is a choice between working areas; a single
-category needs a direct heading.
+**Do**
 
-Use a modal for a bounded create/edit task that should preserve the surrounding
-context. Center ordinary dialogs on desktop; use deliberate responsive placement
-on phones. Use the library’s modal primitive for these tasks rather than a
-bottom sheet on every screen. Navigation drawers retain their navigation role. Use a page for substantial ongoing work. Avoid inserting forms that
-unexpectedly move the content the user was interacting with.
+- Lay pages out on a grid with 16 px gutters. **Cards in the same row have the same height.**
+- Put the most important information first: a problem alert, then KPI cards, then charts, then lists.
+- Show numbers as KPI cards: value, trend chip, sparkline, and a delivered/failed meter where it applies.
+- Give every page one primary action, at the top right of the header.
+- Keep headers short: title, one-line description, status chips, actions.
 
-## Flow and feedback
+**Don't**
 
-Show the current step and its relevant inputs. Carry context forward and provide
-a clear way back without repeating completed steps. Do not require the user to
-infer the state from unrelated controls or redundant status messages.
+- Place cards of different heights next to each other, or use oversized boxes for one number.
+- Show numbers as plain tiles or two-column "label: value" tables when they are metrics.
+- Put the same metric under different names on different pages (the Usage page counted "processing attempts" while the Overview counted "outgoing attempts").
 
-Give each task one clear primary action. Use bottom toasts for transient action
-feedback, local messages for field validation, and durable notification surfaces
-for issues that need later attention. Do not use inline success/error banners.
-A visible resulting state often needs no additional success toast.
+## 4. Messages and feedback
 
-## Controls and language
+The single most common mistake was large message boxes pushed into the page, which made the layout jump. Pick the message type by what it is about:
 
-Inspect HeroUI's available components and composition guidance before choosing
-controls. Use semantic library variants and the established brand tokens rather
-than hand-styling substitutes. Keep control choices consistent across similar
-screens. Form inputs, selects, checkboxes and other controls that support
-surface variants use `secondary` inside cards, papers and modals; the primary
-variant still identifies the main action button. Put optional explanations behind
-contextual help instead of filling a task screen with implementation details.
-Safety-relevant effects should remain clear in concise labels and confirmations.
+| Situation                                        | Use                                                             | Example                                                                |
+| ------------------------------------------------ | --------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| A field is wrong                                 | Small text under the field (`FieldError`), field marked invalid | "This code is wrong. Check the latest email."                          |
+| An action finished and the result is visible     | Nothing, the page shows it                                      | The new row appears                                                    |
+| An action finished and the result is not visible | Toast                                                           | "Replay queued · View"                                                 |
+| A reversible action was applied                  | Toast with **Undo**                                             | "Role changed to Admin · Undo"                                         |
+| An action failed                                 | Toast with **Try again**, plus field errors if they apply       | "Couldn't save the rule · Try again"                                   |
+| The resource has an ongoing problem              | One compact alert at the top: problem, cause, fix               | "106 of 107 attempts failed · the app answered HTTP 500 · Open events" |
+| Something needs attention later                  | Notification bell                                               | "Runner disconnected"                                                  |
 
-Name things by what the user can do or understand. Explain consequential choices
-where they occur. Make configuration, simulation and real execution visibly
-distinct. Show inputs and their resulting output in a connected layout.
+**Do**
 
-## Mobile and working surfaces
+- Keep inline errors light: one line of text beside the cause, in a space that's reserved, so nothing shifts.
+- Make every failure message say what happened and what to do next.
+- Show a load error once, in the place of the content.
 
-Keep orientation and essential actions reachable. Constrain overlays to the
-actual viewport; allow their content to scroll without hiding their controls.
-Avoid competing scroll regions and test editors with touch interaction.
+**Don't**
 
-Treat persistent chrome as a coordinated layout: account for stacked notices,
-headers and content offsets. Prevent overlap and preserve useful working space.
-Do not assume desktop spacing or library defaults work unchanged on a phone.
+- Insert a big success or error box into a form or page after an action ("Sign-in failed" in a card above the form).
+- Toast a normal step change (email → code), or toast and show an inline error for the same thing twice.
+- Show a generic error ("Dashboard error · Request failed") next to an empty state that contradicts it.
+- Offer **Retry** where retrying can't help (an invalid ID, a missing permission).
 
-## Workflow coherence
+## 5. Copy
 
-Keep closely related work in one coherent working context. Do not turn a natural
-step within a task into a prerequisite configuration screen merely because the
-implementation stores it separately. Reveal supporting tools where the task
-needs them, with clear transitions and a way back.
+**Do**
 
-## Source editing
+- Write one-line descriptions. Say what the user can do or what happened.
+- Use the resource's name instead of a generic word ("Clipify", not "this resource").
+- Use the same name for a thing everywhere: page title, sidebar item, button and link. Use "New <thing>" for the button and the dialog title.
+- Mark optional fields as optional. Leave required fields unmarked.
+- Put technical detail in `docs/` and link to it where it helps.
 
-Make the displayed source match the executable model. Provide useful types,
-formatting, discoverable guidance and visible dependencies. Protect lifecycle
-contracts without making the editor feel like disconnected form fragments. Prefer
-native language imports and real exported symbols over separate forms that invent
-a different dependency model. Explain and preserve immutable version pins.
+**Don't**
 
-## Verification
+- Explain things that aren't on the page ("Installing your own instance?", "This instance is invite-only…").
+- Show internals: environment variable names (except where the user must set one, such as setup), queues, executors, containers, API routes.
+- Write paragraphs inside empty states or under titles.
+- Use red asterisks on every field, or a different title and button label for one dialog ("New project" / "Create project").
+- Leave jargon such as "inherited from above" without showing where it is inherited from.
 
-Review complete tasks, not isolated screenshots. Verify narrow mobile and desktop
-layouts, keyboard/paste, focus, back/cancel behavior, unsaved changes, scrolling,
-and loading/empty/error states. Report actual verification separately from source
-inspection. Do not call a flow complete merely because its controls render.
-For a preview handoff, push the changes, confirm the deployed revision and verify
-the actual preview before describing it as ready. State device/emulation limits
-and remaining work explicitly.
+## 6. Status, numbers and time
 
-## Applying review feedback
+**Do**
 
-Translate feedback into reusable principles and complete task flows, rather than
-only fixing the named control cosmetically. Carry an already-clear requested
-direction through implementation, verification and deployment; do not invent a
-new confirmation gate. Ask only when a material ambiguity remains. Keep concrete
-screen requirements and unfinished findings in the feature/audit documents,
-separate from these general principles.
+- Take every status label and color from the **status dictionary**. An item has one status, the furthest stage it reached; extra history goes beside the chip ("107 attempts · 106 failed").
+- Use the color meanings consistently: success = done, warning = needs a look or is retrying, danger = failed, accent = in progress, default = waiting.
+- Format all dates, numbers and sizes with the **app's locale** (`en-US` today, via `I18nProvider` at the root and the shared formatters), in the viewer's timezone. When translations come, the app locale changes and everything follows.
+- Show relative times in lists ("5 hr ago", "Yesterday 22:15"), with the absolute time in a tooltip and in `<time datetime>`.
 
-## Reference findings
+**Don't**
 
-The maintainer approved the Coolify-derived principles and mobile hierarchy
-drilldown on 2026-10-15. The regression-review learnings and dedicated command
-palette distinction were approved for persistence on 2026-10-16. Exact screen
-structure and feature behavior belong in the relevant specification. Generalize new review findings here only when they
-apply beyond one feature; keep individual fixes in the audit backlog.
+- Use the browser's locale: `toLocaleString()` without the app locale, native validation messages, or unlocalized React Aria strings. (These put German dates and "Schließen" into the English UI.)
+- Give one state several names (Completed / Succeeded / Delivered / Handler completed), or one name several meanings. "Live" means real-time updates only.
+- Hide failures behind a success label (an event marked "Delivered" after 106 failed attempts).
 
-Keep general principles here; keep screen-specific acceptance criteria in the feature specification and audit.
+## 7. Long values
 
-## Loading feedback
+**Do**
 
-Center pending-state feedback within the surface being loaded. Use a HeroUI
-spinner and a short accessible label; screen startup fills the viewport, while
-panel loading stays local and preserves useful surrounding controls. Keep loading,
-empty and failed states distinct. Stop the spinner on failure and offer recovery.
-Respect reduced-motion preferences and avoid moving the working surface when an
-editor or other embedded tool becomes ready.
+- Show URLs, IDs, tokens and keys in monospace, on one line, **truncated in the middle** (start and end visible), with a copy button and a tooltip holding the full value.
+- Replace raw IDs with names where a name exists; keep the ID one click away.
 
-## Control behavior and consistent chrome
+**Don't**
 
-Use the same interaction primitive across equivalent forms. HeroUI NativeSelect
-still opens a browser-native menu; use HeroUI Select/ListBox for the application's
-selection controls, and ComboBox when users need suggestions or custom values.
-A themed appearance alone does not prove library behavior. Audit rendered menus,
-focus, keyboard selection and accessible names, not imports alone.
+- Let a URL wrap mid-word, get cut off by its container, or push the layout wider.
 
-Place resource search consistently above the context/back controls with deliberate
-spacing. Provide a discoverable keyboard shortcut for command search. Avoid
-repeating the product identity in adjacent desktop chrome. Preserve a clear
-full-width primary action in compact authentication forms on wide screens too;
-secondary actions share a separate balanced row.
+## 8. Lists, filters and details
 
-Use one trailing chevron in the final column to indicate row navigation. Repeated
-row actions sit at the right edge, use consistent icon-only controls with
-accessible names/tooltips, and keep destructive actions visually distinct.
-Clickable rows must preserve independent child actions. A drag handle must be the
-actual gesture start, show grab/grabbing cursors and retain keyboard alternatives.
+**Do**
 
-Anchor account popovers to their header control, constrain them to the viewport,
-and preserve focus when their contents change. Status labels use semantic chips.
-Keep comparable working areas on consistent surfaces and verify stacked mobile
-layouts rather than assuming desktop column layouts shrink correctly.
+- Make the whole row a link. Put row actions in a ⋯ menu at the right edge.
+- Use one filter row: search (`/` focuses it), time range, the most used select, and a **Filters** button for the rest. Show active filters as removable chips with "Clear all". Keep filters in the URL.
+- Offer quick tabs with counts for the common question ("All · Needs attention · In progress").
+- Allow selecting rows at any time. Selecting swaps the filter row for a selection bar ("3 selected · Select all 12 · Replay…").
+- Give things people share a full page with its own URL (`/events/{id}`). Back returns to the same filtered list. Offer Newer/Older stepping.
+- Open a detail page on the part that needs attention.
+- Page long lists: 50 rows by default, with a "per page" choice of 25, 50 or 100 that the table remembers. `ResourceTable` does this.
+- Keep a table a table while its required columns fit; let low-priority columns (`optional`) drop out first. Card rows are for phones.
 
-Explain user outcomes in plain language. Avoid raw scope terminology where the
-resource name is available; emphasize that name when it helps orientation.
-Distinguish configured credentials, a verified service connection and proven
-end-to-end delivery. Describe retention by the deletion policy (keep indefinitely
-or delete completed history after a period). Put implementation and security detail
-in contextual help; keep concise effect labels beside potentially real actions.
-Use ordinary punctuation for explanatory copy instead of decorative separators.
+**Don't**
 
-Verify live views through real domain actions, not only a connected indicator or
-manually dispatched test event. Map subscriptions to every relevant outcome,
-including acceptance and retention, and test recovery after a failed read or
-stream gap. A live indicator must correspond to an actually refreshed view.
+- Make an eye icon the only way into a row.
+- Use a separate "select mode", or show "0 selected" permanently.
+- Repeat in filters what the scope bar already chose (workspace, project).
+- Show a 10-option select where three quick tabs answer most questions.
+- Put a detail people need to link to in a modal.
 
-Configuration controls must have one authoritative source per setting. Show
-whether a setting is deployment-managed or editable; never offer a dashboard
-change that is silently shadowed elsewhere. Stored credentials use blank
-replacement fields with explicit preservation behavior, never secret read-back.
-Security policies must describe exactly what they enforce (for example,
-enrollment versus a fresh authentication challenge) and keep enrollment/recovery
-actions reachable when resource access is restricted.
+## 9. Create, edit and delete
 
-Persistent chrome needs an opaque backing surface, including tinted notices.
-Verify it while real page content scrolls behind it. Action menus (such as
-snoozing) use action-menu controls, not value selectors that imply a saved form
-value. Align icon-only actions at the same size and test the open, nested,
-busy and completed states. Security settings should put the concise outcome
-beside the control, provide a reachable prerequisite action, and keep the save
-action visually separate from explanatory text.
+**Do**
 
-When upstream examples differ from the installed component, inspect the pinned
-implementation's slots and semantics before composing it. Confirm the final
-geometry visually; a clickable label or passing interaction assertion alone does
-not establish that the control is laid out correctly.
+- Create dialogs ask for the name first. The slug is derived from it and shown with an optional "Edit".
+- After creating, open the new resource and show the next step.
+- Save single settings (a switch, an inline role select) immediately, with a toast that offers Undo.
+- Present choices with consequences (HTTP vs Runner, failover vs send to all, replay version) as option cards with a one-line outcome. Default to the safest option.
+- Show a secret once, with Copy and an "I saved this key" confirmation.
+- Put destructive actions at the bottom of the ⋯ menu, in danger color. Open a confirm dialog that names the object and the consequence ("Deletes Creem (test) and its 1,301 events"). Ask to type the name only for an organization or project.
+- When a delete is blocked, say why and how to fix it.
 
-When one DOM element combines styles from multiple primitives (for example, an
-icon-only link and a tooltip trigger), verify the final computed layout. A
-trigger's display rule can override button centering even when both primitives
-are used correctly in isolation. Check both icon axes at mobile and desktop
-widths, together with focus, tooltip and navigation behavior.
+**Don't**
 
-An interaction guard is complete only when its confirmation surface is mounted
-and both recovery paths work. Test the interrupted navigation through the actual
-launcher, then verify that keeping edits and discarding edits both recover the
-flow. A prevented action without an explanation must never strand the user.
+- Put red trash buttons inline in rows or card headers.
+- Require a slug field, or add a separate Save button for a single toggle.
+- Read a stored secret back into a field. Use an empty replacement field that keeps the current value unless changed.
 
-Editors and execution must share their language contract. Keep diagnostics
-readable beside the source and let users jump to a problem. Verify first-line
-editing, read-only-to-editable transitions, and popups at the edges of the working
-surface; an overlay inside a clipped editor container is not usable feedback.
+## 10. Empty, restricted and error states
 
-Keep resource identity and state separate from actions. Place actions with their
-related controls, not beside status labels whose size and purpose differ. Format
-human-facing dates and chart labels from full timestamps using the viewer's
-locale and timezone; keep machine-facing timestamps unambiguous.
+Every screen has five designed states: loading, empty, filtered empty, error, no access.
 
-## Settings section composition
+**Do**
 
-Equivalent settings cards use the shared AppSection composition: a consistently
-sized leading icon, title and concise description, followed by the settings
-content. Require that complete header pattern rather than making each part
-independently optional. Keep section actions and footer actions in their shared
-slots. This rule applies to settings sections, not every metric card, table or
-editor surface. Reuse the existing dashboard shell; presentation consistency
-alone does not require new route layouts or a navigation rewrite.
+- Loading: a skeleton in the final layout, shaped like what the page showed last time (same rows, columns and layout; `ResourceTable` remembers this per page). A spinner only for small panels.
+- Moving between pages: show the data from earlier in this visit at once and refresh it immediately (`useApiResource` from `@lib/use-api-resource`), with `RefreshHint` while it loads. A full reload starts with the skeleton; nothing from an earlier visit is shown.
+- Empty: the real next step with real data, such as the route URL and a copyable test `curl`, or a recommended rule in one click.
+- Filtered empty: restate the filters and offer computed ways out ("Last 7 days · 2 events", "Clear all filters").
+- No access: say who can grant access and offer "Request access".
+- Unknown resource or URL: a 404 with a link back to the list.
+
+**Don't**
+
+- Render a blank page or only a title (unknown `?section=` values, missing permission).
+- Show a dead end ("Scripts are restricted.") without saying who can help.
+
+## 11. Navigation and scope
+
+**Do**
+
+- Use the scope bar: breadcrumb segments that double as switchers (organization › workspace › project › route), and one sidebar for the current scope.
+- Keep the same sidebar groups at every scope. **Every sidebar item has an icon**, one icon per concept, on desktop and in the mobile drawer.
+- Show inherited settings in the same list under "From <scope>", locked, with a link to where they are set.
+- Make Ctrl K search pages, resources and actions, grouped, with the current scope first. Escape always closes it.
+
+**Don't**
+
+- Put settings pages under a misleading group (the workspace overview under "Settings").
+- Use icon-only buttons in headers without labels or tooltips.
+- Make inheritance invisible, so users can't tell which rules apply.
+
+## 12. Live data
+
+**Do**
+
+- Show a "Live" chip with a pause button. When the connection drops, show "Reconnecting…".
+- Insert new rows at the top with a short highlight. While the user has scrolled, selected rows or paused, collect them in an "N new" pill instead.
+
+**Don't**
+
+- Show a Refresh button next to a live indicator.
+- Move rows under the user's pointer.
+- Show "Live" when the view isn't actually updating.
+
+## 13. Mobile (390 px)
+
+**Do**
+
+- Keep the same information and actions as desktop, in a different arrangement.
+- Turn tables into tappable two-line card rows (at least 44 px, visible pressed state, chevron).
+- Make tab bars equal-width segments that fit, or a Select when there are more than three or four tabs.
+- Put filters in a bottom sheet, with a count badge on the Filters button.
+- Constrain overlays to the viewport. Their content scrolls; their buttons stay visible.
+
+**Don't**
+
+- Scroll tables sideways inside a card, or hide columns the user needs.
+- Let tabs, chips or text run off the screen.
+- Stack three tall KPI cards before any content. Use a two-column grid.
+
+## 14. Settings and configuration
+
+**Do**
+
+- Give each setting one source of truth. If the deployment manages it, show it read-only and say so.
+- Describe exactly what a security policy enforces, next to the control.
+- Keep enrollment and recovery actions reachable even when access is restricted.
+
+**Don't**
+
+- Offer a dashboard setting that something else silently overrides.
+- Commit one choice twice (a toggle plus a separate "Save security policy" button).
+
+## 15. Verification
+
+Before calling UI work done:
+
+1. Render every changed screen at **390 px and 1280 px**, in every state: loading, empty, filtered empty, error, no access, populated, and long values.
+2. Check that **nothing clips**: no element wider than its container unless it scrolls on purpose, and no text cut without an ellipsis and tooltip.
+3. Use the real input: keyboard, paste, touch, hover, focus. Test back, cancel and unsaved changes.
+4. Check that side-by-side cards have equal heights and that nothing shifts when messages appear.
+5. Report what you verified in the browser separately from what you only read in code.

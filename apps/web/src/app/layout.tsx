@@ -1,3 +1,4 @@
+import { AppProviders } from "@lib/app-providers";
 import { ToastHost } from "@lib/feedback";
 import type { Metadata } from "next";
 import type { AppLayoutProps } from "@types";
@@ -17,8 +18,10 @@ export default async function RootLayout({ children }: AppLayoutProps) {
 	return (
 		<html lang='en' data-theme='dark'>
 			<body className='flex min-h-svh flex-col' data-preview={preview ? "true" : undefined}>
-				{children}
-				<ToastHost />
+				<AppProviders>
+					{children}
+					<ToastHost />
+				</AppProviders>
 			</body>
 		</html>
 	);

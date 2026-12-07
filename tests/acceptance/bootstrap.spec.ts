@@ -1,12 +1,19 @@
 import { chooseOption } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
 import { nextFixture } from "../helpers/next-fixture.ts";
+import { ensureBrowserInstallation } from "../helpers/browser-auth.ts";
+import { identity, setupSecret } from "../helpers/auth-fixtures.ts";
+import { bootstrapOwner } from "../../packages/domain/src/bootstrap.ts";
+
+test.beforeEach(async ({ page }) => {
+	await ensureBrowserInstallation(page);
+});
 
 test("signed-out application root opens sign-in instead of a bootstrap landing page", async ({ page }) => {
 	await page.route("**/api/v1/**", (route) => route.fulfill({ status: 401, contentType: "application/json", body: JSON.stringify({ error: { code: "unauthenticated", message: "Sign in required" } }) }));
 	await page.goto("/");
 	await expect(page).toHaveURL(/\/login$/, { timeout: 15000 });
-	await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Sign in to Payload Bay" })).toBeVisible();
 	await expect(page.getByRole("img", { name: "Payload Bay", exact: true })).toBeVisible();
 });
 
@@ -97,8 +104,19 @@ test("mobile dashboard keeps account actions in the avatar menu and projects in 
 				permissions,
 				roles: {},
 			},
+			"/api/v1/organizations": [
+				{
+					id: "organization",
+					name: "Preview Organization",
+					slug: "preview-organization",
+					installation_id: "instance",
+					permissions,
+				},
+			],
 			"/api/v1/workspaces": [
 				{
+					organization_id: "organization",
+					installation_id: "instance",
 					id: "workspace",
 					name: "Preview Workspace",
 					slug: "preview",
@@ -133,10 +151,14 @@ test("mobile dashboard keeps account actions in the avatar menu and projects in 
 					name: "Demo integrations",
 					slug: "demo-integrations",
 					workspace_id: "workspace",
+					organization_id: "organization",
 					permissions,
 				},
 			],
 		};
+
+		// The organization page's monthly usage summary is optional; leave it out of this navigation check.
+		if (/^\/api\/v1\/organizations\/[^/]+\/(usage|policy)$/.test(path)) return route.fulfill({ status: 403, json: { error: { code: "forbidden", message: "Not allowed" } } });
 
 		return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(responses[path] ?? []) });
 	});
@@ -147,30 +169,33 @@ test("mobile dashboard keeps account actions in the avatar menu and projects in 
 		return route.fulfill({ status: 200, contentType: "application/json", body: "{}" });
 	});
 	await page.goto("/");
-	await expect(page.getByRole("grid", { name: "Projects", exact: true })).toBeVisible();
-	await expect(page.getByRole("row", { name: /Demo integrations/ })).toBeVisible();
-	await expect(page.getByText("long-reviewer-address@preview.payloadbay.test", { exact: true })).toHaveCount(0);
+	const projects = page.getByRole("list", { name: "Projects", exact: true });
+	await expect(projects).toBeVisible();
+	await expect(projects.getByRole("listitem").filter({ hasText: "Demo integrations" })).toBeVisible();
+	await expect(page.getByText("long-reviewer-address@preview.payloadbay.test", { exact: true })).toBeHidden();
 	await page.setViewportSize({ width: 320, height: 740 });
 	await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-	const accountBounds = await page.getByRole("button", { name: "Account menu" }).boundingBox();
-	expect(accountBounds!.x + accountBounds!.width).toBeLessThanOrEqual(320);
+	const notificationBounds = await page.getByRole("button", { name: "Notifications", exact: true }).boundingBox();
+	expect(notificationBounds!.x + notificationBounds!.width).toBeLessThanOrEqual(320);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
 	const navigation = page.getByRole("dialog", { name: "Dashboard navigation", exact: true });
 	await expect(navigation).toBeVisible();
-	await expect(navigation.getByText("Browse hierarchy", { exact: true })).toHaveCount(0);
 	await expect(navigation.getByRole("link", { name: "Projects", exact: true })).toBeVisible();
 	await expect(navigation.getByRole("link", { name: "Workspaces", exact: true })).toBeVisible();
-	await navigation.getByRole("button", { name: "Search pages and resources", exact: true }).click();
+	const accountBounds = await navigation.getByRole("button", { name: "Account menu" }).boundingBox();
+	expect(accountBounds!.x + accountBounds!.width).toBeLessThanOrEqual(390);
+	await page.keyboard.press("Escape");
+	await expect(navigation).toBeHidden();
+	await page.getByRole("button", { name: "Search or jump to", exact: true }).click();
 	const command = page.getByRole("dialog", { name: "Search pages and resources", exact: true });
 	await expect(command).toBeVisible();
-	await expect(navigation).toBeHidden();
-	const query = command.getByPlaceholder("Search pages and resources…");
+	const query = command.getByRole("searchbox", { name: "Search pages and resources", exact: true });
 	await query.fill("Demo");
 	await query.press("ArrowDown");
 	await query.pressSequentially(" integrations");
 	await expect(query).toHaveValue("Demo integrations");
-	await expect(command.getByRole("menuitem", { name: "Demo integrations / Project Jump to", exact: true })).toBeVisible();
+	await expect(command.getByRole("menuitem", { name: /^Demo integrations/ }).first()).toBeVisible();
 	await command.getByRole("button", { name: "Clear search", exact: true }).click();
 	await expect(query).toHaveValue("");
 	await page.keyboard.press("Escape");
@@ -179,18 +204,19 @@ test("mobile dashboard keeps account actions in the avatar menu and projects in 
 	await page.keyboard.press("Escape");
 	await expect(navigation).toBeHidden();
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
-	await navigation.getByRole("link", { name: "Instance members", exact: true }).click();
-	await expect(page).toHaveURL(/\/admin\/members$/);
+	await navigation.getByRole("link", { name: "Workspaces", exact: true }).click();
+	await expect(page).toHaveURL(/\/organizations\/organization$/);
 	await expect(navigation).toBeHidden();
-	await page.getByRole("button", { name: "Account menu" }).click();
-	await expect(page.getByRole("menuitem", { name: "Sign out", exact: true })).toBeVisible();
-	await page.getByRole("menuitem", { name: "Account settings", exact: true }).click();
+	await page.getByRole("button", { name: "Toggle navigation" }).click();
+	await navigation.getByRole("button", { name: "Account menu" }).click();
+	const accountActions = page.getByRole("menu", { name: "Account menu", exact: true });
+	await expect(accountActions.getByRole("menuitem", { name: "Sign out", exact: true })).toBeVisible();
+	await accountActions.getByRole("menuitem", { name: "Account settings", exact: true }).click();
 	await expect(page).toHaveURL(/\/account$/, { timeout: 15000 });
 	await expect(page.getByRole("heading", { name: "Account settings", exact: true })).toBeVisible();
-	await page.getByRole("textbox", { name: /^Display name/ }).fill("Updated Reviewer");
-	await page.getByRole("button", { name: "Save changes" }).click();
-	await expect(page.getByRole("alertdialog", { name: "Account saved", exact: true })).toBeVisible();
-	expect(name).toBe("Updated Reviewer");
+	await page.getByRole("textbox", { name: "Display name", exact: true }).fill("Updated Reviewer");
+	await page.getByRole("button", { name: "Save", exact: true }).click();
+	await expect.poll(() => name).toBe("Updated Reviewer");
 	await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
@@ -222,7 +248,7 @@ test.describe("unavailable and empty states", () => {
 		await expect(page.getByRole("heading", { name: "Events unavailable", exact: true })).toBeVisible();
 		await expect(page.getByRole("heading", { name: "No events yet", exact: true })).toHaveCount(0);
 		unavailable = false;
-		await page.getByRole("button", { name: "Retry loading events" }).click();
+		await page.getByRole("button", { name: "Try again", exact: true }).click();
 		await expect(page.getByRole("heading", { name: "No events yet", exact: true })).toBeVisible();
 	});
 
@@ -232,10 +258,10 @@ test.describe("unavailable and empty states", () => {
 		await page.route("**/api/v1/members?*", (route) => route.fulfill(unavailable ? { status: 503, json: { error: { code: "unavailable", message: "Service unavailable" } } } : { json: [] }));
 		await page.goto("/admin/members");
 		await expect(page.getByRole("heading", { name: "Members unavailable", exact: true })).toBeVisible();
-		await expect(page.getByRole("heading", { name: "No local members", exact: true })).toHaveCount(0);
+		await expect(page.getByRole("heading", { name: "No members yet", exact: true })).toHaveCount(0);
 		unavailable = false;
 		await page.getByRole("button", { name: "Retry loading members" }).click();
-		await expect(page.getByRole("heading", { name: "No local members", exact: true })).toBeVisible();
+		await expect(page.getByRole("heading", { name: "No members yet", exact: true })).toBeVisible();
 	});
 
 	test("notification inbox distinguishes pending, unavailable and genuinely empty", async ({ page }) => {
@@ -250,13 +276,14 @@ test.describe("unavailable and empty states", () => {
 		});
 		await page.goto("/");
 		await page.getByRole("button", { name: "Notifications", exact: true }).click();
-		await expect(page.getByText("Loading notifications…", { exact: true })).toBeVisible();
-		await expect(page.getByRole("dialog", { name: "Notifications", exact: true }).getByText("No active notifications.", { exact: true })).toHaveCount(0);
+		const inbox = page.getByRole("dialog", { name: "Notifications", exact: true });
+		await expect(inbox.getByText("Loading notifications", { exact: true })).toBeAttached();
+		await expect(inbox.getByText("No active notifications.", { exact: true })).toHaveCount(0);
 		release();
-		await expect(page.getByRole("dialog", { name: "Notifications", exact: true }).getByText("Notifications unavailable.", { exact: true })).toBeVisible();
+		await expect(inbox.getByText("Notifications unavailable.", { exact: true })).toBeVisible();
 		unavailable = false;
-		await page.getByRole("button", { name: "Retry loading notifications" }).click();
-		await expect(page.getByRole("dialog", { name: "Notifications", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
+		await inbox.getByRole("button", { name: "Try again", exact: true }).click();
+		await expect(inbox.getByText("No active notifications.", { exact: true })).toBeVisible();
 	});
 });
 
@@ -275,9 +302,11 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	await page.route("**/api/v1/**", (route) => {
 		const path = new URL(route.request().url()).pathname;
 		if (route.request().method() === "PATCH") {
-			savedBody = route.request().postDataJSON().body;
+			// Save draft stores every stage, so keep the ingress body that this test edits.
+			const body = route.request().postDataJSON().body;
+			if (path.endsWith("/drafts/ingress")) savedBody = body;
 
-			return route.fulfill({ json: { ...draft, body: savedBody, version: 2 } });
+			return route.fulfill({ json: { ...draft, body, version: 2 } });
 		}
 
 		const responses: Record<string, unknown> = {
@@ -336,12 +365,13 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	await expect(page.getByLabel("Synthetic request body", { exact: true })).toBeHidden();
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
 	const navigation = page.getByRole("dialog", { name: "Dashboard navigation", exact: true });
-	await expect(navigation.getByRole("link", { name: "Route events", exact: true })).toBeVisible();
+	await expect(navigation.getByRole("link", { name: "Events", exact: true })).toBeVisible();
 	await expect(navigation.getByRole("link", { name: "Secrets", exact: true })).toBeVisible();
-	await expect(navigation.getByRole("link", { name: "Instance members", exact: true })).toHaveCount(0);
-	await expect(navigation.getByRole("button", { name: "Back to project", exact: true })).toBeVisible();
-	await page.keyboard.press("Escape");
-	await page.getByRole("link", { name: "Open scripts", exact: true }).click();
+	await expect(navigation.getByRole("link", { name: "Members", exact: true })).toHaveCount(0);
+	await expect(navigation.getByRole("link", { name: "Up to Playground", exact: true })).toBeVisible();
+	await navigation.getByRole("link", { name: "Scripts", exact: true }).click();
+	await expect(navigation).toBeHidden();
+	await expect(page.getByRole("heading", { name: "Scripts", exact: true })).toBeVisible();
 	const editor = page.getByRole("textbox", { name: "Ingress code", exact: true });
 	await expect(page.locator(".monaco-editor .view-lines").first()).toBeVisible();
 	await expect(page.getByText("Loading code editor…", { exact: true })).toHaveCount(0, { timeout: 20000 });
@@ -357,13 +387,15 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	await page.keyboard.press("Control+Home");
 	await page.keyboard.press("Control+a");
 	await page.keyboard.insertText('export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:201,body:"formatted"}); }');
-	await expect(page.getByText("Unsaved changes / Not published", { exact: true })).toBeVisible();
+	await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
+	await expect(page.getByText("Not published", { exact: true })).toBeVisible();
 	await page.keyboard.press("Shift+Alt+f");
 	await expect(page.locator(".monaco-editor .view-lines").first()).toContainText("status: 201");
 	await page.getByRole("button", { name: "Save draft", exact: true }).click();
 	await expect.poll(() => savedBody).toContain('status: 201, body: "formatted"');
 	expect(savedBody.startsWith("export async function POST")).toBe(true);
-	await expect(page.getByText("Draft saved / Not published", { exact: true })).toBeVisible();
+	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
+	await expect(page.getByText("Not published", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Scripting guide", exact: true }).click();
 	await expect(page.getByRole("dialog", { name: "Writing Payload Bay scripts" })).toBeVisible();
 	await expect(page.getByRole("dialog").getByText(/Only exported methods run/)).toBeVisible();
@@ -371,17 +403,19 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	await chooseOption(page.getByRole("button", { name: new RegExp("Ingress template") }), "unverified");
 	await expect(page.getByRole("button", { name: /Ingress template/ })).toContainText("Explicitly unverified");
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
-	await page.getByRole("dialog").getByRole("link", { name: "Secrets", exact: true }).click();
-	await expect(page.getByRole("grid", { name: "Secret inventory", exact: true })).toBeVisible();
-	await expect(page.getByRole("checkbox", { name: "Signing key v1 available in ingress", exact: true })).toBeChecked();
-	await expect(page.getByRole("checkbox", { name: "Signing key v1 available in processing", exact: true })).toBeChecked();
+	await navigation.getByRole("link", { name: "Secrets", exact: true }).click();
+	const secrets = page.getByRole("list", { name: "Secret inventory", exact: true });
+	await expect(secrets).toBeVisible();
+	const signingSecret = secrets.getByRole("listitem").filter({ hasText: "SIGNING_SECRET" });
+	await expect(signingSecret).toContainText("v1");
+	await expect(signingSecret).toContainText("Ingress · Processing");
 	await page.setViewportSize({ width: 320, height: 740 });
 	await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 	await page.evaluate(() => window.scrollTo(0, 0));
 	await page.screenshot({ path: testInfo.outputPath("route-editor-mobile.png"), fullPage: true });
 	await page.setViewportSize({ width: 1440, height: 900 });
 	// The mobile drawer can still be exiting here, so look in the desktop sidebar landmark only.
-	await expect(page.getByRole("complementary", { name: "Dashboard navigation sidebar", exact: true }).getByRole("link", { name: "Route events", exact: true })).toBeVisible();
+	await expect(page.getByRole("complementary", { name: "Dashboard navigation sidebar", exact: true }).getByRole("link", { name: "Events", exact: true })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Toggle navigation" })).toBeVisible();
 	await page.getByRole("navigation", { name: "Breadcrumbs", exact: true }).getByRole("link", { name: "Playground", exact: true }).click();
 	await expect(page.getByRole("alertdialog", { name: "Discard unsaved changes?" })).toBeVisible();
@@ -393,10 +427,12 @@ test("L01 sign-in hint is opt-in plain text without a demo account selector", as
 	test.setTimeout(120000);
 	const hint = "Try these accounts:\nInstance owner: owner@example.test\nProject viewer: viewer@example.test\n<script>not executable</script>";
 	for (const options of [{ loginHint: hint }, { loginHint: "   " }, { preview: true }]) {
-		await nextFixture(async ({ url }) => {
+		await nextFixture(async ({ url, db, pool }) => {
 			try {
+				await identity(db, "operator");
+				await bootstrapOwner(pool, { userId: "operator", providedSecret: setupSecret, expectedSecret: setupSecret });
 				await page.goto(url + "/login");
-				await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+				await expect(page.getByRole("heading", { name: "Sign in to Payload Bay" })).toBeVisible();
 				await expect(page.getByRole("combobox")).toHaveCount(0);
 				await expect(page.getByLabel("Email address")).toHaveValue("");
 				const note = page.getByRole("note", { name: "Sign-in information" });

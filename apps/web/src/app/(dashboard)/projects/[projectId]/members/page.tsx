@@ -15,8 +15,8 @@ export default function ProjectMembersPage({ params }: { params: Promise<{ proje
 	if (!project) return <ErrorState title='Project unavailable.' description='It may have been removed, or you may no longer have access to it.' />;
 	if (!project.permissions.includes("members.manage"))
 		return (
-			<Page title='Project members'>
-				<NoAccessState title='You do not have permission to manage project members.' description='Ask a project administrator for access.' />
+			<Page title='Members'>
+				<NoAccessState title='You do not have permission to manage project members.' description={`Ask an owner or admin of ${project.name} for access.`} />
 			</Page>
 		);
 

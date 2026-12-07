@@ -18,7 +18,8 @@ export async function prepareDevelopmentDatabase(url: string) {
 		await initializeLibrarySchemas(url);
 		const existing = (await client.query("SELECT to_regclass('payloadbay.installation') AS installed")).rows[0].installed;
 		if (!existing) {
-			exportedSchema ??= execFileSync(process.execPath, [fileURLToPath(new URL("../node_modules/drizzle-kit/bin.cjs", import.meta.url)), "export", "--dialect", "postgresql", "--schema", fileURLToPath(new URL("./schema.ts", import.meta.url))], { encoding: "utf8" });
+			// drizzle-kit globs the schema path, so Windows separators must be forward slashes.
+			exportedSchema ??= execFileSync(process.execPath, [fileURLToPath(new URL("../node_modules/drizzle-kit/bin.cjs", import.meta.url)), "export", "--dialect", "postgresql", "--schema", fileURLToPath(new URL("./schema.ts", import.meta.url)).replaceAll("\\", "/")], { encoding: "utf8" });
 			await client.query("BEGIN");
 			try {
 				await client.query(exportedSchema);

@@ -1,58 +1,111 @@
 "use client";
 
-import { IconChevronRight, IconFolders } from "@tabler/icons-react";
 import { useState } from "react";
-import { Button, TextField, Input, Table } from "@heroui/react";
+import { useRouter } from "next/navigation";
+import { Button } from "@heroui/react";
+import { IconPlus, IconStack2 } from "@tabler/icons-react";
 
+import { api } from "@lib/api-client";
+import { pluralize } from "@lib/format";
+import type { WorkspaceSummary } from "@types";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { CreateScopeDialog } from "@components/ui/dialog-form";
+import { FilterBar } from "@components/ui/filter-bar";
 import { Page } from "@components/ui/page-header";
 import { EmptyState } from "@components/ui/page-state";
-import { api } from "@lib/api-client";
+import { ResourceTable } from "@components/ui/resource-table";
+import { WorkspaceTile } from "@components/overview-widgets";
+
+/** Search appears only once the list is long enough to need it. */
+const filterThreshold = 6;
 
 export default function WorkspacesPage() {
 	const { organizations, workspaces, projects, reload } = useDashboard();
+	const router = useRouter();
 
 	const [query, setQuery] = useState("");
 	const [open, setOpen] = useState(false);
 
 	const owned = organizations.filter((item) => item.permissions.includes("workspaces.create") && item.permissions.includes("ownership.transfer"));
-	const canCreate = owned.length > 0;
+	const multipleOrganizations = new Set(workspaces.map((item) => item.organization_id)).size > 1;
+	const visible = workspaces.filter((item) => item.name.toLowerCase().includes(query.trim().toLowerCase()));
+
+	const projectCount = (id: string) => projects.filter((project) => project.workspace_id === id).length;
+
+	const organizationName = (id: string) => organizations.find((item) => item.id === id)?.name ?? "Workspace access only";
 
 	return (
-		<Page title='Workspaces' description='Choose a workspace to manage its projects, members and shared settings.' actions={canCreate && <Button onPress={() => setOpen(true)}>Create workspace</Button>}>
-			<TextField aria-label='Search workspaces' value={query} onChange={setQuery} className='max-w-sm'>
-				<Input variant='secondary' placeholder='Search workspaces…' />
-			</TextField>
-			{workspaces.length > 0 && (
-				<Table>
-					<Table.ScrollContainer>
-						<Table.Content aria-label='Workspaces' className='w-full'>
-							<Table.Header>
-								<Table.Column isRowHeader>Workspace</Table.Column>
-								<Table.Column>Accessible projects</Table.Column>
-								<Table.Column aria-label='Open resource' className='w-12 text-right' />
-							</Table.Header>
-							<Table.Body>
-								{workspaces
-									.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()))
-									.map((item) => (
-										<Table.Row id={item.id} key={item.id} href={"/workspaces/" + item.id}>
-											<Table.Cell>
-												<span className='flex items-center justify-between gap-3'>{item.name}</span>
-											</Table.Cell>
-											<Table.Cell>{projects.filter((project) => project.workspace_id === item.id).length}</Table.Cell>
-											<Table.Cell className='w-12 text-right'>
-												<IconChevronRight size={18} aria-hidden='true' className='text-muted ml-auto' />
-											</Table.Cell>
-										</Table.Row>
-									))}
-							</Table.Body>
-						</Table.Content>
-					</Table.ScrollContainer>
-				</Table>
-			)}
-			{!workspaces.length && <EmptyState title='No workspaces available' description='Project-only access does not grant workspace access. Ask an administrator to add you to a workspace.' icon={<IconFolders aria-hidden='true' />} />}
+		<Page
+			title='Workspaces'
+			description={pluralize(workspaces.length, "workspace")}
+			actions={
+				owned.length > 0 && (
+					<Button onPress={() => setOpen(true)}>
+						<IconPlus size={18} aria-hidden='true' />
+						New workspace
+					</Button>
+				)
+			}
+		>
+			{(workspaces.length > filterThreshold || query) && <FilterBar search={{ value: query, onChange: setQuery, placeholder: "Search workspaces" }} />}
+
+			<ResourceTable<WorkspaceSummary>
+				label='Workspaces'
+				rows={visible}
+				getId={(item) => item.id}
+				getHref={(item) => "/workspaces/" + item.id}
+				columns={[
+					{
+						id: "workspace",
+						label: "Workspace",
+						render: (item) => (
+							<>
+								<WorkspaceTile />
+								<span className='truncate font-medium'>{item.name}</span>
+							</>
+						),
+					},
+					...(multipleOrganizations
+						? [
+								{
+									id: "organization",
+									label: "Organization",
+									width: 220,
+									optional: true,
+									render: (item: WorkspaceSummary) => <span className='text-muted truncate'>{organizationName(item.organization_id)}</span>,
+								},
+							]
+						: []),
+					{
+						id: "projects",
+						label: "Projects",
+						width: 128,
+						align: "end",
+						render: (item) => <span className='tabular-nums'>{projectCount(item.id)}</span>,
+					},
+				]}
+				mobile={(item) => ({
+					leading: <WorkspaceTile />,
+					title: item.name,
+					detail: [multipleOrganizations ? organizationName(item.organization_id) : "", pluralize(projectCount(item.id), "project")].filter(Boolean).join(" · "),
+				})}
+				empty={
+					query ? (
+						<EmptyState
+							title='No workspaces match'
+							description={`“${query}”`}
+							action={
+								<Button variant='secondary' onPress={() => setQuery("")}>
+									Clear search
+								</Button>
+							}
+						/>
+					) : (
+						<EmptyState title='No workspaces shared with you' description='Ask an organization admin to add you to a workspace.' icon={<IconStack2 aria-hidden='true' />} />
+					)
+				}
+			/>
+
 			<CreateScopeDialog
 				scope='workspace'
 				isOpen={open}
@@ -60,8 +113,9 @@ export default function WorkspacesPage() {
 				parents={owned}
 				parentLabel='Organization'
 				onCreate={async ({ parentId, name, slug }) => {
-					await api("/workspaces", { method: "POST", json: { parentId, name, slug } });
+					const workspace = await api<{ id: string }>("/workspaces", { method: "POST", json: { parentId, name, slug } });
 					await reload();
+					router.push("/workspaces/" + workspace.id);
 				}}
 			/>
 		</Page>

@@ -1,11 +1,30 @@
 import { chooseOption } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
-import { browserOrganization } from "../helpers/browser-auth.ts";
-import { resetBrowserData } from "../helpers/browser-data.ts";
+import { browserOrganization, ensureBrowserInstallation } from "../helpers/browser-auth.ts";
+import { clearLoginCooldown, resetBrowserData } from "../helpers/browser-data.ts";
+import type { Page } from "@playwright/test";
 
 test.beforeEach(resetBrowserData);
 // Every test starts from a reset database, so Playwright may split the tests of this file across CI shards.
 test.describe.configure({ mode: "parallel" });
+
+/** Opens a row's actions menu (labelled "Actions for <name>" and similar) and picks one item. */
+async function rowAction(page: Page, menu: string, item: string) {
+	await page.getByRole("button", { name: menu, exact: true }).click();
+	await page.getByRole("menu", { name: menu, exact: true }).getByRole("menuitem", { name: item }).click();
+}
+
+/** Closes open toasts; on a phone they sit over the buttons at the bottom of the page. */
+async function closeToasts(page: Page) {
+	const toasts = page.getByRole("region", { name: /notifications?\.$/ }).getByRole("alertdialog");
+	// Use the keyboard: the close button can sit under page content while the stack animates.
+	for (let open = await toasts.count(); open > 0; open--) {
+		await toasts.first().getByRole("button", { name: "Close", exact: true }).focus();
+		await page.keyboard.press("Enter");
+	}
+
+	await expect(toasts).toHaveCount(0);
+}
 
 test("U60 setup explains service errors and retry recovers", async ({ page }) => {
 	let unavailable = true;
@@ -14,35 +33,37 @@ test("U60 setup explains service errors and retry recovers", async ({ page }) =>
 		else await route.continue();
 	});
 	await page.goto("/setup");
-	await expect(page.getByRole("heading", { name: "Set up Payload Bay" })).toBeVisible();
-	await expect(page.getByRole("alertdialog", { name: "Setup unavailable", exact: true })).toContainText("Check the database and SMTP configuration");
+	await expect(page.getByRole("heading", { name: "Setup can’t start yet", exact: true })).toBeVisible();
+	await expect(page.getByText("Check the server configuration", { exact: true })).toBeVisible();
+	await expect(page.getByText("Database: The connection address is set and the database is running.", { exact: true })).toBeVisible();
+	await expect(page.getByText("Email: The mail server address, port and sender are set.", { exact: true })).toBeVisible();
 	unavailable = false;
-	await page.getByRole("button", { name: "Retry setup check" }).click();
-	await expect(page.getByLabel("Your name")).toBeVisible();
-	await expect(page.getByLabel("Setup secret")).toHaveCount(0);
-	await expect(page.getByRole("alertdialog", { name: "Setup unavailable", exact: true })).toHaveCount(0);
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Set up Payload Bay", exact: true })).toBeVisible();
+	await expect(page.getByLabel("Setup secret", { exact: true })).toBeVisible();
+	await expect(page.getByLabel("Your name")).toHaveCount(0);
+	await expect(page.getByRole("heading", { name: "Setup can’t start yet", exact: true })).toHaveCount(0);
 });
 
-test("U60b setup walks name, secret and email one step at a time and returns to the secret on rejection", async ({ page }) => {
+test("U60b setup walks secret, owner and email one step at a time and returns to the secret on rejection", async ({ page }) => {
 	await page.route("**/api/v1/bootstrap", async (route) => {
 		if (route.request().method() === "POST") await route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: { code: "invalid_setup_secret", message: "Setup credentials are invalid", correlationId: "c1" } }) });
 		else await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ configured: false }) });
 	});
 	await page.goto("/setup");
-	await expect(page.getByLabel("Setup secret")).toHaveCount(0);
-	await expect(page.getByLabel("Email address")).toHaveCount(0);
-	await page.getByLabel("Your name").fill("Browser owner");
-	await page.getByRole("button", { name: "Continue", exact: true }).click();
 	await expect(page.getByLabel("Your name")).toHaveCount(0);
+	await expect(page.getByLabel("Email address")).toHaveCount(0);
+	await page.getByLabel("Setup secret", { exact: true }).fill("wrong");
+	await page.getByRole("button", { name: "Continue", exact: true }).click();
+	await expect(page.getByLabel("Setup secret", { exact: true })).toHaveCount(0);
 	await page.getByRole("button", { name: "Back", exact: true }).click();
-	await expect(page.getByLabel("Your name")).toHaveValue("Browser owner");
+	await expect(page.getByLabel("Setup secret", { exact: true })).toHaveValue("wrong");
 	await page.getByRole("button", { name: "Continue", exact: true }).click();
-	await page.getByLabel("Setup secret").fill("wrong");
-	await page.getByRole("button", { name: "Continue", exact: true }).click();
+	await page.getByLabel("Your name").fill("Browser owner");
 	await page.getByLabel("Email address").fill("browser@example.test");
-	await page.getByRole("button", { name: "Send sign-in code", exact: true }).click();
-	await expect(page.getByLabel("Setup secret")).toBeVisible();
-	await expect(page.getByText("Setup credentials are invalid")).toBeVisible();
+	await page.getByRole("button", { name: "Send verification code", exact: true }).click();
+	await expect(page.getByLabel("Setup secret", { exact: true })).toBeVisible();
+	await expect(page.getByText("This doesn't match the secret on this server.")).toBeVisible();
 	await expect(page.getByRole("alertdialog")).toHaveCount(0);
 });
 
@@ -69,15 +90,14 @@ test("U61 setup and login use real SMTP codes", async ({ page, request }) => {
 	}
 
 	await page.goto("/setup");
+	await page.getByLabel("Setup secret", { exact: true }).fill(process.env.PAYLOADBAY_BOOTSTRAP_SECRET!);
+	await page.getByRole("button", { name: "Continue", exact: true }).click();
 	await page.getByLabel("Your name").fill("Browser owner");
-	await page.getByRole("button", { name: "Continue", exact: true }).click();
-	await page.getByLabel("Setup secret").fill(process.env.PAYLOADBAY_BOOTSTRAP_SECRET!);
-	await page.getByRole("button", { name: "Continue", exact: true }).click();
 	await page.getByLabel("Email address").fill("browser@example.test");
-	await page.getByRole("button", { name: "Send sign-in code", exact: true }).click();
+	await page.getByRole("button", { name: "Send verification code", exact: true }).click();
 	await expect(page.getByRole("button", { name: /Resend in \d+s/ })).toBeDisabled();
-	await page.getByLabel("Sign-in code").fill(await code());
-	await page.getByRole("button", { name: "Create owner and continue" }).click();
+	await page.getByLabel("Verification code").fill(await code());
+	await page.getByRole("button", { name: "Finish setup", exact: true }).click();
 	await expect(page).toHaveURL(/\/$/);
 	const me = await page.request.get("/api/v1/me");
 	expect(me.status()).toBe(200);
@@ -91,7 +111,7 @@ test("U61 setup and login use real SMTP codes", async ({ page, request }) => {
 
 	await page.clock.fastForward(31_000);
 	await page.goto("/login");
-	await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Sign in to Payload Bay" })).toBeVisible();
 	await page.getByLabel("Email address").fill("browser@example.test");
 	await page.getByRole("button", { name: "Send sign-in code", exact: true }).click();
 	await page.getByLabel("Sign-in code").fill(await code(1));
@@ -135,10 +155,10 @@ test("U62 dashboard hides projects outside inherited access", async ({ page }) =
 	await signInBrowser(page, "viewer@example.test");
 	await page.goto("/");
 	await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
-	await expect(page.getByRole("grid", { name: "Projects", exact: true }).getByRole("row", { name: /Visible project/ })).toBeVisible();
+	await expect(page.getByRole("list", { name: "Projects", exact: true }).getByRole("listitem").filter({ hasText: "Visible project" })).toBeVisible();
 	await expect(page.getByText("Hidden project", { exact: true })).toHaveCount(0);
-	await expect(page.getByRole("button", { name: "Create workspace" })).toHaveCount(0);
-	await expect(page.getByRole("button", { name: "Create project" })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "New workspace" })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "New project" })).toHaveCount(0);
 
 	await page.goto("/projects/" + visible.id + "/members");
 	await expect(page.getByRole("alert").filter({ hasText: "You do not have permission to manage project members." })).toBeVisible();
@@ -168,17 +188,20 @@ test("U63 member editing preserves presets and customized rights", async ({ page
 
 	await page.goto("/admin/members");
 	await expect(page.getByRole("heading", { name: "Instance members" })).toBeVisible();
-	await page.getByRole("button", { name: "Edit permissions for Editable member" }).click();
-	await expect(page.getByRole("dialog")).toBeVisible();
+	await rowAction(page, "Actions for Editable member", "Edit permissions");
+	await expect(page.getByRole("dialog", { name: /^Permissions for / })).toBeVisible();
 	await chooseOption(page.getByRole("button", { name: new RegExp("Role preset") }), "admin");
-	await page.getByRole("dialog").getByRole("button", { name: "Cancel", exact: true }).click();
-	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await page
+		.getByRole("dialog", { name: /^Permissions for / })
+		.getByRole("button", { name: "Cancel", exact: true })
+		.click();
+	await expect(page.getByRole("dialog", { name: /^Permissions for / })).toHaveCount(0);
 	const unchanged = await (await page.request.get("/api/v1/members?scopeType=instance&scopeId=" + me.instanceId)).json();
 	expect(unchanged.find((member: { user_id: string }) => member.user_id === memberId).role_preset).toBe("viewer");
-	await page.getByRole("button", { name: "Edit permissions for Editable member" }).click();
+	await rowAction(page, "Actions for Editable member", "Edit permissions");
 	await page.keyboard.press("Escape");
-	await expect(page.getByRole("dialog")).toHaveCount(0);
-	await page.getByRole("button", { name: "Edit permissions for Editable member" }).click();
+	await expect(page.getByRole("dialog", { name: /^Permissions for / })).toHaveCount(0);
+	await rowAction(page, "Actions for Editable member", "Edit permissions");
 	await chooseOption(page.getByRole("button", { name: new RegExp("Role preset") }), "operator");
 	await expect(page.getByRole("checkbox", { name: "Read event payloads", exact: true })).toBeChecked();
 	await page.getByText("Read event payloads", { exact: true }).click();
@@ -187,7 +210,7 @@ test("U63 member editing preserves presets and customized rights", async ({ page
 	await expect(page.getByRole("checkbox", { name: "Read audit history", exact: true })).toBeChecked();
 	await expect(page.getByLabel("Role preset")).toContainText("Custom");
 	await page.getByRole("button", { name: "Save permissions" }).click();
-	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await expect(page.getByRole("dialog", { name: /^Permissions for / })).toHaveCount(0);
 	const members = await (await page.request.get("/api/v1/members?scopeType=instance&scopeId=" + me.instanceId)).json();
 	const member = members.find((m: { user_id: string }) => m.user_id === memberId);
 	expect(member.role_preset).toBe("custom");
@@ -201,8 +224,9 @@ test("U64 local theme fonts and icons render without remote requests", async ({ 
 	page.on("request", (r) => {
 		if (!["127.0.0.1", "localhost"].includes(new URL(r.url()).hostname)) remote.push(r.url());
 	});
+	await ensureBrowserInstallation(page);
 	await page.goto("/login");
-	await expect(page.getByRole("heading", { name: "Welcome back" })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Sign in to Payload Bay" })).toBeVisible();
 	const theme = await page.evaluate(async () => {
 		await document.fonts.ready;
 		const dark = getComputedStyle(document.body).backgroundColor;
@@ -232,17 +256,26 @@ test("U261 project dashboard configures ingress route and destination", async ({
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Delivery project", slug: "delivery-project" } })).json();
 	await page.goto("/projects/" + project.id);
 	await expect(page.getByRole("heading", { name: "Delivery project", exact: true }), "Project detail must be available").toBeVisible();
-	await page.getByRole("button", { name: "Add destination", exact: true }).click();
-	await page.getByLabel("Name", { exact: true }).fill("Application");
-	await page.getByLabel("Destination URL").fill(process.env.PAB_TEST_HTTP_URL + "/delivery");
-	await page.getByRole("button", { name: "Create destination", exact: true }).click();
-	await expect(page.getByRole("grid", { name: "Destinations", exact: true }).getByRole("row", { name: /Application/ })).toBeVisible();
-	await expect(page.getByRole("grid", { name: "Destinations", exact: true })).toContainText("Default");
-	await page.getByRole("button", { name: "Add ingress route", exact: true }).click();
-	await page.getByLabel("Name", { exact: true }).fill("Stripe");
-	await page.getByRole("button", { name: "Create ingress route", exact: true }).click();
-	await expect(page.getByRole("grid", { name: "Ingress routes", exact: true }).getByRole("row", { name: /Stripe/ })).toBeVisible();
-	await expect(page.getByRole("grid", { name: "Ingress routes", exact: true })).toContainText("Draft");
+	await page.goto("/projects/" + project.id + "/targets");
+	await expect(page.getByRole("heading", { name: "Destinations", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Add script destination", exact: true }).click();
+	const destinationDialog = page.getByRole("dialog", { name: "Add script destination", exact: true });
+	await destinationDialog.getByLabel("Name", { exact: true }).fill("Application");
+	await destinationDialog.getByLabel("URL", { exact: true }).fill(process.env.PAB_TEST_HTTP_URL + "/delivery");
+	await destinationDialog.getByRole("button", { name: "Add script destination", exact: true }).click();
+	await expect(destinationDialog).toHaveCount(0);
+	await expect(page.getByRole("grid", { name: "Script destinations", exact: true }).getByRole("row", { name: /Application/ })).toBeVisible();
+	await expect(page.getByRole("grid", { name: "Script destinations", exact: true })).toContainText("Default for scripts");
+	await page.goto("/projects/" + project.id);
+	await page.getByRole("button", { name: "Create route", exact: true }).click();
+	const routeDialog = page.getByRole("dialog", { name: "New route", exact: true });
+	await routeDialog.getByLabel("Name", { exact: true }).fill("Stripe");
+	await routeDialog.getByRole("button", { name: "Create route", exact: true }).click();
+	await expect(page).toHaveURL(new RegExp("/projects/" + project.id + "/routes/[0-9a-f-]+$"));
+	await expect(page.getByRole("heading", { name: "Stripe", exact: true })).toBeVisible();
+	await page.goto("/projects/" + project.id);
+	await expect(page.getByRole("grid", { name: "Routes", exact: true }).getByRole("row", { name: /Stripe/ })).toBeVisible();
+	await expect(page.getByRole("grid", { name: "Routes", exact: true })).toContainText("Draft");
 	const routes = await (await page.request.get("/api/v1/projects/" + project.id + "/endpoints")).json();
 	expect(routes).toHaveLength(1);
 	const destinations = await (await page.request.get("/api/v1/projects/" + project.id + "/destinations")).json();
@@ -287,7 +320,8 @@ test("U75 copied template remains editable and leaves future copies unchanged", 
 	await page.keyboard.press("ControlOrMeta+A");
 	await page.keyboard.insertText('export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:200,body:"my custom copy"}); }');
 	await page.getByRole("button", { name: "Save draft", exact: true }).click();
-	await expect(page.getByText("Draft saved / Not published", { exact: true })).toBeVisible();
+	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
+	await expect(page.getByText("Not published", { exact: true })).toBeVisible();
 	const saved = await (await page.request.get("/api/v1/endpoints/" + first.id + "/drafts/ingress")).json();
 	expect(saved.body).toContain("my custom copy");
 	expect(saved.body).not.toBe(unverifiedHttpTemplate.source);
@@ -295,7 +329,8 @@ test("U75 copied template remains editable and leaves future copies unchanged", 
 	await chooseOption(page.getByRole("button", { name: new RegExp("Ingress template") }), "unverified");
 	await expect(page.getByRole("textbox", { name: "Ingress code", exact: true })).toBeAttached();
 	await page.getByRole("button", { name: "Save draft", exact: true }).click();
-	await expect(page.getByText("Draft saved / Not published", { exact: true })).toBeVisible();
+	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
+	await expect(page.getByText("Not published", { exact: true })).toBeVisible();
 	const another = await (await page.request.get("/api/v1/endpoints/" + second.id + "/drafts/ingress")).json();
 	expect(another.body.replace(/\s/g, ""), "New template copies must preserve source while applying project formatting").toBe(unverifiedHttpTemplate.source.replace(/\s/g, ""));
 });
@@ -310,15 +345,17 @@ test("U265 route editor binds an encrypted signing secret version", async ({ pag
 	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=code");
 	await chooseOption(page.getByRole("button", { name: new RegExp("Ingress template") }), "hmac");
 	await page.getByRole("link", { name: "Secrets", exact: true }).click();
-	await expect(page.getByRole("button", { name: "Create secret version", exact: true }), "Secret version controls must be available").toBeVisible();
-	await page.getByRole("button", { name: "Create secret version", exact: true }).click();
+	await expect(page.getByRole("button", { name: "New secret", exact: true }), "Secret version controls must be available").toBeVisible();
+	await page.getByRole("button", { name: "New secret", exact: true }).click();
 	await expect(page.getByLabel("Secret key")).toHaveValue("");
 	await page.getByLabel("Secret key").fill("SIGNING_SECRET");
 	await page.getByLabel("Secret value").fill("fixture-private-signing-key");
-	await page.getByRole("dialog").getByRole("button", { name: "Create secret version", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Secret status", exact: true })).toContainText("Secret version created");
-	await expect(page.getByRole("checkbox", { name: "SIGNING_SECRET v1 available in ingress" })).toBeChecked();
-	await expect(page.getByRole("checkbox", { name: "SIGNING_SECRET v1 available in processing" })).toBeChecked();
+	await page.getByRole("dialog", { name: "New secret", exact: true }).getByRole("button", { name: "Create secret", exact: true }).click();
+	await expect(page.getByRole("dialog", { name: "New secret", exact: true })).toHaveCount(0);
+	const signingSecret = page.getByRole("grid", { name: "Secret inventory", exact: true }).getByRole("row", { name: /SIGNING_SECRET/ });
+	await expect(signingSecret).toContainText("Ingress");
+	await expect(signingSecret).toContainText("Processing");
+	await expect(signingSecret).toContainText("v1");
 	await page.getByRole("button", { name: "Save draft", exact: true }).click();
 	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
 	const draft = await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/ingress")).json();
@@ -326,6 +363,41 @@ test("U265 route editor binds an encrypted signing secret version", async ({ pag
 	expect(draft.secret_bindings.SIGNING_SECRET).toBe(versions[0].id);
 	expect(JSON.stringify(draft)).not.toContain("fixture-private-signing-key");
 	expect(JSON.stringify(versions)).not.toContain("fixture-private-signing-key");
+});
+
+test("U116a the delivery alert opens a Needs attention list with the events it counts", async ({ page }) => {
+	const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	const headers = commandHeaders();
+	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Alert workspace", slug: "alert-workspace" } })).json();
+	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Alert project", slug: "alert-project" } })).json();
+	const route = await (await page.request.post("/api/v1/projects/" + project.id + "/endpoints", { headers, data: { name: "Alert route", slug: "alert" } })).json();
+	const published = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: 1, draftVersions: { ingress: 1, processing: 1 } } });
+	const publication = await published.json();
+	const { database } = await import("../../packages/domain/src/db.ts");
+	const pool = database(process.env.DATABASE_URL!);
+	try {
+		// One delivered after a failed attempt, one that ended failed.
+		for (const [state, statuses] of [
+			["succeeded", [500, 204]],
+			["failed_terminal", [500]],
+		] as const) {
+			const event = (await pool.query("INSERT INTO payloadbay.event(endpoint_id,publication_id,original_body,accepted_body,headers,content_type) VALUES($1,$2,$3,$3,'{}','text/plain') RETURNING id", [route.id, publication.id, Buffer.from(state)])).rows[0].id;
+			const execution = (await pool.query('INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id,state,final_result) VALUES($1,$2,$3,$4,\'{"kind":"complete"}\') RETURNING id', [event, route.id, publication.id, state])).rows[0].id;
+			await pool.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation) VALUES($1,'primary','fixture','{}',1)", [execution]);
+			for (const [index, status] of statuses.entries()) await pool.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,started_at,ended_at,status_code) VALUES($1,'primary',$2,1,now()-interval '2 seconds',now()-interval '1 second',$3)", [execution, index + 1, status]);
+		}
+	} finally {
+		await pool.end();
+	}
+
+	await page.goto("/");
+	await expect(page.getByText("1 of 2 events failed in the last 24 hours.", { exact: true })).toBeVisible();
+	await page.getByRole("link", { name: "Review failed events", exact: true }).click();
+	await expect(page).toHaveURL(/\/events\?tab=attention&range=24h/);
+	await expect(page.getByRole("tab", { name: /Needs attention/ })).toHaveAttribute("aria-selected", "true");
+	await expect(page.getByRole("tab", { name: "Needs attention 1", exact: true })).toBeVisible();
+	await expect(page.getByRole("grid", { name: "Stored events", exact: true }).getByRole("row").filter({ hasText: "Alert route" })).toHaveCount(1);
 });
 
 test("U116 event inspector displays HTML payload as escaped text", async ({ page }) => {
@@ -353,72 +425,72 @@ test("U116 event inspector displays HTML payload as escaped text", async ({ page
 		await pool.end();
 	}
 
-	await page.goto("/events");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Event workspace") }), workspace.id);
-	await chooseOption(page.getByRole("button", { name: new RegExp("Event project") }), project.id);
-	await chooseOption(page.getByRole("button", { name: new RegExp("Event route") }), route.id);
-	await page.getByRole("button", { name: /Processing version filter/ }).click();
-	await page.getByRole("option", { name: /^v1\b/ }).click();
-	await page.getByRole("button", { name: "Refresh events", exact: true }).click();
-	await expect(page.getByRole("grid", { name: "Stored events" }), "Event inspection screen must exist").toBeVisible();
-	await page.getByRole("button", { name: /Inspect event/ }).click();
-	await expect(page.getByLabel("Original request body")).toHaveText(body);
-	await expect(page.getByLabel("Accepted event body")).toHaveText(body);
+	await page.goto(`/events?workspace=${workspace.id}&project=${project.id}&route=${route.id}&version=${publication.id}`);
+	const storedEvents = page.getByRole("list", { name: "Stored events", exact: true });
+	await expect(storedEvents, "Event inspection screen must exist").toBeVisible();
+	await storedEvents.getByRole("link").first().click();
+	const inspector = page.getByRole("region", { name: "Event", exact: true });
+	await inspector.getByRole("tab", { name: "Ingress", exact: true }).click();
+	await expect(page.getByLabel("Original request body", { exact: true })).toHaveText(body);
 	await expect(page.locator('img[src="x"]')).toHaveCount(0);
 	expect(await page.evaluate(() => Boolean((globalThis as typeof globalThis & { PAYLOADBAY_ATTACKED?: boolean }).PAYLOADBAY_ATTACKED))).toBe(false);
-	await page.getByRole("tab", { name: "Processing", exact: true }).click();
-	await expect(page.getByLabel("Selected processing attempt")).toContainText("Handler completed");
+	await inspector.getByRole("tab", { name: "Processing", exact: true }).click();
+	await expect(page.getByLabel("Selected processing attempt")).toContainText("Completed");
 	await page.getByRole("button", { name: /Processing attempt/ }).click();
 	await page.getByRole("option", { name: /Attempt 1/ }).click();
 	await expect(page.getByLabel("Selected processing attempt")).toContainText("Synthetic processing failure");
 	await expect(page.getByRole("listbox")).toBeHidden();
 	await page.screenshot({ path: test.info().outputPath("processing-attempt-mobile.png"), animations: "disabled" });
-	await page.getByRole("tab", { name: "Outgoing", exact: true }).click();
+	await inspector.getByRole("tab", { name: "Outgoing", exact: true }).click();
+	const deliveryAttempts = page.getByRole("list", { name: "Delivery attempts", exact: true });
 	await expect(page.getByLabel("Selected delivery attempt")).toContainText("HTTP 204");
-	await expect(page.getByRole("button", { name: /Delivery attempt/ })).toContainText("HTTP 204");
-	await page.getByRole("button", { name: /Delivery attempt/ }).click();
-	await page.getByRole("option", { name: /HTTP 503/ }).click();
-	await expect(page.getByLabel("Delivery response body")).toHaveText("Receiver is offline");
-	await page.getByRole("tab", { name: "Ingress", exact: true }).click();
-	await page.getByRole("tab", { name: "Outgoing", exact: true }).click();
+	await expect(deliveryAttempts.getByRole("button", { name: /HTTP 204/ })).toHaveAttribute("aria-pressed", "true");
+	await deliveryAttempts.getByRole("button", { name: /HTTP 503/ }).click();
+	await expect(page.getByLabel("Delivery response body", { exact: true })).toHaveText("Receiver is offline");
+	await inspector.getByRole("tab", { name: "Ingress", exact: true }).click();
+	await inspector.getByRole("tab", { name: "Outgoing", exact: true }).click();
 	await expect(page.getByLabel("Selected delivery attempt")).toContainText("HTTP 503");
-	await page.getByRole("button", { name: /Delivery attempt/ }).click();
-	await page.getByRole("option", { name: /HTTP 204/ }).click();
+	await deliveryAttempts.getByRole("button", { name: /HTTP 204/ }).click();
 	await expect(page.getByLabel("Selected delivery attempt")).toContainText("HTTP 204");
-	const dialog = page.getByRole("dialog", { name: "Event inspection" });
-	const bounds = await dialog.boundingBox();
+	const bounds = await inspector.boundingBox();
 	expect(bounds!.x).toBeGreaterThanOrEqual(0);
 	expect(bounds!.width).toBeLessThanOrEqual(390);
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 	await page.screenshot({ path: test.info().outputPath("attempt-inspector-mobile.png") });
-	await dialog.getByRole("button", { name: /close/i }).first().click();
-	await expect(page.getByRole("button", { name: "Delivery attempts", exact: true })).toHaveCount(0);
-	await page.getByRole("button", { name: /History status/ }).click();
-	await page.getByRole("option", { name: "Delivery failed", exact: true }).click();
+	await page.getByRole("link", { name: "Back to events", exact: true }).click();
+	await expect(inspector).toHaveCount(0);
+	const filters = page.getByRole("dialog", { name: "Filters", exact: true });
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	await filters.getByRole("group", { name: "Delivery", exact: true }).getByText("Failed", { exact: true }).click();
 	await page.keyboard.press("Escape");
 	// Valid filters with no matching event are an empty result, never a validation error.
-	await expect(page.getByText("No matching entries", { exact: true })).toBeVisible();
-	await page.getByRole("button", { name: /History status/ }).click();
-	await page.getByRole("option", { name: "Delivery failed", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "No events match these filters", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	await filters.getByRole("group", { name: "Delivery", exact: true }).getByText("Failed", { exact: true }).click();
 	await page.keyboard.press("Escape");
-	await expect(page.getByRole("grid", { name: "Stored events" })).toBeVisible();
+	await expect(storedEvents).toBeVisible();
 	const entry = (await (await page.request.get("/api/v1/projects/" + project.id + "/events")).json()).items[0];
 	const originalHistory = await (await page.request.get("/api/v1/events/" + entry.id)).json();
 	const before = originalHistory.executions.length;
-	const selectVisible = page.getByRole("checkbox", { name: "Select visible replayable events", exact: true });
-	await page.locator("label").filter({ has: selectVisible }).click();
-	await expect(selectVisible).toBeChecked();
-	await page.getByRole("button", { name: "Replay selected events", exact: true }).click();
-	const replayDialog = page.getByRole("dialog", { name: "Replay selected events", exact: true });
-	await expect(replayDialog).toContainText("1 selected events");
-	await chooseOption(replayDialog.getByRole("button", { name: new RegExp("Bulk replay version policy") }), "current");
+	// The mobile event cards carry their own selection checkbox.
+	const selectRow = storedEvents.getByRole("listitem").filter({ hasText: "Inspector route" }).getByRole("checkbox");
+	const selectionBar = page.getByRole("toolbar", { name: "Selection", exact: true });
+	await selectRow.press("Space");
+	await expect(selectRow).toBeChecked();
+	await expect(selectionBar).toContainText("1 selected");
+	await selectionBar.getByRole("button", { name: "Replay 1 event…", exact: true }).click();
+	const replayDialog = page.getByRole("dialog", { name: "Replay 1 event", exact: true });
+	await expect(replayDialog).toContainText("Inspector route ×1");
+	await replayDialog.getByText("Active version of each route", { exact: true }).click();
+	await expect(replayDialog.getByRole("radio", { name: /Active version of each route/ })).toBeChecked();
 	await replayDialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(replayDialog).not.toBeVisible();
 	expect((await (await page.request.get("/api/v1/events/" + entry.id)).json()).executions).toHaveLength(before);
-	await page.getByRole("button", { name: "Replay selected events", exact: true }).click();
+	await selectionBar.getByRole("button", { name: "Replay 1 event…", exact: true }).click();
 	await page.keyboard.press("Escape");
 	await expect(replayDialog).not.toBeVisible();
-	await page.getByRole("button", { name: "Replay selected events", exact: true }).click();
-	await replayDialog.getByRole("button", { name: "Queue replay", exact: true }).click();
+	await selectionBar.getByRole("button", { name: "Replay 1 event…", exact: true }).click();
+	await replayDialog.getByRole("button", { name: "Replay 1 event", exact: true }).click();
 	await expect(replayDialog).not.toBeVisible();
 	await expect.poll(async () => (await (await page.request.get("/api/v1/events/" + entry.id)).json()).executions.length).toBe(before + 1);
 	// U158: successful replay creates a separate execution without changing the original.
@@ -427,28 +499,27 @@ test("U116 event inspector displays HTML payload as escaped text", async ({ page
 	expect(replayedHistory.executions[0].replay_of_id).toBe(originalHistory.executions[0].id);
 	expect(replayedHistory.executions[0].state).toBe("queued");
 	expect(replayedHistory.attempts).toEqual(originalHistory.attempts);
-	await page.getByRole("button", { name: "Inspect event " + entry.id.slice(0, 8), exact: true }).click();
-	const replayInspector = page.getByRole("dialog", { name: "Event inspection", exact: true });
-	await replayInspector.getByRole("tab", { name: "Processing", exact: true }).click();
-	await expect(replayInspector.getByText("Handler completed", { exact: true }).last()).toBeVisible();
-	await expect(replayInspector.getByText("Accepted / queued", { exact: true })).toBeVisible();
-	await replayInspector.getByRole("button", { name: "Replay event", exact: true }).click();
+	await storedEvents.getByRole("link").first().click();
+	await inspector.getByRole("tab", { name: "Processing", exact: true }).click();
+	const runs = inspector.getByRole("list", { name: "Runs", exact: true });
+	await expect(runs).toContainText("Completed");
+	await expect(runs).toContainText("Replay");
+	await expect(runs).toContainText("Queued");
+	await inspector.getByRole("button", { name: "Replay…", exact: true }).click();
+	await page.getByRole("dialog", { name: "Replay event", exact: true }).getByRole("button", { name: "Replay event", exact: true }).click();
 	await expect.poll(async () => (await (await page.request.get("/api/v1/events/" + entry.id)).json()).executions.length).toBe(before + 2);
-	await replayInspector.getByRole("button", { name: "Close", exact: true }).click();
-	await expect(replayInspector).toHaveCount(0);
-	await page.getByRole("button", { name: "Select events", exact: true }).click();
-	await page.getByRole("menuitem", { name: "All matching events", exact: true }).click();
-	await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Clear selection", exact: true }).click();
-	await expect(page.getByText("0 selected", { exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Select events", exact: true }).click();
-	await page.getByRole("menuitem", { name: "Choose status and version…", exact: true }).click();
-	const selection = page.getByRole("dialog", { name: "Select events by status and version", exact: true });
-	await chooseOption(selection.getByRole("button", { name: new RegExp("Selection status") }), "delivered");
-	await selection.getByRole("button", { name: "Select matching events", exact: true }).click();
-	await expect(selection).toHaveCount(0);
-	await expect(page.getByRole("button", { name: /Inspect event/ })).toHaveCount(1);
-	await expect(page.getByText("1 selected", { exact: true })).toBeVisible();
+	await page.getByRole("link", { name: "Back to events", exact: true }).click();
+	await expect(inspector).toHaveCount(0);
+	// The checkbox input is visually hidden; a pointer click lands on its visible control.
+	await selectRow.locator('xpath=ancestor::*[@data-slot="checkbox"][1]').click();
+	await expect(selectRow).toBeChecked();
+	await expect(selectionBar).toContainText("1 selected");
+	await selectionBar.getByRole("button", { name: "Clear", exact: true }).click();
+	await expect(selectionBar).toHaveCount(0);
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	await filters.getByRole("group", { name: "Delivery", exact: true }).getByText("Delivered", { exact: true }).click();
+	await page.keyboard.press("Escape");
+	await expect(storedEvents.getByRole("link")).toHaveCount(1);
 });
 
 test("U275 stored event appears through authenticated live updates", async ({ page }) => {
@@ -481,7 +552,7 @@ test("U275 stored event appears through authenticated live updates", async ({ pa
 	}
 
 	await expect(page.getByRole("grid", { name: "Stored events" }), "Committed events must appear without manual refresh").toBeVisible({ timeout: 6000 });
-	await expect(page.getByRole("button", { name: /Inspect event/ })).toHaveCount(1);
+	await expect(page.getByRole("grid", { name: "Stored events" }).getByRole("row").filter({ hasText: "Live route" })).toHaveCount(1);
 });
 
 test("U276 administrator opens and personally dismisses runtime advice", async ({ page }) => {
@@ -492,7 +563,7 @@ test("U276 administrator opens and personally dismisses runtime advice", async (
 	await page.getByRole("button", { name: "Notifications", exact: true }).click();
 	await page.getByRole("button", { name: "Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await expect(page.getByText(/configured to start with a hardened container runtime/)).toBeVisible();
-	await page.getByRole("button", { name: "Dismiss notification Scripts run under gVisor (runsc) containment", exact: true }).click();
+	await page.getByRole("button", { name: "Acknowledge notification Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await expect(page.getByRole("dialog", { name: "Notifications", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
 	await page.reload();
 	await page.getByRole("button", { name: "Notifications", exact: true }).click();
@@ -506,8 +577,9 @@ test("U292a shared helpers preserve immutable revisions when edited and copied",
 	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Code workspace", slug: "code-workspace" } })).json();
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Code project", slug: "code-project" } })).json();
 	await page.goto("/code/project/" + project.id);
-	await expect(page.getByRole("heading", { name: "Code and middleware", exact: true }), "Code management page must be available").toBeVisible();
-	await page.getByRole("button", { name: "Create helper", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Shared code", exact: true }), "Code management page must be available").toBeVisible();
+	await page.getByRole("button", { name: "New", exact: true }).click();
+	await page.getByRole("menuitem", { name: "New helper", exact: true }).click();
 	await page.getByLabel("Helper name", { exact: true }).fill("Messages");
 	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 	const code = page.getByRole("textbox", { name: "Shared helper code", exact: true });
@@ -516,25 +588,23 @@ test("U292a shared helpers preserve immutable revisions when edited and copied",
 	await page.evaluate(() => navigator.clipboard.writeText('export function message(){return "shared";}'));
 	await page.keyboard.press("ControlOrMeta+V");
 	await expect(page.locator(".monaco-editor .view-lines")).toContainText("shared");
-	await page.getByRole("button", { name: "Save helper version", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Code status", exact: true })).toContainText("Saved a new immutable helper version");
-	await expect(page.getByRole("row").filter({ hasText: "Messages" }).first()).toBeVisible();
-	await page.getByRole("button", { name: "Edit as new version", exact: true }).click();
-	await expect(page.getByRole("dialog")).toBeVisible();
-	await page.keyboard.press("Escape");
-	await expect(page.getByRole("dialog")).toHaveCount(0);
-	await page.getByRole("button", { name: "Edit as new version", exact: true }).click();
+	await page.getByRole("button", { name: "Save as v1", exact: true }).click();
+	await expect(page.getByText("Saved as v1", { exact: true })).toBeVisible();
+	const helperFile = page.getByRole("region", { name: "Helpers", exact: true }).getByRole("button", { name: /Messages/ });
+	await expect(helperFile).toBeVisible();
+	await expect(page.getByRole("button", { name: "Save as v2", exact: true })).toBeVisible();
 	await code.focus();
 	await page.keyboard.press("ControlOrMeta+A");
 	await page.evaluate(() => navigator.clipboard.writeText('export function message(){return "shared v2";}'));
 	await page.keyboard.press("ControlOrMeta+V");
 	await expect(page.locator(".monaco-editor .view-lines")).toContainText("shared v2");
 	await page.keyboard.press("ControlOrMeta+s");
-	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await expect(page.getByText("Saved as v2", { exact: true })).toBeVisible();
 	const helperVersions = await (await page.request.get("/api/v1/shared-code?scopeType=project&scopeId=" + project.id)).json();
 	const newestHelper = await (await page.request.get("/api/v1/shared-code/" + helperVersions[0].id)).json();
 	expect(newestHelper.source).toContain("shared v2");
-	await page.getByRole("row").filter({ hasText: "Messages" }).first().getByRole("button", { name: "Copy helper Messages", exact: true }).click();
+	await page.getByRole("button", { name: "Actions for Messages", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Copy to Code project", exact: true }).click();
 	await expect.poll(async () => (await (await page.request.get("/api/v1/shared-code?scopeType=project&scopeId=" + project.id)).json())[0].originRevisionId).toBe(newestHelper.id);
 	const copiedHelpers = await (await page.request.get("/api/v1/shared-code?scopeType=project&scopeId=" + project.id)).json();
 	const copiedSource = await (await page.request.get("/api/v1/shared-code/" + copiedHelpers[0].id)).json();
@@ -550,30 +620,28 @@ test("U292b middleware editing and ordering preserve their saved configuration",
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Middleware controls", slug: "middleware-controls" } })).json();
 	await page.goto("/code/project/" + project.id);
 
-	await page.getByRole("tab", { name: "Middleware", exact: true }).click();
-	await page.getByRole("button", { name: "Create middleware", exact: true }).click();
+	await page.getByRole("button", { name: "New", exact: true }).click();
+	await page.getByRole("menuitem", { name: "New middleware", exact: true }).click();
 	await page.getByLabel("Middleware name", { exact: true }).fill("Project policy");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Middleware stage") }), "ingress");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Middleware stage") }), "processing");
-	await page.getByRole("textbox", { name: /^Position/ }).fill("5");
-	await page.getByRole("textbox", { name: /^Position/ }).press("Tab");
-	await page.getByRole("textbox", { name: /^Position/ }).fill("0");
-	await page.getByRole("textbox", { name: /^Position/ }).press("Tab");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Middleware failure behavior") }), "optional");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Middleware failure behavior") }), "required");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Middleware child overrides") }), "forbidden");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Middleware required failure outcome") }), "fail");
+	await chooseOption(page.getByRole("button", { name: /Stage/ }), "ingress");
+	await chooseOption(page.getByRole("button", { name: /Stage/ }), "processing");
+	await page.getByRole("textbox", { name: "Position", exact: true }).fill("5");
+	await page.getByRole("textbox", { name: "Position", exact: true }).press("Tab");
+	await page.getByRole("textbox", { name: "Position", exact: true }).fill("0");
+	await page.getByRole("textbox", { name: "Position", exact: true }).press("Tab");
+	await chooseOption(page.getByRole("button", { name: /If it fails/ }), "optional");
+	await chooseOption(page.getByRole("button", { name: /If it fails/ }), "required-fail");
+	await chooseOption(page.getByRole("button", { name: /Child overrides/ }), "forbidden");
 	await expect(page.locator(".monaco-editor .view-lines").first()).toContainText("ProcessingMiddlewareContext");
-	await page.getByRole("button", { name: "Save middleware", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Code status", exact: true })).toContainText("Middleware saved");
+	await page.getByRole("button", { name: "Create middleware", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Project policy", exact: true })).toBeVisible();
+	await expect(page.getByText("Saved", { exact: true })).toBeVisible();
 	const bindings = await (await page.request.get("/api/v1/middleware?scopeType=project&scopeId=" + project.id)).json();
 	expect(bindings).toHaveLength(1);
 	expect(bindings[0].scope.id).toBe(project.id);
 	expect(bindings[0].stage).toBe("processing");
 	expect(bindings[0].overridePolicy).toBe("forbidden");
 	expect(bindings[0].requiredAction).toBe("fail");
-	await expect(page.getByRole("grid", { name: "Middleware execution order" })).toBeVisible();
 	const secondResponse = await page.request.post("/api/v1/middleware", {
 		headers,
 		data: {
@@ -588,14 +656,23 @@ test("U292b middleware editing and ordering preserve their saved configuration",
 	});
 	expect(secondResponse.ok()).toBe(true);
 	await page.reload();
-	await page.getByRole("tab", { name: "Middleware", exact: true }).click();
+	const processingFiles = page.getByRole("region", { name: "Processing middleware", exact: true });
+	await processingFiles
+		.getByRole("button", { name: /Second policy/ })
+		.last()
+		.click();
+	await expect(page.getByRole("heading", { name: "Second policy", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Move Second policy up", exact: true }).click();
 	await expect.poll(async () => (await (await page.request.get("/api/v1/middleware?scopeType=project&scopeId=" + project.id)).json())[0].name).toBe("Second policy");
 	await page.getByRole("button", { name: "Move Second policy down", exact: true }).click();
 	await expect.poll(async () => (await (await page.request.get("/api/v1/middleware?scopeType=project&scopeId=" + project.id)).json())[0].name).toBe("Project policy");
-	await page.getByRole("button", { name: "Edit middleware Project policy", exact: true }).click();
+	await processingFiles
+		.getByRole("button", { name: /Project policy/ })
+		.last()
+		.click();
+	await expect(page.getByRole("heading", { name: "Project policy", exact: true })).toBeVisible();
 	await page.getByLabel("Middleware name", { exact: true }).fill("Updated project policy");
-	await page.getByRole("button", { name: "Save middleware", exact: true }).click();
+	await page.getByRole("button", { name: "Save", exact: true }).click();
 	await expect.poll(async () => (await (await page.request.get("/api/v1/middleware?scopeType=project&scopeId=" + project.id)).json())[0].name).toBe("Updated project policy");
 });
 
@@ -631,7 +708,12 @@ test("U83 route editor binds helper version and supports editable file imports",
 	await page.keyboard.press("ControlOrMeta+A");
 	await page.keyboard.insertText('import { message } from "@shared/');
 	await page.keyboard.press("ControlOrMeta+Space");
-	await expect(page.getByRole("option", { name: /@shared\/Messages/ }).first()).toBeVisible();
+	await expect(
+		page
+			.getByRole("listbox", { name: "Suggest" })
+			.getByRole("option", { name: /@shared\/Messages/ })
+			.first(),
+	).toBeVisible();
 	await page.keyboard.press("Escape");
 	await code.focus();
 	await page.keyboard.press("ControlOrMeta+A");
@@ -639,22 +721,28 @@ test("U83 route editor binds helper version and supports editable file imports",
 	await page.keyboard.press("ControlOrMeta+Home");
 	for (let index = 0; index < 9; index++) await page.keyboard.press("ArrowRight");
 	await page.keyboard.press("ControlOrMeta+Space");
-	await expect(page.getByRole("option", { name: /^message\b/ }).first()).toBeVisible();
+	await expect(
+		page
+			.getByRole("listbox", { name: "Suggest" })
+			.getByRole("option", { name: /^message\b/ })
+			.first(),
+	).toBeVisible();
 	await page.keyboard.press("Escape");
 	await code.focus();
 	await page.keyboard.press("ControlOrMeta+A");
 	await page.keyboard.insertText('import { message } from "@shared/Messages";\nexport async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:200,body:message()}); }\nexport async function GET(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:200,body:"ready"}); }');
-	await page.getByRole("button", { name: "Publish", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Script status", exact: true })).toContainText("Published", { timeout: 20000 });
+	await page.getByRole("link", { name: "Review and publish", exact: true }).click();
+	await page.getByRole("button", { name: "Publish v1", exact: true }).click();
+	await expect(page.getByRole("alertdialog", { name: "Published v1", exact: true })).toBeVisible({ timeout: 20000 });
 	const endpoint = await (await page.request.get("/api/v1/endpoints/" + route.id)).json();
 	const response = await page.request.post(endpoint.ingressUrl, { data: "fixture" });
 	expect(response.status()).toBe(200);
 	expect(await response.text()).toBe("from shared helper");
 	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/ingress")).json()).shared_bindings.Messages).toBe(helper.id);
-	await page.getByRole("link", { name: "Playground", exact: true }).click();
+	await page.getByRole("complementary", { name: "Dashboard navigation sidebar", exact: true }).getByRole("link", { name: "Playground", exact: true }).click();
 	await chooseOption(page.getByRole("button", { name: new RegExp("HTTP method") }), "GET");
-	await page.getByRole("button", { name: "Send request", exact: true }).click();
-	await expect(page.getByText("HTTP 200", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Send", exact: true }).click();
+	await expect(page.getByText("200 OK", { exact: true })).toBeVisible();
 	await expect(page.getByText("ready", { exact: true })).toBeVisible();
 });
 
@@ -665,9 +753,9 @@ test("U293 project navigation opens scoped code management", async ({ page }) =>
 	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Navigation workspace", slug: "navigation-workspace" } })).json();
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Navigation project", slug: "navigation-project" } })).json();
 	await page.goto("/projects/" + project.id);
-	await page.getByRole("link", { name: "Code and middleware", exact: true }).click();
+	await page.getByRole("complementary", { name: "Dashboard navigation sidebar", exact: true }).getByRole("link", { name: "Shared code", exact: true }).click();
 	await expect(page).toHaveURL(new RegExp("/code/project/" + project.id + "$"));
-	await expect(page.getByRole("heading", { name: "Code and middleware", exact: true })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Shared code", exact: true })).toBeVisible();
 });
 
 test("U296 project member navigation uses project scope", async ({ page }) => {
@@ -677,8 +765,9 @@ test("U296 project member navigation uses project scope", async ({ page }) => {
 	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Member workspace", slug: "member-workspace" } })).json();
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Member project", slug: "member-project" } })).json();
 	await page.goto("/projects/" + project.id);
-	await page.getByRole("link", { name: "Project members", exact: true }).click();
-	await expect(page.getByRole("heading", { name: "Project members", exact: true }), "Project member page must exist").toBeVisible();
+	await page.getByRole("complementary", { name: "Dashboard navigation sidebar", exact: true }).getByRole("link", { name: "Members", exact: true }).click();
+	await expect(page).toHaveURL(new RegExp("/projects/" + project.id + "/members$"));
+	await expect(page.getByRole("heading", { name: "Members", exact: true }), "Project member page must exist").toBeVisible();
 	await expect(page.getByRole("rowheader", { name: /Browser owner/ })).toBeVisible();
 	await expect(page.getByRole("heading", { name: "Instance members", exact: true })).toHaveCount(0);
 	await page.getByRole("navigation", { name: "Breadcrumbs", exact: true }).locator(`a[href="/projects/${project.id}"]`).click();
@@ -694,10 +783,10 @@ test("U299 action feedback appears in toasts instead of inline boxes", async ({ 
 	const route = await (await page.request.post("/api/v1/projects/" + project.id + "/endpoints", { headers, data: { name: "Toast route", slug: "toast-route" } })).json();
 	await page.goto("/projects/" + project.id + "/routes/" + route.id);
 	await page.getByRole("button", { name: "Pause delivery", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Script status", exact: true }), "Completed delivery commands use a toast").toBeVisible();
-	await expect(page.locator("main").getByRole("status", { name: "Script status" })).toHaveCount(0);
+	await expect(page.getByRole("alertdialog", { name: "Delivery paused", exact: true }), "Completed delivery commands use a toast").toBeVisible();
+	await expect(page.locator("main").getByRole("status", { name: "Delivery paused" })).toHaveCount(0);
 	await page.getByRole("button", { name: "Resume delivery", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Script status", exact: true })).toHaveCount(1);
+	await expect(page.getByRole("alertdialog", { name: "Delivery resumed", exact: true })).toHaveCount(1);
 });
 
 test("U300 route editor tests unsaved ingress with synthetic fixture", async ({ page }) => {
@@ -717,9 +806,9 @@ test("U300 route editor tests unsaved ingress with synthetic fixture", async ({ 
 	await chooseOption(page.getByRole("button", { name: new RegExp("Synthetic HTTP method") }), "PATCH");
 	await chooseOption(page.getByRole("button", { name: new RegExp("Body format") }), "plaintext");
 	for (const [tab, label, value] of [
-		["Body", "Synthetic request body", "hello"],
+		["Payload", "Synthetic request body", "hello"],
 		["Headers", "Synthetic headers", '{"x-review":"review"}'],
-		["Sample secrets", "Synthetic secrets", '{"MODE":"synthetic"}'],
+		["Secrets", "Synthetic secrets", '{"MODE":"synthetic"}'],
 	]) {
 		await page.getByRole("tab", { name: tab, exact: true }).click();
 		const editor = page.getByRole("textbox", { name: label, exact: true });
@@ -729,13 +818,12 @@ test("U300 route editor tests unsaved ingress with synthetic fixture", async ({ 
 		await page.keyboard.press("ControlOrMeta+V");
 	}
 
-	await page.getByRole("tab", { name: "Checks", exact: true }).click();
-	await chooseOption(page.getByRole("button", { name: new RegExp("Expected decision") }), "respondOnly");
-	await page.getByRole("combobox", { name: "Expected HTTP status", exact: true }).fill("200");
+	await chooseOption(page.getByRole("button", { name: new RegExp("Ingress decision") }), "respondOnly");
+	await page.getByRole("combobox", { name: "HTTP status", exact: true }).fill("200");
 	await page.getByLabel("Response body contains", { exact: true }).fill("synthetic:hello");
-	await page.getByRole("button", { name: "Test ingress (dry)", exact: true }).click();
+	await page.getByRole("button", { name: "Run test", exact: true }).click();
 	await expect(page.getByLabel("Synthetic test result", { exact: true })).toContainText("synthetic:hello:review:configured", { timeout: 20000 });
-	await expect(page.getByLabel("Synthetic test result", { exact: true })).toContainText("3/3 checks passed");
+	await expect(page.getByLabel("Synthetic test result", { exact: true })).toContainText("Passed · 3 of 3 checks");
 	await expect(page.locator('[data-slot="toast"]').filter({ hasText: "Synthetic test completed" })).toHaveCount(0);
 	await chooseOption(page.getByRole("button", { name: new RegExp("Log level") }), "warn");
 	await expect(page.getByLabel("Synthetic test result", { exact: true })).toContainText("Review warning");
@@ -744,7 +832,7 @@ test("U300 route editor tests unsaved ingress with synthetic fixture", async ({ 
 	await expect(page.getByText("No logs match these filters.", { exact: true })).toBeVisible();
 	await page.getByRole("textbox", { name: "Search execution logs", exact: true }).clear();
 	await chooseOption(page.getByRole("button", { name: new RegExp("Script stage") }), "processing");
-	await page.getByRole("button", { name: "Test processing (dry)", exact: true }).click();
+	await page.getByRole("button", { name: "Run test", exact: true }).click();
 	await expect(page.getByLabel("Synthetic test result", { exact: true })).toContainText("complete", { timeout: 20000 });
 	const saved = await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/ingress")).json();
 	expect(saved.version).toBe(1);
@@ -762,10 +850,10 @@ test("U300 route editor tests unsaved ingress with synthetic fixture", async ({ 
 	await prompt.dismiss();
 	await cancelledReload;
 	await expect(page).toHaveURL(new RegExp("/projects/" + project.id + "/routes/" + route.id));
-	await page.getByRole("button", { name: "Search pages and resources", exact: true }).click();
+	await page.getByRole("button", { name: "Search or jump to", exact: true }).click();
 	const search = page.getByRole("dialog", { name: "Search pages and resources", exact: true });
-	await search.getByPlaceholder("Search pages and resources…").fill("Test project");
-	await search.getByRole("menuitem", { name: "Test project / Project Jump to", exact: true }).click();
+	await search.getByRole("searchbox", { name: "Search pages and resources", exact: true }).fill("Test project");
+	await search.getByRole("menuitem").filter({ hasText: "Project · Test workspace" }).click();
 	await expect(page.getByRole("heading", { name: "Discard unsaved changes?", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Keep editing", exact: true }).click();
 	await expect(page).toHaveURL(new RegExp("/projects/" + project.id + "/routes/" + route.id));
@@ -791,12 +879,13 @@ test("U301 code creation follows workspace and project page scope", async ({ pag
 	await page.goto("/code/project/" + project.id);
 	await expect(page.getByLabel("Code scope", { exact: true })).toHaveCount(0);
 	await expect(page.getByRole("navigation", { name: "Breadcrumbs", exact: true }).getByRole("link", { name: "Scope project", exact: true })).toBeVisible();
-	await expect(page.getByText("Scope: this project", { exact: true })).toHaveCount(0);
+	await expect(page.getByRole("heading", { name: "No shared code in Scope project", exact: true })).toBeVisible();
 	await page.goto("/code/workspace/" + workspace.id);
-	await expect(page.getByRole("button", { name: "Create helper", exact: true })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "No shared code in Scope workspace", exact: true })).toBeVisible();
+	await expect(page.getByRole("button", { name: /^New helper/ })).toBeVisible();
 	await expect(page.getByLabel("Code scope", { exact: true })).toHaveCount(0);
 	await page.goto("/code/project/" + project.id);
-	await expect(page.getByRole("button", { name: "Create helper", exact: true })).toBeVisible();
+	await expect(page.getByRole("button", { name: /^New helper/ })).toBeVisible();
 });
 
 test("U302 repeated saves retain a clear saved state without redundant toasts", async ({ page }) => {
@@ -808,10 +897,12 @@ test("U302 repeated saves retain a clear saved state without redundant toasts", 
 	const route = await (await page.request.post("/api/v1/projects/" + project.id + "/endpoints", { headers, data: { name: "Repeat route", slug: "repeat-route" } })).json();
 	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=code");
 	await page.getByRole("button", { name: "Save draft", exact: true }).click();
-	await expect(page.getByText("Draft saved / Not published", { exact: true })).toBeVisible();
+	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
+	await expect(page.getByText("Not published", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Save draft", exact: true }).click();
-	await expect(page.getByText("Draft saved / Not published", { exact: true })).toBeVisible();
-	await expect(page.getByRole("alertdialog", { name: "Script status", exact: true })).toHaveCount(0);
+	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
+	await expect(page.getByText("Not published", { exact: true })).toBeVisible();
+	await expect(page.getByRole("alertdialog")).toHaveCount(0);
 });
 
 test("U131 inherited middleware shows provenance and copies a local override", async ({ page }) => {
@@ -848,21 +939,24 @@ test("U131 inherited middleware shows provenance and copies a local override", a
 	});
 	expect(locked.status()).toBe(200);
 	await page.goto("/code/project/" + project.id);
-	await page.getByRole("tab", { name: "Middleware", exact: true }).click();
-	const inherited = page.getByRole("row").filter({ has: page.getByRole("heading", { name: "Parent policy", exact: true }) });
-	await expect(inherited, "Inherited scope must be visible").toContainText("workspace / Policy workspace");
-	await expect(inherited).toContainText("Inherited");
-	await expect(inherited.getByRole("button", { name: "Edit middleware", exact: true })).toHaveCount(0);
-	await expect(
-		page
-			.getByRole("row")
-			.filter({ has: page.getByRole("heading", { name: "Locked policy", exact: true }) })
-			.getByRole("button", { name: "Create local override", exact: true }),
-	).toHaveCount(0);
-	await inherited.getByRole("button", { name: "Create local override", exact: true }).click();
+	const processingFiles = page.getByRole("region", { name: "Processing middleware", exact: true });
+	const inherited = processingFiles.getByRole("button", { name: /Parent policy/ });
+	await expect(inherited, "Inherited scope must be visible").toContainText("Policy workspace");
+	await expect(inherited.getByLabel("Inherited", { exact: true })).toBeVisible();
+	await processingFiles.getByRole("button", { name: /Locked policy/ }).click();
+	await expect(page.getByRole("heading", { name: "Locked policy", exact: true })).toBeVisible();
+	// The header chip and the settings panel both say so.
+	await expect(page.getByText("Read-only", { exact: true }).first()).toBeVisible();
+	// A tooltip trigger wraps the disabled button to explain why.
+	await expect(page.locator('button[data-slot="button"]', { hasText: "Fork to edit" })).toBeDisabled();
+	await inherited.click();
+	await expect(page.getByRole("heading", { name: "Parent policy", exact: true })).toBeVisible();
+	await expect(page.getByLabel("Middleware name", { exact: true })).toHaveCount(0);
+	await page.locator('button[data-slot="button"]', { hasText: "Fork to edit" }).click();
 	await page.getByLabel("Middleware name", { exact: true }).fill("Local policy");
-	await page.getByRole("button", { name: "Save middleware", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Code status", exact: true })).toContainText("Middleware saved", { timeout: 20000 });
+	await page.getByRole("button", { name: "Save copy", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Local policy", exact: true })).toBeVisible({ timeout: 20000 });
+	await expect(page.getByText("Saved", { exact: true })).toBeVisible();
 	const bindings = await (await page.request.get("/api/v1/middleware?scopeType=project&scopeId=" + project.id)).json();
 	const local = bindings.find((binding: any) => binding.name === "Local policy");
 	expect(local.scope.id).toBe(project.id);
@@ -886,48 +980,57 @@ test("U305 project dashboard configures explicit route failure notifications", a
 	await expect(page.getByRole("link", { name: "Notification rules", exact: true }), "Project notification configuration must be discoverable").toBeVisible();
 	await page.getByRole("button", { name: "Notifications", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Notifications", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Dismiss notification Scripts run under gVisor (runsc) containment", exact: true }).click();
+	await page.getByRole("button", { name: "Acknowledge notification Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await expect(page.getByRole("dialog", { name: "Notifications", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await page.getByRole("link", { name: "Notification rules", exact: true }).click();
-	await expect(page.getByRole("heading", { name: "No failure notification rules", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Create notification rule", exact: true }).click();
-	const enabled = page.getByRole("switch", { name: "Enable failure notifications", exact: true });
-	await expect(enabled).not.toBeChecked();
-	await page.getByText("Enable failure notifications", { exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Recommended rule", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "New rule", exact: true }).click();
+	const ruleDialog = page.getByRole("dialog", { name: "New notification rule", exact: true });
+	const enabled = ruleDialog.getByRole("switch", { name: "Active", exact: true });
 	await expect(enabled).toBeChecked();
-	await chooseOption(page.getByRole("button", { name: new RegExp("Rule ingress route") }), route.id);
-	await chooseOption(page.getByRole("button", { name: new RegExp("Rule destination") }), destination.id);
-	await page.getByRole("textbox", { name: /^Failure threshold/ }).fill("3");
-	await page.getByRole("textbox", { name: /^Window in seconds/ }).fill("120");
-	await page.getByRole("textbox", { name: /^Cooldown in seconds/ }).fill("30");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Rule severity") }), "critical");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Rule recovery policy") }), "manual");
-	await page.getByRole("button", { name: "Save notification rule", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Notification rule status", exact: true })).toContainText("Notification rule saved");
+	await chooseOption(ruleDialog.getByRole("button", { name: /Route/ }), route.id);
+	await chooseOption(ruleDialog.getByRole("button", { name: /Destination/ }), destination.id);
+	await ruleDialog.getByRole("textbox", { name: "Failed operations", exact: true }).fill("3");
+	await chooseOption(ruleDialog.getByRole("button", { name: /Time window/ }), "600");
+	await chooseOption(ruleDialog.getByRole("button", { name: /Repeat at most every/ }), "900");
+	await ruleDialog.getByRole("tab", { name: "Error", exact: true }).click();
+	await chooseOption(ruleDialog.getByRole("button", { name: /Resolve/ }), "manual");
+	await ruleDialog.getByRole("button", { name: "Create rule", exact: true }).click();
+	await expect(ruleDialog).toHaveCount(0);
 	let rules = await (await page.request.get("/api/v1/projects/" + project.id + "/notification-rules")).json();
 	expect(rules).toHaveLength(1);
 	expect(rules[0].count).toBe(3);
-	expect(rules[0].windowSeconds).toBe(120);
-	expect(rules[0].cooldownSeconds).toBe(30);
+	expect(rules[0].windowSeconds).toBe(600);
+	expect(rules[0].cooldownSeconds).toBe(900);
 	expect(rules[0].severity).toBe("critical");
 	expect(rules[0].recoveryPolicy).toBe("manual");
 	expect(rules[0].enabled).toBe(true);
 	expect(rules[0].endpointId).toBe(route.id);
 	expect(rules[0].destinationId).toBe(destination.id);
-	await page.getByRole("button", { name: "Edit rule", exact: true }).click();
-	await expect(page.getByRole("textbox", { name: /^Failure threshold/ })).toHaveValue("3");
-	await expect(page.getByRole("button", { name: /Rule severity/ })).toContainText("Critical");
-	await page.getByRole("button", { name: "Cancel", exact: true }).click();
+
+	const editRule = async () => {
+		await page
+			.getByRole("grid", { name: "Notification rules", exact: true })
+			.getByRole("button", { name: /^Actions for / })
+			.click();
+		await page.getByRole("menuitem", { name: "Edit rule", exact: true }).click();
+	};
+
+	const editDialog = page.getByRole("dialog", { name: "Edit notification rule", exact: true });
+	await editRule();
+	await expect(editDialog.getByRole("textbox", { name: "Failed operations", exact: true })).toHaveValue("3");
+	await expect(editDialog.getByRole("tab", { name: "Error", exact: true })).toHaveAttribute("aria-selected", "true");
+	await editDialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(page.getByRole("dialog")).toHaveCount(0);
-	await page.getByRole("button", { name: "Edit rule", exact: true }).click();
+	await editRule();
 	await page.keyboard.press("Escape");
 	await expect(page.getByRole("dialog")).toHaveCount(0);
-	await page.getByRole("button", { name: "Edit rule", exact: true }).click();
-	await page.getByText("Enable failure notifications", { exact: true }).click();
-	await expect(enabled).not.toBeChecked();
-	await page.getByRole("button", { name: "Save notification rule", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Notification rule status", exact: true })).toContainText("Notification rule saved");
+	await editRule();
+	await editDialog.getByText("Active", { exact: true }).click();
+	await expect(editDialog.getByRole("switch", { name: "Active", exact: true })).not.toBeChecked();
+	await editDialog.getByRole("button", { name: "Save rule", exact: true }).click();
+	await expect(editDialog).toHaveCount(0);
 	rules = await (await page.request.get("/api/v1/projects/" + project.id + "/notification-rules")).json();
 	expect(rules[0].enabled).toBe(false);
 	expect(rules[0].version).toBe(2);
@@ -943,14 +1046,14 @@ test("U307 route editor pauses and resumes delivery with versioned commands", as
 	await page.goto("/projects/" + project.id + "/routes/" + route.id);
 	await expect(page.getByRole("button", { name: "Pause delivery", exact: true }), "Delivery controls must be available").toBeVisible();
 	await page.getByRole("button", { name: "Pause delivery", exact: true }).click();
-	await expect(page.getByLabel("Delivery state", { exact: true })).toContainText("ingress still accepts events");
-	await expect(page.getByRole("alertdialog", { name: "Script status", exact: true })).toContainText("Delivery paused");
+	await expect(page.getByLabel("Delivery state", { exact: true })).toContainText("Delivery paused · requests are still received");
+	await expect(page.getByRole("alertdialog", { name: "Delivery paused", exact: true })).toBeVisible();
 	let stored = await (await page.request.get("/api/v1/endpoints/" + route.id)).json();
 	expect(stored.paused).toBe(true);
 	expect(stored.version).toBe(2);
 	await page.getByRole("button", { name: "Resume delivery", exact: true }).click();
 	await expect(page.getByLabel("Delivery state", { exact: true })).toContainText("Not receiving events until published");
-	await expect(page.getByRole("alertdialog", { name: "Script status", exact: true })).toContainText("Delivery resumed");
+	await expect(page.getByRole("alertdialog", { name: "Delivery resumed", exact: true })).toBeVisible();
 	stored = await (await page.request.get("/api/v1/endpoints/" + route.id)).json();
 	expect(stored.paused).toBe(false);
 	expect(stored.version).toBe(3);
@@ -972,16 +1075,27 @@ test("account registers a passkey, signs in with it and removes it", async ({ pa
 		},
 	});
 	await page.goto("/account");
-	await page.getByLabel("Passkey name").fill("Review device");
 	await page.getByRole("button", { name: "Add passkey", exact: true }).click();
-	await expect(page.getByRole("grid", { name: "Your passkeys" })).toContainText("Review device");
+	const addPasskey = page.getByRole("dialog", { name: "Add passkey", exact: true });
+	await addPasskey.getByLabel("Passkey name").fill("Review device");
+	await addPasskey.getByRole("button", { name: "Add passkey", exact: true }).click();
+	await expect(addPasskey).toHaveCount(0);
+	await expect(page.getByRole("list", { name: "Your passkeys" })).toContainText("Review device");
 	await page.getByRole("button", { name: "Account menu" }).click();
 	await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
 	await expect(page).toHaveURL(/\/login$/);
-	await page.getByRole("button", { name: "Sign in with a passkey", exact: true }).click();
+	// The virtual authenticator answers the email field's passkey autofill at once, so sign-in can finish before the button is pressed.
+	await page
+		.getByRole("button", { name: "Sign in with a passkey", exact: true })
+		.click({ timeout: 3000 })
+		.catch(() => undefined);
 	await expect(page).toHaveURL(/\/$/);
 	await page.goto("/account");
-	await page.getByRole("button", { name: "Remove passkey Review device", exact: true }).click();
+	await page.getByRole("button", { name: "Actions for Review device", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Remove passkey", exact: true }).click();
+	const removePasskey = page.getByRole("alertdialog", { name: "Remove Review device?", exact: true });
+	await removePasskey.getByRole("button", { name: "Remove passkey", exact: true }).click();
+	await expect(removePasskey).toHaveCount(0);
 	await expect(page.getByText("No passkeys registered yet.", { exact: true })).toBeVisible();
 });
 
@@ -992,9 +1106,12 @@ test("project invitations remain pending until the recipient signs in and accept
 	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Invitation workspace", slug: "invitation-workspace" } })).json();
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Invited project", slug: "invited-project" } })).json();
 	await page.goto("/projects/" + project.id + "/members");
-	await page.getByRole("button", { name: "Invite someone", exact: true }).click();
-	await page.getByLabel("Email address").fill("invited-reviewer@example.test");
-	await page.getByRole("button", { name: "Send invitation", exact: true }).click();
+	await page.getByRole("button", { name: "Invite member", exact: true }).click();
+	const inviteDialog = page.getByRole("dialog", { name: "Invite to Invited project", exact: true });
+	await inviteDialog.getByLabel("Email address").fill("invited-reviewer@example.test");
+	await inviteDialog.getByRole("button", { name: "Send invitation", exact: true }).click();
+	await expect(inviteDialog).toHaveCount(0);
+	await page.getByRole("tab", { name: /^Invited/ }).click();
 	await expect(page.getByRole("grid", { name: "Pending invitations" })).toContainText("invited-reviewer@example.test");
 	let invitationUrl = "";
 	await expect
@@ -1010,12 +1127,15 @@ test("project invitations remain pending until the recipient signs in and accept
 		})
 		.toBe(true);
 	await page.goto(invitationUrl);
-	await expect(page.getByRole("button", { name: "Accept invitation", exact: true })).toBeDisabled();
-	await page.getByRole("button", { name: "Use another account", exact: true }).click();
-	await expect(page.getByLabel("Email address")).toHaveValue("invited-reviewer@example.test");
+	await expect(page.getByText("This invitation is for invited-reviewer@example.test", { exact: true })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Accept and open project", exact: true })).toHaveCount(0);
+	await page.getByRole("button", { name: "Switch to invited-reviewer@example.test", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Check your email", exact: true })).toBeVisible();
+	await expect(page.getByText("invited-reviewer@example.test", { exact: true })).toBeVisible();
+	await clearLoginCooldown();
 	await signInBrowser(page, "invited-reviewer@example.test");
 	await page.goto(invitationUrl);
-	await page.getByRole("button", { name: "Accept invitation", exact: true }).click();
+	await page.getByRole("button", { name: "Accept and open project", exact: true }).click();
 	await expect(page).toHaveURL(new RegExp("/projects/" + project.id + "$"));
 	const invited = await (await page.request.get("/api/v1/me")).json();
 	expect(invited.permissions).toEqual([]);
@@ -1028,11 +1148,14 @@ test("workspace notification rules and personal email preferences use separate c
 	await ensureBrowserOwner(page);
 	const workspace = await (await page.request.post("/api/v1/workspaces", { headers: commandHeaders(), data: { parentId: await browserOrganization(page), name: "Alert workspace", slug: "alert-workspace" } })).json();
 	await page.goto("/workspaces/" + workspace.id + "/notifications");
-	await page.getByRole("button", { name: "Create notification rule", exact: true }).click();
-	await expect(page.getByLabel("Rule ingress route", { exact: true })).toHaveCount(0);
-	await page.getByText("Enable failure notifications", { exact: true }).click();
-	await page.getByRole("button", { name: "Save notification rule", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Notification rule status" })).toBeVisible();
+	await page.getByRole("button", { name: "New rule", exact: true }).click();
+	const ruleDialog = page.getByRole("dialog", { name: "New notification rule", exact: true });
+	await expect(ruleDialog.getByRole("button", { name: /Route/ })).toHaveCount(0);
+	await expect(ruleDialog.getByRole("switch", { name: "Active", exact: true })).toBeChecked();
+	await ruleDialog.getByText("Email", { exact: true }).click();
+	await expect(ruleDialog.getByRole("checkbox", { name: /^Email/ })).not.toBeChecked();
+	await ruleDialog.getByRole("button", { name: "Create rule", exact: true }).click();
+	await expect(ruleDialog).toHaveCount(0);
 	const rules = await (await page.request.get("/api/v1/workspaces/" + workspace.id + "/notification-rules")).json();
 	expect(rules).toHaveLength(1);
 	expect(rules[0].workspaceId).toBe(workspace.id);
@@ -1044,7 +1167,7 @@ test("workspace notification rules and personal email preferences use separate c
 	expect(channelResponse.status()).toBe(200);
 	const channel = await channelResponse.json();
 	await page.goto("/account/notifications");
-	const email = page.getByRole("switch", { name: "Email alerts for Alert workspace: 1 failure in 60 seconds", exact: true });
+	const email = page.getByRole("switch", { name: "Email alerts for Alert workspace: 1 failure in 300 seconds", exact: true });
 	await expect(email).not.toBeChecked();
 	await page.locator("label").filter({ has: email }).click();
 	await expect(email).toBeChecked();
@@ -1068,34 +1191,23 @@ test("overview and mobile hierarchy preserve context while search opens resource
 	const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
 	await ensureBrowserOwner(page);
 	const headers = commandHeaders();
-	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Design workspace", slug: "design-workspace" } })).json();
+	const organizationId = await browserOrganization(page);
+	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: organizationId, name: "Design workspace", slug: "design-workspace" } })).json();
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Design project", slug: "design-project" } })).json();
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto("/");
 	await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
-	await expect(page.getByRole("img", { name: /24-hour traffic/ })).toBeVisible();
-	await expect(page.getByText("Incoming requests", { exact: true })).toBeVisible();
+	const chart = page.getByRole("img", { name: /24-hour traffic/ });
+	await expect(chart).toBeVisible();
+	await expect(page.getByText("Traffic per hour", { exact: true })).toBeVisible();
 	await page.setViewportSize({ width: 320, height: 740 });
-	const tick = page
-		.getByRole("img", { name: /24-hour traffic/ })
-		.locator(".recharts-cartesian-axis-tick-value")
-		.first();
+	const tick = chart.locator(".recharts-cartesian-axis-tick-value").first();
 	await expect(tick).toBeVisible();
-	await expect(tick).toHaveCSS("font-size", "12px");
+	await expect(tick).toHaveCSS("font-size", "10px");
 	expect((await tick.boundingBox())!.height).toBeGreaterThanOrEqual(10);
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
-	await page.getByRole("button", { name: "Toggle navigation", exact: true }).click();
-	const searchBar = page.getByRole("button", { name: "Search pages and resources", exact: true });
-	await expect(searchBar).toBeVisible();
-	const searchSurface = await searchBar.evaluate((button) => {
-		const parent = button.parentElement!;
-		const style = getComputedStyle(parent);
-
-		return { width: button.getBoundingClientRect().width, available: parent.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight), background: getComputedStyle(button).backgroundColor };
-	});
-	expect(searchSurface.width).toBeGreaterThanOrEqual(searchSurface.available - 2);
-	expect(searchSurface.background).not.toBe("rgba(0, 0, 0, 0)");
-	await searchBar.click();
+	const searchButton = page.getByRole("button", { name: "Search or jump to", exact: true });
+	await searchButton.click();
 	await expect(page.getByRole("dialog", { name: "Search pages and resources" })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await page.setViewportSize({ width: 390, height: 844 });
@@ -1106,45 +1218,38 @@ test("overview and mobile hierarchy preserve context while search opens resource
 	expect((await page.getByRole("button", { name: "Toggle navigation" }).boundingBox())!.y).toBeCloseTo(toggleBeforeScroll!.y, 0);
 
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
-	const drawer = page.getByRole("dialog");
+	const drawer = page.getByRole("dialog", { name: "Dashboard navigation", exact: true });
 	await expect(drawer).toBeVisible();
-	const globalRows = drawer.getByRole("navigation", { name: "Instance navigation", exact: true }).getByRole("link");
+	const globalRows = drawer.getByRole("navigation", { name: "Organization navigation", exact: true }).getByRole("link");
 	await expect(globalRows.nth(0)).toContainText("Overview");
-	await expect(globalRows.nth(1)).toContainText("Organizations");
+	await expect(globalRows.nth(1)).toContainText("Projects");
 	await expect(globalRows.nth(2)).toContainText("Workspaces");
-	await expect(drawer.getByRole("link", { name: "Event log", exact: true })).toBeVisible();
-	await expect(drawer.getByRole("navigation", { name: "Access", exact: true }).getByRole("link", { name: "Instance members", exact: true })).toBeVisible();
-
-	await expect(drawer.getByText("Browse hierarchy", { exact: true })).toHaveCount(0);
-	await expect(drawer.getByRole("link", { name: "Search pages and resources", exact: true })).toHaveCount(0);
+	await expect(globalRows.nth(3)).toContainText("Events");
+	await expect(drawer.getByRole("region", { name: "Access", exact: true }).getByRole("link", { name: "Members", exact: true })).toBeVisible();
+	await expect(drawer.getByRole("button", { name: "Search or jump to", exact: true })).toHaveCount(0);
 	await page.keyboard.press("Escape");
 	await expect(drawer).toHaveCount(0);
-	await page.getByRole("button", { name: "Toggle navigation", exact: true }).click();
-	await page.getByRole("button", { name: "Search pages and resources", exact: true }).click();
+	await searchButton.click();
 	const command = page.getByRole("dialog", { name: "Search pages and resources" });
 	await expect(command).toBeVisible();
-	await command.getByPlaceholder("Search pages and resources…").fill("not a real resource");
+	const query = command.getByRole("searchbox", { name: "Search pages and resources", exact: true });
+	await query.fill("not a real resource");
 	await command.getByRole("button", { name: "Clear search", exact: true }).click();
-	await expect(command.getByPlaceholder("Search pages and resources…")).toHaveValue("");
-	await command.getByPlaceholder("Search pages and resources…").fill("Design project");
-	await command.getByRole("menuitem", { name: "Design project / Project Jump to", exact: true }).click();
+	await expect(query).toHaveValue("");
+	await query.fill("Design project");
+	await command.getByRole("menuitem").filter({ hasText: "Project · Design workspace" }).click();
 	await expect(page).toHaveURL(new RegExp("/projects/" + project.id + "$"));
 	const breadcrumbs = page.getByRole("navigation", { name: "Breadcrumbs", exact: true });
-	await expect(breadcrumbs.getByRole("link", { name: "Overview", exact: true })).toBeVisible();
 	await expect(breadcrumbs).toContainText("Design project");
-	expect((await breadcrumbs.boundingBox())!.width).toBeGreaterThan(330);
 	const breadcrumbBounds = (await breadcrumbs.boundingBox())!;
 	const currentCrumbBounds = (await breadcrumbs.getByText("Design project", { exact: true }).boundingBox())!;
 	expect(currentCrumbBounds.x + currentCrumbBounds.width).toBeLessThanOrEqual(breadcrumbBounds.x + breadcrumbBounds.width);
 	expect(currentCrumbBounds.height).toBeLessThanOrEqual(24);
-	await page.getByRole("button", { name: "Parent pages", exact: true }).click();
-	await expect(breadcrumbs.getByRole("link", { name: "Design workspace", exact: true })).toBeVisible();
-	await expect(page.getByRole("menu", { name: "Parent pages", exact: true })).toBeVisible();
-	await page.keyboard.press("Escape");
+	await expect(page.getByRole("navigation", { name: "Parent scopes", exact: true }).getByRole("link", { name: "Design workspace", exact: true })).toBeVisible();
 	await page.screenshot({ path: test.info().outputPath("project-mobile.png"), fullPage: true, animations: "disabled" });
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
-	await expect(drawer.getByRole("navigation", { name: "Instance navigation", exact: true })).toHaveCount(0);
-	await expect(drawer.getByRole("link", { name: "Project members", exact: true })).toBeVisible();
+	await expect(drawer.getByRole("navigation", { name: "Organization navigation", exact: true })).toHaveCount(0);
+	await expect(drawer.getByRole("link", { name: "Members", exact: true })).toBeVisible();
 	await page.setViewportSize({ width: 390, height: 460 });
 	await expect.poll(async () => (await drawer.boundingBox())!.height).toBeLessThanOrEqual(460);
 	await page.setViewportSize({ width: 390, height: 844 });
@@ -1152,26 +1257,23 @@ test("overview and mobile hierarchy preserve context while search opens resource
 	await page.screenshot({ path: test.info().outputPath("project-navigation-mobile.png") });
 
 	await expect(drawer.getByRole("link", { name: "Notification rules", exact: true })).toBeVisible();
-	await drawer.getByRole("button", { name: "Back to workspace", exact: true }).click();
-	await expect(page).toHaveURL(new RegExp("/projects/" + project.id + "$"));
-	await expect(drawer.getByRole("link", { name: "Workspace members", exact: true })).toBeVisible();
-	await drawer.getByRole("button", { name: "Back to organization", exact: true }).click();
-	await expect(page).toHaveURL(new RegExp("/projects/" + project.id + "$"));
-	await expect(drawer.getByRole("link", { name: "Organization members", exact: true })).toBeVisible();
-	await drawer.getByRole("button", { name: "Back to instance", exact: true }).click();
-	await expect(page).toHaveURL(new RegExp("/projects/" + project.id + "$"));
-	await expect(drawer.getByRole("link", { name: "Overview", exact: true })).toBeVisible();
-	await page.keyboard.press("Escape");
+	await drawer.getByRole("link", { name: "Up to Design workspace", exact: true }).click();
+	await expect(page).toHaveURL(new RegExp("/workspaces/" + workspace.id + "$"));
+	await expect(drawer).toHaveCount(0);
+	await page.getByRole("button", { name: "Toggle navigation" }).click();
+	await expect(drawer.getByRole("navigation", { name: "Workspace navigation", exact: true })).toBeVisible();
+	await drawer.getByRole("link", { name: /^Up to / }).click();
+	await expect(page).toHaveURL(new RegExp("/organizations/" + organizationId + "$"));
 	await expect(page.getByRole("dialog")).toHaveCount(0);
 	await page.setViewportSize({ width: 1440, height: 900 });
-	await expect(searchBar).toBeVisible();
+	await expect(searchButton).toBeVisible();
 	await page.screenshot({ path: test.info().outputPath("navigation-desktop.png"), animations: "disabled" });
-	await searchBar.click();
+	await searchButton.click();
 	await expect(page.getByRole("dialog", { name: "Search pages and resources" })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.goto("/projects");
-	await page.getByRole("button", { name: "Create workspace", exact: true }).click();
+	await page.goto("/workspaces");
+	await page.getByRole("button", { name: "New workspace", exact: true }).click();
 	const create = page.getByRole("dialog", { name: "New workspace", exact: true });
 	await expect(create.getByRole("heading", { name: "New workspace" })).toBeVisible();
 	const bounds = await create.boundingBox();
@@ -1179,7 +1281,8 @@ test("overview and mobile hierarchy preserve context while search opens resource
 	expect(bounds!.width).toBeLessThanOrEqual(390);
 	await create.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(create).toHaveCount(0);
-	await page.getByRole("button", { name: "Account menu" }).click();
+	await page.getByRole("button", { name: "Toggle navigation" }).click();
+	await drawer.getByRole("button", { name: "Account menu" }).click();
 	await expect(page.getByRole("menuitem", { name: "Instance members" })).toHaveCount(0);
 	await expect(page.getByRole("menuitem", { name: "Sign out" })).toHaveClass(/text-danger/);
 });
@@ -1190,10 +1293,18 @@ test("instance notification modules remain forkable while enterprise customizati
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto("/admin/notification-channels");
 	await expect(page.getByRole("heading", { name: "Notification modules", exact: true })).toBeVisible();
-	await page.getByRole("link", { name: "View and fork" }).click();
-	await expect(page.getByText("Built-in template", { exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Fork module", exact: true }).click();
+	// The mobile list folds kind, version and origin into one line.
+	await expect(page.getByText("Email · Built-in · Built-in template", { exact: true })).toBeVisible();
+	await page
+		.getByRole("button", { name: /^Actions for / })
+		.first()
+		.click();
+	await page.getByRole("menuitem", { name: "View and fork" }).click();
+	await expect(page.getByText("Built-in", { exact: true })).toBeVisible();
+	await page.locator('button[data-slot="button"]', { hasText: "Fork to edit" }).click();
+	await page.getByRole("tab", { name: "Settings", exact: true }).click();
 	await page.getByLabel("Module name", { exact: true }).fill("Review email module");
+	await page.getByRole("tab", { name: "Preview", exact: true }).click();
 	await expect(page.getByText("Loading code editor…", { exact: true })).toHaveCount(0, { timeout: 20000 });
 	const moduleEditor = page.getByRole("textbox", { name: "Notification module source", exact: true });
 	await moduleEditor.focus();
@@ -1211,16 +1322,20 @@ test("instance notification modules remain forkable while enterprise customizati
 	expect(hoverBounds!.x + hoverBounds!.width).toBeLessThanOrEqual(390);
 	await page.screenshot({ path: test.info().outputPath("notification-type-hover-mobile.png") });
 	await page.keyboard.press("Escape");
-	await page.getByRole("list", { name: "Breadcrumbs" }).getByRole("link", { name: "Notification modules", exact: true }).click();
+	await page.getByRole("button", { name: "Toggle navigation" }).click();
+	const drawer = page.getByRole("dialog", { name: "Dashboard navigation", exact: true });
+	await drawer.getByRole("link", { name: "Notification modules", exact: true }).click();
 	const discard = page.getByRole("alertdialog", { name: "Discard unsaved changes?" });
 	await expect(discard).toBeVisible();
 	await discard.getByRole("button", { name: "Keep editing" }).click();
 	await expect(discard).toHaveCount(0);
+	await page.keyboard.press("Escape");
+	await expect(drawer).toHaveCount(0);
 	await moduleEditor.focus();
 	await page.keyboard.press("Control+End");
 	await page.keyboard.insertText("\nunknownNotificationSymbol;\n");
 	const invalidPreview = page.waitForResponse((response) => response.url().endsWith("/notification-channels/preview") && response.request().method() === "POST" && response.request().postDataJSON().source.includes("unknownNotificationSymbol"));
-	await page.getByRole("button", { name: "Preview output", exact: true }).click();
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
 	expect((await invalidPreview).status()).toBe(422);
 	await expect(page.getByRole("region", { name: "Code problems" })).toContainText("unknownNotificationSymbol");
 	await expect(page.getByText(/Cannot find name 'unknownNotificationSymbol'/).first()).toBeVisible();
@@ -1239,14 +1354,16 @@ test("instance notification modules remain forkable while enterprise customizati
 	await expect(page.locator(".monaco-editor .view-lines")).not.toContainText("unknownNotificationSymbol");
 
 	const previewResponse = page.waitForResponse((response) => response.url().endsWith("/notification-channels/preview") && response.request().method() === "POST" && !response.request().postDataJSON().source.includes("unknownNotificationSymbol"));
-	await page.getByRole("button", { name: "Preview output" }).click();
+	await page.getByRole("button", { name: "Preview", exact: true }).click();
 	const previewReply = await previewResponse;
 	expect(await previewReply.json()).toMatchObject({ decision: { kind: "email" } });
-	await expect(page.getByText("Test result: email", { exact: true })).toBeVisible();
+	await expect(page.getByText("Preview of unsaved code · nothing sent", { exact: true })).toBeVisible();
+	await expect(page.getByText("Would send · Email", { exact: true })).toBeVisible();
 	await expect(page.frameLocator('iframe[title="Notification email preview"]').getByRole("heading", { name: "Delivery failure threshold reached" })).toBeVisible();
-	await page.getByRole("button", { name: "Publish version", exact: true }).click();
+	await page.getByRole("button", { name: "Publish v1", exact: true }).click();
 	await expect(page).toHaveURL(/\/admin\/notification-channels\/[0-9a-f-]{36}$/);
-	await expect(page.getByRole("button", { name: /Module version/ })).toContainText("v1 / Active / Latest");
+	await page.getByRole("tab", { name: "Settings", exact: true }).click();
+	await expect(page.getByRole("button", { name: /Module version/ })).toContainText("v1 · Active · Latest");
 	await page.goto("/admin/installation");
 	await expect(page.getByRole("link", { name: "Email settings", exact: true })).toHaveCount(0);
 	await expect(page.getByRole("link", { name: "Instance customization", exact: true })).toHaveCount(0);
@@ -1284,22 +1401,24 @@ test("project-only preview reviewers cannot navigate into workspace or instance 
 	await page.setViewportSize({ width: 390, height: 844 });
 	await signInBrowser(page, "project-admin@preview.payloadbay.test");
 	await page.goto("/projects");
-	await expect(page.getByRole("row", { name: /Demo integrations/ })).toBeVisible();
-	await expect(page.getByRole("row", { name: /Admin-only example/ })).toHaveCount(0);
+	await expect(page.getByRole("grid", { name: "Projects", exact: true }).getByRole("row").filter({ hasText: "Demo integrations" })).toBeVisible();
+	await expect(page.getByRole("main").getByText("Admin-only example", { exact: true })).toHaveCount(0);
 	await page.goto("/projects/" + projectId);
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
-	const menu = page.getByRole("dialog");
-	await expect(menu.getByRole("button", { name: "Back to instance", exact: true })).toBeVisible();
-	await expect(menu.getByRole("button", { name: "Back to workspace", exact: true })).toHaveCount(0);
-	await menu.getByRole("button", { name: "Back to instance", exact: true }).click();
+	const menu = page.getByRole("dialog", { name: "Dashboard navigation", exact: true });
+	await expect(menu.getByRole("navigation", { name: "Project navigation", exact: true })).toBeVisible();
+	await expect(menu.getByRole("link", { name: /^Up to .*workspace/i })).toHaveCount(0);
+	await expect(menu.getByRole("link", { name: "Up to Instance", exact: true })).toHaveCount(0);
 	await expect(menu.getByText("Instance members", { exact: true })).toHaveCount(0);
 	await expect(menu.getByText("Notification modules", { exact: true })).toHaveCount(0);
+	await expect(menu.getByText("Installation", { exact: true })).toHaveCount(0);
 	await page.keyboard.press("Escape");
 	expect((await page.request.get("/api/v1/projects/" + privateProjectId)).status()).toBe(403);
 	expect((await page.request.get("/api/v1/email-settings")).status()).toBe(403);
 	await signInBrowser(page, "project-viewer@preview.payloadbay.test");
 	await page.goto("/projects/" + projectId);
-	await expect(page.getByRole("button", { name: "Create ingress route", exact: true })).toHaveCount(0);
+	await expect(page.getByRole("heading", { name: "Demo integrations", exact: true })).toBeVisible();
+	await expect(page.getByRole("button", { name: "New route", exact: true })).toHaveCount(0);
 	const projects = await (await page.request.get("/api/v1/projects")).json();
 	expect(projects.map((project: { id: string }) => project.id)).toEqual([projectId]);
 	expect((await page.request.post("/api/v1/projects/" + projectId + "/endpoints", { headers: { origin: new URL(page.url()).origin, "x-payloadbay-csrf": "1" }, data: { name: "Forbidden", slug: "forbidden" } })).status()).toBe(403);
@@ -1310,12 +1429,14 @@ test("FT06a organization context owns workspace creation", async ({ page }) => {
 	await ensureBrowserOwner(page);
 	await page.goto("/organizations");
 	await expect(page.getByRole("heading", { name: "Organizations", exact: true })).toBeVisible();
-	await page.getByRole("row").filter({ hasText: "My organization" }).getByRole("link").click();
+	await page.getByRole("grid", { name: "Organizations", exact: true }).getByRole("row").filter({ hasText: "My organization" }).click();
 	await expect(page.getByRole("heading", { name: "My organization", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Create workspace", exact: true }).click();
-	await page.getByLabel("Name", { exact: true }).fill("Foundation team");
-	await page.getByRole("button", { name: "Create workspace", exact: true }).last().click();
-	await expect(page.getByRole("row").filter({ hasText: "Foundation team" })).toBeVisible();
+	await page.getByRole("button", { name: "New workspace", exact: true }).click();
+	const create = page.getByRole("dialog", { name: "New workspace", exact: true });
+	await create.getByLabel("Name", { exact: true }).fill("Foundation team");
+	await create.getByRole("button", { name: "Create workspace", exact: true }).click();
+	await expect(page).toHaveURL(/\/workspaces\/[0-9a-f-]+$/);
+	await expect(page.getByRole("heading", { name: "Foundation team", exact: true })).toBeVisible();
 });
 
 test("FT06c organization code and members retain their own scope", async ({ page }, testInfo) => {
@@ -1323,20 +1444,22 @@ test("FT06c organization code and members retain their own scope", async ({ page
 	await ensureBrowserOwner(page);
 	const organizationId = await browserOrganization(page);
 	await page.goto("/code/organization/" + organizationId);
-	await expect(page.getByRole("button", { name: "Create helper", exact: true })).toBeVisible();
-	await page.getByRole("navigation", { name: "Breadcrumbs", exact: true }).locator(`a[href="/organizations/${organizationId}"]`).click();
-	await expect(page).toHaveURL(new RegExp("/organizations/" + organizationId + "$"));
+	await expect(page.getByRole("heading", { name: "Shared code", exact: true })).toBeVisible();
+	await expect(page.getByRole("button", { name: "New", exact: true })).toBeVisible();
+	// Inside the organization scope its breadcrumb leads to the overview.
+	await page.getByRole("navigation", { name: "Breadcrumbs", exact: true }).locator('a[href="/"]').click();
+	await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
 	await page.goto("/organizations/" + organizationId + "/members");
-	await expect(page.getByRole("heading", { name: "Organization members", exact: true })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Members", exact: true })).toBeVisible();
 	for (const width of [390, 1440]) {
 		await page.setViewportSize({ width, height: 900 });
 		for (const [path, title] of [
 			["/account", "Account settings"],
-			["/code/organization/" + organizationId, "Code and middleware"],
-			["/organizations/" + organizationId + "/members", "Organization members"],
-			["/organizations/" + organizationId + "/security", "Organization security"],
+			["/code/organization/" + organizationId, "Shared code"],
+			["/organizations/" + organizationId + "/members", "Members"],
+			["/organizations/" + organizationId + "/security", "Security"],
 			["/organizations/" + organizationId + "/usage", "Usage and limits"],
-			["/organizations/" + organizationId + "/api-keys", "Organization API keys"],
+			["/organizations/" + organizationId + "/api-keys", "API keys"],
 			["/organizations/" + organizationId + "/protection", "Request protection"],
 		]) {
 			await page.goto(path);
@@ -1344,9 +1467,9 @@ test("FT06c organization code and members retain their own scope", async ({ page
 			await expect(heading).toBeVisible();
 			const header = heading.locator("..");
 			await expect(header.locator(":scope > :first-child")).toHaveText(title);
-			if (["Account settings", "Organization security", "Request protection"].includes(title)) {
+			// Security is a single settings row now; request protection keeps its icon-headed sections.
+			if (title === "Request protection") {
 				await expect(page.locator("[data-app-section]").first()).toBeVisible();
-				if (title === "Account settings") await expect(page.locator("[data-app-section]")).toHaveCount(3);
 				for (const section of await page.locator("[data-app-section]").all()) {
 					const sectionHeader = section.locator('[data-slot="app-section-header"]');
 					await expect(sectionHeader.getByRole("heading", { level: 2 })).toBeVisible();
@@ -1365,7 +1488,7 @@ test("FT06c organization code and members retain their own scope", async ({ page
 				await page.screenshot({ path: testInfo.outputPath(`settings-${title.replaceAll(" ", "-")}-${width}.png`), fullPage: true });
 			}
 
-			if (title === "Code and middleware") await page.screenshot({ path: testInfo.outputPath(`organization-code-${width}.png`), fullPage: true });
+			if (title === "Shared code") await page.screenshot({ path: testInfo.outputPath(`organization-code-${width}.png`), fullPage: true });
 			await expect(page.locator("main").getByRole("link", { name: /^Back to / })).toHaveCount(0);
 			await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 		}
@@ -1379,19 +1502,16 @@ test("FT11b organization usage shows local counts and unlimited self-host defaul
 	const organizationId = await browserOrganization(page);
 	await page.goto("/organizations/" + organizationId + "/usage");
 	await expect(page.getByRole("heading", { name: "Usage and limits", exact: true })).toBeVisible();
-	await expect(page.getByRole("grid", { name: "Organization usage" })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Limits", exact: true })).toBeVisible();
 	const to = new Date();
 	const query = new URLSearchParams({ from: new Date(to.getTime() - 86400000).toISOString(), to: to.toISOString() });
 	const usage = await (await page.request.get(`/api/v1/organizations/${organizationId}/usage?${query}`)).json();
-	await expect(
-		page
-			.getByRole("row", { name: /Incoming requests/ })
-			.getByRole("gridcell")
-			.nth(1),
-	).toHaveText(BigInt(usage.metrics["ingress.recorded"].lifetime).toLocaleString("en-US"));
+	await expect(page.getByText("Incoming requests", { exact: true })).toBeVisible();
+	await expect(page.getByText("Lifetime " + BigInt(usage.metrics["ingress.recorded"].lifetime).toLocaleString("en-US"), { exact: true }).first()).toBeVisible();
 	await expect(page.getByText("Unlimited", { exact: true })).toHaveCount(3);
-	await chooseOption(page.getByRole("button", { name: new RegExp("Usage window") }), "168");
-	await expect(page.getByRole("grid", { name: "Organization usage" })).toBeVisible();
+	await page.getByRole("tablist", { name: "Usage window" }).getByRole("tab", { name: "7 days" }).click();
+	await expect(page.getByRole("tab", { name: "7 days" })).toHaveAttribute("aria-selected", "true");
+	await expect(page.getByRole("heading", { name: "Limits", exact: true })).toBeVisible();
 	const invalid = await page.request.get("/api/v1/organizations/" + organizationId + "/usage?from=invalid&to=invalid");
 	expect(invalid.status()).toBe(400);
 	const policy = await page.request.get("/api/v1/organizations/" + organizationId + "/policy");
@@ -1418,7 +1538,7 @@ test("R08 bounded dialogs center on desktop and remain inside the mobile viewpor
 	await ensureBrowserOwner(page);
 	await page.setViewportSize({ width: 1280, height: 900 });
 	await page.goto("/workspaces");
-	await page.getByRole("button", { name: "Create workspace", exact: true }).click();
+	await page.getByRole("button", { name: "New workspace", exact: true }).click();
 	const dialog = page.getByRole("dialog", { name: "New workspace", exact: true });
 	await expect(dialog).toBeVisible();
 	await dialog.getByLabel("Name", { exact: true }).click();
@@ -1430,7 +1550,7 @@ test("R08 bounded dialogs center on desktop and remain inside the mobile viewpor
 	await page.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.getByRole("button", { name: "Create workspace", exact: true }).click();
+	await page.getByRole("button", { name: "New workspace", exact: true }).click();
 	await expect(dialog).toBeVisible();
 	await expect
 		.poll(async () => {
@@ -1463,15 +1583,14 @@ test("U159 job administration exposes safe metadata and denies lower rights", as
 		expect(data.items.some((item: { id: string }) => item.id === job.id)).toBe(true);
 		expect(JSON.stringify(data)).not.toContain("synthetic-private");
 		expect(data.acknowledgmentLatency).toBeNull();
-		await page.goto("/");
+		await page.goto("/organizations");
 		await page.getByRole("link", { name: "Jobs and queues", exact: true }).click();
 		await expect(page.getByRole("heading", { name: "Jobs and queues", exact: true })).toBeVisible();
-		await expect(page.getByRole("grid", { name: "Platform jobs" }).getByRole("row").filter({ hasText: job.id })).toContainText("Queued");
+		await expect(page.getByRole("grid", { name: "Platform jobs" }).getByRole("row", { name: new RegExp(job.id) })).toContainText("Queued");
 		const chart = page.getByRole("img", { name: "Aggregate delivery outcomes over 24 hours" });
 		await expect(chart).toBeVisible();
 		await chart.hover();
 		await page.screenshot({ path: test.info().outputPath("jobs-desktop.png"), fullPage: true });
-		await expect(page.getByText("Provider acknowledgement latency is not measured.", { exact: true })).toBeVisible();
 		await page.setViewportSize({ width: 390, height: 844 });
 		await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 		await page.screenshot({ path: test.info().outputPath("jobs-mobile.png"), fullPage: true });
@@ -1480,8 +1599,9 @@ test("U159 job administration exposes safe metadata and denies lower rights", as
 		await page.goto("/admin/jobs");
 		await expect(page.getByRole("heading", { name: "Job administration is restricted", exact: true })).toBeVisible();
 		await expect(page.getByRole("grid", { name: "Platform jobs" })).toHaveCount(0);
-		await page.goto("/");
+		await page.goto("/organizations");
 		await page.getByRole("button", { name: "Toggle navigation", exact: true }).click();
+		await expect(page.getByRole("dialog", { name: "Dashboard navigation", exact: true })).toBeVisible();
 		await expect(page.getByRole("link", { name: "Jobs and queues", exact: true })).toHaveCount(0);
 	} finally {
 		await pool.end();
@@ -1504,17 +1624,21 @@ test("U160 job screen distinguishes due backlog age and excludes future or pause
 		const event = (await pool.query("INSERT INTO payloadbay.event(endpoint_id,publication_id,original_body,accepted_body,headers,content_type) VALUES($1,$2,''::bytea,''::bytea,'{}','application/json') RETURNING id", [route.id, publication.id])).rows[0];
 		await pool.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id,created_at,due_at) VALUES($1,$2,$3,clock_timestamp()-interval '10 minutes',clock_timestamp()-interval '2 minutes'),($1,$2,$3,clock_timestamp()-interval '1 minute',clock_timestamp()+interval '1 hour')", [event.id, route.id, publication.id]);
 		await page.goto("/admin/jobs");
-		const grid = page.getByRole("grid", { name: "Due delivery backlog" });
-		await expect(grid.getByRole("row")).toHaveCount(2);
-		const cells = grid.getByRole("row").nth(1).getByRole("gridcell");
-		await expect(cells.nth(0)).toHaveText("1");
-		expect(Number((await cells.nth(1).innerText()).replace(/[^0-9]/g, ""))).toBeGreaterThanOrEqual(600);
-		expect(Number((await cells.nth(2).innerText()).replace(/[^0-9]/g, ""))).toBeGreaterThanOrEqual(120);
-		expect(Number((await cells.nth(2).innerText()).replace(/[^0-9]/g, ""))).toBeLessThan(180);
+		// The backlog renders as a list: one entry per route with its due count, oldest age and overdue time.
+		const backlog = page.getByRole("list", { name: "Due delivery backlog" });
+		await expect(backlog.getByRole("listitem")).toHaveCount(1);
+		const entry = backlog.getByRole("listitem").first();
+		await expect(entry).toContainText("1 due delivery");
+		const ages = /Oldest (?:(\d+) min )?([\d.]+) s · overdue (?:(\d+) min )?([\d.]+) s/.exec(await entry.innerText());
+		expect(ages).not.toBeNull();
+		const [, oldestMinutes = "0", oldestSeconds = "0", overdueMinutes = "0", overdueSeconds = "0"] = ages!;
+		expect(Number(oldestMinutes) * 60 + Number(oldestSeconds)).toBeGreaterThanOrEqual(600);
+		const overdue = Number(overdueMinutes) * 60 + Number(overdueSeconds);
+		expect(overdue).toBeGreaterThanOrEqual(120);
+		expect(overdue).toBeLessThan(180);
 		await pool.query("UPDATE payloadbay.endpoint SET paused=true WHERE id=$1", [route.id]);
-		await page.getByRole("button", { name: "Refresh", exact: true }).click();
-		await expect(grid).toContainText("No executions are waiting for delivery.");
-		await expect(page.getByText("Provider acknowledgement latency is not measured.", { exact: true })).toBeVisible();
+		await page.reload();
+		await expect(page.getByRole("heading", { name: "No deliveries are due", exact: true })).toBeVisible();
 	} finally {
 		await pool.end();
 	}
@@ -1548,7 +1672,7 @@ test("U157 dashboard multiplexes live events and notifications on one connection
 	await page.goto(`/projects/${project.id}/events`);
 	await expect(page.getByRole("heading", { name: "Events", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Notifications", exact: true }).click();
-	await page.getByRole("button", { name: "Dismiss notification Scripts run under gVisor (runsc) containment", exact: true }).click();
+	await page.getByRole("button", { name: "Acknowledge notification Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await page.getByRole("dialog", { name: "Notifications", exact: true }).getByRole("button", { name: "Close notifications", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Notifications", exact: true })).toHaveAccessibleDescription("No active notifications.");
 
@@ -1564,16 +1688,13 @@ test("U157 dashboard multiplexes live events and notifications on one connection
 
 			return event.id;
 		});
-		const row = page
-			.getByRole("grid", { name: "Stored events" })
-			.getByRole("row")
-			.filter({ has: page.getByRole("button", { name: "Inspect event " + eventId.slice(0, 8), exact: true }) });
-		await expect(row).toContainText("Accepted / queued");
+		const row = page.getByRole("grid", { name: "Stored events" }).getByRole("row").filter({ hasText: "Live route" });
+		await expect(row).toContainText("Queued");
 		await transaction(pool, async (db) => {
 			const result = await db.query("UPDATE payloadbay.execution SET state='succeeded',final_result='{\"kind\":\"complete\"}' WHERE event_id=$1 RETURNING id", [eventId]);
 			await appendChange(db, { scope: { type: "project", id: project.id }, kind: "execution.changed", resourceId: result.rows[0].id });
 		});
-		await expect(row).toContainText("Handler completed");
+		await expect(row).toContainText("Completed");
 		await reconcileCondition(pool, {
 			key: "shared-stream-notice",
 			revision: "1",
@@ -1585,8 +1706,8 @@ test("U157 dashboard multiplexes live events and notifications on one connection
 		});
 		await expect(page.getByRole("button", { name: "Notifications", exact: true })).toHaveAccessibleDescription("1 active notification. Highest severity: warning.");
 		await expect.poll(openStreams).toBe(1);
-		await page.getByRole("navigation", { name: "Breadcrumbs", exact: true }).getByRole("link", { name: "Overview", exact: true }).click();
-		await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+		await page.getByRole("navigation", { name: "Project navigation", exact: true }).getByRole("link", { name: "Overview", exact: true }).click();
+		await expect(page.getByRole("heading", { name: "Live project", exact: true })).toBeVisible();
 		expect(await page.evaluate(() => (Reflect.get(window, "__payloadbayStreams") as EventSource[]).length)).toBe(1);
 		await expect.poll(openStreams).toBe(1);
 	} finally {
@@ -1613,17 +1734,17 @@ test("U157b open attempt inspector refreshes when delivery completes", async ({ 
 		await pool.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation) VALUES($1,'primary','fixture','{}',1)", [execution.id]);
 		const attempt = (await pool.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation) VALUES($1,'primary',1,1) RETURNING id", [execution.id])).rows[0];
 		await page.goto(`/projects/${project.id}/events`);
-		await page.getByRole("button", { name: "Inspect event " + event.id.slice(0, 8), exact: true }).click();
-		const dialog = page.getByRole("dialog", { name: "Event inspection", exact: true });
+		await page.getByRole("grid", { name: "Stored events" }).getByRole("row").filter({ hasText: "Inspector completion" }).click();
+		const dialog = page.getByRole("region", { name: "Event", exact: true });
 		await dialog.getByRole("tab", { name: "Outgoing", exact: true }).click();
-		await expect(dialog.getByRole("button", { name: /Delivery attempt/ })).toContainText("Pending");
-		await expect(dialog.getByRole("heading", { name: "Destination response", exact: true })).toBeVisible();
+		const selected = dialog.getByRole("region", { name: "Selected delivery attempt", exact: true });
+		await expect(selected).toContainText("Pending");
 		await transaction(pool, async (db) => {
 			await db.query("UPDATE payloadbay.delivery_attempt SET ended_at=clock_timestamp(),status_code=503,response_body=$2 WHERE id=$1", [attempt.id, Buffer.from("Try again later")]);
 			await db.query("UPDATE payloadbay.execution SET state='retry_wait',due_at=clock_timestamp()+interval '1 minute' WHERE id=$1", [execution.id]);
 			await appendChange(db, { scope: { type: "project", id: project.id }, kind: "attempt.completed", resourceId: attempt.id });
 		});
-		await expect(dialog.getByRole("button", { name: /Delivery attempt/ })).toContainText("HTTP 503");
+		await expect(selected).toContainText("HTTP 503");
 		await expect(dialog.getByLabel("Delivery response body", { exact: true })).toHaveText("Try again later");
 		await expect(dialog.getByRole("tab", { name: "Outgoing", exact: true })).toHaveAttribute("aria-selected", "true");
 	} finally {
@@ -1654,10 +1775,11 @@ test("AD01 instance audit log paginates safe metadata and enforces current right
 		expect(second.items[0].id).not.toBe(first.items[0].id);
 		expect((await page.request.get("/api/v1/audit?limit=0")).status()).toBe(400);
 		expect((await page.request.get("/api/v1/audit?cursor=invalid-cursor")).status()).toBe(400);
-		await page.goto("/");
-		await page.getByRole("link", { name: "Audit log", exact: true }).click();
+		await page.goto("/organizations");
+		await page.getByRole("navigation", { name: "Instance navigation", exact: true }).getByRole("link", { name: "Audit log", exact: true }).click();
+		await expect(page).toHaveURL(/\/admin\/audit$/);
 		await expect(page.getByRole("heading", { name: "Audit log", exact: true })).toBeVisible();
-		await expect(page.getByRole("grid", { name: "Audit log" })).toContainText("fixture.private-diff");
+		await expect(page.getByRole("grid", { name: "Audit log" })).toContainText("Fixture private diff");
 		await page.setViewportSize({ width: 390, height: 844 });
 		await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 		await pool.query("UPDATE payloadbay.grant_record SET role_preset='custom',permissions=array_remove(permissions,'audit.read') WHERE user_id=$1", [me.user.id]);
@@ -1696,13 +1818,13 @@ test("AD03 audit pagination retries a failed next page without losing history", 
 	});
 	await page.goto("/admin/audit");
 	const table = page.getByRole("grid", { name: "Audit log" });
-	await expect(table).toContainText("fixture.newer");
+	await expect(table).toContainText("Fixture newer");
 	await page.getByRole("button", { name: "Load more", exact: true }).click();
 	await expect(page.getByRole("alertdialog", { name: "Audit log could not be loaded" })).toBeVisible();
-	await expect(table).toContainText("fixture.newer");
+	await expect(table).toContainText("Fixture newer");
 	await page.getByRole("button", { name: "Load more", exact: true }).click();
-	await expect(table).toContainText("fixture.older");
-	await expect(table).toContainText("fixture.newer");
+	await expect(table).toContainText("Fixture older");
+	await expect(table).toContainText("Fixture newer");
 	await expect(page.getByRole("button", { name: "Load more", exact: true })).toHaveCount(0);
 	expect(nextRequests).toBe(2);
 });
@@ -1732,7 +1854,7 @@ test("IH01 installation settings and health are factual and instance restricted"
 	expect(health.smtp).toBe("ready");
 	await page.goto("/admin/installation");
 	await expect(page.getByRole("heading", { name: "Installation", exact: true })).toBeVisible();
-	await expect(page.getByRole("row", { name: /Email delivery/ })).toContainText("Working");
+	await expect(page.getByRole("list", { name: "Service health", exact: true }).getByRole("listitem").filter({ hasText: "Email delivery" })).toContainText("Healthy");
 	await expect(page.getByText("Forever", { exact: true })).toBeVisible();
 	await expect(page.getByText("1,024 KB", { exact: true })).toBeVisible();
 	await expect(page.getByText("2 seconds", { exact: true })).toBeVisible();
@@ -1771,18 +1893,18 @@ test("RT15 live retention removes expired rows and closes an open inspector with
 	const publication = await (await page.request.post(`/api/v1/endpoints/${route.id}/publications`, { headers, data: { expectedVersion: 1, draftVersions: { ingress: 1, processing: 1 } } })).json();
 	const pool = database(process.env.DATABASE_URL!);
 	try {
-		const event = (await pool.query("INSERT INTO payloadbay.event(endpoint_id,publication_id,received_at,original_body,accepted_body,headers,content_type,ingress_outcome) VALUES($1,$2,statement_timestamp()-interval '40 days',$3,$3,'{}','text/plain','reject') RETURNING id", [route.id, publication.id, Buffer.from("synthetic expired request")])).rows[0];
+		await pool.query("INSERT INTO payloadbay.event(endpoint_id,publication_id,received_at,original_body,accepted_body,headers,content_type,ingress_outcome) VALUES($1,$2,statement_timestamp()-interval '40 days',$3,$3,'{}','text/plain','reject') RETURNING id", [route.id, publication.id, Buffer.from("synthetic expired request")]);
 		await page.goto(`/projects/${project.id}/events`);
-		const inspect = page.getByRole("button", { name: "Inspect event " + event.id.slice(0, 8), exact: true });
+		const inspect = page.getByRole("grid", { name: "Stored events" }).getByRole("row").filter({ hasText: "Expired request" });
 		await inspect.click();
-		const dialog = page.getByRole("dialog", { name: "Event inspection", exact: true });
+		const dialog = page.getByRole("region", { name: "Event", exact: true });
 		await expect(dialog).toBeVisible();
 		const config = { ...readServerConfig(process.env), eventRetentionDays: 30 };
 		const job = (await pool.query("INSERT INTO payloadbay.platform_job(kind,encrypted_payload,job_key) VALUES('event_retention',$1,gen_random_uuid()::text) RETURNING id,generation", [encryptPrivate({}, config.encryptionKey)])).rows[0];
 		await platformJobTask(pool, config)({ jobId: job.id, generation: job.generation });
 		await expect(inspect).toHaveCount(0);
 		await expect(dialog).toHaveCount(0);
-		await expect(page.getByRole("alertdialog", { name: "Events error", exact: true })).toHaveCount(0);
+		await expect(page.getByRole("alertdialog")).toHaveCount(0);
 	} finally {
 		await pool.end();
 	}
@@ -1815,7 +1937,7 @@ test("UX54 request client sends edited body and headers", async ({ page }) => {
 	await page.keyboard.press("ControlOrMeta+A");
 	await page.evaluate(() => navigator.clipboard.writeText('{"content-type":"application/json","x-review":"editor"}'));
 	await page.keyboard.press("ControlOrMeta+V");
-	await page.getByRole("button", { name: "Send request", exact: true }).click();
+	await page.getByRole("button", { name: "Send", exact: true }).click();
 	await expect(page.getByLabel("Response body", { exact: true })).toHaveText('{"review":true}|editor');
 	expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
@@ -1832,7 +1954,7 @@ test("CF10 scoped audit is usable on mobile and platform roles cannot restore cu
 	await page.setViewportSize({ width: 390, height: 844 });
 	for (const path of ["/organizations/" + (await browserOrganization(page)), "/workspaces/" + workspace.id, "/projects/" + project.id]) {
 		await page.goto(path + "/audit");
-		await expect(page.getByRole("grid", { name: "Audit log" })).toContainText("scope.created");
+		await expect(page.getByRole("list", { name: "Audit log" })).toContainText("Scope created");
 		await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 	}
 
@@ -1860,7 +1982,7 @@ test("CF10 scoped audit is usable on mobile and platform roles cannot restore cu
 		expect(audit.items.every((item: { scope: { type: string } }) => item.scope.type === "instance")).toBe(true);
 		await page.reload();
 		await expect(page.getByRole("heading", { name: "Audit access is restricted" })).toBeVisible();
-		await expect(page.getByRole("grid", { name: "Audit log" })).toHaveCount(0);
+		await expect(page.getByRole("list", { name: "Audit log" })).toHaveCount(0);
 	} finally {
 		await pool.end();
 	}
@@ -1887,14 +2009,14 @@ test("UX60 destination edits preserve delivery configuration and reject stale sa
 	});
 	expect(created.status()).toBe(200);
 	const destination = await created.json();
-	await page.goto("/projects/" + project.id);
-	await page.getByRole("button", { name: "Edit destination Original receiver", exact: true }).click();
-	let dialog = page.getByRole("dialog", { name: "Edit destination", exact: true });
-	await expect(dialog.getByLabel("Destination URL", { exact: true })).toHaveValue("https://example.test/original");
+	await page.goto("/projects/" + project.id + "/targets");
+	await rowAction(page, "Actions for Original receiver", "Edit");
+	let dialog = page.getByRole("dialog", { name: "Edit script destination", exact: true });
+	await expect(dialog.getByLabel("URL", { exact: true })).toHaveValue("https://example.test/original");
 	await dialog.getByLabel("Name", { exact: true }).fill("Updated receiver");
-	await dialog.getByLabel("Destination URL", { exact: true }).fill("https://example.test/updated");
+	await dialog.getByLabel("URL", { exact: true }).fill("https://example.test/updated");
 	await page.screenshot({ path: test.info().outputPath("destination-edit-mobile.png") });
-	await dialog.getByRole("button", { name: "Save destination", exact: true }).click();
+	await dialog.getByRole("button", { name: "Save", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 	const saved = await (await page.request.get("/api/v1/destinations/" + destination.id)).json();
 	expect(saved).toMatchObject({
@@ -1904,8 +2026,8 @@ test("UX60 destination edits preserve delivery configuration and reject stale sa
 		isDefault: true,
 		http: { method: "PUT", url: "https://example.test/updated", headers: { "x-event-format": "example" } },
 	});
-	await page.getByRole("button", { name: "Edit destination Updated receiver", exact: true }).click();
-	dialog = page.getByRole("dialog", { name: "Edit destination", exact: true });
+	await rowAction(page, "Actions for Updated receiver", "Edit");
+	dialog = page.getByRole("dialog", { name: "Edit script destination", exact: true });
 	await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Updated receiver");
 	const concurrent = await page.request.put("/api/v1/destinations/" + destination.id, {
 		headers: { ...headers, "if-match": JSON.stringify("2") },
@@ -1919,8 +2041,8 @@ test("UX60 destination edits preserve delivery configuration and reject stale sa
 	});
 	expect(concurrent.status()).toBe(200);
 	await dialog.getByLabel("Name", { exact: true }).fill("Stale local edit");
-	await dialog.getByRole("button", { name: "Save destination", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Project error" })).toContainText("Destination changed");
+	await dialog.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(page.getByRole("alertdialog", { name: "Couldn't save Stale local edit" })).toContainText("Someone changed it meanwhile");
 	await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Stale local edit");
 	expect((await (await page.request.get("/api/v1/destinations/" + destination.id)).json()).name).toBe("Concurrent edit");
 	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -1937,15 +2059,18 @@ test("UX61 route overview owns receiving controls and mobile search closes navig
 	await page.goto("/projects/" + project.id + "/routes/" + route.id);
 	await expect(page.getByLabel("Receiving URL", { exact: true })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Pause delivery", exact: true })).toBeVisible();
-	await page.getByRole("link", { name: "Open scripts", exact: true }).click();
+	await page.getByRole("button", { name: "Toggle navigation", exact: true }).click();
+	await page.getByRole("dialog", { name: "Dashboard navigation", exact: true }).getByRole("link", { name: "Scripts", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Scripts", exact: true })).toBeVisible();
 	await expect(page.getByLabel("Receiving URL", { exact: true })).toHaveCount(0);
 	await expect(page.getByRole("button", { name: "Pause delivery", exact: true })).toHaveCount(0);
 	await page.getByRole("button", { name: "Toggle navigation", exact: true }).click();
-	await page.getByRole("button", { name: "Search pages and resources", exact: true }).click();
+	const navigation = page.getByRole("dialog", { name: "Dashboard navigation", exact: true });
+	await expect(navigation).toBeVisible();
+	await page.keyboard.press("ControlOrMeta+K");
 	const search = page.getByRole("dialog", { name: "Search pages and resources", exact: true });
 	await expect(search).toBeVisible();
-	await expect(page.getByRole("button", { name: "Back to project", exact: true })).not.toBeVisible();
+	await expect(navigation).toHaveCount(0);
 	await page.screenshot({ path: test.info().outputPath("navigation-search-mobile.png") });
 	await page.keyboard.press("Escape");
 	await expect(search).toHaveCount(0);
@@ -1969,17 +2094,27 @@ test("UX62 one secret inventory manages both stages and imports environment text
 	await dialog.getByRole("textbox", { name: "Environment text", exact: true }).fill('FIRST_KEY="synthetic first"\nSECOND_KEY=synthetic-second\n' + Array.from({ length: 40 }, (_, index) => `BULK_${index}=synthetic-${index}`).join("\n"));
 	await dialog.getByRole("button", { name: "Import secrets", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
-	const inventory = page.getByRole("grid", { name: "Secret inventory", exact: true });
-	await expect(inventory.getByRole("checkbox", { name: "FIRST_KEY v1 available in ingress", exact: true })).toBeChecked();
-	await expect(inventory.getByRole("checkbox", { name: "FIRST_KEY v1 available in processing", exact: true })).toBeChecked();
-	await page.getByRole("alertdialog", { name: "Secret status", exact: true }).getByRole("button", { name: "Close", exact: true }).press("Enter");
+	const imported = page.getByRole("alertdialog", { name: "Imported 42 secrets" });
+	await expect(imported).toContainText("Save the draft to keep them on this route.");
+	// The toast sits over the footer's Save draft button; with the pointer off it, it times out on its own.
+	await page.mouse.move(0, 0);
+	await expect(imported).toHaveCount(0, { timeout: 15000 });
+	const inventory = page.getByRole("list", { name: "Secret inventory", exact: true });
+	const firstKey = inventory.getByRole("listitem").filter({ hasText: "FIRST_KEY" });
+	await expect(firstKey).toContainText("v1");
+	await expect(firstKey).toContainText("Ingress · Processing");
 	await page.getByRole("button", { name: "Save draft", exact: true }).click();
 	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
 	await page.reload();
-	await expect(inventory.getByRole("checkbox", { name: "FIRST_KEY v1 available in processing", exact: true })).toBeChecked();
-	// Click the visible control rather than the library's visually hidden native input.
-	await inventory.getByRole("row").filter({ hasText: "FIRST_KEY" }).locator('[data-slot="checkbox-content"]').nth(1).click();
-	await expect(inventory.getByRole("checkbox", { name: "FIRST_KEY v1 available in processing", exact: true })).not.toBeChecked();
+	await expect(firstKey).toContainText("Ingress · Processing");
+	await rowAction(page, "Actions for FIRST_KEY", "Change availability…");
+	const availability = page.getByRole("dialog", { name: "Change availability of FIRST_KEY", exact: true });
+	// Click the visible label rather than the library's visually hidden native input.
+	await availability.getByText("Processing", { exact: true }).click();
+	await expect(availability.getByRole("checkbox", { name: /^Processing/ })).not.toBeChecked();
+	await availability.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(availability).toHaveCount(0);
+	await expect(firstKey).not.toContainText("Processing");
 	await page.getByRole("button", { name: "Save draft", exact: true }).click();
 	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
 	const ingress = await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/ingress")).json();
@@ -2013,22 +2148,22 @@ test("UX63 request format validation prevents malformed sends and supports XML",
 	await page.keyboard.press("ControlOrMeta+A");
 	await page.evaluate((text) => navigator.clipboard.writeText(text), "{");
 	await page.keyboard.press("ControlOrMeta+V");
-	await page.getByRole("button", { name: "Send request", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Script configuration error" })).toContainText("Correct the JSON body");
+	await page.getByRole("button", { name: "Send", exact: true }).click();
+	await expect(page.getByText("Correct the JSON body or choose Text before running the request.", { exact: true })).toBeVisible();
 	expect(sent).toBe(0);
 	await chooseOption(page.getByRole("button", { name: new RegExp("Body format") }), "xml");
 	await body.focus();
 	await page.keyboard.press("ControlOrMeta+A");
 	await page.evaluate((text) => navigator.clipboard.writeText(text), "<purchase>");
 	await page.keyboard.press("ControlOrMeta+V");
-	await page.getByRole("button", { name: "Send request", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Script configuration error" })).toContainText("Correct the XML body");
+	await page.getByRole("button", { name: "Send", exact: true }).click();
+	await expect(page.getByText("Correct the XML body or choose Text before running the request.", { exact: true })).toBeVisible();
 	expect(sent).toBe(0);
 	await body.focus();
 	await page.keyboard.press("ControlOrMeta+A");
 	await page.evaluate((text) => navigator.clipboard.writeText(text), "<purchase />");
 	await page.keyboard.press("ControlOrMeta+V");
-	await page.getByRole("button", { name: "Send request", exact: true }).click();
+	await page.getByRole("button", { name: "Send", exact: true }).click();
 	await expect(page.getByLabel("Response body", { exact: true })).toHaveText("application/xml|<purchase />");
 	expect(sent).toBe(1);
 });
@@ -2045,50 +2180,36 @@ test("UX67 desktop resource actions, command shortcut and anchored notifications
 	for (const width of [390, 1440]) {
 		await page.setViewportSize({ width, height: 1000 });
 		await page.goto("/workspaces/" + workspace.id);
-		for (const name of ["Workspace members", "Shared code and middleware", "Notification rules for Desktop review"]) {
-			const action = page.getByRole("main").getByRole("link", { name, exact: true });
-			await expect(action).toBeVisible();
-			const offset = await action.evaluate((element) => {
-				const button = element.getBoundingClientRect();
-				const icon = element.querySelector("svg")!.getBoundingClientRect();
-
-				return { x: Math.abs(button.x + button.width / 2 - icon.x - icon.width / 2), y: Math.abs(button.y + button.height / 2 - icon.y - icon.height / 2) };
-			});
-			expect(offset.x).toBeLessThan(2);
-			expect(offset.y).toBeLessThan(2);
-		}
-
-		if (width === 1440) {
-			await page.getByRole("main").getByRole("link", { name: "Workspace members", exact: true }).focus();
-			await expect(page.getByRole("tooltip", { name: "Workspace members", exact: true })).toBeVisible();
-		}
-
+		const setup = page.getByRole("list", { name: "Workspace setup", exact: true });
+		for (const name of [/^Members/, /^Notification rules/, /^Shared code/]) await expect(setup.getByRole("link", { name })).toBeVisible();
 		await page.screenshot({ path: test.info().outputPath(`workspace-actions-${width}.png`) });
-		await page.getByRole("main").getByRole("link", { name: "Workspace members", exact: true }).click();
+		await setup.getByRole("link", { name: /^Members/ }).click();
 		await expect(page).toHaveURL(new RegExp(`/workspaces/${workspace.id}/members$`));
 		await page.goto("/workspaces/" + workspace.id);
-		await page.getByRole("main").getByRole("link", { name: "Shared code and middleware", exact: true }).click();
+		await setup.getByRole("link", { name: /^Shared code/ }).click();
 		await expect(page).toHaveURL(new RegExp(`/code/workspace/${workspace.id}$`));
 	}
 
 	await page.goto("/projects/" + project.id);
 	await expect(page.getByRole("heading", { name: "Desktop review", exact: true })).toBeVisible();
 	await page.keyboard.press("ControlOrMeta+k");
-	await expect(page.getByRole("dialog").getByPlaceholder("Search pages and resources…")).toBeVisible();
+	await expect(page.getByRole("dialog", { name: "Search pages and resources", exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");
-	await page.getByRole("grid", { name: "Destinations", exact: true }).getByRole("row").filter({ hasText: "Unused target" }).click();
-	await expect(page.getByRole("dialog", { name: "Edit destination", exact: true })).toBeVisible();
+	await page.goto("/projects/" + project.id + "/targets");
+	await page.getByRole("grid", { name: "Script destinations", exact: true }).getByRole("row").filter({ hasText: "Unused target" }).click();
+	await expect(page.getByRole("dialog", { name: "Edit script destination", exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");
-	await page.getByRole("button", { name: "Delete destination Unused target", exact: true }).click();
+	await rowAction(page, "Actions for Unused target", "Delete…");
 	await expect(page.getByRole("alertdialog", { name: "Delete Unused target?", exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(page.getByRole("alertdialog")).toHaveCount(0);
 	expect((await page.request.get("/api/v1/destinations/" + destination.id)).status()).toBe(200);
-	await page.getByRole("button", { name: "Delete destination Unused target", exact: true }).click();
-	await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
+	await rowAction(page, "Actions for Unused target", "Delete…");
+	await page.getByRole("alertdialog", { name: "Delete Unused target?", exact: true }).getByRole("button", { name: "Delete", exact: true }).click();
 	await expect.poll(async () => (await page.request.get("/api/v1/destinations/" + destination.id)).status()).toBe(404);
-	await page.getByRole("button", { name: "Delete route Unused route", exact: true }).click();
-	await page.getByRole("alertdialog").getByRole("button", { name: "Delete", exact: true }).click();
+	await page.goto("/projects/" + project.id + "/routes/" + route.id);
+	await rowAction(page, "More actions for Unused route", "Delete route…");
+	await page.getByRole("alertdialog", { name: "Delete Unused route?", exact: true }).getByRole("button", { name: "Delete route", exact: true }).click();
 	await expect.poll(async () => (await page.request.get("/api/v1/endpoints/" + route.id)).status()).toBe(404);
 	await page.getByRole("button", { name: "Notifications", exact: true }).click();
 	const notices = page.getByRole("dialog", { name: "Notifications", exact: true });
@@ -2122,17 +2243,17 @@ test("UX68 route traffic recovers an outage and live counts stay specific to tha
 		(request) => (unavailable ? request.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Temporarily unavailable" } } }) : request.continue()),
 	);
 	await page.goto("/projects/" + project.id + "/routes/" + endpoint.id);
-	const retry = page.getByRole("button", { name: "Retry loading route traffic", exact: true });
-	await expect(retry).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Couldn't load this route's traffic", exact: true })).toBeVisible();
+	const retry = page.getByRole("button", { name: "Try again", exact: true });
 	unavailable = false;
 	await retry.click();
-	await expect(page.getByRole("img", { name: /^24-hour traffic: 0 incoming requests/ })).toBeVisible();
+	await expect(page.getByRole("img", { name: "Incoming requests in the last 24 hours: 0", exact: true })).toBeVisible();
 	const received = await page.request.post("/ingress/" + endpoint.ingress_key, { data: { type: "preview.traffic.updated" } });
 	expect(received.status()).toBe(202);
-	await expect(page.getByRole("img", { name: /^24-hour traffic: 1 incoming requests, 1 accepted/ })).toBeVisible();
+	await expect(page.getByRole("img", { name: "Incoming requests in the last 24 hours: 1", exact: true })).toBeVisible();
 	await expect(page.getByRole("grid", { name: "Route recent executions", exact: true }).getByRole("row")).toHaveCount(2);
 	await page.goto("/");
-	await expect(page.getByRole("img", { name: /^24-hour traffic: 1 incoming requests, 1 accepted/ })).toBeVisible();
+	await expect(page.getByRole("img", { name: /^24-hour traffic: 1 incoming request, 1 accepted/ })).toBeVisible();
 	const next = await page.request.post("/ingress/" + endpoint.ingress_key, { data: { type: "overview.traffic.updated" } });
 	expect(next.status()).toBe(202);
 	await expect(page.getByRole("img", { name: /^24-hour traffic: 2 incoming requests, 2 accepted/ })).toBeVisible();
@@ -2176,7 +2297,6 @@ test("UX78 saved assertion scripts can be restored and run against the current h
 	await chooseOption(page.getByRole("button", { name: /Saved test/ }), (await created.json()).id);
 	await expect(page.getByLabel("Test name", { exact: true })).toHaveValue("Saved response");
 	await expect(page.getByRole("region", { name: "TypeScript test assertions" }).locator(".view-lines")).toContainText("Returns a decision");
-	await page.getByRole("tab", { name: "Checks", exact: true }).click();
 	// Monaco can receive the first hover before its TypeScript worker is ready.
 	await expect(async () => {
 		await page.mouse.move(0, 0);
@@ -2190,13 +2310,13 @@ test("UX78 saved assertion scripts can be restored and run against the current h
 	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id + "/tests")).json())[0].version).toBe(2);
 
 	const runResponse = page.waitForResponse((response) => response.url().endsWith("/endpoints/" + route.id + "/test") && response.request().method() === "POST");
-	await page.getByRole("button", { name: "Test ingress (dry)", exact: true }).click();
+	await page.getByRole("button", { name: "Run test", exact: true }).click();
 	expect((await runResponse).status()).toBe(200);
 	await expect(page.getByRole("region", { name: "Synthetic test result" })).toContainText("Returns a decision");
 	await expect(page.getByRole("list", { name: "Test checks" })).not.toContainText("undefined");
 	await page.screenshot({ path: "/tmp/pab-audit-saved-tests-desktop.png", fullPage: true, animations: "disabled" });
-	await page.getByRole("button", { name: "Delete saved test", exact: true }).click();
-	await page.getByRole("alertdialog", { name: "Delete saved test?" }).getByRole("button", { name: "Delete test", exact: true }).click();
+	await rowAction(page, "Actions for Updated response test", "Delete saved test…");
+	await page.getByRole("alertdialog", { name: "Delete Updated response test?" }).getByRole("button", { name: "Delete test", exact: true }).click();
 	await expect(page.getByLabel("Test name", { exact: true })).toHaveValue("");
 	await page.getByLabel("Test name", { exact: true }).fill("New browser-created test");
 	await page.getByRole("button", { name: "Save test", exact: true }).click();
@@ -2204,6 +2324,7 @@ test("UX78 saved assertion scripts can be restored and run against the current h
 });
 
 test("UX88 sign-in cooldown disables resend and survives reload until its deadline", async ({ page }) => {
+	await ensureBrowserInstallation(page);
 	await page.clock.install();
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto("/login");
@@ -2241,7 +2362,7 @@ test("UX90 synthetic accepted JSON is readable while its wire payload remains by
 	expect(saved.status()).toBe(200);
 	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=test");
 	const response = page.waitForResponse((result) => result.url().endsWith("/endpoints/" + route.id + "/test") && result.request().method() === "POST");
-	await page.getByRole("button", { name: "Test ingress (dry)", exact: true }).click();
+	await page.getByRole("button", { name: "Run test", exact: true }).click();
 	const wire = await response;
 	expect(wire.status()).toBe(200);
 	const { unpackWire } = await import("../../packages/contracts/src/wire.ts");
@@ -2259,8 +2380,11 @@ test("UX90 synthetic accepted JSON is readable while its wire payload remains by
 test.describe("browser-local chart dates", () => {
 	test.use({ timezoneId: "Europe/Berlin", locale: "de-DE" });
 	test("traffic chart renders hourly instants in the viewer timezone", async ({ page }) => {
-		const { ensureBrowserOwner } = await import("../helpers/browser-auth.ts");
+		const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
 		await ensureBrowserOwner(page);
+		// The traffic chart only shows once a project exists; an empty instance gets the first-run guide.
+		const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
+		expect((await page.request.post("/api/v1/projects", { headers: commandHeaders(), data: { parentId: workspace.id, name: "Chart dates", slug: "chart-dates" } })).status()).toBe(200);
 		await page.route("**/api/v1/overview", async (route) => {
 			const response = await route.fetch();
 			const data = await response.json();
@@ -2283,7 +2407,7 @@ test.describe("browser-local chart dates", () => {
 			await route.fulfill({ response, json: data });
 		});
 		await page.goto("/");
-		const chart = page.getByRole("img", { name: /24-hour traffic/ });
+		const chart = page.getByRole("img", { name: /^24-hour traffic: .*incoming request/ });
 		await expect(chart.getByText("12:00", { exact: true })).toBeVisible();
 		await expect(chart.getByText("13:00", { exact: true })).toBeVisible();
 		await expect(chart.getByText("10:00", { exact: true })).toHaveCount(0);
@@ -2305,46 +2429,47 @@ test.describe("mobile request protection", () => {
 		const endpoint = await (await page.request.get("/api/v1/endpoints/" + route.id)).json();
 		const path = "/projects/" + project.id + "/routes/" + route.id + "/protection";
 		await page.goto(path);
-		await page.getByRole("switch", { name: "Enable request filters", exact: true }).press("Space");
-		await page.getByRole("button", { name: "Add rule", exact: true }).click();
-		await page.getByRole("menuitem", { name: "Create from scratch", exact: true }).click();
-		let dialog = page.getByRole("dialog", { name: "Request filter rule", exact: true });
-		await dialog.getByLabel("Rule name", { exact: true }).fill("Trusted sender");
+		await page.getByRole("button", { name: "Add filter", exact: true }).click();
+		let dialog = page.getByRole("dialog", { name: "New filter", exact: true });
+		await dialog.getByLabel("Name", { exact: true }).fill("Trusted sender");
 		await dialog.getByLabel("Header name", { exact: true }).fill("x-sender");
 		await dialog.getByLabel("Comparison value", { exact: true }).fill("provider");
-		await chooseOption(dialog.getByRole("button", { name: /Action$/ }), "skip");
+		await dialog.getByText("Allow", { exact: true }).click();
 		await dialog.getByRole("button", { name: "Add group", exact: true }).click();
 		const nested = dialog.locator("fieldset[data-condition-group]").last();
 		await chooseOption(nested.getByRole("button", { name: /Match conditions/ }), "any");
 		await nested.getByLabel("Header name", { exact: true }).fill("x-event");
 		await chooseOption(nested.getByRole("button", { name: /Operator$/ }), "regex");
 		await nested.getByLabel("Regular expression", { exact: true }).fill("(?=unsafe)");
-		await expect(dialog.getByRole("button", { name: "Apply rule", exact: true })).toBeDisabled();
+		await expect(dialog.getByRole("button", { name: "Add filter", exact: true })).toBeDisabled();
 		await nested.getByLabel("Regular expression", { exact: true }).fill("^purchase");
-		await dialog.getByText("Expression preview", { exact: true }).click();
-		await expect(dialog.getByRole("region", { name: "Request conditions" }).getByLabel("Expression preview", { exact: true })).toContainText("AND");
+		await dialog.getByRole("button", { name: "Expression preview" }).click();
+		await expect(dialog.getByRole("region", { name: "Request conditions" }).locator("pre")).toContainText("AND");
 		await dialog.screenshot({ path: test.info().outputPath("request-conditions-mobile.png"), animations: "disabled" });
-		await dialog.getByRole("button", { name: "Apply rule", exact: true }).click();
-		await page.getByRole("button", { name: "Add rule", exact: true }).click();
-		await page.getByRole("menuitem", { name: "Create from template", exact: true }).click();
+		await dialog.getByRole("button", { name: "Add filter", exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+		await page.getByRole("button", { name: "Add filter", exact: true }).click();
+		await page.getByRole("menuitem", { name: "Start from a template", exact: true }).click();
 		await page.getByRole("option", { name: /Block browser-like clients/ }).click();
-		dialog = page.getByRole("dialog", { name: "Request filter rule", exact: true });
-		await expect(dialog.getByLabel("Rule name", { exact: true })).toHaveValue("Block browser-like clients");
-		await dialog.getByRole("button", { name: "Apply rule", exact: true }).click();
+		await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Block browser-like clients");
+		await dialog.getByRole("button", { name: "Add filter", exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+		await closeToasts(page);
 		await page.getByRole("button", { name: "Add rate limit", exact: true }).click();
-		dialog = page.getByRole("dialog", { name: "Rate limit rule", exact: true });
-		await dialog.getByLabel("Rate limit name", { exact: true }).fill("Route quota");
-		await chooseOption(dialog.getByRole("button", { name: /Algorithm$/ }), "rolling");
+		dialog = page.getByRole("dialog", { name: "New rate limit", exact: true });
+		await dialog.getByLabel("Name", { exact: true }).fill("Route quota");
+		await dialog.getByText("Rolling window", { exact: true }).click();
 		await dialog.getByRole("textbox", { name: "Requests per window", exact: true }).fill("1");
-		await dialog.getByRole("button", { name: "Apply rate limit", exact: true }).click();
+		await dialog.getByRole("button", { name: "Add rate limit", exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+		await expect(page.getByRole("grid", { name: "Rate limit rules", exact: true })).toContainText("Route quota");
 		await page.getByRole("button", { name: "Test request", exact: true }).click();
-		dialog = page.getByRole("dialog", { name: "Test request protection", exact: true });
-		await dialog.getByLabel("Request headers (JSON)", { exact: true }).fill(JSON.stringify({ "user-agent": "Chrome/123" }));
-		await dialog.getByRole("button", { name: "Test request", exact: true }).click();
-		await expect(dialog.getByText("Would be blocked", { exact: true })).toBeVisible();
-		await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
-		await page.getByRole("button", { name: "Save request protection", exact: true }).click();
-		await expect(page.getByRole("button", { name: "Save request protection", exact: true })).toBeDisabled();
+		dialog = page.getByRole("dialog", { name: "Test request", exact: true });
+		await dialog.getByLabel("Header 1 name", { exact: true }).fill("user-agent");
+		await dialog.getByLabel("Header 1 value", { exact: true }).fill("Chrome/123");
+		await expect(dialog.getByRole("region", { name: "Test result", exact: true })).toContainText("Blocked · 403");
+		await page.keyboard.press("Escape");
+		await expect(dialog).toHaveCount(0);
 		await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 		await page.evaluate(() => window.scrollTo(0, 0));
 		await page.screenshot({ path: test.info().outputPath("request-protection-mobile.png"), fullPage: true, animations: "disabled" });
@@ -2353,20 +2478,15 @@ test.describe("mobile request protection", () => {
 		const limited = await page.request.post(endpoint.ingressUrl, { headers: { "user-agent": "provider" }, data: "fixture" });
 		expect(limited.status()).toBe(429);
 		expect(Number(limited.headers()["retry-after"])).toBeGreaterThan(0);
-		await page.getByRole("button", { name: "Delete Block browser-like clients", exact: true }).click();
-		await page.getByRole("list", { name: "Breadcrumbs" }).getByRole("link", { name: "Protected endpoint", exact: true }).click();
-		await page.getByRole("alertdialog", { name: "Discard unsaved changes?" }).getByRole("button", { name: "Discard changes", exact: true }).click();
-		await expect(page).not.toHaveURL(/protection$/);
-		await page.goto(path);
+		await rowAction(page, "Actions for Block browser-like clients", "Delete filter");
+		await page.getByRole("alertdialog", { name: "Delete Block browser-like clients?" }).getByRole("button", { name: "Cancel", exact: true }).click();
+		await page.reload();
 		await expect(page.getByRole("grid", { name: "Request filter rules", exact: true })).toContainText("Block browser-like clients");
 		await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=events");
-		await page
-			.getByRole("button", { name: /Inspect event/ })
-			.first()
-			.click();
+		await page.getByRole("list", { name: "Stored events", exact: true }).getByRole("link").first().click();
 		await expect(page.getByRole("region", { name: "Request protection result", exact: true })).toContainText("Rate limit exceeded");
 		await expect(page.getByRole("region", { name: "Request protection result", exact: true })).toContainText("Route quota");
-		await page.getByRole("dialog", { name: "Event inspection", exact: true }).getByRole("button", { name: "Close", exact: true }).click();
+		await page.getByRole("link", { name: "Back to events", exact: true }).click();
 		const { ingressPolicy, newCondition } = await import("../../packages/contracts/src/ingress-policy.ts");
 		const organization = await browserOrganization(page);
 		const expensivePolicy = ingressPolicy.parse({
@@ -2389,8 +2509,7 @@ test.describe("mobile request protection", () => {
 		expect((await page.request.put("/api/v1/organizations/" + organization + "/protection", { headers, data: { expectedVersion: 0, policy: expensivePolicy } })).status()).toBe(200);
 		expect((await page.request.post(endpoint.ingressUrl, { headers: { "x-load": "a".repeat(8190) + "cb" }, data: "fixture" })).status()).toBe(403);
 		const events = await (await page.request.get("/api/v1/events?endpointId=" + route.id)).json();
-		await page.getByRole("button", { name: "Refresh events", exact: true }).click();
-		await page.getByRole("button", { name: "Inspect event " + events.items[0].id.slice(0, 8), exact: true }).click();
+		await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=events&event=" + events.items[0].id);
 		await expect(page.getByRole("region", { name: "Request protection result", exact: true })).toContainText("Protection evaluation limit");
 	});
 	test("request protection sorting uses handles on touch and keyboard and survives reload", async ({ page }) => {
@@ -2422,20 +2541,35 @@ test.describe("mobile request protection", () => {
 		await client.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: point.x, y: target!.y + target!.height - 12 }] });
 		await client.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 		await expect(table.getByRole("row").nth(1)).toContainText(rules[1].name);
-		await page.getByRole("button", { name: "Save request protection", exact: true }).click();
-		await expect(page.getByRole("button", { name: "Save request protection", exact: true })).toBeDisabled();
+
+		const firstSaved = async () => (await (await page.request.get(endpoint)).json()).policy.rules[0].name;
+
+		await expect.poll(firstSaved).toBe(rules[1].name);
 		await page.reload();
 		await expect(table.getByRole("row").nth(1)).toContainText(rules[1].name);
-		await page.getByRole("button", { name: "Move " + rules[0].name + " up", exact: true }).click();
-		await page.getByRole("button", { name: "Move " + rules[0].name + " down", exact: true }).click();
+		await rowAction(page, "Actions for " + rules[0].name, "Move up");
+		await expect.poll(firstSaved).toBe(rules[0].name);
+		await rowAction(page, "Actions for " + rules[0].name, "Move down");
+		await expect.poll(firstSaved).toBe(rules[1].name);
 		const handle = table.getByRole("button", { name: "Drag " + rules[1].name, exact: true });
 		await handle.focus();
 		await page.keyboard.press("Enter");
-		await page.keyboard.press("ArrowDown");
+		// Keyboard drag and drop moves focus through labelled drop positions; step down to the one after the next filter.
+		const dropLabel = () => page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
+
+		const afterFirst = new RegExp("^Insert (between|after) " + rules[0].name);
+
+		await expect.poll(dropLabel).toMatch(/^Insert /);
+		for (let step = 0; step < 6 && !afterFirst.test(await dropLabel()); step++) {
+			const current = await dropLabel();
+			await page.keyboard.press("ArrowDown");
+			await expect.poll(dropLabel).not.toBe(current);
+		}
+
+		expect(await dropLabel()).toMatch(afterFirst);
 		await page.keyboard.press("Enter");
 		await expect(table.getByRole("row").nth(1)).toContainText(rules[0].name);
-		await page.getByRole("button", { name: "Save request protection", exact: true }).click();
-		await expect(page.getByRole("button", { name: "Save request protection", exact: true })).toBeDisabled();
+		await expect.poll(firstSaved).toBe(rules[0].name);
 		await page.setViewportSize({ width: 1440, height: 1000 });
 		await page.evaluate(() => window.scrollTo(0, 0));
 		await page.screenshot({ path: test.info().outputPath("request-protection-desktop.png"), fullPage: true, animations: "disabled" });
@@ -2458,16 +2592,19 @@ test.describe("mobile request protection", () => {
 		});
 		await page.goto("/organizations/" + organization + "/protection");
 		await expect(page.getByText("Request protection is unavailable.", { exact: true })).toBeVisible();
-		await page.getByRole("button", { name: "Retry", exact: true }).click();
-		await page.getByRole("switch", { name: "Enable request filters", exact: true }).press("Space");
-		await page.getByRole("button", { name: "Save request protection", exact: true }).click();
-		const toast = page.getByRole("alertdialog", { name: "Request failed", exact: true });
+		await page.getByRole("button", { name: "Try again", exact: true }).click();
+		await page.getByRole("button", { name: "Start from a template", exact: true }).click();
+		await page.getByRole("option", { name: /Block browser-like clients/ }).click();
+		const dialog = page.getByRole("dialog", { name: "New filter", exact: true });
+		await dialog.getByRole("button", { name: "Add filter", exact: true }).click();
+		const toast = page.getByRole("alertdialog", { name: "Couldn't save request protection", exact: true });
 		await expect(toast).toContainText("Synthetic concurrent edit");
-		await toast.getByRole("button", { name: "Close", exact: true }).click();
-		await expect(toast).toHaveCount(0);
-		await expect(page.getByRole("switch", { name: "Enable request filters", exact: true })).toBeChecked();
-		await page.getByRole("button", { name: "Save request protection", exact: true }).click();
-		await expect(page.getByRole("button", { name: "Save request protection", exact: true })).toBeDisabled();
+		await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Block browser-like clients");
+		// On a phone the bottom toast covers the dialog footer, so dismiss it before retrying.
+		await closeToasts(page);
+		await dialog.getByRole("button", { name: "Add filter", exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+		await expect(page.getByRole("grid", { name: "Request filter rules", exact: true })).toContainText("Block browser-like clients");
 	});
 	test("request protection inherits across resource pages and tests each draft without sending HTTP", async ({ page }) => {
 		const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
@@ -2502,20 +2639,19 @@ test.describe("mobile request protection", () => {
 			expect((await result.json()).blocked).toBe(true);
 			await page.goto("/" + type + "/" + id + "/protection");
 			await expect(page.getByRole("heading", { name: "Request protection", exact: true })).toBeVisible();
-			if (type !== "organizations") await expect(page.getByText("Inherited protection", { exact: true })).toBeVisible();
+			if (type !== "organizations") await expect(page.getByRole("list", { name: /^Filters from / }).first()).toBeVisible();
 		}
 
-		await page.getByRole("link", { name: "Open Protected workspace protection", exact: true }).click();
+		await page.getByRole("link", { name: "Open request protection for Protected workspace", exact: true }).click();
 		await expect(page).toHaveURL(new RegExp("workspaces/" + workspace.id + "/protection$"));
 	});
 	test("request protection editors validate field-specific conditions and conditional token buckets", async ({ page }) => {
 		const { ensureBrowserOwner } = await import("../helpers/browser-auth.ts");
 		await ensureBrowserOwner(page);
 		await page.goto("/organizations/" + (await browserOrganization(page)) + "/protection");
-		await page.getByRole("button", { name: "Add rule", exact: true }).click();
-		await page.getByRole("menuitem", { name: "Create from scratch", exact: true }).click();
-		let dialog = page.getByRole("dialog", { name: "Request filter rule", exact: true });
-		await dialog.getByLabel("Rule name", { exact: true }).fill("Header membership");
+		await page.getByRole("button", { name: "Add filter", exact: true }).click();
+		let dialog = page.getByRole("dialog", { name: "New filter", exact: true });
+		await dialog.getByLabel("Name", { exact: true }).fill("Header membership");
 		await dialog.getByLabel("Header name", { exact: true }).fill("invalid header");
 		await expect(dialog.getByText("Use a valid header name", { exact: true })).toBeVisible();
 		await dialog.getByLabel("Header name", { exact: true }).fill("x-kind");
@@ -2536,47 +2672,53 @@ test.describe("mobile request protection", () => {
 		await extra.getByLabel("Comparison value", { exact: true }).fill("GET");
 		await extra.getByRole("button", { name: "Remove condition", exact: true }).click();
 		await nested.getByRole("button", { name: "Remove group", exact: true }).click();
-		await dialog.getByRole("button", { name: "Apply rule", exact: true }).click();
-		await page.getByRole("button", { name: "Edit Header membership", exact: true }).click();
-		dialog = page.getByRole("dialog", { name: "Request filter rule", exact: true });
+		await dialog.getByRole("button", { name: "Add filter", exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+		await rowAction(page, "Actions for Header membership", "Edit");
+		dialog = page.getByRole("dialog", { name: "Edit filter", exact: true });
 		await chooseOption(dialog.getByRole("button", { name: /Operator$/ }), "present");
 		await expect(dialog.getByLabel("Values (one per line)", { exact: true })).toHaveCount(0);
-		await dialog.getByRole("button", { name: "Apply rule", exact: true }).click();
-		await page.getByRole("grid", { name: "Request filter rules", exact: true }).getByRole("switch").press("Space");
+		await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+		await page.getByRole("grid", { name: "Request filter rules", exact: true }).getByRole("switch", { name: "Header membership on", exact: true }).press("Space");
+		await closeToasts(page);
 		await page.getByRole("button", { name: "Add rate limit", exact: true }).click();
-		dialog = page.getByRole("dialog", { name: "Rate limit rule", exact: true });
-		await dialog.getByLabel("Rate limit name", { exact: true }).fill("Conditional bucket");
+		dialog = page.getByRole("dialog", { name: "New rate limit", exact: true });
+		await dialog.getByLabel("Name", { exact: true }).fill("Conditional bucket");
 		await dialog.getByRole("textbox", { name: "Refill requests", exact: true }).fill("10");
 		await dialog.getByRole("textbox", { name: "Interval (seconds)", exact: true }).fill("30");
 		await dialog.getByRole("textbox", { name: "Burst size", exact: true }).fill("5");
-		await chooseOption(dialog.getByRole("button", { name: /Count requests together$/ }), "route");
+		await dialog.getByText("Per route", { exact: true }).click();
 		await chooseOption(dialog.getByRole("button", { name: /Requests to count$/ }), "matching");
 		await chooseOption(dialog.getByRole("button", { name: /Request field$/ }), "path");
 		await chooseOption(dialog.getByRole("button", { name: /Operator$/ }), "starts_with");
 		await dialog.getByLabel("Comparison value", { exact: true }).fill("/hooks");
-		await dialog.getByRole("button", { name: "Apply rate limit", exact: true }).click();
-		await page.getByRole("button", { name: "Edit Conditional bucket", exact: true }).click();
-		dialog = page.getByRole("dialog", { name: "Rate limit rule", exact: true });
-		await chooseOption(dialog.getByRole("button", { name: /Algorithm$/ }), "fixed");
+		await dialog.getByRole("button", { name: "Add rate limit", exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+		await rowAction(page, "Actions for Conditional bucket", "Edit");
+		dialog = page.getByRole("dialog", { name: "Edit rate limit", exact: true });
+		await dialog.getByText("Fixed window", { exact: true }).click();
 		await chooseOption(dialog.getByRole("button", { name: /Requests to count$/ }), "all");
-		await dialog.getByRole("button", { name: "Apply rate limit", exact: true }).click();
+		await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
+		await expect(dialog).toHaveCount(0);
 		await page.getByRole("button", { name: "Test request", exact: true }).click();
-		dialog = page.getByRole("dialog", { name: "Test request protection", exact: true });
-		await chooseOption(dialog.getByRole("button", { name: /HTTP method$/ }), "GET");
-		await dialog.getByLabel("URL path", { exact: true }).fill("/hooks/example");
-		await dialog.getByLabel("Request body", { exact: true }).fill("fixture");
-		await dialog.getByLabel("Request headers (JSON)", { exact: true }).fill("invalid");
-		await expect(dialog.getByRole("button", { name: "Test request", exact: true })).toBeDisabled();
-		await dialog.getByLabel("Request headers (JSON)", { exact: true }).fill("{}");
-		await dialog.getByRole("button", { name: "Test request", exact: true }).click();
-		await expect(dialog.getByText("Filters permit this request", { exact: true })).toBeVisible();
+		dialog = page.getByRole("dialog", { name: "Test request", exact: true });
+		await chooseOption(dialog.getByRole("button", { name: /Method$/ }), "GET");
+		await dialog.getByLabel("Path", { exact: true }).fill("hooks/example");
+		await expect(dialog.getByText("Start the path with /.", { exact: true })).toBeVisible();
+		await dialog.getByLabel("Path", { exact: true }).fill("/hooks/example");
+		await expect(dialog.getByRole("region", { name: "Test result", exact: true })).toContainText("Allowed");
 		await page.keyboard.press("Escape");
 		await expect(dialog).toHaveCount(0);
-		await page.getByRole("grid", { name: "Rate limit rules", exact: true }).getByRole("switch").press("Space");
+		await page.getByRole("grid", { name: "Rate limit rules", exact: true }).getByRole("switch", { name: "Conditional bucket on", exact: true }).press("Space");
 
-		await page.getByRole("button", { name: "Delete Header membership", exact: true }).click();
-		await page.getByRole("button", { name: "Delete Conditional bucket", exact: true }).click();
-		await expect(page.getByRole("button", { name: "Save request protection", exact: true })).toBeDisabled();
+		await rowAction(page, "Actions for Header membership", "Delete filter");
+		await page.getByRole("alertdialog", { name: "Delete Header membership?" }).getByRole("button", { name: "Delete filter", exact: true }).click();
+		await closeToasts(page);
+		await rowAction(page, "Actions for Conditional bucket", "Delete rate limit");
+		await page.getByRole("alertdialog", { name: "Delete Conditional bucket?" }).getByRole("button", { name: "Delete rate limit", exact: true }).click();
+		await expect(page.getByRole("grid", { name: "Request filter rules", exact: true })).toHaveCount(0);
+		await expect(page.getByRole("grid", { name: "Rate limit rules", exact: true })).toHaveCount(0);
 	});
 });
 
@@ -2584,7 +2726,8 @@ test("instance shared-code pages are absent without weakening customer inheritan
 	const { ensureBrowserOwner } = await import("../helpers/browser-auth.ts");
 	await ensureBrowserOwner(page);
 	const me = await (await page.request.get("/api/v1/me")).json();
-	await page.goto("/");
+	await page.goto("/organizations");
+	await expect(page.getByRole("navigation", { name: "Instance navigation", exact: true })).toBeVisible();
 	await expect(page.getByRole("link", { name: "Shared code", exact: true })).toHaveCount(0);
 	await page.goto("/code/instance/" + me.instanceId);
 	await expect(page.getByRole("heading", { name: "This page could not be found.", exact: true })).toBeVisible();
@@ -2597,16 +2740,142 @@ test("cancelling a pending project invitation removes its grant without adding a
 	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Invitation cancellation", slug: "invitation-cancellation" } })).json();
 	await page.goto("/projects/" + project.id + "/members");
-	await page.getByRole("button", { name: "Invite someone", exact: true }).click();
-	await page.getByLabel("Email address").fill("cancelled-reviewer@example.test");
-	await page.getByRole("button", { name: "Send invitation", exact: true }).click();
+	await page.getByRole("button", { name: "Invite member", exact: true }).click();
+	const inviteDialog = page.getByRole("dialog", { name: "Invite to Invitation cancellation", exact: true });
+	await inviteDialog.getByLabel("Email address").fill("cancelled-reviewer@example.test");
+	await inviteDialog.getByRole("button", { name: "Send invitation", exact: true }).click();
+	await expect(inviteDialog).toHaveCount(0);
+	await page.getByRole("tab", { name: /^Invited/ }).click();
 	const pending = page.getByRole("grid", { name: "Pending invitations", exact: true });
 	await expect(pending).toContainText("cancelled-reviewer@example.test");
 	const cancelled = page.waitForResponse((response) => response.request().method() === "DELETE" && response.url().includes("/api/v1/invitations/"));
-	await pending.getByRole("button", { name: "Cancel invitation for cancelled-reviewer@example.test", exact: true }).click();
+	await rowAction(page, "Actions for cancelled-reviewer@example.test", "Revoke invitation");
+	await page.getByRole("alertdialog", { name: "Revoke the invitation for cancelled-reviewer@example.test?" }).getByRole("button", { name: "Revoke invitation", exact: true }).click();
 	expect((await cancelled).status()).toBe(200);
 	await expect(pending).toHaveCount(0);
 	await page.reload();
 	await expect(page.getByRole("grid", { name: "Pending invitations", exact: true })).toHaveCount(0);
 	await expect(page.getByRole("main")).not.toContainText("cancelled-reviewer@example.test");
+});
+
+/** The workspace and three projects the number-shortcut tests pick between. */
+async function numberedProjects(page: Page) {
+	const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	const headers = commandHeaders();
+	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Numbered spaces", slug: "numbered-spaces" } })).json();
+	const projects = [];
+	for (const name of ["Quick alpha", "Quick beta", "Quick gamma"]) projects.push(await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name, slug: name.toLowerCase().replace(" ", "-") } })).json());
+
+	return projects as { id: string; name: string }[];
+}
+
+test("Alt or Ctrl plus a number opens that result in the search palette", async ({ page }) => {
+	const projects = await numberedProjects(page);
+	await page.goto("/account");
+	await expect(page.getByRole("heading", { name: "Account settings", exact: true })).toBeVisible();
+	await page.keyboard.press("ControlOrMeta+K");
+	const search = page.getByRole("dialog", { name: "Search pages and resources", exact: true });
+	await search.getByRole("searchbox", { name: "Search pages and resources", exact: true }).fill("Quick beta");
+	await expect(search.getByRole("menuitem").first()).toContainText("Quick beta");
+	const second = await search.getByRole("menuitem").nth(1).innerText();
+	expect(second).toContain("Quick beta");
+	const mac = await page.evaluate(() => /mac/i.test(navigator.platform));
+	await page.keyboard.press((mac ? "Control" : "Alt") + "+2");
+	await expect(search).toHaveCount(0);
+	await expect(page).toHaveURL(new RegExp("/projects/" + projects[1].id + "/"));
+});
+
+test("the number hints show on unfocused rows without hovering, in the palette and the scope switcher", async ({ page }) => {
+	const projects = await numberedProjects(page);
+	await page.goto("/projects/" + projects[0].id);
+	await expect(page.getByRole("heading", { name: "Quick alpha", exact: true })).toBeVisible();
+	await page.keyboard.press("ControlOrMeta+K");
+	const search = page.getByRole("dialog", { name: "Search pages and resources", exact: true });
+	await search.getByRole("searchbox", { name: "Search pages and resources", exact: true }).fill("Quick");
+	await expect(search.getByRole("menuitem").nth(2)).toBeVisible();
+	await expect(search.getByRole("menuitem").nth(1).getByTestId("shortcut-hint")).toBeVisible();
+	await expect(search.getByRole("menuitem").nth(1).getByTestId("shortcut-hint")).toContainText("2");
+	await page.keyboard.press("Escape");
+	await page.getByRole("navigation", { name: "Breadcrumbs", exact: true }).getByRole("button", { name: "Switch project", exact: true }).click();
+	const results = page.getByRole("menu", { name: "Switch project results", exact: true });
+	await expect(results.getByRole("menuitem").nth(2).getByTestId("shortcut-hint")).toBeVisible();
+});
+
+test("typing a digit in the search palette still types it", async ({ page }) => {
+	const projects = await numberedProjects(page);
+	await page.goto("/projects/" + projects[0].id);
+	await expect(page.getByRole("heading", { name: "Quick alpha", exact: true })).toBeVisible();
+	await page.keyboard.press("ControlOrMeta+K");
+	const search = page.getByRole("dialog", { name: "Search pages and resources", exact: true });
+	const field = search.getByRole("searchbox", { name: "Search pages and resources", exact: true });
+	await field.press("2");
+	await expect(field).toHaveValue("2");
+	await expect(search).toBeVisible();
+	await expect(page).toHaveURL(new RegExp("/projects/" + projects[0].id + "$"));
+});
+
+test("Alt or Ctrl plus a number picks that entry in the scope switcher", async ({ page }) => {
+	const projects = await numberedProjects(page);
+	const mac = await page.goto("/projects/" + projects[0].id).then(() => page.evaluate(() => /mac/i.test(navigator.platform)));
+	for (const position of [3, 1]) {
+		await page.getByRole("navigation", { name: "Breadcrumbs", exact: true }).getByRole("button", { name: "Switch project", exact: true }).click();
+		const results = page.getByRole("menu", { name: "Switch project results", exact: true });
+		const target = await results
+			.getByRole("menuitem")
+			.nth(position - 1)
+			.locator("span.flex-1")
+			.innerText();
+		await page.keyboard.press((mac ? "Control" : "Alt") + "+" + position);
+		await expect(page.getByRole("heading", { level: 1, name: target, exact: true })).toBeVisible();
+		await expect(results).toHaveCount(0);
+	}
+});
+
+test("the question mark opens the shortcut help and Escape closes it", async ({ page }) => {
+	const { ensureBrowserOwner } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	await page.goto("/account");
+	await expect(page.getByRole("heading", { name: "Account settings", exact: true })).toBeVisible();
+	await page.keyboard.press("?");
+	const help = page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
+	await expect(help).toBeVisible();
+	await expect(help.getByRole("grid", { name: "Keyboard shortcuts", exact: true })).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(help).toHaveCount(0);
+});
+
+test("the question mark types into a text field instead of opening the help", async ({ page }) => {
+	const { ensureBrowserOwner } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	await page.goto("/account");
+	const name = page.locator("main").getByRole("textbox").first();
+	await name.focus();
+	await page.keyboard.press("End");
+	await page.keyboard.press("?");
+	await expect(name).toHaveValue(/\?$/);
+	await expect(page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true })).toHaveCount(0);
+});
+
+test("with single-key shortcuts off the question mark does nothing and the account menu still opens the help", async ({ page }) => {
+	const { ensureBrowserOwner } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	await page.goto("/account");
+	const setting = page.getByRole("switch", { name: "Single-key shortcuts", exact: true });
+	await expect(setting).toBeChecked();
+	await setting.click({ force: true });
+	await expect(setting).not.toBeChecked();
+	expect(await page.evaluate(() => window.localStorage.getItem("payloadbay:single-key-shortcuts"))).toBe("false");
+	await page.locator("main").click({ position: { x: 1, y: 1 } });
+	await page.keyboard.press("?");
+	const help = page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
+	await expect(help).toHaveCount(0);
+	await page.reload();
+	await expect(setting).not.toBeChecked();
+	await page.getByRole("button", { name: "Account menu", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Keyboard shortcuts", exact: true }).click();
+	await expect(help).toBeVisible();
+	await page.keyboard.press("Escape");
+	await page.keyboard.press("ControlOrMeta+K");
+	await expect(page.getByRole("dialog", { name: "Search pages and resources", exact: true })).toBeVisible();
 });

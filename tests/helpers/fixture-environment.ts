@@ -10,7 +10,8 @@ export function fixtureEnvironment(
 	publicUrl: string,
 ): NodeJS.ProcessEnv {
 	const env: NodeJS.ProcessEnv = {};
-	for (const key of ["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "SystemRoot", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "LANG", "LC_ALL", "NO_COLOR", "FORCE_COLOR", "TZ", "PAB_TEST_PORT", "PAB_TEST_ARTIFACT_DIR", "PAB_TEST_RUN_ID", "PAB_TEST_SOURCE_COVERAGE"]) if (process.env[key] !== undefined) env[key] = process.env[key];
+	// The Windows entries let Docker find its Compose plugin when a fixture starts from a test process.
+	for (const key of ["PATH", "HOME", "TMPDIR", "TMP", "TEMP", "SystemRoot", "SystemDrive", "windir", "ComSpec", "PATHEXT", "ProgramData", "ProgramFiles", "ProgramW6432", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "LANG", "LC_ALL", "NO_COLOR", "FORCE_COLOR", "TZ", "PAB_TEST_PORT", "PAB_TEST_ARTIFACT_DIR", "PAB_TEST_RUN_ID", "PAB_TEST_SOURCE_COVERAGE"]) if (process.env[key] !== undefined) env[key] = process.env[key];
 
 	if (process.env.PAB_TEST_SOURCE_COVERAGE === "true" && process.env.NODE_V8_COVERAGE) env.NODE_V8_COVERAGE = process.env.NODE_V8_COVERAGE;
 

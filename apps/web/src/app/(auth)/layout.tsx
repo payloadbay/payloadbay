@@ -4,7 +4,7 @@ import { AuthFrame } from "@components/shell/auth-frame";
 
 /**
  * Shared frame for every signed-out screen (sign-in, setup, onboarding, invitations):
- * the optional preview notice, then one centered card column. Pages render only their content.
+ * the optional preview notice, then the logo, one card and the instance footer. Pages render only their card content.
  */
 export default function AuthLayout({ children }: AppLayoutProps) {
 	const preview = process.env.IS_PREVIEW === "true";
@@ -16,7 +16,7 @@ export default function AuthLayout({ children }: AppLayoutProps) {
 					<PreviewNotice />
 				</div>
 			)}
-			<AuthFrame preview={preview}>{children}</AuthFrame>
+			<AuthFrame>{children}</AuthFrame>
 		</>
 	);
 }

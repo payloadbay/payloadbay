@@ -99,7 +99,8 @@ jobs:
     needs: [policy, authorize]
     if: ${{ !cancelled() && needs.policy.result == 'success' && needs.authorize.result == 'success' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The browser lane runs every acceptance spec in one worker with source coverage; it outgrew 30 minutes.
+    timeout-minutes: ${{ matrix.lane == 'browser' && 45 || 30 }}
     strategy:
       fail-fast: false
       matrix:

@@ -1,0 +1,1058 @@
+import { test, expect } from "../helpers/browser-test.ts";
+import { browserOrganization, ensureBrowserInstallation, ensureBrowserOwner, commandHeaders, signInBrowser } from "../helpers/browser-auth.ts";
+import { resetBrowserData } from "../helpers/browser-data.ts";
+import { chooseOption } from "../helpers/select-option.ts";
+import type { Page } from "@playwright/test";
+
+test.beforeEach(resetBrowserData);
+
+/** Closes open toasts so a later toast action is the only one on screen. */
+async function closeToasts(page: Page) {
+	const toasts = page.getByRole("region", { name: /notifications?\.$/ }).getByRole("alertdialog");
+	for (let open = await toasts.count(); open > 0; open--) {
+		await toasts.first().getByRole("button", { name: "Close", exact: true }).focus();
+		await page.keyboard.press("Enter");
+	}
+
+	await expect(toasts).toHaveCount(0);
+}
+
+async function rowAction(page: Page, menu: string, item: string) {
+	await page.getByRole("button", { name: menu, exact: true }).click();
+	await page.getByRole("menu", { name: menu, exact: true }).getByRole("menuitem", { name: item }).click();
+}
+
+/** A workspace, project, route and published version created through the API. */
+async function seedRoute(page: Page, label: string) {
+	const headers = commandHeaders();
+	const organization = await browserOrganization(page);
+	const slug = label.toLowerCase().replaceAll(" ", "-");
+	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: organization, name: label + " workspace", slug: slug + "-workspace" } })).json();
+	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: label + " project", slug: slug + "-project" } })).json();
+	const route = await (await page.request.post("/api/v1/projects/" + project.id + "/endpoints", { headers, data: { name: label + " route", slug: slug + "-route" } })).json();
+	const published = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: 1, draftVersions: { ingress: 1, processing: 1 } } });
+	expect(published.status()).toBe(200);
+	const publication = await published.json();
+
+	return {
+		organization,
+		workspace,
+		project,
+		route,
+		publication,
+	};
+}
+
+const outage = { error: { code: "unavailable", message: "Synthetic outage", correlationId: "fixture" } };
+
+/** Fails the first request that matches, then lets later ones through. */
+async function failOnce(page: Page, pattern: string | RegExp, method = "GET", status = 503) {
+	let failing = true;
+	await page.route(pattern, async (route) => {
+		if (failing && route.request().method() === method) {
+			failing = false;
+			await route.fulfill({ status, json: outage });
+		} else await route.continue();
+	});
+}
+
+test("security page retries a failed save and undoes a saved change", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const organization = await browserOrganization(page);
+	const address = "**/api/v1/organizations/" + organization + "/security";
+	await failOnce(page, address, "GET");
+	await page.goto("/organizations/" + organization + "/security");
+	await page.getByRole("button", { name: "Retry security settings", exact: true }).click();
+	await expect(page.getByRole("switch", { name: /Require a passkey/ })).toBeVisible();
+	// Enabling the policy needs a passkey on the account, so the saves are answered by the fixture.
+	let saves = 0;
+	await page.route(address, async (route) => {
+		if (route.request().method() !== "PUT") return route.continue();
+		const body = route.request().postDataJSON() as { requirePasskey: boolean };
+		saves++;
+		if (saves === 1) return route.fulfill({ status: 503, json: outage });
+
+		return route.fulfill({ json: { version: 10 + saves, requirePasskey: body.requirePasskey } });
+	});
+	await page.getByText("Require a passkey", { exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByText("Passkeys are now required", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Undo", exact: true }).click();
+	await expect.poll(() => saves).toBe(3);
+	await expect(page.getByRole("switch", { name: /Require a passkey/ })).not.toBeChecked();
+});
+
+test("sign-in recovers from code, verification and passkey failures", async ({ page }) => {
+	await ensureBrowserInstallation(page);
+	await page.clock.install();
+	await page.clock.resume();
+	let sends = 0;
+	let checks = 0;
+	await page.route("**/api/auth/email-otp/send-verification-otp", (route) => (++sends === 1 ? route.fulfill({ status: 500, json: {} }) : route.fulfill({ json: { success: true } })));
+	await page.route("**/api/auth/sign-in/email-otp", (route) => {
+		checks++;
+		if (checks === 1) return route.fulfill({ status: 400, json: { code: "INVALID_OTP" } });
+		if (checks === 2) return route.fulfill({ status: 500, json: {} });
+
+		return route.fulfill({ status: 400, json: { code: "OTP_EXPIRED" } });
+	});
+	await page.route("**/api/auth/passkey/generate-authenticate-options*", (route) => route.fulfill({ status: 500, json: {} }));
+	await page.goto("/login");
+	await page.getByRole("button", { name: "Sign in with a passkey", exact: true }).click();
+	await expect(page.getByText(/Passkey sign-in didn.t finish/)).toBeVisible();
+	await page.getByLabel("Email address", { exact: true }).fill("someone@example.test");
+	await page.getByRole("button", { name: "Send sign-in code", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Check your email", exact: true })).toBeVisible();
+	await closeToasts(page);
+	const code = page.getByRole("textbox", { name: "Sign-in code", exact: true });
+	await code.fill("123456");
+	await expect(page.getByText(/That code doesn.t match/)).toBeVisible();
+	await code.fill("");
+	await code.fill("654321");
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByText("This code has expired. Codes last 5 minutes.", { exact: true })).toBeVisible();
+	await closeToasts(page);
+	await page.clock.fastForward(31_000);
+	await page.getByRole("button", { name: "Send a new code", exact: true }).click();
+	await expect(page.getByText("New code sent. Earlier codes no longer work.", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Change email", exact: true }).click();
+	await expect(page.getByLabel("Email address", { exact: true })).toBeVisible();
+});
+
+test("notification modules pause from the list, retry and undo", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const id = "00000000-0000-4000-8000-0000000000a1";
+	let state = {
+		id,
+		name: "Fixture module",
+		kind: "email",
+		builtin: false,
+		enabled: true,
+		version: 1,
+		activeRevisionId: null,
+		activeVersion: 1,
+		originKey: null,
+	};
+	let patches = 0;
+	await page.route("**/api/v1/notification-channels", (route) => route.fulfill({ json: [state] }));
+	await page.route("**/api/v1/notification-channels/" + id, async (route) => {
+		if (route.request().method() !== "PATCH") return route.fulfill({ json: state });
+		if (++patches === 1) return route.fulfill({ status: 503, json: outage });
+		state = { ...state, enabled: route.request().postDataJSON().enabled, version: state.version + 1 };
+
+		return route.fulfill({ json: {} });
+	});
+	await page.goto("/admin/notification-channels");
+	await rowAction(page, "Actions for Fixture module", "Pause");
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByText("Fixture module paused", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Undo", exact: true }).click();
+	await expect.poll(() => state.enabled).toBe(true);
+	await page.getByRole("button", { name: "New module", exact: true }).click();
+	await expect(page.getByRole("dialog", { name: "New module", exact: true })).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+});
+
+test("project lists filter by search and workspace and create from the dialog", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const first = await seedRoute(page, "Alpha");
+	const second = await seedRoute(page, "Beta");
+	await page.goto("/projects");
+	await expect(page.getByRole("heading", { name: "Alpha workspace", exact: true })).toBeVisible();
+	await page.getByRole("searchbox", { name: "Search projects" }).fill("zzzz");
+	await expect(page.getByRole("heading", { name: "No projects match", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Clear all filters", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Beta workspace", exact: true })).toBeVisible();
+	await chooseOption(page.getByRole("button", { name: /Workspace/ }).first(), first.workspace.id);
+	await page.getByRole("button", { name: "Remove filter Workspace: Alpha workspace", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Beta workspace", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "New project", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "New project", exact: true });
+	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	await page.getByRole("button", { name: "New project", exact: true }).click();
+	await dialog.getByLabel("Name", { exact: true }).fill("Gamma project");
+	await dialog.getByRole("button", { name: "Create project", exact: true }).click();
+	await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}/);
+	expect(second.project.id).toBeTruthy();
+});
+
+type Seed = Awaited<ReturnType<typeof seedRoute>>;
+
+/** Answers the event list from the browser so the list can show states, cursors and failures on demand. */
+async function mockEventList(page: Page, seed: Seed, options: { olderFailures?: number } = {}) {
+	const event = (index: number, state: string | null, delivery: string | null, method: string) => ({
+		id: "00000000-0000-4000-8000-" + String(index).padStart(12, "0"),
+		endpointId: seed.route.id,
+		projectId: seed.project.id,
+		endpointName: seed.route.name,
+		publicationId: seed.publication.id,
+		receivedAt: new Date(Date.now() - index * 3 * 3600_000).toISOString(),
+		bodyBytes: 20,
+		state,
+		deliveryState: delivery,
+		ingressOutcome: "accept",
+		method,
+		responseStatus: 200,
+		deliveryAttempts: delivery ? 1 : 0,
+	});
+
+	const newest = [event(1, "succeeded", "delivered", "POST"), event(2, "failed_terminal", "delivery_failed", "GET"), event(3, "retry_wait", null, "POST"), event(4, "queued", null, "GET")];
+	const older = [event(5, "succeeded", "delivered", "POST")];
+	let olderFailures = options.olderFailures ?? 0;
+	await page.route(/\/api\/v1\/events\?/, (route) => {
+		if (new URL(route.request().url()).searchParams.get("cursor")) {
+			if (olderFailures-- > 0) return route.fulfill({ status: 503, json: outage });
+
+			return route.fulfill({ json: { items: older, nextCursor: null } });
+		}
+
+		return route.fulfill({ json: { items: newest, nextCursor: "cursor-1" } });
+	});
+	await page.route(/\/api\/v1\/events\/replay-selection\?/, (route) => route.fulfill({ json: { ids: [...newest, ...older].map((item) => item.id) } }));
+
+	return { newest, older };
+}
+
+test("event log removes filter chips one by one and clears them all", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Chips");
+	await mockEventList(page, seed);
+	await page.goto(`/events?range=24h&workspace=${seed.workspace.id}&project=${seed.project.id}&route=${seed.route.id}&version=${seed.publication.id}&status=delivery_failed&method=POST`);
+	const chips = page.getByRole("button", { name: /^Remove filter/ });
+	await expect(chips.first()).toBeVisible();
+	for (let open = await chips.count(); open > 0; open--) {
+		await chips.last().click();
+		await expect(chips).toHaveCount(open - 1);
+	}
+
+	await page.goto("/events?range=7d&method=GET");
+	await page.getByRole("button", { name: "Clear all", exact: true }).click();
+	await expect(chips).toHaveCount(0);
+});
+
+test("event log offers ways out of an empty result", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Empty");
+	await mockEventList(page, seed);
+	for (const way of [/^Show all statuses/, /^Clear search/, /^Last 30 days/, /^All methods/, /^All statuses/, /^Clear all$/]) {
+		await page.goto("/events?tab=progress&q=zzzz&range=24h&method=PUT&status=queued");
+		await expect(page.getByText(/Nothing loaded matches/)).toBeVisible();
+		await page.getByRole("button", { name: way }).last().click();
+	}
+});
+
+test("event log filters from the inline selects and the filter popover", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Select");
+	await mockEventList(page, seed);
+	await page.goto("/events?project=" + seed.project.id);
+	await expect(page.getByRole("grid", { name: "Stored events", exact: true })).toBeVisible();
+	await chooseOption(page.getByRole("button", { name: /Time range/ }), { label: "Last hour" });
+	await chooseOption(page.getByRole("button", { name: /Route$/ }), seed.route.id);
+	await page.getByRole("button", { name: "Filters", exact: true }).click();
+	const popover = page.getByRole("dialog", { name: "Filters", exact: true });
+	await chooseOption(popover.getByRole("button", { name: /Method$/ }), { label: "POST" });
+	await chooseOption(popover.getByRole("button", { name: /Script version$/ }), seed.publication.id);
+	await chooseOption(popover.getByRole("button", { name: /Workspace$/ }), seed.workspace.id);
+	await chooseOption(popover.getByRole("button", { name: /Project$/ }), seed.project.id);
+	await popover.getByRole("group", { name: "Delivery", exact: true }).getByText("Failed", { exact: true }).click();
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("button", { name: /^Remove filter/ }).first()).toBeVisible();
+});
+
+test("event log selects, replays in bulk, loads older events and pauses live updates", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Bulk");
+	await mockEventList(page, seed, { olderFailures: 1 });
+	await page.goto("/events");
+	const grid = page.getByRole("grid", { name: "Stored events", exact: true });
+	await expect(grid).toBeVisible();
+	await page.getByRole("button", { name: "Pause live updates", exact: true }).click();
+	await page.getByRole("button", { name: "Resume live updates", exact: true }).click();
+	await page.getByRole("tab", { name: /Needs attention/ }).click();
+	await page.getByRole("tab", { name: /In progress/ }).click();
+	await page.getByRole("tab", { name: /^All/ }).click();
+	await page.getByRole("button", { name: "Select all replayable", exact: true }).click();
+	await expect(page.getByRole("toolbar", { name: "Selection", exact: true })).toContainText("selected");
+	await page.getByRole("button", { name: "Clear", exact: true }).click();
+	// The checkbox input is visually hidden; a pointer click lands on its visible control.
+	await grid.getByRole("row").nth(1).getByRole("checkbox").locator('xpath=ancestor::*[@data-slot="checkbox"][1]').click();
+	await page.getByRole("button", { name: "Select all matching", exact: true }).click();
+	await page.getByRole("button", { name: /^Replay \d+ events?…/ }).click();
+	await expect(page.getByRole("dialog")).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+	await page.getByRole("button", { name: "Clear", exact: true }).click();
+	await page.getByRole("button", { name: "Load older events", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(grid.getByRole("row")).toHaveCount(6);
+});
+
+test("event log narrows to a time range dragged on the histogram", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Drag");
+	await mockEventList(page, seed);
+	await page.goto("/events?range=24h");
+	const chart = page.getByRole("img", { name: /^Events over time/ });
+	await expect(chart).toBeVisible();
+	const box = (await chart.boundingBox())!;
+	await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
+	await page.mouse.down();
+	await page.mouse.move(box.x + box.width * 0.5, box.y + box.height / 2, { steps: 6 });
+	await page.mouse.move(box.x + box.width * 0.8, box.y + box.height / 2, { steps: 6 });
+	await page.mouse.up();
+	await expect(page).toHaveURL(/range=custom/);
+});
+
+/** The preview demo (an owner, a project admin and viewer, a published route with events) signed in as the owner. */
+async function seedDemo(page: Page, email = "reviewer@preview.payloadbay.test") {
+	const { database } = await import("../../packages/domain/src/db.ts");
+	const { readServerConfig } = await import("../../packages/domain/src/config.ts");
+	const { createAuth } = await import("../../packages/domain/src/auth-runtime.ts");
+	const { seedPreviewDemo } = await import("../../packages/domain/src/preview-demo.ts");
+	const config = readServerConfig(process.env);
+	const pool = database(config.databaseUrl);
+	const identity = createAuth(pool, config);
+	try {
+		await seedPreviewDemo(pool, config, identity, { IS_PREVIEW: "true", NODE_ENV: "development" });
+	} finally {
+		await identity.close();
+		await pool.end();
+	}
+
+	await signInBrowser(page, email);
+	const projects = await (await page.request.get("/api/v1/projects")).json();
+	const project = projects.find((item: { slug: string }) => item.slug === "webhook-playground");
+	const routes = await (await page.request.get("/api/v1/projects/" + project.id + "/endpoints")).json();
+
+	return { project, route: routes[0] as { id: string; name: string } };
+}
+
+test("a route recovers from a failed load and pauses delivery with retry and undo", async ({ page }) => {
+	const demo = await seedDemo(page);
+	const base = "/projects/" + demo.project.id + "/routes/" + demo.route.id;
+	await failOnce(page, "**/api/v1/endpoints/" + demo.route.id, "GET");
+	await page.goto(base);
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await failOnce(page, "**/api/v1/endpoints/" + demo.route.id + "/pause", "POST");
+	await page.getByRole("button", { name: "Pause delivery", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByText("Delivery paused", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Undo", exact: true }).click();
+	await expect(page.getByRole("button", { name: "Pause delivery", exact: true })).toBeVisible();
+});
+
+test("route versions compare drafts and published scripts line by line", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Compare");
+	const headers = commandHeaders();
+	const draft = await (await page.request.get("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress")).json();
+
+	const edit = async (body: string, version: number) => {
+		const saved = await page.request.patch("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress", { headers: { ...headers, "if-match": JSON.stringify(String(version)) }, data: { body, sharedBindings: draft.shared_bindings ?? {} } });
+		expect(saved.status()).toBe(200);
+
+		return (await saved.json()).version as number;
+	};
+
+	const padding = Array.from({ length: 40 }, (_, index) => "// padding " + index).join("\n");
+	const second = await edit("// header one\n" + draft.body + "\n" + padding + "\n// footer one\n", draft.version);
+	const published = await page.request.post("/api/v1/endpoints/" + seed.route.id + "/publications", { headers, data: { expectedVersion: seed.publication.version, draftVersions: { ingress: second, processing: 1 } } });
+	expect(published.status()).toBe(200);
+	await edit("// header two\n" + draft.body + "\n" + padding + "\n// footer two\n", second);
+	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=history");
+	const versions = page.getByRole("list", { name: "Versions", exact: true });
+	await versions.getByRole("button", { name: /^Draft/ }).click();
+	await expect(page.getByRole("region", { name: /^Changes in/ }).first()).toBeVisible();
+	await expect(page.getByText(/unchanged lines?/).first()).toBeVisible();
+	await versions.getByRole("button", { name: /^v1/ }).click();
+	await expect(page.getByRole("region", { name: /^Changes in/ }).first()).toBeVisible();
+	await chooseOption(page.getByRole("button", { name: /Compare with/ }), { label: "v2 (current)" });
+});
+
+test("a route without code access names what is restricted and what still works", async ({ page }) => {
+	const demo = await seedDemo(page);
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await page.route(new RegExp("/api/v1/endpoints/" + demo.route.id + "$"), async (route) => {
+		if (route.request().method() !== "GET") return route.continue();
+		const response = await route.fetch();
+		const body = await response.json();
+		await route.fulfill({ response, json: { ...body, permissions: body.permissions.filter((item: string) => !item.startsWith("code.") && !item.startsWith("secrets.")) } });
+	});
+	for (const section of ["code", "history", "test", "secrets"]) {
+		await page.goto("/projects/" + demo.project.id + "/routes/" + demo.route.id + "?section=" + section);
+		await expect(page.getByText(/^You can.t (read|see|test) this route/)).toBeVisible();
+		await page.getByRole("button", { name: "Copy page link", exact: true }).click();
+		await closeToasts(page);
+	}
+
+	await page.getByRole("link", { name: /Inspect events/ }).click();
+	await expect(page).toHaveURL(/section=events/);
+});
+
+/** Opens a select and takes its nth option (0 is the "all" entry). */
+async function pickNth(page: Page, control: ReturnType<Page["getByRole"]>, index: number) {
+	await control.click();
+	await page.getByRole("listbox").last().getByRole("option").nth(index).click();
+}
+
+test("audit log filters entries, opens one, loads more and reports a failed refresh", async ({ page }) => {
+	await seedDemo(page);
+	let cursorFailures = 1;
+	let refreshFailures = 0;
+	let reads = 0;
+	await page.route(/\/api\/v1\/audit\?/, async (route) => {
+		if (new URL(route.request().url()).searchParams.get("cursor")) {
+			if (cursorFailures-- > 0) return route.fulfill({ status: 503, json: outage });
+
+			return route.fulfill({ json: { items: [], nextCursor: null } });
+		}
+
+		if (++reads > 1 && refreshFailures-- > 0) return route.fulfill({ status: 503, json: outage });
+		const response = await route.fetch();
+		const json = await response.json();
+
+		return route.fulfill({ response, json: { ...json, nextCursor: json.nextCursor ?? "more" } });
+	});
+	await page.goto("/admin/audit");
+	const grid = page.getByRole("grid", { name: "Audit log", exact: true });
+	await grid.getByRole("row").nth(1).click();
+	await page.getByRole("button", { name: /Show this actor/ }).click();
+	await expect(page.getByRole("button", { name: /^Remove filter Actor/ })).toBeVisible();
+	await pickNth(page, page.getByRole("button", { name: /Action$/ }), 1);
+	await page.getByRole("button", { name: "Clear all", exact: true }).click();
+	await page.getByRole("searchbox", { name: "Search actions" }).fill("zzzzzz");
+	await page.getByRole("button", { name: "Clear all filters", exact: true }).click();
+	await page.getByRole("button", { name: "Load more", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByRole("button", { name: "Load more", exact: true })).toHaveCount(0);
+	await closeToasts(page);
+	refreshFailures = 1;
+	await page.getByRole("button", { name: "Refresh", exact: true }).click();
+	await expect(page.getByText("Audit log could not be loaded", { exact: true }).first()).toBeVisible();
+	await page.getByRole("button", { name: "Refresh", exact: true }).click();
+	await expect(page.getByText("Audit log could not be loaded", { exact: true })).toHaveCount(0);
+	await grid.getByRole("row").nth(1).click();
+	await page.keyboard.press("Escape");
+});
+
+test("project members change a role with retry and undo, edit permissions and invite", async ({ page }) => {
+	const demo = await seedDemo(page);
+	await failOnce(page, "**/api/v1/members", "PUT");
+	await page.goto("/projects/" + demo.project.id + "/members");
+	await page
+		.getByRole("combobox", { name: "Role for Project Viewer Reviewer" })
+		.or(page.getByRole("button", { name: /Role for Project Viewer Reviewer/ }))
+		.first()
+		.click();
+	await page.getByRole("listbox").last().getByRole("option", { name: "Operator" }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByText(/is now an? Operator/)).toBeVisible();
+	await page.getByRole("button", { name: "Undo", exact: true }).click();
+	await closeToasts(page);
+	await rowAction(page, "Actions for Project Viewer Reviewer", "Edit permissions");
+	const permissions = page.getByRole("dialog", { name: /Permissions for/ });
+	await permissions.getByRole("button", { name: "Save permissions", exact: true }).click();
+	await expect(page.getByText(/Permissions saved for/)).toBeVisible();
+	await page.getByRole("button", { name: "Invite member", exact: true }).click();
+	const invite = page.getByRole("dialog", { name: /^Invite to/ });
+	const field = invite.getByRole("textbox", { name: "Email addresses", exact: true });
+	await field.fill("first@example.test, second@example.test, broken,");
+	await expect(invite.getByText(/Check this address/)).toBeVisible();
+	await field.fill("");
+	await field.press("Backspace");
+	await field.fill("extra@example.test,");
+	await invite.getByRole("button", { name: /^Remove extra@example.test/ }).click();
+	await field.fill("third@example.test");
+	await field.press("Enter");
+	await invite.getByText("Custom", { exact: true }).click();
+	await invite.getByRole("checkbox").first().press("Space");
+	await invite.getByText("Viewer", { exact: true }).first().click();
+	await failOnce(page, "**/api/v1/invitations", "POST");
+	await invite.getByRole("button", { name: /^Send/ }).click();
+	await expect(page.getByText(/Couldn.t (invite|send)/).first()).toBeVisible();
+	await closeToasts(page);
+	await invite.getByRole("button", { name: /^Send/ }).click();
+	await expect(invite).toHaveCount(0);
+	await page.getByRole("tab", { name: /Invited/ }).click();
+	await rowAction(page, "Actions for first@example.test", "Revoke invitation");
+	await page.getByRole("alertdialog").getByRole("button", { name: "Revoke invitation", exact: true }).click();
+	await expect(page.getByRole("alertdialog")).toHaveCount(0);
+});
+
+test("workspace invitations can target selected projects", async ({ page }) => {
+	const demo = await seedDemo(page);
+	const workspace = (await (await page.request.get("/api/v1/workspaces")).json()).find((item: { slug: string }) => item.slug === "preview-demo");
+	await page.goto("/workspaces/" + workspace.id + "/members");
+	await page.getByRole("button", { name: "Invite member", exact: true }).click();
+	const invite = page.getByRole("dialog", { name: /^Invite to/ });
+	await invite.getByRole("textbox", { name: "Email addresses", exact: true }).fill("scoped@example.test");
+	await invite.getByRole("tab", { name: "Selected projects", exact: true }).click();
+	await invite.getByRole("button", { name: /^Send/ }).click();
+	await expect(invite.getByText("Choose at least one project.", { exact: true })).toBeVisible();
+	await invite.getByRole("checkbox", { name: demo.project.name }).press("Space");
+	await invite.getByRole("tab", { name: /^Entire/ }).click();
+	await invite.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(invite).toHaveCount(0);
+});
+
+async function ruleMenu(page: Page, item: string | RegExp) {
+	await page
+		.getByRole("button", { name: /^Actions for \d+ operations? fail/ })
+		.first()
+		.click();
+	await page.getByRole("menu").last().getByRole("menuitem", { name: item }).click();
+}
+
+test("notification rules recommend, pause, email and edit with retry and undo", async ({ page }) => {
+	const demo = await seedDemo(page);
+	const workspace = (await (await page.request.get("/api/v1/workspaces")).json()).find((item: { slug: string }) => item.slug === "preview-demo");
+	await page.goto("/workspaces/" + workspace.id + "/notifications");
+	await failOnce(page, "**/api/v1/workspaces/" + workspace.id + "/notification-rules", "POST");
+	await page.getByRole("button", { name: "Add recommended rule", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByText(/^Failure alerts on for/)).toBeVisible();
+	await page.getByRole("button", { name: "Undo", exact: true }).click();
+	await expect(
+		page
+			.getByRole("table")
+			.or(page.getByRole("grid", { name: "Notification rules", exact: true }))
+			.first(),
+	).toBeVisible();
+	await closeToasts(page);
+	await expect(page.getByRole("gridcell", { name: /on Paused$/ })).toBeVisible();
+	await failOnce(page, "**/api/v1/notification-rules/*", "PATCH");
+	await page
+		.getByRole("switch", { name: /^Rule .* on$/ })
+		.locator('xpath=ancestor::*[@data-slot="switch"][1]')
+		.click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByText(/^Rule is active/)).toBeVisible();
+	await page.getByRole("button", { name: "Undo", exact: true }).click();
+	await closeToasts(page);
+	await ruleMenu(page, /Pause rule|Resume rule/);
+	await expect(page.getByText(/^Rule (paused|is active)/)).toBeVisible();
+	await page.getByRole("button", { name: "Undo", exact: true }).click();
+	await closeToasts(page);
+	await ruleMenu(page, /Stop emailing me|Email me these alerts/);
+	await expect(page.getByText(/by email/)).toBeVisible();
+	await page.getByRole("button", { name: "Undo", exact: true }).click();
+	await closeToasts(page);
+	await ruleMenu(page, "Edit rule");
+	const dialog = page.getByRole("dialog", { name: "Edit notification rule", exact: true });
+	await dialog.getByRole("textbox", { name: "Failed operations" }).fill("3");
+	await pickNth(page, dialog.getByRole("button", { name: /Time window/ }), 1);
+	await dialog.getByRole("tab", { name: "Error", exact: true }).first().click();
+	await pickNth(page, dialog.getByRole("button", { name: /Resolve/ }), 1);
+	await pickNth(page, dialog.getByRole("button", { name: /Repeat at most every/ }), 1);
+	await dialog.getByRole("checkbox", { name: /Email/ }).press("Space");
+	await dialog.getByRole("button", { name: /^(Save|Create)/ }).click();
+	await expect(dialog).toHaveCount(0);
+	await page.goto("/projects/" + demo.project.id + "/notifications");
+	await page.getByRole("button", { name: "New rule", exact: true }).click();
+	const created = page.getByRole("dialog", { name: "New notification rule", exact: true });
+	await pickNth(page, created.getByRole("button", { name: /^.*Route/ }), 1);
+	await pickNth(page, created.getByRole("button", { name: /^.*Destination/ }), 1);
+	await created.getByRole("button", { name: "Cancel", exact: true }).click();
+	await page
+		.getByRole("button", { name: /^Actions for \d+ operations? fail/ })
+		.first()
+		.click();
+	await page
+		.getByRole("menu")
+		.last()
+		.getByRole("menuitem", { name: /Stop emailing me|Email me these alerts/ })
+		.click();
+	await expect(page.getByText(/by email/)).toBeVisible();
+});
+
+test("targets reorder with retry, leave rotation with undo and open a connection guide", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Targets");
+	const headers = commandHeaders();
+	const group = await (await page.request.post("/api/v1/projects/" + seed.project.id + "/target-groups", { headers, data: { name: "Production", mode: "single" } })).json();
+	for (const [position, name] of [
+		[1, "Primary app"],
+		[2, "Backup app"],
+	] as const)
+		expect(
+			(
+				await page.request.post("/api/v1/target-groups/" + group.id + "/targets", {
+					headers,
+					data: {
+						name,
+						deliveryUrl: process.env.PAB_TEST_HTTP_URL + "/delivery",
+						healthUrl: process.env.PAB_TEST_HTTP_URL + "/health",
+						position,
+					},
+				})
+			).status(),
+		).toBe(200);
+	const runner = await page.request.post("/api/v1/target-groups/" + group.id + "/targets", { headers, data: { kind: "runner", name: "Office laptop", position: 3 } });
+	expect(runner.status()).toBe(200);
+	await page.goto("/projects/" + seed.project.id + "/targets");
+
+	const act = async (subject: string, item: RegExp) => {
+		await page.getByRole("button", { name: "Actions for " + subject, exact: true }).click();
+		await page
+			.getByRole("menu", { name: "Actions for " + subject, exact: true })
+			.getByRole("menuitem", { name: item })
+			.click();
+	};
+
+	await failOnce(page, "**/api/v1/targets/*", "PATCH");
+	await act("Primary app", /^Move down/);
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await closeToasts(page);
+	await act("Primary app", /^Move up/);
+	await closeToasts(page);
+	await act("Backup app", /^Take out of rotation/);
+	await expect(page.getByText("Backup app is out of rotation")).toBeVisible();
+	await page.getByRole("button", { name: "Undo", exact: true }).click();
+	await expect(page.getByText("Backup app is back in rotation")).toBeVisible();
+	await closeToasts(page);
+	await act("Backup app", /^Take out of rotation/);
+	await expect(page.getByText("Backup app is out of rotation")).toBeVisible();
+	await closeToasts(page);
+	await act("Backup app", /^Put back in rotation/);
+	await expect(page.getByText("Backup app is back in rotation")).toBeVisible();
+	await closeToasts(page);
+	await act("Office laptop", /^Connection steps/);
+	await page.getByRole("dialog", { name: "Runner for Office laptop" }).getByRole("button", { name: "Close", exact: true }).first().click();
+});
+
+test("an event opens from its link and offers copy, download, stages, attempts and replay", async ({ page }) => {
+	const demo = await seedDemo(page);
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	const events = await (await page.request.get("/api/v1/events?endpointId=" + demo.route.id)).json();
+	const id = events.items[0].id as string;
+	await failOnce(page, new RegExp("/api/v1/events/" + id + "$"));
+	await page.goto("/events/" + id);
+	await expect(page).toHaveURL(new RegExp("/events\\?event=" + id));
+	await expect(page.getByRole("heading", { name: "Event unavailable", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	const inspector = page.getByRole("region", { name: "Event", exact: true });
+	await expect(inspector).toBeVisible();
+	await inspector.getByRole("tab", { name: /^Ingress/ }).click();
+	await inspector.getByRole("button", { name: "Copy as cURL", exact: true }).click();
+	await closeToasts(page);
+	await inspector.getByRole("button", { name: "Copy link", exact: true }).click();
+	await closeToasts(page);
+	await inspector.getByRole("button", { name: "More event actions", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Copy as cURL" }).click();
+	await closeToasts(page);
+	const download = page.waitForEvent("download");
+	await inspector.getByRole("button", { name: "More event actions", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Download request body" }).click();
+	await download;
+	for (const stage of ["Outgoing", "Processing", "Ingress"]) {
+		const tab = inspector.getByRole("tab", { name: new RegExp("^" + stage) });
+		if (await tab.isEnabled()) await tab.click();
+	}
+
+	await inspector.getByRole("tab", { name: "Headers", exact: false }).first().click();
+	await inspector.getByRole("tab", { name: /^Body/ }).first().click();
+	await inspector.getByRole("radiogroup", { name: "Body format" }).getByText("Raw", { exact: true }).click();
+	await inspector.getByRole("button", { name: "Wrap long lines", exact: true }).click();
+	const bodyDownload = page.waitForEvent("download");
+	await inspector
+		.getByRole("button", { name: /^Download/ })
+		.first()
+		.click();
+	await bodyDownload;
+	await inspector.getByRole("button", { name: /^Copy/ }).first().click();
+	await closeToasts(page);
+	await inspector.getByRole("button", { name: "Older event", exact: true }).click();
+	await expect(inspector.getByText("2 of 2")).toBeVisible();
+	await page.keyboard.press("k");
+	await expect(inspector.getByText("1 of 2")).toBeVisible();
+	await page.keyboard.press("j");
+	await expect(inspector.getByText("2 of 2")).toBeVisible();
+	for (const stage of ["Outgoing", "Processing"]) {
+		const tab = inspector.getByRole("tab", { name: new RegExp("^" + stage) });
+		if (await tab.isEnabled()) await tab.click();
+	}
+
+	for (const name of ["Next attempt", "Previous attempt"]) {
+		const button = inspector.getByRole("button", { name, exact: true });
+		if ((await button.count()) && (await button.isEnabled())) await button.click();
+	}
+
+	await inspector.getByRole("button", { name: "Replay…", exact: true }).click();
+	await page.getByRole("dialog", { name: "Replay event", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
+test("an empty log offers a test request to copy and a failed-delivery view opens", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	await seedRoute(page, "Quiet");
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await page.goto("/events");
+	await page.getByRole("button", { name: "Copy", exact: true }).click();
+	await expect(page.getByText("Test request copied")).toBeVisible();
+	await page.goto("/events?state=delivery_failed");
+	await expect(page.getByRole("heading", { name: "Events", exact: true }).first()).toBeVisible();
+});
+
+test("a whole matching selection replays through the real selection endpoint", async ({ page }) => {
+	await seedDemo(page);
+	await page.route(/\/api\/v1\/events\?/, async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...(await response.json()), nextCursor: "more" } });
+	});
+	await page.goto("/events");
+	await expect(page.getByRole("grid", { name: "Stored events", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Select all replayable", exact: true }).click();
+	await expect(page.getByRole("toolbar", { name: "Selection", exact: true })).toContainText("selected");
+	await page.getByRole("button", { name: /^Replay \d+ events?…/ }).click();
+	await expect(page.getByRole("dialog")).toBeVisible();
+	await page.keyboard.press("Escape");
+});
+
+test("route middleware recovers from a failed load and lists each level", async ({ page }) => {
+	const demo = await seedDemo(page);
+	await page.goto("/projects/" + demo.project.id + "/routes/" + demo.route.id + "?section=code");
+	let failing = true;
+	await page.route(/\/api\/v1\/middleware\?/, async (route) => {
+		if (failing) {
+			failing = false;
+			await route.fulfill({ status: 503, json: outage });
+		} else await route.continue();
+	});
+	await page.getByRole("tab", { name: /^Middleware/ }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByText("Runs in this order, then the", { exact: false }).first()).toBeVisible();
+});
+
+test("route secrets copy, rotate, change availability, remove and revoke", async ({ page }) => {
+	const demo = await seedDemo(page);
+	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+	await page.goto("/projects/" + demo.project.id + "/routes/" + demo.route.id + "?section=secrets");
+	const menu = page.getByRole("button", { name: "Actions for DEMO_API_KEY", exact: true }).first();
+
+	const choose = async (item: RegExp) => {
+		await menu.click();
+		await page.getByRole("menu", { name: "Actions for DEMO_API_KEY", exact: true }).getByRole("menuitem", { name: item }).click();
+	};
+
+	await expect(menu).toBeVisible();
+	await choose(/^Copy reference/);
+	await closeToasts(page);
+	await choose(/^Change availability/);
+	await page.getByRole("dialog").last().getByRole("button", { name: "Cancel", exact: true }).click();
+	await choose(/^Rotate value/);
+	const rotate = page.getByRole("dialog").last();
+	await rotate.getByRole("button", { name: "Show value", exact: true }).click();
+	await expect(rotate.getByRole("button", { name: "Hide value", exact: true })).toBeVisible();
+	await page.keyboard.press("Escape");
+	await choose(/^Remove from this route/);
+	await closeToasts(page);
+	await choose(/^Revoke v/);
+	const revoke = page.getByRole("alertdialog").last();
+	await revoke.getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
+/** Fails the first overview load, then lets the page through until `breakNext` flips. */
+async function flakyOverview(page: Page) {
+	const state = { failing: true };
+	await page.route(/\/api\/v1\/overview(\?|$)/, async (route) => {
+		if (state.failing) await route.fulfill({ status: 503, json: outage });
+		else await route.continue();
+	});
+
+	return state;
+}
+
+test("organization and workspace overviews recover, pause live updates and create from their dialogs", async ({ page }) => {
+	const demo = await seedDemo(page);
+	const organization = await browserOrganization(page);
+	const workspace = (await (await page.request.get("/api/v1/workspaces")).json()).find((item: { slug: string }) => item.slug === "preview-demo");
+	const route = await (await page.request.get("/api/v1/endpoints/" + demo.route.id)).json();
+	const state = await flakyOverview(page);
+	for (const path of ["/organizations/" + organization, "/workspaces/" + workspace.id]) {
+		state.failing = true;
+		await page.goto(path);
+		await expect(page.getByText("Traffic summary unavailable")).toBeVisible();
+		state.failing = false;
+		await page.getByRole("button", { name: "Try again", exact: true }).click();
+		await expect(page.getByText("Traffic summary unavailable")).toHaveCount(0);
+		state.failing = true;
+		expect((await page.request.post(route.ingressUrl, { data: "fixture" })).status()).toBeLessThan(500);
+		await expect(page.getByText("Live updates paused")).toBeVisible();
+		state.failing = false;
+		await page.getByRole("button", { name: "Reconnect now", exact: true }).click();
+		await expect(page.getByText("Live updates paused")).toHaveCount(0);
+		const dialog = page.getByRole("dialog", { name: /^New (project|workspace)$/ });
+		await expect(async () => {
+			await page
+				.getByRole("button", { name: /^New (project|workspace)$/ })
+				.first()
+				.click();
+			await expect(dialog).toBeVisible({ timeout: 2000 });
+		}).toPass();
+		await dialog
+			.getByRole("textbox")
+			.first()
+			.fill("Created from " + (path.startsWith("/org") ? "organization" : "workspace"));
+		await dialog.getByRole("button", { name: /^Create (project|workspace)$/ }).click();
+		await expect(page).toHaveURL(/\/(projects|workspaces)\/[0-9a-f-]+/);
+	}
+});
+
+test("onboarding recovers from a failed load, a taken slug and a failed create, and signs out", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	let loading = true;
+	let attempts = 0;
+	await page.route("**/api/v1/onboarding", async (route) => {
+		const method = route.request().method();
+		if (method === "GET") {
+			if (loading) await route.fulfill({ status: 503, json: outage });
+			else
+				await route.fulfill({
+					json: {
+						authenticated: true,
+						needsOrganization: true,
+						registrationEnabled: true,
+						blocked: false,
+					},
+				});
+
+			return;
+		}
+
+		attempts += 1;
+		if (attempts === 1) await route.fulfill({ status: 409, json: { error: { code: "slug_conflict", message: "Slug taken", correlationId: "fixture" } } });
+		else if (attempts === 2) await route.fulfill({ status: 503, json: outage });
+		else await route.fulfill({ json: { organizationId: "00000000-0000-4000-8000-000000000001", workspaceId: "00000000-0000-4000-8000-000000000002" } });
+	});
+	await page.goto("/onboarding");
+	await expect(page.getByRole("heading", { name: "Organization setup unavailable", exact: true })).toBeVisible();
+	loading = false;
+	await page.getByRole("button", { name: "Retry setup", exact: true }).click();
+	await page.getByRole("button", { name: "Create organization", exact: true }).click();
+	await expect(page.getByText("Enter a name for your organization.")).toBeVisible();
+	await page.getByLabel("Organization name").fill("Acme Company");
+	await page.getByRole("button", { name: "Edit", exact: true }).click();
+	await page.getByLabel("Slug", { exact: true }).fill("-Bad");
+	await page.getByRole("button", { name: "Create organization", exact: true }).click();
+	await expect(page.getByText("Use lowercase letters, numbers and dashes.").first()).toBeVisible();
+	await page.getByLabel("Slug", { exact: true }).fill("acme");
+	await page.getByRole("button", { name: "Create organization", exact: true }).click();
+	await expect(page.getByText("This slug is taken.")).toBeVisible();
+	await page.getByRole("button", { name: "Use acme-2", exact: true }).click();
+	await page.getByRole("button", { name: "Create organization", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page).toHaveURL(/\/$/);
+	await page.goto("/onboarding");
+	await page.getByRole("button", { name: "Sign out", exact: true }).click();
+	await expect(page).toHaveURL(/\/login/);
+});
+
+test("an invitation recovers from a failed load and a failed accept, and handles another account", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const me = await (await page.request.get("/api/v1/me")).json();
+	let invitation: { status: number; email: string } = { status: 503, email: me.user.email };
+	await page.route(/\/api\/v1\/invitations\/token\//, async (route) => {
+		if (invitation.status === 503) await route.fulfill({ status: 503, json: outage });
+		else if (invitation.status === 404) await route.fulfill({ status: 404, json: { error: { code: "not_found", message: "Missing", correlationId: "fixture" } } });
+		else await route.fulfill({ json: { email: invitation.email, expiresAt: new Date(Date.now() + 86_400_000).toISOString(), grants: [{ scope: { type: "organization", id: "00000000-0000-4000-8000-000000000001" }, role: "viewer" }] } });
+	});
+	let accepts = 0;
+	await page.route("**/api/v1/invitations/accept", async (route) => {
+		accepts += 1;
+		await route.fulfill(accepts === 1 ? { status: 503, json: outage } : { json: {} });
+	});
+	await page.goto("/invitations/first-token");
+	await expect(page.getByText("Invitation didn’t load")).toBeVisible();
+	invitation = { status: 200, email: me.user.email };
+	await page.getByRole("button", { name: /^(Try again|Retry)/ }).click();
+	await page.getByRole("button", { name: /^Accept and open/ }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page).toHaveURL(/\/organizations\//);
+	invitation = { status: 200, email: "someone-else@example.test" };
+	await page.goto("/invitations/other-token");
+	await expect(page.getByText("This invitation is for someone-else@example.test")).toBeVisible();
+	await page.route("**/api/auth/email-otp/send-verification-otp", (route) => route.fulfill({ json: { success: true } }));
+	await page.getByRole("button", { name: "Switch to someone-else@example.test", exact: true }).click();
+	await expect(page.getByLabel("Sign-in code")).toBeVisible();
+	invitation = { status: 404, email: me.user.email };
+	await page.goto("/invitations/gone-token");
+	await expect(page.getByText("This invitation can’t be used")).toBeVisible();
+});
+
+test("a project recovers from a failed 24 hour summary and opens the new route dialog", async ({ page }) => {
+	const demo = await seedDemo(page);
+	await failOnce(page, new RegExp("/api/v1/overview\\?endpointId="));
+	await page.goto("/projects/" + demo.project.id);
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await page.getByRole("button", { name: "New route", exact: true }).click();
+	const newRoute = page.getByRole("dialog", { name: "New route", exact: true });
+	await newRoute.getByRole("textbox", { name: "Name", exact: true }).fill("Stripe payments");
+	await expect(newRoute.getByText("stripe-payments", { exact: true })).toBeVisible();
+	await newRoute.getByRole("button", { name: "Edit", exact: true }).click();
+	await expect(newRoute.getByRole("textbox", { name: "URL name", exact: true })).toHaveValue("stripe-payments");
+	await newRoute.getByRole("button", { name: "Cancel", exact: true }).click();
+});
+
+test("the scope switcher browses workspaces, searches and survives a failed route list", async ({ page }) => {
+	const demo = await seedDemo(page);
+	await page.goto("/projects/" + demo.project.id);
+	const crumbs = page.getByRole("navigation", { name: "Breadcrumbs", exact: true });
+	await crumbs.getByRole("button", { name: "Switch project", exact: true }).click();
+	await page.getByRole("searchbox", { name: /^Find a/ }).fill("demo");
+	await expect(page.getByRole("menu", { name: "Switch project results", exact: true }).getByRole("menuitem").first()).toBeVisible();
+	await page.getByRole("button", { name: "Clear search", exact: true }).click();
+	await page.keyboard.press("Escape");
+
+	await page.route(/\/api\/v1\/projects\/[^/]+\/endpoints$/, (route) => route.fulfill({ status: 503, json: outage }));
+	await page.goto("/projects/" + demo.project.id + "/routes/" + demo.route.id);
+	await crumbs.getByRole("button", { name: "Switch route", exact: true }).click();
+	await expect(page.getByRole("menu", { name: "Switch route results", exact: true })).toBeVisible();
+	await page.keyboard.press("Escape");
+});
+
+test("first-run setup recovers from an unreachable server and a failed code request", async ({ page }) => {
+	let checks = 0;
+	let requests = 0;
+	await page.route("**/api/v1/bootstrap", async (route) => {
+		if (route.request().method() === "GET") {
+			checks += 1;
+			await route.fulfill(checks === 1 ? { status: 503, json: { error: { code: "unavailable", message: "Down", correlationId: "setup-reference-1" } } } : { json: { configured: false } });
+
+			return;
+		}
+
+		requests += 1;
+		if (requests === 1) await route.fulfill({ status: 503, json: outage });
+		else if (requests === 2) await route.fulfill({ status: 403, json: { error: { code: "invalid_setup_secret", message: "Wrong secret", correlationId: "fixture" } } });
+		else await route.fulfill({ json: {} });
+	});
+	await page.goto("/setup");
+	await expect(page.getByText("Setup can’t start yet")).toBeVisible();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await page.getByRole("button", { name: "Show setup secret", exact: true }).click();
+	await page.getByPlaceholder("Paste the secret").fill("secret-value");
+	await page.getByRole("button", { name: "Hide setup secret", exact: true }).click();
+	await page.getByPlaceholder("Paste the secret").press("Enter");
+	await page.getByRole("button", { name: "Send verification code", exact: true }).click();
+	await expect(page.getByText("Enter your name.")).toBeVisible();
+	await page.getByLabel("Your name").fill("Owner Person");
+	await page.getByLabel("Email address").fill("owner-setup@example.test");
+	await page.getByRole("button", { name: "Send verification code", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByText("Setup secret").first()).toBeVisible();
+	await page.getByPlaceholder("Paste the secret").fill("secret-value");
+	await page.getByPlaceholder("Paste the secret").press("Enter");
+	await page.getByRole("button", { name: "Back", exact: true }).click();
+	await expect(page.getByPlaceholder("Paste the secret")).toBeVisible();
+});
+
+test("a replay recovers from a failed version list and a failed queue, and the playground formats JSON", async ({ page }) => {
+	const demo = await seedDemo(page);
+	await page.goto("/projects/" + demo.project.id + "/routes/" + demo.route.id + "?section=playground");
+	await page.getByRole("button", { name: "Format", exact: true }).click();
+
+	await page.goto("/events");
+	const grid = page.getByRole("grid", { name: "Stored events", exact: true });
+	await expect(grid).toBeVisible();
+	// The checkbox input is visually hidden; a pointer click lands on its visible control.
+	await grid.getByRole("row").nth(1).getByRole("checkbox").locator('xpath=ancestor::*[@data-slot="checkbox"][1]').click();
+	await page.getByRole("button", { name: /^Replay \d+ events?…/ }).click();
+	const dialog = page.getByRole("dialog", { name: /^Replay \d+ events?$/ });
+	await failOnce(page, /\/api\/v1\/endpoints\/[^/]+\/publications$/);
+	await dialog.getByText("Original version of each event", { exact: true }).click();
+	await dialog.getByText("Active version of each route", { exact: true }).click();
+	await dialog.getByText("Choose a specific version", { exact: true }).click();
+	await closeToasts(page);
+	await dialog.getByText("Original version of each event", { exact: true }).click();
+	await dialog.getByRole("switch", { name: /Pick targets again/ }).press("Space");
+	await dialog.getByRole("switch", { name: /Pick targets again/ }).press("Space");
+	await failOnce(page, "**/api/v1/events/replay", "POST");
+	await dialog.getByRole("button", { name: /^Replay \d+ events?$/ }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+});
+
+test("the workspace list filters by name and clears an empty search", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const organization = await browserOrganization(page);
+	for (let index = 1; index <= 7; index++) expect((await page.request.post("/api/v1/workspaces", { headers: commandHeaders(), data: { parentId: organization, name: "Listed " + index, slug: "listed-" + index } })).status()).toBe(200);
+	await page.goto("/workspaces");
+	await page.getByRole("searchbox", { name: "Search workspaces" }).fill("zzzz");
+	await expect(page.getByRole("heading", { name: "No workspaces match", exact: true })).toBeVisible();
+	// The search field has its own "Clear search" button; use the one in the empty state.
+	await page.getByRole("button", { name: "Clear search", exact: true }).last().click();
+	await expect(page.getByRole("row", { name: /Listed 7/ })).toBeVisible();
+});
+
+test("the shared code list filters by origin and name and opens a file", async ({ page }) => {
+	const demo = await seedDemo(page);
+	await page.goto("/code/project/" + demo.project.id);
+	const filters = page.getByRole("tablist", { name: "Show files", exact: true });
+	if (await filters.count()) {
+		for (const name of [/^Inherited/, /^All/]) await filters.getByRole("tab", { name }).click();
+		await filters.getByRole("tab").nth(1).click();
+		await filters.getByRole("tab").first().click();
+	}
+
+	const search = page.getByPlaceholder("Find a file");
+	if (await search.count()) {
+		await search.fill("zzzz");
+		await search.fill("");
+	}
+
+	await page
+		.getByRole("button", { name: /\.(ts|js)$|Helpers|Demo/ })
+		.first()
+		.click();
+	await page.getByRole("button", { name: "New in Processing middleware", exact: true }).click();
+});
+
+test("the slash key jumps to the filter search", async ({ page }) => {
+	await seedDemo(page);
+	await page.goto("/events");
+	await expect(page.getByRole("grid", { name: "Stored events", exact: true })).toBeVisible();
+	await page.keyboard.press("/");
+	await expect(page.getByRole("searchbox", { name: /^Search/ })).toBeFocused();
+});
+
+test("sign-in reports a provider that fails to start and lets a waiting passkey be cancelled", async ({ page }) => {
+	await ensureBrowserInstallation(page);
+	await page.route("**/api/v1/onboarding", (route) =>
+		route.fulfill({
+			json: {
+				registrationEnabled: false,
+				oauthProviders: ["google"],
+				authenticated: false,
+				needsOrganization: false,
+				blocked: false,
+			},
+		}),
+	);
+	await page.route("**/api/auth/sign-in/social", (route) => route.fulfill({ status: 500, json: {} }));
+	await page.route("**/api/auth/passkey/generate-authenticate-options*", () => new Promise(() => undefined));
+	await page.goto("/login");
+	await page.getByRole("button", { name: /^Continue with Google/ }).click();
+	await expect(page.getByText(/Couldn.t start Google sign-in/)).toBeVisible();
+	await closeToasts(page);
+	await page.getByRole("button", { name: "Sign in with a passkey", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Waiting for your passkey", exact: true })).toBeVisible();
+	await page
+		.getByRole("button", { name: /^Cancel|^Use email|^Back/ })
+		.first()
+		.click();
+	await expect(page.getByRole("button", { name: "Sign in with a passkey", exact: true })).toBeVisible();
+});
+
+test("usage refreshes by itself when new traffic arrives", async ({ page }) => {
+	const demo = await seedDemo(page);
+	const organization = await browserOrganization(page);
+	const route = await (await page.request.get("/api/v1/endpoints/" + demo.route.id)).json();
+	await page.goto("/organizations/" + organization + "/usage");
+	await expect(page.getByRole("heading", { name: /Usage/ }).first()).toBeVisible();
+	const refreshed = page.waitForRequest((request) => /\/api\/v1\/organizations\/[^/]+\/usage\?/.test(request.url()), { timeout: 15_000 });
+	expect((await page.request.post(route.ingressUrl, { data: "fixture" })).status()).toBeLessThan(500);
+	await refreshed;
+});

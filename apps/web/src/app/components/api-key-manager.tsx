@@ -1,15 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
-import { AlertDialog, Button, Checkbox, Chip, FieldError, Form, Input, Label, Table, TextField, Modal, Select, ListBox } from "@heroui/react";
-import { DialogFooter } from "@components/ui/dialog-form";
-import { IconKey, IconKeyOff } from "@tabler/icons-react";
-
+import { useMemo, useState, type FormEvent } from "react";
+import { Button, Chip, FieldError, Form, Input, Label, ListBox, Modal, Select, TextField, Tooltip } from "@heroui/react";
+import { IconBook, IconKey } from "@tabler/icons-react";
+import Link from "next/link";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
-import { EmptyState, ErrorState, NoAccessState, TableSkeleton } from "@components/ui/page-state";
+import { EmptyState, ErrorState, NoAccessState } from "@components/ui/page-state";
+import { DialogFooter } from "@components/ui/dialog-form";
+import { ResourceTable, type ResourceColumn } from "@components/ui/resource-table";
+import { RowMenu } from "@components/ui/row-menu";
+import { ConfirmDialog } from "@components/ui/confirm-dialog";
+import { SecretRevealDialog } from "@components/ui/secret-reveal-dialog";
+import { OptionCards } from "@components/ui/option-cards";
+import { StatusChip } from "@components/ui/status-chip";
+import { RelativeTime } from "@components/ui/relative-time";
+import { RefreshHint } from "@components/ui/refresh-hint";
+import { PermissionChecklist, permissionGroups, permissionLabels } from "@components/scoped-settings";
 import { api } from "@lib/api-client";
-import { useFeedbackToast } from "@lib/feedback";
+import { useApiResource } from "@lib/use-api-resource";
+import { notify } from "@lib/feedback";
+import { formatDate, pluralize } from "@lib/format";
 import { permissions as allPermissions, type Permission } from "@contracts/permissions";
 
 type KeyMetadata = {
@@ -19,9 +30,42 @@ type KeyMetadata = {
 	workspace_ids: string[] | null;
 	expires_at: string;
 	revoked_at: string | null;
+	created_at?: string;
 };
 
-/** The same credential workflow serves personal and organization settings. */
+type KeyRow = KeyMetadata & { status: "active" | "expired" | "revoked" };
+
+type Preset = "full" | "read" | "custom";
+
+const expiryChoices = [7, 30, 90, 365];
+
+const day = 86_400_000;
+
+/** Milliseconds since the epoch, `days` from now. Kept outside components so render stays pure. */
+function fromNow(days = 0) {
+	return Date.now() + days * day;
+}
+
+function presetOf(permissions: readonly Permission[], available: readonly Permission[]): Preset {
+	const set = new Set(permissions);
+	const readOnly = available.filter((permission) => permission.endsWith(".read"));
+
+	if (available.every((permission) => set.has(permission)) && set.size === available.length) return "full";
+	if (readOnly.length > 0 && readOnly.every((permission) => set.has(permission)) && set.size === readOnly.length) return "read";
+
+	return "custom";
+}
+
+function accessLabel(permissions: readonly Permission[], available: readonly Permission[]) {
+	const preset = presetOf(permissions, available);
+
+	if (preset === "full") return "Full access";
+	if (preset === "read") return "Read only";
+
+	return `Custom · ${pluralize(permissions.length, "permission")}`;
+}
+
+/** The same credential workflow serves personal and organization, workspace and project settings. */
 export function ApiKeyManager({ organizationId, workspaceId, projectId }: { organizationId?: string; workspaceId?: string; projectId?: string }) {
 	const { me, organizations, workspaces, projects } = useDashboard();
 
@@ -34,8 +78,8 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 				? {
 						type,
 						id: me.instanceId,
-						name: "Your account",
-						permissions: [...allPermissions],
+						name: "your account",
+						permissions: [...allPermissions] as Permission[],
 					}
 				: context?.permissions.includes("tokens.manage")
 					? {
@@ -48,331 +92,448 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 		[type, me.instanceId, context],
 	);
 
-	const [loaded, setLoaded] = useState<{ key: string; items: (KeyMetadata & { expired: boolean })[] } | null>(null);
-	const [failedRequest, setFailedRequest] = useState("");
-	const [loadError, setLoadError] = useState("");
-	const [refresh, setRefresh] = useState(0);
-	const [error, setError] = useState("");
-	const [notice, setNotice] = useState("");
-	const [dialog, setDialog] = useState<"create" | "secret" | null>(null);
-	const [name, setName] = useState("");
-	const [days, setDays] = useState("30");
-	const [selected, setSelected] = useState<Permission[]>([]);
-	const [preset, setPreset] = useState("full");
-	const [secret, setSecret] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [revoking, setRevoking] = useState<KeyMetadata | null>(null);
+	const [creating, setCreating] = useState(false);
+	const [created, setCreated] = useState<{
+		secret: string;
+		name: string;
+		access: string;
+		expires: string;
+	} | null>(null);
+	const [revoking, setRevoking] = useState<KeyRow | null>(null);
+	const [viewing, setViewing] = useState<KeyRow | null>(null);
+	const [showInactive, setShowInactive] = useState(false);
 
-	const scopeKey = scope ? `${scope.type}:${scope.id}` : "";
-	const requestKey = `${scopeKey}:${refresh}`;
-	const keys = loaded?.key === requestKey ? loaded.items : null;
+	const tokensPath = scope ? `/tokens?${new URLSearchParams({ scopeType: scope.type, scopeId: scope.id })}` : null;
 
-	useFeedbackToast(error, notice, { error: "API key action failed", success: "API keys" });
+	const tokens = useApiResource<KeyMetadata[]>(tokensPath);
 
-	useEffect(() => {
-		if (!scopeKey) return;
-		let active = true;
-		const [scopeType, scopeId] = scopeKey.split(":");
-		api<KeyMetadata[]>(`/tokens?${new URLSearchParams({ scopeType, scopeId })}`)
-			.then((result) => {
-				if (active) {
-					setLoaded({ key: requestKey, items: result.map((item) => ({ ...item, expired: new Date(item.expires_at).getTime() <= Date.now() })) });
-					setError("");
-				}
-			})
-			.catch((cause) => {
-				// The page explains a failed load inline with a retry; a toast would repeat it.
-				if (active) {
-					setLoadError(cause instanceof Error ? cause.message : "");
-					setFailedRequest(requestKey);
-				}
-			});
-
-		return () => {
-			active = false;
-		};
-	}, [scopeKey, requestKey]);
-
-	function closeDialog() {
-		if (busy) return;
-		setDialog(null);
-		setSecret("");
-	}
-
-	function startCreate() {
-		setName("");
-		setSelected([...(scope?.permissions ?? [])]);
-		setPreset("full");
-		setSecret("");
-		setError("");
-		setDialog("create");
-	}
-
-	const handleCreate = useCallback(
-		async (event: FormEvent<HTMLFormElement>) => {
-			event.preventDefault();
-			if (!scope) return;
-			setBusy(true);
-			setError("");
-			setNotice("");
-			try {
-				const result = await api<{ secret: string }>("/tokens", {
-					method: "POST",
-					json: {
-						scope: scope.type === "personal" ? { type: "personal" } : { type: scope.type, id: scope.id },
-						name,
-						permissions: selected,
-						expiresAt: new Date(Date.now() + Number(days) * 86400000).toISOString(),
-					},
-				});
-				setSecret(result.secret);
-				setDialog("secret");
-				setRefresh((value) => value + 1);
-			} catch (cause) {
-				setError(cause instanceof Error ? cause.message : "API key could not be created");
-			} finally {
-				setBusy(false);
-			}
-		},
-		[scope, name, selected, days],
-	);
+	// Status is derived on each render, so a key that expires while the page is open reads as expired.
+	const keys: KeyRow[] | null = tokens.data ? tokens.data.map((item) => ({ ...item, status: item.revoked_at ? "revoked" : new Date(item.expires_at).getTime() <= fromNow() ? "expired" : "active" })) : null;
 
 	async function revoke() {
 		if (!scope || !revoking) return;
-		setBusy(true);
-		setError("");
-		setNotice("");
 		try {
 			await api("/tokens", { method: "DELETE", json: { scope: scope.type === "personal" ? { type: "personal" } : { type: scope.type, id: scope.id }, id: revoking.id } });
-			setRevoking(null);
-			setRefresh((value) => value + 1);
-			setNotice("API key revoked.");
+			await tokens.refresh();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "API key could not be revoked");
-		} finally {
-			setBusy(false);
+			notify.failed(`Couldn't revoke ${revoking.name}`, { description: cause instanceof Error ? cause.message : "Try again." });
+			throw cause;
 		}
 	}
 
-	async function copy() {
-		try {
-			await navigator.clipboard.writeText(secret);
-			setNotice("API key copied.");
-		} catch {
-			setError("Copy was unavailable. Select and copy the key manually.");
-		}
-	}
+	const available = scope?.permissions ?? [];
+	const activeKeys = keys?.filter((key) => key.status === "active") ?? [];
+	const inactiveKeys = keys?.filter((key) => key.status !== "active") ?? [];
+	const shown = showInactive ? [...activeKeys, ...inactiveKeys] : activeKeys;
+	const inactiveNoun = inactiveKeys.every((key) => key.status === "revoked") ? "revoked key" : inactiveKeys.every((key) => key.status === "expired") ? "expired key" : "revoked or expired key";
+	const title = type === "personal" ? "Personal API keys" : "API keys";
+	const description = type === "personal" ? "Keys that act as your account, with your current access" : `Keys for automation in ${scope?.name ?? context?.name ?? "this " + type}`;
+
+	const newKey = (
+		<Button onPress={() => setCreating(true)}>
+			<IconKey size={18} aria-hidden='true' />
+			New API key
+		</Button>
+	);
+
+	const columns: ResourceColumn<KeyRow>[] = [
+		{
+			id: "name",
+			label: "Name",
+			render: (key) => (
+				<span className='flex min-w-0 flex-col'>
+					<span className='truncate font-medium'>{key.name}</span>
+					{key.created_at && (
+						<span className='text-muted truncate text-xs'>
+							{me.user.name} · {formatDate(key.created_at)}
+						</span>
+					)}
+				</span>
+			),
+		},
+		{
+			id: "access",
+			label: "Access",
+			width: 200,
+			render: (key) => <AccessChip permissions={key.permissions} available={available} workspaces={key.workspace_ids?.length} />,
+		},
+		{
+			id: "expires",
+			label: "Expires",
+			width: 180,
+			render: (key) => <ExpiresAt value={key.expires_at} status={key.status} />,
+		},
+		{
+			id: "status",
+			label: "Status",
+			width: 110,
+			optional: true,
+			render: (key) => <StatusChip domain='access' status={key.status} />,
+		},
+	];
 
 	return (
 		<Page
-			className='max-w-4xl'
-			title={type === "personal" ? "Personal API keys" : `${type[0].toUpperCase() + type.slice(1)} API keys`}
-			description={
-				type === "personal" ? (
-					"Keys act as your account, with your current access. Choose a preset to restrict a key."
-				) : (
+			className='max-w-5xl'
+			title={title}
+			description={description}
+			actions={
+				scope && keys && keys.length > 0 ? (
 					<>
-						Keys created here are limited to <strong>{scope?.name ?? "this " + type}</strong> and your current permissions.
+						<RefreshHint isRefreshing={tokens.isRefreshing} />
+						{newKey}
 					</>
-				)
+				) : undefined
 			}
-			actions={scope && keys && keys.length > 0 && <Button onPress={startCreate}>Create API key</Button>}
 		>
 			{!scope ? (
-				<NoAccessState title='No API key access' description='Ask an administrator for permission to manage API keys.' />
+				<NoAccessState title='No API key access' description='Ask an owner or admin for permission to manage API keys.' />
+			) : !keys && !tokens.error ? (
+				<ResourceTable label='API keys' rows={[]} getId={(key: KeyRow) => key.id} columns={columns} mobile={() => ({ title: "" })} isLoading />
+			) : !keys ? (
+				<ErrorState title='API keys are unavailable.' description={tokens.error?.message || undefined} onRetry={() => void tokens.refresh()} />
+			) : keys.length === 0 ? (
+				<EmptyState
+					title='No API keys'
+					description={type === "personal" ? "Create a key to call the API as your account." : `Create a key to call the API from CI, scripts or other services. Keys only reach ${scope.name}.`}
+					icon={<IconKey aria-hidden='true' />}
+					action={
+						<div className='flex flex-wrap items-center justify-center gap-2'>
+							{newKey}
+							<Link href='/docs/api' className='button button--ghost'>
+								<IconBook size={18} aria-hidden='true' />
+								API reference
+							</Link>
+						</div>
+					}
+				/>
 			) : (
-				<>
-					{!keys && failedRequest !== requestKey ? (
-						<TableSkeleton label='Loading API keys…' columns={4} />
-					) : !keys ? (
-						<ErrorState title='API keys are unavailable.' description={loadError || undefined} retryLabel='Try again' onRetry={() => setRefresh((value) => value + 1)} />
-					) : keys.length === 0 ? (
-						<EmptyState title='No API keys yet' description={type === "personal" ? "Create a key to call the API as your account, optionally with reduced permissions." : "Create a key to call the API within this " + type + "."} icon={<IconKey aria-hidden='true' />} action={<Button onPress={startCreate}>Create API key</Button>} />
-					) : (
-						<Table>
-							<Table.ScrollContainer>
-								<Table.Content aria-label='API keys' className='w-full min-w-[22rem] sm:min-w-[34rem]'>
-									<Table.Header>
-										<Table.Column isRowHeader>Name</Table.Column>
-										<Table.Column>Access</Table.Column>
-										<Table.Column className='hidden sm:table-cell'>Expires</Table.Column>
-										<Table.Column>Status</Table.Column>
-										<Table.Column className='text-right'>Actions</Table.Column>
-									</Table.Header>
-									<Table.Body>
-										{keys.map((key) => (
-											<Table.Row key={key.id} id={key.id}>
-												<Table.Cell>
-													{key.name}
-													<p className='text-muted text-xs sm:hidden'>Expires {new Date(key.expires_at).toLocaleDateString()}</p>
-												</Table.Cell>
-												<Table.Cell>
-													<p className='max-w-64 text-xs'>{key.permissions.join(", ") || "No permissions"}</p>
-													{key.workspace_ids && (
-														<p className='text-muted text-xs'>
-															{key.workspace_ids.length} selected {key.workspace_ids.length === 1 ? "workspace" : "workspaces"}
-														</p>
-													)}
-												</Table.Cell>
-												<Table.Cell className='hidden sm:table-cell'>{new Date(key.expires_at).toLocaleDateString()}</Table.Cell>
-												<Table.Cell>
-													<Chip size='sm' color={key.revoked_at || key.expired ? "default" : "success"}>
-														{key.revoked_at ? "Revoked" : key.expired ? "Expired" : "Active"}
-													</Chip>
-												</Table.Cell>
-												<Table.Cell className='text-right [&>div]:justify-end'>
-													<Button size='sm' variant='danger-soft' isIconOnly aria-label={"Revoke " + key.name} isDisabled={Boolean(key.revoked_at)} onPress={() => setRevoking(key)}>
-														<IconKeyOff size={18} aria-hidden='true' />
-													</Button>
-												</Table.Cell>
-											</Table.Row>
-										))}
-									</Table.Body>
-								</Table.Content>
-							</Table.ScrollContainer>
-						</Table>
+				<div className='flex min-w-0 flex-col gap-3'>
+					<ResourceTable
+						label='API keys'
+						rows={shown}
+						getId={(key) => key.id}
+						columns={columns}
+						renderMenu={(key) => (
+							<RowMenu
+								label={"Actions for " + key.name}
+								items={[
+									{ id: "view", label: "View permissions", onAction: () => setViewing(key) },
+									{
+										id: "revoke",
+										label: "Revoke key",
+										danger: true,
+										isDisabled: key.status === "revoked",
+										description: key.status === "revoked" ? "Already revoked" : undefined,
+										onAction: () => setRevoking(key),
+									},
+								]}
+							/>
+						)}
+						mobile={(key) => ({
+							title: key.name,
+							meta: <StatusChip domain='access' status={key.status} />,
+							detail: (
+								<>
+									<span className='truncate'>{accessLabel(key.permissions, available)}</span>
+									<span>·</span>
+									<span className='shrink-0'>Expires {formatDate(key.expires_at)}</span>
+								</>
+							),
+						})}
+						empty={<EmptyState title='No active API keys' description='All keys here are revoked or expired.' action={newKey} />}
+					/>
+					{inactiveKeys.length > 0 && (
+						<Button variant='ghost' size='sm' className='self-start' onPress={() => setShowInactive((value) => !value)}>
+							{`${showInactive ? "Hide" : "Show"} ${pluralize(inactiveKeys.length, inactiveNoun)}`}
+						</Button>
 					)}
-				</>
+				</div>
 			)}
+
+			{scope && (
+				<CreateKeyDialog
+					isOpen={creating}
+					onClose={() => setCreating(false)}
+					scope={scope}
+					onCreated={(result) => {
+						setCreating(false);
+						setCreated(result);
+						void tokens.refresh();
+					}}
+				/>
+			)}
+
+			<SecretRevealDialog isOpen={created !== null} onClose={() => setCreated(null)} title='API key created' label='API key' secret={created?.secret ?? ""}>
+				<div className='flex min-w-0 flex-col gap-1'>
+					<p className='text-muted text-xs'>Use as a bearer token</p>
+					<code className='bg-surface-secondary block truncate rounded-lg px-3 py-2 font-mono text-xs'>Authorization: Bearer {created ? created.secret.slice(0, 8) + "…" + created.secret.slice(-4) : ""}</code>
+				</div>
+				<dl className='grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-sm'>
+					<dt className='text-muted'>Name</dt>
+					<dd className='truncate'>{created?.name}</dd>
+					<dt className='text-muted'>Access</dt>
+					<dd className='truncate'>
+						{created?.access} in {scope?.name}
+					</dd>
+					<dt className='text-muted'>Expires</dt>
+					<dd>{created?.expires}</dd>
+				</dl>
+			</SecretRevealDialog>
+
+			<ConfirmDialog isOpen={revoking !== null} onClose={() => setRevoking(null)} title={`Revoke ${revoking?.name ?? "API key"}?`} confirmLabel='Revoke key' onConfirm={revoke}>
+				Requests using this key stop working immediately. This can&apos;t be undone.
+			</ConfirmDialog>
+
 			<Modal
-				isOpen={dialog !== null}
+				isOpen={viewing !== null}
 				onOpenChange={(open) => {
-					if (!open) closeDialog();
+					if (!open) setViewing(null);
 				}}
 			>
 				<Modal.Backdrop>
-					<Modal.Container placement='auto' size='lg'>
-						<Modal.Dialog className='max-h-[calc(100dvh-2rem)] w-full max-w-xl'>
+					<Modal.Container placement='auto' size='md'>
+						<Modal.Dialog className='flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col'>
 							<Modal.CloseTrigger />
 							<Modal.Header>
-								<Modal.Heading>{dialog === "secret" ? "Save your API key" : "Create API key"}</Modal.Heading>
+								<Modal.Heading className='truncate'>Permissions of {viewing?.name}</Modal.Heading>
 							</Modal.Header>
-							<Modal.Body className='overflow-y-auto'>
-								{dialog === "secret" ? (
-									<div className='flex flex-col gap-4'>
-										<p>Copy this key now. It will not be shown again. Keep it in your secret manager.</p>
-										<TextField isReadOnly value={secret}>
-											<Label>New API key</Label>
-											<Input variant='secondary' className='font-mono' />
-										</TextField>
-										<Button variant='secondary' onPress={copy}>
-											Copy key
-										</Button>
-									</div>
-								) : (
-									<Form id='create-api-key' onSubmit={(event) => void handleCreate(event)} className='flex flex-col gap-5'>
-										<TextField isRequired maxLength={100} value={name} onChange={setName}>
-											<Label>Key name</Label>
-											<Input variant='secondary' />
-											<FieldError />
-										</TextField>
-										<Select variant='secondary' id='api-key-expiry' value={days} onChange={(key) => setDays(String(key ?? ""))}>
-											<Label htmlFor='api-key-expiry'>Expires after</Label>
-											<Select.Trigger>
-												<Select.Value />
-												<Select.Indicator />
-											</Select.Trigger>
-											<Select.Popover>
-												<ListBox>
-													{[7, 30, 90, 365].map((day) => (
-														<ListBox.Item key={day} id={String(day)}>
-															{day} days
-															<ListBox.ItemIndicator />
-														</ListBox.Item>
-													))}
-												</ListBox>
-											</Select.Popover>
-										</Select>
-										<Select
-											variant='secondary'
-											id='key-access-preset'
-											value={preset}
-											onChange={(key) => {
-												const next = String(key ?? "");
-												setPreset(next);
-												setSelected(next === "read" ? (scope?.permissions ?? []).filter((permission) => permission.endsWith(".read")) : [...(scope?.permissions ?? [])]);
-											}}
-										>
-											<Label htmlFor='key-access-preset'>Access preset</Label>
-											<Select.Trigger>
-												<Select.Value />
-												<Select.Indicator />
-											</Select.Trigger>
-											<Select.Popover>
-												<ListBox>
-													<ListBox.Item id='full'>
-														{type === "personal" ? "All my access" : "All permitted actions"}
-														<ListBox.ItemIndicator />
-													</ListBox.Item>
-													<ListBox.Item id='read'>
-														Read only
-														<ListBox.ItemIndicator />
-													</ListBox.Item>
-													<ListBox.Item id='custom'>
-														Custom permissions
-														<ListBox.ItemIndicator />
-													</ListBox.Item>
-												</ListBox>
-											</Select.Popover>
-										</Select>
-										{preset === "custom" && (
-											<fieldset className='flex flex-col gap-2'>
-												<legend className='mb-2 font-medium'>Permissions</legend>
-												<p className='text-muted mb-2 text-sm'>Choose only the operations this integration needs.</p>
-												{scope?.permissions.map((permission) => (
-													<Checkbox variant='secondary' key={permission} isSelected={selected.includes(permission)} onChange={(checked) => setSelected((previous) => (checked ? [...previous, permission] : previous.filter((item) => item !== permission)))}>
-														<Checkbox.Content>
-															<Checkbox.Control>
-																<Checkbox.Indicator />
-															</Checkbox.Control>
-															{permission}
-														</Checkbox.Content>
-													</Checkbox>
+							<Modal.Body className='min-h-0 overflow-y-auto'>
+								<div className='flex flex-col gap-4'>
+									{permissionGroups
+										.map((group) => ({ ...group, permissions: group.permissions.filter((permission) => viewing?.permissions.includes(permission)) }))
+										.filter((group) => group.permissions.length > 0)
+										.map((group) => (
+											<div key={group.label} className='flex flex-col gap-1'>
+												<p className='text-muted text-xs font-medium tracking-wide uppercase'>{group.label}</p>
+												{group.permissions.map((permission) => (
+													<p key={permission} className='flex min-w-0 items-baseline justify-between gap-3 text-sm'>
+														<span className='truncate'>{permissionLabels[permission]}</span>
+														<span className='text-muted shrink-0 font-mono text-xs'>{permission}</span>
+													</p>
 												))}
-											</fieldset>
-										)}
-									</Form>
-								)}
+											</div>
+										))}
+									{viewing?.permissions.length === 0 && <p className='text-muted text-sm'>This key has no permissions.</p>}
+								</div>
 							</Modal.Body>
-							{dialog === "secret" ? (
-								<Modal.Footer>
-									<Button onPress={closeDialog}>I saved this key</Button>
-								</Modal.Footer>
-							) : (
-								<DialogFooter form='create-api-key' busy={busy} isDisabled={selected.length === 0} submitLabel='Create key' onCancel={closeDialog} />
-							)}
+							<Modal.Footer>
+								<Button variant='secondary' slot='close'>
+									Close
+								</Button>
+							</Modal.Footer>
 						</Modal.Dialog>
 					</Modal.Container>
 				</Modal.Backdrop>
 			</Modal>
-			<AlertDialog
-				isOpen={revoking !== null}
-				onOpenChange={(open) => {
-					if (!open && !busy) setRevoking(null);
-				}}
-			>
-				<AlertDialog.Backdrop isKeyboardDismissDisabled={false}>
-					<AlertDialog.Container placement='auto' size='lg'>
-						<AlertDialog.Dialog className='max-h-[calc(100dvh-2rem)] w-full max-w-md'>
-							<AlertDialog.Header>
-								<AlertDialog.Icon status='danger' />
-								<AlertDialog.Heading>Revoke API key</AlertDialog.Heading>
-							</AlertDialog.Header>
-							<AlertDialog.Body>
-								<p>Revoke {revoking?.name}? Requests using this key will stop working immediately.</p>
-							</AlertDialog.Body>
-							<AlertDialog.Footer>
-								<Button variant='ghost' isDisabled={busy} onPress={() => setRevoking(null)}>
-									Cancel
-								</Button>
-								<Button variant='danger' isPending={busy} onPress={revoke}>
-									Revoke key
-								</Button>
-							</AlertDialog.Footer>
-						</AlertDialog.Dialog>
-					</AlertDialog.Container>
-				</AlertDialog.Backdrop>
-			</AlertDialog>
 		</Page>
+	);
+}
+
+function AccessChip({ permissions, available, workspaces }: { permissions: Permission[]; available: readonly Permission[]; workspaces?: number }) {
+	const label = accessLabel(permissions, available);
+
+	return (
+		<Tooltip delay={300}>
+			<Tooltip.Trigger className='flex min-w-0'>
+				<Chip size='sm' variant='soft' className='max-w-full'>
+					<Chip.Label className='truncate'>
+						{label}
+						{workspaces ? ` · ${pluralize(workspaces, "workspace")}` : ""}
+					</Chip.Label>
+				</Chip>
+			</Tooltip.Trigger>
+			<Tooltip.Content className='max-w-xs'>{permissions.length ? permissions.map((permission) => permissionLabels[permission]).join(", ") : "No permissions"}</Tooltip.Content>
+		</Tooltip>
+	);
+}
+
+function ExpiresAt({ value, status }: { value: string; status: KeyRow["status"] }) {
+	const remaining = Math.ceil((new Date(value).getTime() - fromNow()) / day);
+
+	return (
+		<span className='flex min-w-0 items-center gap-2'>
+			<span className='truncate'>{formatDate(value)}</span>
+			{status === "active" && remaining <= 14 && <span className='text-warning shrink-0 text-xs'>{remaining <= 1 ? <RelativeTime value={value} /> : `in ${remaining} days`}</span>}
+		</span>
+	);
+}
+
+type CreatedKey = {
+	secret: string;
+	name: string;
+	access: string;
+	expires: string;
+};
+
+type CreateKeyDialogProps = {
+	isOpen: boolean;
+	onClose: () => void;
+	scope: {
+		type: string;
+		id: string;
+		name: string;
+		permissions: Permission[];
+	};
+	onCreated: (result: CreatedKey) => void;
+};
+
+function CreateKeyDialog({ isOpen, onClose, scope, onCreated }: CreateKeyDialogProps) {
+	const [name, setName] = useState("");
+	const [nameError, setNameError] = useState("");
+	const [days, setDays] = useState("90");
+	const [preset, setPreset] = useState<Preset>("full");
+	const [selected, setSelected] = useState<Permission[]>([]);
+	const [permissionError, setPermissionError] = useState("");
+	const [busy, setBusy] = useState(false);
+
+	const readOnly = scope.permissions.filter((permission) => permission.endsWith(".read"));
+	const chosen = preset === "full" ? scope.permissions : preset === "read" ? readOnly : selected;
+
+	const expiresOn = (choice: string) => formatDate(fromNow(Number(choice)));
+
+	function reset() {
+		setName("");
+		setNameError("");
+		setDays("90");
+		setPreset("full");
+		setSelected([]);
+		setPermissionError("");
+	}
+
+	function close() {
+		if (busy) return;
+		reset();
+		onClose();
+	}
+
+	async function submit(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		const trimmed = name.trim();
+		if (!trimmed) {
+			setNameError("Enter a name, for example the service that uses the key.");
+
+			return;
+		}
+
+		if (chosen.length === 0) {
+			setPermissionError("Choose at least one permission.");
+
+			return;
+		}
+
+		setBusy(true);
+		try {
+			const result = await api<{ secret: string }>("/tokens", {
+				method: "POST",
+				json: {
+					scope: scope.type === "personal" ? { type: "personal" } : { type: scope.type, id: scope.id },
+					name: trimmed,
+					permissions: chosen,
+					expiresAt: new Date(fromNow(Number(days))).toISOString(),
+				},
+			});
+			const summary = {
+				secret: result.secret,
+				name: trimmed,
+				access: accessLabel(chosen, scope.permissions),
+				expires: expiresOn(days),
+			};
+			setBusy(false);
+			reset();
+			onCreated(summary);
+		} catch (cause) {
+			setBusy(false);
+			notify.failed("Couldn't create the API key", { description: cause instanceof Error ? cause.message : "Try again." });
+		}
+	}
+
+	return (
+		<Modal
+			isOpen={isOpen}
+			onOpenChange={(open) => {
+				if (!open) close();
+			}}
+		>
+			<Modal.Backdrop>
+				<Modal.Container placement='auto' size='lg'>
+					<Modal.Dialog className='flex max-h-[calc(100dvh-2rem)] w-full max-w-xl flex-col'>
+						<Modal.CloseTrigger />
+						<Modal.Header>
+							<Modal.Heading>New API key</Modal.Heading>
+						</Modal.Header>
+						<Modal.Body className='min-h-0 overflow-y-auto'>
+							<Form id='create-api-key' onSubmit={(event) => void submit(event)} className='flex flex-col gap-5' validationBehavior='aria'>
+								<div className='grid min-w-0 gap-4 sm:grid-cols-[minmax(0,1fr)_14rem]'>
+									<TextField
+										maxLength={100}
+										value={name}
+										onChange={(value) => {
+											setName(value);
+											setNameError("");
+										}}
+										isInvalid={Boolean(nameError)}
+									>
+										<Label>Name</Label>
+										<Input variant='secondary' placeholder='CI deploy' />
+										<FieldError>{nameError}</FieldError>
+									</TextField>
+									<Select variant='secondary' value={days} onChange={(key) => setDays(String(key ?? "90"))}>
+										<Label>Expires</Label>
+										<Select.Trigger>
+											<Select.Value className='truncate' />
+											<Select.Indicator />
+										</Select.Trigger>
+										<Select.Popover>
+											<ListBox>
+												{expiryChoices.map((choice) => (
+													<ListBox.Item key={choice} id={String(choice)} textValue={`${choice} days · ${expiresOn(String(choice))}`}>
+														{choice} days · {expiresOn(String(choice))}
+														<ListBox.ItemIndicator />
+													</ListBox.Item>
+												))}
+											</ListBox>
+										</Select.Popover>
+									</Select>
+								</div>
+								<OptionCards
+									label={scope.type === "personal" ? "Access" : `Access in ${scope.name}`}
+									columns={3}
+									value={preset}
+									onChange={(next) => {
+										setPreset(next as Preset);
+										setPermissionError("");
+										if (next === "custom" && selected.length === 0) setSelected(readOnly);
+									}}
+									options={[
+										{ id: "full", title: "Full access", description: scope.type === "personal" ? "Everything your account can do" : "Everything you can do here" },
+										{
+											id: "read",
+											title: "Read only",
+											description: "View events and configuration",
+											isDisabled: readOnly.length === 0,
+										},
+										{ id: "custom", title: "Custom", description: "Choose permissions" },
+									]}
+								/>
+								{preset === "custom" && (
+									<PermissionChecklist
+										label='Permissions'
+										available={scope.permissions}
+										selected={selected}
+										onChange={(permission, checked) => {
+											setPermissionError("");
+											setSelected((previous) => (checked ? [...new Set([...previous, permission])] : previous.filter((item) => item !== permission)));
+										}}
+									/>
+								)}
+								{permissionError && <p className='text-danger -mt-3 text-xs'>{permissionError}</p>}
+							</Form>
+						</Modal.Body>
+						<DialogFooter form='create-api-key' busy={busy} submitLabel='Create key' onCancel={close} />
+					</Modal.Dialog>
+				</Modal.Container>
+			</Modal.Backdrop>
+		</Modal>
 	);
 }

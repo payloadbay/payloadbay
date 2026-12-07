@@ -7,13 +7,22 @@ import { DialogFooter } from "@components/ui/dialog-form";
 import { IconFileImport } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
 import { formatScript } from "@lib/script-document";
-import { useFeedbackToast } from "@lib/feedback";
+import { notify } from "@lib/feedback";
+import { formatRelative } from "@lib/format";
 
 type Helper = {
 	id: string;
 	name: string;
 	scope: { type: string };
+	createdAt?: string;
 	exports?: string[];
+};
+
+const scopeLabels: Record<string, string> = {
+	instance: "Instance",
+	organization: "Organization",
+	workspace: "Workspace",
+	project: "Project",
 };
 
 type HelperImportPickerProps = {
@@ -29,12 +38,10 @@ export function HelperImportPicker({ scope, body, disabled, onImport }: HelperIm
 	const [selected, setSelected] = useState<Helper | null>(null);
 	const [exports, setExports] = useState<string[]>([]);
 	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
-
-	useFeedbackToast(error, "", { error: "Helper import failed" });
+	const [loadError, setLoadError] = useState("");
 
 	async function show() {
-		setError("");
+		setLoadError("");
 		setSelected(null);
 		setExports([]);
 		setOpen(true);
@@ -42,7 +49,7 @@ export function HelperImportPicker({ scope, body, disabled, onImport }: HelperIm
 		try {
 			setHelpers(await api("/shared-code?scopeType=" + scope.type + "&scopeId=" + scope.id));
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not load helpers");
+			setLoadError(cause instanceof Error ? cause.message : "Check your connection and try again.");
 		} finally {
 			setBusy(false);
 		}
@@ -55,7 +62,7 @@ export function HelperImportPicker({ scope, body, disabled, onImport }: HelperIm
 			setSelected(helper);
 			setExports(helper.exports ?? []);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not load helper");
+			notify.failed("Couldn't open that helper", { description: cause instanceof Error ? cause.message : undefined });
 		} finally {
 			setBusy(false);
 		}
@@ -64,13 +71,12 @@ export function HelperImportPicker({ scope, body, disabled, onImport }: HelperIm
 	async function insert() {
 		if (!selected) return;
 		setBusy(true);
-		setError("");
 		try {
 			const result = await api<{ body: string; name: string; revisionId: string }>("/shared-code/" + selected.id + "/import", { method: "POST", json: { scope, body, exports } });
 			onImport(await formatScript(result.body), result.name, result.revisionId);
 			setOpen(false);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not insert import");
+			notify.failed("Couldn't add the import", { description: cause instanceof Error ? cause.message : undefined, retry: () => void insert() });
 		} finally {
 			setBusy(false);
 		}
@@ -96,7 +102,7 @@ export function HelperImportPicker({ scope, body, disabled, onImport }: HelperIm
 								<Modal.Heading>Import helper</Modal.Heading>
 							</Modal.Header>
 							<Modal.Body className='flex flex-col gap-4'>
-								<p className='text-muted text-sm'>Choose a saved helper and its exports. The import is inserted above the script; saving pins this revision.</p>
+								<p className='text-muted text-sm'>Adds an import to the top of the script.</p>
 								<Select
 									variant='secondary'
 									aria-label='Helper revision'
@@ -115,10 +121,12 @@ export function HelperImportPicker({ scope, body, disabled, onImport }: HelperIm
 									<Select.Popover>
 										<ListBox>
 											{helpers.map((helper) => (
-												<ListBox.Item id={helper.id} key={helper.id} textValue={helper.name + " " + helper.id.slice(0, 8)}>
-													<span>{helper.name}</span>
-													<Chip size='sm'>{helper.scope.type}</Chip>
-													<span className='text-muted text-xs'>{helper.id.slice(0, 8)}</span>
+												<ListBox.Item id={helper.id} key={helper.id} textValue={helper.name}>
+													<span className='min-w-0 truncate font-mono'>{helper.name}</span>
+													<Chip size='sm' variant='soft'>
+														{scopeLabels[helper.scope.type] ?? helper.scope.type}
+													</Chip>
+													{helper.createdAt && <span className='text-muted text-xs'>{formatRelative(helper.createdAt)}</span>}
 													<ListBox.ItemIndicator />
 												</ListBox.Item>
 											))}
@@ -145,7 +153,15 @@ export function HelperImportPicker({ scope, body, disabled, onImport }: HelperIm
 									</Select>
 								)}
 								{busy && <LoadingState label='Loading…' />}
-								{!busy && !helpers.length && <p className='text-muted'>No helpers are available in this scope. Create one in Code and middleware first.</p>}
+								{!busy && loadError && (
+									<div role='alert' className='flex flex-wrap items-center gap-2 text-sm'>
+										<span className='text-danger'>Couldn&apos;t load helpers. {loadError}</span>
+										<Button size='sm' variant='secondary' onPress={() => void show()}>
+											Try again
+										</Button>
+									</div>
+								)}
+								{!busy && !loadError && !helpers.length && <p className='text-muted text-sm'>No helpers yet. Create one in Shared code.</p>}
 							</Modal.Body>
 							<DialogFooter submitLabel='Insert import' isDisabled={busy || !selected || !exports.length} onSubmit={() => void insert()} />
 						</Modal.Dialog>

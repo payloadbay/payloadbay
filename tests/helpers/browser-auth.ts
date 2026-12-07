@@ -59,6 +59,14 @@ export async function ensureBrowserOwner(page: Page) {
 	expect((await page.request.post("/api/v1/bootstrap", { headers: commandHeaders(), data: { action: "complete", secret } })).status()).toBe(200);
 }
 
+/** Until the instance has an owner every page redirects to /setup; tests of other pages need a set-up instance and no session. */
+export async function ensureBrowserInstallation(page: Page) {
+	const configured = (await (await page.request.get("/api/v1/bootstrap")).json()).configured;
+	if (configured) return;
+	await ensureBrowserOwner(page);
+	await page.context().clearCookies();
+}
+
 /** The first accessible organization is test context, never an authorization grant. */
 export async function browserOrganization(page: Page) {
 	const response = await page.request.get("/api/v1/organizations");

@@ -1,9 +1,22 @@
 import { chooseOption } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
+import type { Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { resetBrowserData } from "../helpers/browser-data.ts";
 
 test.beforeEach(resetBrowserData);
+
+async function revealedKey(page: Page) {
+	const label = await page.getByRole("dialog", { name: "API key created", exact: true }).locator('[aria-label^="API key: "]').getAttribute("aria-label");
+
+	return label!.slice("API key: ".length);
+}
+
+async function confirmKeySaved(page: Page) {
+	const dialog = page.getByRole("dialog", { name: "API key created", exact: true });
+	await dialog.getByRole("button", { name: "I saved this API key", exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+}
 
 test("U156a API reference renders using installation-local assets and specification", async ({ page, baseURL }) => {
 	const remote: string[] = [];
@@ -14,16 +27,16 @@ test("U156a API reference renders using installation-local assets and specificat
 	const specification = page.waitForResponse((response) => response.url().endsWith("/api/openapi.json"));
 	const response = await page.goto("/docs/api");
 	expect(response?.status()).toBe(200);
-	await expect(page.getByRole("heading", { name: "Payload Bay API", exact: true })).toBeVisible();
+	await expect(page.getByRole("region", { name: "Introduction", exact: true }).getByRole("heading", { name: "Payload Bay API", exact: true })).toBeVisible();
 	expect((await specification).status()).toBe(200);
 	expect(remote).toEqual([]);
 	const controls = await page.locator("body").ariaSnapshot();
 	await page.setViewportSize({ width: 390, height: 844 });
-	await expect(page.getByRole("heading", { name: "Payload Bay API", exact: true })).toBeVisible();
+	await expect(page.getByRole("region", { name: "Introduction", exact: true }).getByRole("heading", { name: "Payload Bay API", exact: true })).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 	await page.screenshot({ path: test.info().outputPath("api-reference-mobile.png"), animations: "disabled" });
 	await writeFile(test.info().outputPath("api-reference-controls.txt"), controls);
-	const longHeading = page.getByRole("heading", { name: /^GET \/organizations\/\{organizationId\}\/protection/ });
+	const longHeading = page.getByRole("heading", { name: "Get organization request protection", exact: true });
 	await longHeading.scrollIntoViewIfNeeded();
 	const headingBounds = await longHeading.boundingBox();
 	expect(headingBounds!.x).toBeGreaterThanOrEqual(0);
@@ -64,7 +77,7 @@ test("U156b Scalar sends real scoped Bearer requests and rejects the same token 
 		await page.goto("/docs/api");
 		await page.getByRole("textbox", { name: "Bearer Token", exact: true }).fill(credential.secret);
 		await page.getByRole("complementary", { name: "Sidebar for Payload Bay API" }).getByRole("link", { name: "Projects", exact: true }).click();
-		await page.getByRole("complementary", { name: "Sidebar for Payload Bay API" }).getByRole("link", { name: "GET /projects HTTP Method: GET", exact: true }).click();
+		await page.getByRole("complementary", { name: "Sidebar for Payload Bay API" }).getByRole("link", { name: "List projects HTTP Method: GET", exact: true }).click();
 		await page.getByRole("button", { name: "Test Request (get /api/v1/projects)", exact: true }).click();
 
 		const send = async () => {
@@ -94,15 +107,16 @@ test("U156c mobile account help opens the local reference and returns to the sig
 	expect(project.status()).toBe(200);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto("/");
+	await page.getByRole("button", { name: "Toggle navigation", exact: true }).click();
 	await page.getByRole("button", { name: "Account menu", exact: true }).click();
 	const menu = page.getByRole("menu", { name: "Account menu", exact: true });
 	await expect(menu).toBeVisible();
 	await expect(menu.getByRole("menuitem", { name: "API documentation", exact: true })).toHaveCount(1);
 	await menu.getByRole("menuitem", { name: "API documentation", exact: true }).click();
-	await expect(page.getByRole("heading", { name: "Payload Bay API", exact: true })).toBeVisible();
-	await page.getByRole("link", { name: "Back to Payload Bay", exact: true }).click();
+	await expect(page.getByRole("region", { name: "Introduction", exact: true }).getByRole("heading", { name: "Payload Bay API", exact: true })).toBeVisible();
+	await page.getByRole("link", { name: "Open Payload Bay", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
-	await expect(page.getByRole("grid", { name: "Projects", exact: true })).toBeVisible();
+	await expect(page.getByRole("list", { name: "Projects", exact: true })).toBeVisible();
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
@@ -113,20 +127,21 @@ test("K01 personal settings creates a show-once API key and revokes it", async (
 	await page.getByRole("link", { name: "Manage personal API keys", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Personal API keys", exact: true })).toBeVisible();
 	await expect(page.getByLabel("Key scope", { exact: true })).toHaveCount(0);
-	await page.getByRole("button", { name: "Create API key", exact: true }).click();
+	await page.getByRole("button", { name: "New API key", exact: true }).click();
 	await page.keyboard.press("Escape");
-	await expect(page.getByRole("dialog", { name: "Create API key", exact: true })).toHaveCount(0);
-	await page.getByRole("button", { name: "Create API key", exact: true }).click();
-	await page.getByLabel("Key name", { exact: true }).fill("Review automation");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Expires after") }), "7");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Access preset") }), "read");
-	await page.getByRole("button", { name: "Create key", exact: true }).click();
-	const secret = await page.getByRole("textbox", { name: "New API key", exact: true }).inputValue();
+	await expect(page.getByRole("dialog", { name: "New API key", exact: true })).toHaveCount(0);
+	await page.getByRole("button", { name: "New API key", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "New API key", exact: true });
+	await dialog.getByLabel("Name", { exact: true }).fill("Review automation");
+	await chooseOption(dialog.getByRole("button", { name: /Expires/ }), "7");
+	await dialog.getByText("Read only", { exact: true }).click();
+	await expect(dialog.getByRole("radio", { name: /^Read only/ })).toBeChecked();
+	await dialog.getByRole("button", { name: "Create key", exact: true }).click();
+	const secret = await revealedKey(page);
 	expect(/^pb_[A-Za-z0-9_-]{43}$/.test(secret)).toBe(true);
 	const response = await request.get("/api/v1/projects", { headers: { authorization: "Bearer " + secret } });
 	expect(response.status()).toBe(200);
-	await page.getByRole("button", { name: "I saved this key", exact: true }).click();
-	await expect(page.getByRole("textbox", { name: "New API key", exact: true })).toHaveCount(0);
+	await confirmKeySaved(page);
 	const row = page.getByRole("row").filter({ hasText: "Review automation" });
 	await expect(row).toBeVisible();
 	const keys = await (await page.request.get("/api/v1/tokens?scopeType=personal")).json();
@@ -134,14 +149,24 @@ test("K01 personal settings creates a show-once API key and revokes it", async (
 	const remaining = new Date(saved.expires_at).getTime() - Date.now();
 	expect(remaining).toBeGreaterThan(6.9 * 86400000);
 	expect(remaining).toBeLessThanOrEqual(7 * 86400000);
-	await row.getByRole("button", { name: /^Revoke / }).click();
-	await page.getByRole("alertdialog", { name: "Revoke API key" }).getByRole("button", { name: "Cancel", exact: true }).click();
+
+	const openRevoke = async () => {
+		await row.getByRole("button", { name: "Actions for Review automation", exact: true }).click();
+		await page.getByRole("menu", { name: "Actions for Review automation", exact: true }).getByRole("menuitem", { name: "Revoke key" }).click();
+	};
+
+	const confirm = page.getByRole("alertdialog", { name: "Revoke Review automation?", exact: true });
+	await openRevoke();
+	await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
 	expect((await request.get("/api/v1/projects", { headers: { authorization: "Bearer " + secret } })).status()).toBe(200);
-	await row.getByRole("button", { name: /^Revoke / }).click();
+	await openRevoke();
 	await page.keyboard.press("Escape");
-	await expect(page.getByRole("alertdialog", { name: "Revoke API key" })).toHaveCount(0);
-	await row.getByRole("button", { name: /^Revoke / }).click();
-	await page.getByRole("alertdialog", { name: "Revoke API key" }).getByRole("button", { name: "Revoke key", exact: true }).click();
+	await expect(confirm).toHaveCount(0);
+	await openRevoke();
+	await confirm.getByRole("button", { name: "Revoke key", exact: true }).click();
+	await expect(confirm).toHaveCount(0);
+	await expect(row).toHaveCount(0);
+	await page.getByRole("button", { name: "Show 1 revoked key", exact: true }).click();
 	await expect(row).toContainText("Revoked");
 	expect((await request.get("/api/v1/projects", { headers: { authorization: "Bearer " + secret } })).status()).toBe(401);
 	await page.setViewportSize({ width: 390, height: 844 });
@@ -171,20 +196,21 @@ test("K02 organization settings automatically scopes a key to that organization"
 	await createProject(hidden.id, "Excluded integration", "excluded-integration");
 	await page.goto(`/organizations/${organization.id}`);
 	await page.getByRole("link", { name: "API keys", exact: true }).click();
-	await expect(page.getByRole("heading", { name: "Organization API keys", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Create API key", exact: true }).click();
-	const dialog = page.getByRole("dialog", { name: "Create API key", exact: true });
-	await dialog.getByLabel("Key name", { exact: true }).fill("Workspace integration");
+	await expect(page.getByRole("heading", { name: "API keys", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "New API key", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "New API key", exact: true });
+	await dialog.getByLabel("Name", { exact: true }).fill("Workspace integration");
 	await expect(dialog.getByLabel("Key scope", { exact: true })).toHaveCount(0);
-	await chooseOption(dialog.getByRole("button", { name: new RegExp("Access preset") }), "read");
+	await dialog.getByText("Read only", { exact: true }).click();
+	await expect(dialog.getByRole("radio", { name: /^Read only/ })).toBeChecked();
 	await dialog.getByRole("button", { name: "Create key", exact: true }).click();
-	const secret = await page.getByRole("textbox", { name: "New API key", exact: true }).inputValue();
+	const secret = await revealedKey(page);
 	const headers = { authorization: "Bearer " + secret };
 	const projects = await request.get("/api/v1/projects", { headers });
 	expect(projects.status()).toBe(200);
 	expect((await projects.json()).map((item: { id: string }) => item.id)).toEqual([visible.id]);
 	expect(await (await request.get(`/api/v1/projects?workspaceId=${hidden.id}`, { headers })).json()).toEqual([]);
-	await page.getByRole("button", { name: "I saved this key", exact: true }).click();
+	await confirmKeySaved(page);
 	await expect(page.getByRole("row").filter({ hasText: "Workspace integration" })).toBeVisible();
 });
 
@@ -200,13 +226,14 @@ for (const level of ["workspace", "project"] as const) {
 		const sibling = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Sibling project", slug: "sibling-project" } })).json();
 		await page.request.post("/api/v1/projects", { headers, data: { parentId: other.id, name: "Outside project", slug: "outside-project" } });
 		await page.goto(level === "workspace" ? "/workspaces/" + workspace.id + "/api-keys" : "/projects/" + project.id + "/api-keys");
-		await page.getByRole("button", { name: "Create API key", exact: true }).click();
-		const dialog = page.getByRole("dialog", { name: "Create API key", exact: true });
+		await page.getByRole("button", { name: "New API key", exact: true }).click();
+		const dialog = page.getByRole("dialog", { name: "New API key", exact: true });
 		await expect(dialog.getByLabel("Key scope", { exact: true })).toHaveCount(0);
-		await dialog.getByLabel("Key name", { exact: true }).fill("Context automation");
-		await chooseOption(dialog.getByRole("button", { name: new RegExp("Access preset") }), "read");
+		await dialog.getByLabel("Name", { exact: true }).fill("Context automation");
+		await dialog.getByText("Read only", { exact: true }).click();
+		await expect(dialog.getByRole("radio", { name: /^Read only/ })).toBeChecked();
 		await dialog.getByRole("button", { name: "Create key", exact: true }).click();
-		const secret = await page.getByRole("textbox", { name: "New API key", exact: true }).inputValue();
+		const secret = await revealedKey(page);
 		const authorization = { authorization: "Bearer " + secret };
 		const response = await request.get("/api/v1/projects", { headers: authorization });
 		expect(response.status()).toBe(200);
@@ -224,20 +251,21 @@ test("K04 a custom personal key enforces its reduced permissions without changin
 	const project = await projectResponse.json();
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto("/account/api-keys");
-	await page.getByRole("button", { name: "Create API key", exact: true }).click();
-	const dialog = page.getByRole("dialog", { name: "Create API key", exact: true });
-	await dialog.getByLabel("Key name", { exact: true }).fill("Custom review access");
-	await chooseOption(dialog.getByRole("button", { name: new RegExp("Access preset") }), "custom");
-	const permission = dialog.getByRole("checkbox", { name: "metadata.read", exact: true });
+	await page.getByRole("button", { name: "New API key", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "New API key", exact: true });
+	await dialog.getByLabel("Name", { exact: true }).fill("Custom review access");
+	await dialog.getByText("Custom", { exact: true }).click();
+	await expect(dialog.getByRole("radio", { name: /^Custom/ })).toBeChecked();
+	const permission = dialog.getByRole("checkbox", { name: "View events and configuration", exact: true });
 	await expect(permission).toBeChecked();
-	await dialog.getByText("metadata.read", { exact: true }).click();
+	await dialog.getByRole("group", { name: "Events", exact: true }).getByText("View events and configuration", { exact: true }).click();
 	await expect(permission).not.toBeChecked();
-	await dialog.getByText("metadata.read", { exact: true }).click();
+	await dialog.getByRole("group", { name: "Events", exact: true }).getByText("View events and configuration", { exact: true }).click();
 	await expect(permission).toBeChecked();
 	await permission.press("Space");
 	await expect(permission).not.toBeChecked();
 	await dialog.getByRole("button", { name: "Create key", exact: true }).click();
-	const secret = await page.getByRole("textbox", { name: "New API key", exact: true }).inputValue();
+	const secret = await revealedKey(page);
 	const restricted = { authorization: "Bearer " + secret };
 	const visible = await request.get("/api/v1/projects", { headers: restricted });
 	expect(visible.status()).toBe(200);
@@ -257,6 +285,5 @@ test("K04 a custom personal key enforces its reduced permissions without changin
 		},
 	});
 	expect(forbiddenScope.status()).toBe(400);
-	await page.getByRole("button", { name: "I saved this key", exact: true }).click();
-	await expect(page.getByRole("textbox", { name: "New API key", exact: true })).toHaveCount(0);
+	await confirmKeySaved(page);
 });

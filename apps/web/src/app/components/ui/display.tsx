@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, type ComponentProps, type CSSProperties, type HTMLAttributes, type ReactNode } from "react";
+import { SegmentedMeter, type MeterSegment } from "@components/ui/segmented-meter";
 import { AreaChart as SparklineChart, Area, ResponsiveContainer } from "recharts";
 import { Card, Checkbox, ProgressBar } from "@heroui/react";
 import { Virtualizer, ListLayout } from "react-aria-components/Virtualizer";
@@ -66,27 +67,35 @@ export interface KPIRootProps {
 	icon?: ReactNode;
 	format?: ComponentProps<typeof NumberValue>["format"];
 	chart?: ReactNode;
+	/** Split meter under the value, for example delivered vs failed. */
+	segments?: MeterSegment[];
+	/** Screen-reader text for `segments`: "1 of 107 delivered". */
+	segmentsLabel?: string;
+	/** Trend shown as a chip instead of `trend`, for example a status-colored "99% failed". */
+	badge?: ReactNode;
 }
 
-function KPIRoot({ title, value, description, trend, progress, icon, format, chart }: KPIRootProps) {
+function KPIRoot({ title, value, description, trend, progress, icon, format, chart, segments, segmentsLabel, badge }: KPIRootProps) {
 	return (
 		<Card data-kpi='' className='gap-3 p-4 [&>[data-kpi-chart]]:mt-2 [&>[data-kpi-chart]]:-mr-4 [&>[data-kpi-chart]]:-mb-4 [&>[data-kpi-chart]]:-ml-4 [&>[data-kpi-chart]]:rounded-b-[inherit] [&>[data-kpi-chart]:has(+[data-kpi-footer])]:mb-0 [&>[data-kpi-chart]:has(+[data-kpi-footer])]:rounded-none'>
 			<div className='mb-1 flex items-center justify-between'>
-				<h3 className='text-muted text-sm leading-5 font-medium'>{title}</h3>
+				<h3 className='text-muted truncate text-sm leading-5 font-medium'>{title}</h3>
 				{icon}
 			</div>
 			<div data-kpi-content='' className='grid flex-1 grid-cols-[1fr_auto] items-center gap-2'>
 				{typeof value === "number" ? <NumberValue value={value} format={format} className='text-2xl leading-8 font-semibold tracking-tight tabular-nums' /> : <span className='text-2xl leading-8 font-semibold tracking-tight tabular-nums'>{value}</span>}
-				{trend && (
+				{badge}
+				{!badge && trend && (
 					<TrendChip trend={trend.direction} positive={trend.positive}>
 						{trend.label}
 					</TrendChip>
 				)}
 			</div>
 			{chart}
-			{(description || progress !== undefined) && (
+			{(description || progress !== undefined || segments) && (
 				<div data-kpi-footer='' className='-mb-1 flex flex-col items-stretch gap-2'>
-					{description && <p className='text-xs text-muted'>{description}</p>}
+					{segments && <SegmentedMeter segments={segments} valueText={segmentsLabel ?? title} />}
+					{description && <p className='truncate text-xs text-muted'>{description}</p>}
 					{progress !== undefined && (
 						<ProgressBar aria-label={`${title} progress`} value={progress}>
 							<ProgressBar.Track>

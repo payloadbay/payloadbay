@@ -8,6 +8,14 @@
 	--font-sans: "Inter Variable", Inter, sans-serif;
 }
 
+/* Scrollbars that do show (page, dialogs, code) use HeroUI's thin scrollbar tokens instead of the OS default. In the base layer, so components such as ScrollShadow can still hide theirs. */
+@layer base {
+	* {
+		scrollbar-width: thin;
+		scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+	}
+}
+
 body {
 	margin: 0;
 	background: var(--background);
