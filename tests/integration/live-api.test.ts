@@ -441,7 +441,7 @@ test("U155b OpenAPI covers exactly the versioned HTTP operations and their requi
 	const { readFileSync } = await import("node:fs");
 	const files = sourceFiles("apps/web/src/app/api/v1");
 	const expected: string[] = [];
-	const document = openApiDocument() as { paths: Record<string, Record<string, { parameters?: { in: string; name: string; required: boolean }[] }>> };
+	const document = openApiDocument({ includeInternal: true }) as { paths: Record<string, Record<string, { parameters?: { in: string; name: string; required: boolean }[] }>> };
 	for (const file of files.filter((file) => file.endsWith("/route.ts"))) {
 		const path = file
 			.replace("apps/web/src/app", "")
@@ -471,7 +471,7 @@ test("U155c documented commands expose every JSON body and required concurrency 
 	const { openApiDocument } = await import("../../packages/contracts/src/openapi.ts");
 	const { readFileSync } = await import("node:fs");
 	const ts = await import("typescript");
-	const document = openApiDocument() as { paths: Record<string, Record<string, { requestBody?: { required: boolean; content: Record<string, { schema: unknown }> }; parameters: { in: string; name: string; required: boolean }[] }>> };
+	const document = openApiDocument({ includeInternal: true }) as { paths: Record<string, Record<string, { requestBody?: { required: boolean; content: Record<string, { schema: unknown }> }; parameters: { in: string; name: string; required: boolean }[] }>> };
 	const files = sourceFiles("apps/web/src/app/api/v1");
 	for (const file of files.filter((file) => file.endsWith("/route.ts"))) {
 		const path = file
@@ -515,7 +515,7 @@ test("U155d OpenAPI exposes actual GET filters including repeated statuses and r
 	const { openApiDocument } = await import("../../packages/contracts/src/openapi.ts");
 	const { readFileSync } = await import("node:fs");
 	const ts = await import("typescript");
-	const document = openApiDocument();
+	const document = openApiDocument({ includeInternal: true });
 	const files = sourceFiles("apps/web/src/app/api/v1");
 	for (const file of files.filter((file) => file.endsWith("/route.ts"))) {
 		const path = file

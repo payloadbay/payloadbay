@@ -286,6 +286,23 @@ test("UX70 documented token creation excludes instance authority and preserves p
 	expect(JSON.stringify(openApiDocument().paths["/api/v1/tokens"].post.requestBody)).not.toContain('"instance"');
 });
 
+test("U155e the published OpenAPI document leaves out dashboard-only operations and keeps them for parity checks", async () => {
+	const { openApiDocument } = await import("../../packages/contracts/src/openapi.ts");
+	const { internalOperations } = await import("../../packages/contracts/src/api-operations.ts");
+	const published = openApiDocument().paths as Record<string, Record<string, unknown>>;
+	const complete = openApiDocument({ includeInternal: true }).paths as Record<string, Record<string, { "x-internal"?: true; security: unknown[] }>>;
+	expect(internalOperations.size).toBeGreaterThan(0);
+	for (const key of internalOperations) {
+		const [method, path] = key.split(" ");
+		expect(published[path]?.[method]).toBeUndefined();
+		expect(complete[path][method]["x-internal"]).toBe(true);
+	}
+
+	expect(Object.keys(published).some((path) => path.startsWith("/api/auth"))).toBe(false);
+	expect(published["/api/v1/tokens"].post).toBeDefined();
+	expect(complete["/api/v1/onboarding"].post.security).toEqual([{ session: [] }]);
+});
+
 test("UX71 helper declarations choose nearest scope and preserve explicit revision pins", async () => {
 	const { helperModuleBindings } = await import("../../apps/web/src/app/lib/helper-resolution.ts");
 	const helpers = [
