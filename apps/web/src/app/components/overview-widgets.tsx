@@ -1,0 +1,396 @@
+"use client";
+
+import { useEffect, useState, type ReactNode } from "react";
+import Link from "next/link";
+import { Avatar, Card, Chip, Skeleton } from "@heroui/react";
+import { IconActivity, IconChevronRight, IconRoute, IconStack2 } from "@tabler/icons-react";
+import type { ProjectSummary, TrafficSnapshot, WorkspaceSummary } from "@types";
+import { useApiResource } from "@lib/use-api-resource";
+import { formatNumber, formatPercent, formatTime, pluralize } from "@lib/format";
+import { BentoGrid } from "@components/ui/bento-grid";
+import { KPI } from "@components/ui/display";
+import { EmptyState } from "@components/ui/page-state";
+import { ProblemAlert } from "@components/ui/problem-alert";
+import { RelativeTime } from "@components/ui/relative-time";
+import { ResourceTable } from "@components/ui/resource-table";
+import { StatusChip } from "@components/ui/status-chip";
+import { outcomeColors } from "@components/ui/time-histogram";
+import { useLiveSubscription } from "@components/live-subscription";
+
+export type OverviewSnapshot = TrafficSnapshot;
+
+const liveKinds = ["event.recorded", "event.accepted", "events.pruned", "execution.changed", "attempt.completed", "resync-required"] as const;
+
+/** Reads `/overview` with the visit cache and refreshes it on live changes. A failed refresh keeps the last figures on screen. */
+export function useOverviewSnapshot(enabled = true) {
+	const { subscribe, status } = useLiveSubscription();
+	const { data: overview, error, isLoading, isRefreshing, refresh } = useApiResource<OverviewSnapshot>(enabled ? "/overview" : null);
+
+	// When the figures on screen were loaded, for the "Live updates paused" notice.
+	const [loaded, setLoaded] = useState<{ data: OverviewSnapshot | undefined; at: Date | null }>({ data: undefined, at: null });
+
+	if (loaded.data !== overview) setLoaded({ data: overview, at: overview ? new Date() : null });
+
+	useEffect(() => {
+		if (!enabled) return;
+		let timer: ReturnType<typeof setTimeout> | undefined;
+
+		const schedule = () => {
+			if (!timer)
+				timer = setTimeout(() => {
+					timer = undefined;
+					void refresh();
+				}, 150);
+		};
+
+		const unsubscribe = liveKinds.map((kind) => subscribe(kind, schedule));
+
+		return () => {
+			for (const stop of unsubscribe) stop();
+			if (timer) clearTimeout(timer);
+		};
+	}, [enabled, refresh, subscribe]);
+
+	return {
+		overview: overview ?? null,
+		error: error ? error.message || "Request failed" : "",
+		updatedAt: loaded.at,
+		load: refresh,
+		isLoading,
+		isRefreshing,
+		liveStatus: status,
+	};
+}
+
+/** Only scopes that hold every project the viewer can see can reuse the instance-wide `/overview` totals. */
+export function coversAllProjects(projects: ProjectSummary[], inScope: (project: ProjectSummary) => boolean) {
+	return projects.length > 0 && projects.every(inScope);
+}
+
+type Health = { status: "danger" | "warning"; title: string } | null;
+
+/** Danger at ≥ 50 % failed attempts or ≥ 20 failures, warning at ≥ 5 %, nothing otherwise. */
+export function deliveryHealth(totals: Record<string, number>): Health {
+	const failed = totals.failed ?? 0;
+	const attempts = totals.deliveries ?? 0;
+
+	if (!failed || !attempts) return null;
+	const ratio = failed / attempts;
+
+	if (ratio >= 0.5) return { status: "danger", title: "Most deliveries are failing" };
+	if (failed >= 20) return { status: "danger", title: "Deliveries are failing" };
+	if (ratio >= 0.05) return { status: "warning", title: "Some deliveries are failing" };
+
+	return null;
+}
+
+/** Where failed attempts are listed. */
+export const failedAttemptsHref = "/events?view=attempts&state=delivery_failed";
+
+/** The problem-first alert: shown only when deliveries fail. */
+export function DeliveryAlert({ overview, rulesHref, rulesLabel = "Set up failure alerts" }: { overview: OverviewSnapshot; rulesHref?: string; rulesLabel?: string }) {
+	const health = deliveryHealth(overview.totals);
+
+	if (!health) return null;
+
+	return (
+		<BentoGrid.Item span={12} className='lg:col-span-full'>
+			<ProblemAlert status={health.status} title={health.title} cause={`${formatNumber(overview.totals.failed ?? 0)} of ${pluralize(overview.totals.deliveries ?? 0, "outgoing attempt")} failed in the last 24 hours. A destination may be down or rejecting requests.`} action={{ label: "Review failed attempts", href: failedAttemptsHref }} secondary={rulesHref ? { label: rulesLabel, href: rulesHref } : undefined} />
+		</BentoGrid.Item>
+	);
+}
+
+/** Shown while the figures on screen are stale. */
+export function StaleAlert({ updatedAt, onReconnect }: { updatedAt: Date | null; onReconnect: () => void }) {
+	return (
+		<BentoGrid.Item span={12} className='lg:col-span-full'>
+			<ProblemAlert status='warning' title='Live updates paused' cause={updatedAt ? `Figures are from ${formatTime(updatedAt)}.` : undefined} action={{ label: "Reconnect now", onPress: onReconnect }} />
+		</BentoGrid.Item>
+	);
+}
+
+type ShareChipProps = {
+	value: number;
+	total: number;
+	color: "success" | "danger" | "warning" | "default";
+	suffix?: string;
+};
+
+function ShareChip({ value, total, color, suffix = "" }: ShareChipProps) {
+	if (!total) return null;
+
+	return (
+		<Chip size='sm' variant='soft' color={color} className='shrink-0 tabular-nums'>
+			<Chip.Label>{formatPercent(value / total) + suffix}</Chip.Label>
+		</Chip>
+	);
+}
+
+export type TrafficKpiId = "incoming" | "accepted" | "rejected" | "executions" | "outgoing";
+
+/** Compact KPI cards in pipeline order, each a bento item. */
+export function TrafficKpis({ overview, show = ["incoming", "accepted", "rejected", "executions", "outgoing"], span = 1 }: { overview: OverviewSnapshot; show?: TrafficKpiId[]; span?: 1 | 3 }) {
+	const { totals, series } = overview;
+	const ingress = totals.ingress ?? 0;
+	const deliveries = totals.deliveries ?? 0;
+	const delivered = totals.delivered ?? 0;
+	const failed = totals.failed ?? 0;
+	const health = deliveryHealth(totals);
+
+	const sparkline = (dataKey: string, title: string, color: string = outcomeColors.ingress) => <KPI.Chart data={series} dataKey={dataKey} color={color} height={40} label={`${title}, last 24 hours by hour`} />;
+
+	const ingressNotes = [totals.responded ? `${formatNumber(totals.responded)} response only` : "", totals.errored ? `${formatNumber(totals.errored)} errored` : ""].filter(Boolean).join(" · ");
+
+	const cards: Record<TrafficKpiId, ReactNode> = {
+		incoming: <KPI title='Incoming requests' value={ingress} chart={sparkline("ingress", "Incoming requests")} description={ingressNotes || "No ingress errors"} />,
+		accepted: <KPI title='Accepted' value={totals.accepted ?? 0} badge={<ShareChip value={totals.accepted ?? 0} total={ingress} color='success' />} chart={sparkline("accepted", "Accepted", outcomeColors.accepted)} description='Of incoming requests' />,
+		rejected: <KPI title='Rejected' value={totals.rejected ?? 0} badge={<ShareChip value={totals.rejected ?? 0} total={ingress} color={totals.rejected ? "warning" : "default"} />} chart={sparkline("rejected", "Rejected", outcomeColors.rejected)} description='Of incoming requests' />,
+		executions: <KPI title='Executions' value={totals.executions ?? 0} chart={sparkline("executions", "Executions")} description='Includes replays' />,
+		outgoing: (
+			<KPI
+				title='Outgoing attempts'
+				value={deliveries}
+				badge={failed ? <ShareChip value={failed} total={deliveries} color={health?.status ?? "warning"} suffix=' failed' /> : <ShareChip value={delivered} total={deliveries} color='success' suffix=' delivered' />}
+				chart={sparkline("deliveries", "Outgoing attempts", health ? outcomeColors.failed : outcomeColors.ingress)}
+				segments={
+					deliveries
+						? [
+								{ value: delivered, color: "success", label: "Delivered" },
+								{ value: failed, color: "danger", label: "Failed" },
+							]
+						: undefined
+				}
+				segmentsLabel={`${formatNumber(delivered)} of ${formatNumber(deliveries)} delivered`}
+				description={deliveries ? `${formatNumber(delivered)} delivered · ${formatNumber(failed)} failed` : "Nothing delivered yet"}
+			/>
+		),
+	};
+
+	return (
+		<>
+			{show.map((id) => (
+				<BentoGrid.Item key={id} span={span} mobile={id === "outgoing" && show.length % 2 === 1 ? "full" : "half"}>
+					{cards[id]}
+				</BentoGrid.Item>
+			))}
+		</>
+	);
+}
+
+/** KPI card placeholders with the final geometry. */
+export function KpiSkeletons({ count, span = 1 }: { count: number; span?: 1 | 3 }) {
+	return (
+		<>
+			{Array.from({ length: count }, (_, index) => (
+				<BentoGrid.Item key={index} span={span} mobile={index === count - 1 && count % 2 === 1 ? "full" : "half"}>
+					<Card aria-hidden='true' className='h-44 gap-3 p-4'>
+						<Skeleton className='h-4 w-2/3 rounded' />
+						<Skeleton className='h-7 w-1/3 rounded' />
+						<Skeleton className='mt-auto h-10 w-full rounded' />
+					</Card>
+				</BentoGrid.Item>
+			))}
+		</>
+	);
+}
+
+/** A bento card: title, optional one-line description, a link on the right, content and an optional footer pinned to the bottom. */
+type WidgetCardProps = {
+	title: string;
+	description?: ReactNode;
+	link?: { href: string; label: string };
+	footer?: ReactNode;
+	children: ReactNode;
+	labelledBy?: string;
+};
+
+export function WidgetCard({ title, description, link, footer, children, labelledBy }: WidgetCardProps) {
+	const headingId = labelledBy ?? "widget-" + title.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+
+	return (
+		<Card aria-labelledby={headingId} className='min-w-0 gap-4'>
+			<Card.Header className='flex flex-row items-start justify-between gap-3'>
+				<div className='min-w-0'>
+					<Card.Title id={headingId} className='truncate'>
+						{title}
+					</Card.Title>
+					{description && <Card.Description className='truncate'>{description}</Card.Description>}
+				</div>
+				{link && (
+					<Link href={link.href} className='text-accent flex shrink-0 items-center gap-1 text-sm'>
+						{link.label}
+						<IconChevronRight size={16} aria-hidden='true' />
+					</Link>
+				)}
+			</Card.Header>
+			<Card.Content className='min-w-0 flex-1'>{children}</Card.Content>
+			{footer && <Card.Footer className='mt-auto'>{footer}</Card.Footer>}
+		</Card>
+	);
+}
+
+type Execution = OverviewSnapshot["recent"][number];
+
+/** Latest processing runs as a resource table with status chips and relative times. */
+type RecentExecutionsProps = {
+	rows: Execution[];
+	description?: string;
+	limit?: number;
+	/** Draws the table's remembered skeleton instead of rows. */
+	isLoading?: boolean;
+};
+
+export function RecentExecutions({ rows, description = "Latest processing runs across your projects", limit = 6, isLoading = false }: RecentExecutionsProps) {
+	return (
+		<WidgetCard title='Recent executions' description={description} link={{ href: "/events", label: "View all in Events" }}>
+			<ResourceTable<Execution>
+				label='Recent executions'
+				rows={rows.slice(0, limit)}
+				isLoading={isLoading}
+				getId={(row) => row.id}
+				getHref={(row) => `/projects/${row.project_id}/routes/${row.endpoint_id}?section=events`}
+				columns={[
+					{
+						id: "route",
+						label: "Route",
+						render: (row) => (
+							<>
+								<IconTile icon={<IconRoute size={16} />} />
+								<span className='flex min-w-0 flex-col'>
+									<span className='truncate font-medium'>{row.endpoint_name}</span>
+									<span className='text-muted truncate text-xs'>{row.project_name}</span>
+								</span>
+							</>
+						),
+					},
+					{
+						id: "status",
+						label: "Status",
+						width: 190,
+						render: (row) => (
+							<>
+								<StatusChip domain='run' status={row.state} dot />
+								<span className='text-muted truncate text-xs'>Attempt {formatNumber(row.attempt_number)}</span>
+							</>
+						),
+					},
+					{
+						id: "started",
+						label: "Started",
+						width: 96,
+						align: "end",
+						render: (row) => <RelativeTime value={row.created_at} className='text-muted text-xs' />,
+					},
+				]}
+				mobile={(row) => ({
+					leading: <IconTile icon={<IconRoute size={16} />} />,
+					title: row.endpoint_name,
+					meta: <StatusChip domain='run' status={row.state} dot />,
+					detail: (
+						<>
+							<span className='truncate'>
+								{row.project_name} · Attempt {formatNumber(row.attempt_number)}
+							</span>
+							<RelativeTime value={row.created_at} className='shrink-0' />
+						</>
+					),
+				})}
+				empty={<EmptyState bare title='No executions yet' description='Runs appear here when a route receives a request.' icon={<IconActivity aria-hidden='true' />} />}
+			/>
+		</WidgetCard>
+	);
+}
+
+export function RecentExecutionsSkeleton({ description }: { description?: string }) {
+	return <RecentExecutions rows={[]} description={description} isLoading />;
+}
+
+/** Square letter avatar for organizations, workspaces and projects. */
+export function ScopeAvatar({ name }: { name: string }) {
+	return (
+		<Avatar size='sm' className='shrink-0 rounded-lg'>
+			<Avatar.Fallback className='rounded-lg'>{name.trim().charAt(0).toUpperCase() || "?"}</Avatar.Fallback>
+		</Avatar>
+	);
+}
+
+/** Workspace mark: one icon for the concept everywhere (sidebar, lists, cards). */
+export function WorkspaceTile() {
+	return (
+		<span aria-hidden='true' className='bg-surface-tertiary text-muted flex size-8 shrink-0 items-center justify-center rounded-lg'>
+			<IconStack2 size={16} />
+		</span>
+	);
+}
+
+/** Square muted tile holding the icon of an item type (route, workspace, setup link). */
+export function IconTile({ icon }: { icon: ReactNode }) {
+	return (
+		<span aria-hidden='true' className='bg-default text-muted flex size-8 shrink-0 items-center justify-center rounded-lg'>
+			{icon}
+		</span>
+	);
+}
+
+export type LinkListItem = {
+	id: string;
+	href: string;
+	leading: ReactNode;
+	title: ReactNode;
+	detail?: ReactNode;
+	/** Right-aligned extra before the chevron, for example a count. */
+	trailing?: ReactNode;
+};
+
+type LinkListProps = {
+	/** Accessible name of the list. */
+	label: string;
+	items: LinkListItem[];
+};
+
+/** Compact list of links for widget cards: leading avatar or tile, two lines of text and a chevron, hairlines between rows. */
+export function LinkList({ label, items }: LinkListProps) {
+	return (
+		<ul aria-label={label} className='divide-separator -mx-2 flex min-w-0 flex-col divide-y'>
+			{items.map((item) => (
+				<li key={item.id} className='min-w-0'>
+					<Link href={item.href} className='hover:bg-default active:bg-default flex min-h-13 min-w-0 items-center gap-3 rounded-xl px-2 py-2.5 transition-colors'>
+						{item.leading}
+						<span className='flex min-w-0 flex-1 flex-col'>
+							<span className='truncate text-sm font-medium'>{item.title}</span>
+							{item.detail && <span className='text-muted truncate text-xs'>{item.detail}</span>}
+						</span>
+						{item.trailing && <span className='text-muted shrink-0 text-xs tabular-nums'>{item.trailing}</span>}
+						<IconChevronRight size={16} aria-hidden='true' className='text-muted shrink-0' />
+					</Link>
+				</li>
+			))}
+		</ul>
+	);
+}
+
+/** Compact project list: avatar, name and workspace. */
+type ProjectListProps = {
+	projects: ProjectSummary[];
+	workspaces: WorkspaceSummary[];
+	limit?: number;
+	label?: string;
+	showWorkspace?: boolean;
+};
+
+export function ProjectList({ projects, workspaces, limit = 5, label = "Projects", showWorkspace = true }: ProjectListProps) {
+	const workspaceName = (project: ProjectSummary) => workspaces.find((item) => item.id === project.workspace_id)?.name ?? "Project access only";
+
+	return (
+		<LinkList
+			label={label}
+			items={projects.slice(0, limit).map((project) => ({
+				id: project.id,
+				href: "/projects/" + project.id,
+				leading: <ScopeAvatar name={project.name} />,
+				title: project.name,
+				detail: showWorkspace ? workspaceName(project) : <span className='font-mono'>{project.slug}</span>,
+			}))}
+		/>
+	);
+}

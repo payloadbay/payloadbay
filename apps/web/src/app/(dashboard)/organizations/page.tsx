@@ -1,67 +1,114 @@
 "use client";
 
-import Link from "next/link";
-import { IconBuilding, IconChevronRight } from "@tabler/icons-react";
 import { useState } from "react";
-import { Button, TextField, Input, Table } from "@heroui/react";
+import { useRouter } from "next/navigation";
+import { Button } from "@heroui/react";
+import { IconBuildingCommunity, IconPlus } from "@tabler/icons-react";
 
+import { api } from "@lib/api-client";
+import { pluralize } from "@lib/format";
+import type { OrganizationSummary } from "@types";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { CreateScopeDialog } from "@components/ui/dialog-form";
+import { FilterBar } from "@components/ui/filter-bar";
 import { Page } from "@components/ui/page-header";
 import { EmptyState } from "@components/ui/page-state";
-import { api } from "@lib/api-client";
+import { ResourceTable } from "@components/ui/resource-table";
+import { ScopeAvatar } from "@components/overview-widgets";
+
+/** Search appears only once the list is long enough to need it. */
+const filterThreshold = 6;
 
 export default function OrganizationsPage() {
-	const { me, organizations, workspaces, reload } = useDashboard();
+	const { me, organizations, workspaces, projects, reload } = useDashboard();
+	const router = useRouter();
 
 	const [query, setQuery] = useState("");
 	const [open, setOpen] = useState(false);
 
 	const canCreate = me.permissions.includes("organizations.create") && me.permissions.includes("ownership.transfer");
+	const visible = organizations.filter((item) => item.name.toLowerCase().includes(query.trim().toLowerCase()));
+
+	const workspaceCount = (id: string) => workspaces.filter((workspace) => workspace.organization_id === id).length;
+
+	const projectCount = (id: string) => projects.filter((project) => project.organization_id === id).length;
 
 	return (
-		<Page title='Organizations' description='Choose an organization to manage its workspaces, members and shared code.' actions={canCreate && <Button onPress={() => setOpen(true)}>Create organization</Button>}>
-			<TextField aria-label='Search organizations' value={query} onChange={setQuery} className='max-w-sm'>
-				<Input variant='secondary' placeholder='Search organizations…' />
-			</TextField>
-			{organizations.length > 0 && (
-				<Table>
-					<Table.ScrollContainer>
-						<Table.Content aria-label='Organizations' className='w-full'>
-							<Table.Header>
-								<Table.Column isRowHeader>Organization</Table.Column>
-								<Table.Column>Accessible workspaces</Table.Column>
-								<Table.Column aria-label='Open resource' className='w-12 text-right' />
-							</Table.Header>
-							<Table.Body>
-								{organizations
-									.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()))
-									.map((item) => (
-										<Table.Row id={item.id} key={item.id} href={"/organizations/" + item.id}>
-											<Table.Cell>
-												<Link href={"/organizations/" + item.id} className='flex items-center justify-between gap-3 font-medium'>
-													{item.name}
-												</Link>
-											</Table.Cell>
-											<Table.Cell>{workspaces.filter((workspace) => workspace.organization_id === item.id).length}</Table.Cell>
-											<Table.Cell className='w-12 text-right'>
-												<IconChevronRight size={18} aria-hidden='true' className='text-muted ml-auto' />
-											</Table.Cell>
-										</Table.Row>
-									))}
-							</Table.Body>
-						</Table.Content>
-					</Table.ScrollContainer>
-				</Table>
-			)}
-			{!organizations.length && <EmptyState title='No organizations available' description='Workspace-only or project-only access does not grant organization access.' icon={<IconBuilding aria-hidden='true' />} />}
+		<Page
+			title='Organizations'
+			description={pluralize(organizations.length, "organization")}
+			actions={
+				canCreate && (
+					<Button onPress={() => setOpen(true)}>
+						<IconPlus size={18} aria-hidden='true' />
+						New organization
+					</Button>
+				)
+			}
+		>
+			{(organizations.length > filterThreshold || query) && <FilterBar search={{ value: query, onChange: setQuery, placeholder: "Search organizations" }} />}
+
+			<ResourceTable<OrganizationSummary>
+				label='Organizations'
+				rows={visible}
+				getId={(item) => item.id}
+				getHref={(item) => "/organizations/" + item.id}
+				columns={[
+					{
+						id: "organization",
+						label: "Organization",
+						render: (item) => (
+							<>
+								<ScopeAvatar name={item.name} />
+								<span className='truncate font-medium'>{item.name}</span>
+							</>
+						),
+					},
+					{
+						id: "workspaces",
+						label: "Workspaces",
+						width: 128,
+						align: "end",
+						render: (item) => <span className='tabular-nums'>{workspaceCount(item.id)}</span>,
+					},
+					{
+						id: "projects",
+						label: "Projects",
+						width: 128,
+						align: "end",
+						render: (item) => <span className='tabular-nums'>{projectCount(item.id)}</span>,
+					},
+				]}
+				mobile={(item) => ({
+					leading: <ScopeAvatar name={item.name} />,
+					title: item.name,
+					detail: `${pluralize(workspaceCount(item.id), "workspace")} · ${pluralize(projectCount(item.id), "project")}`,
+				})}
+				empty={
+					query ? (
+						<EmptyState
+							title='No organizations match'
+							description={`“${query}”`}
+							action={
+								<Button variant='secondary' onPress={() => setQuery("")}>
+									Clear search
+								</Button>
+							}
+						/>
+					) : (
+						<EmptyState title='No organizations shared with you' description='Ask an instance admin to add you to an organization.' icon={<IconBuildingCommunity aria-hidden='true' />} />
+					)
+				}
+			/>
+
 			<CreateScopeDialog
 				scope='organization'
 				isOpen={open}
 				onClose={() => setOpen(false)}
 				onCreate={async ({ name, slug }) => {
-					await api("/organizations", { method: "POST", json: { parentId: me.instanceId, name, slug } });
+					const organization = await api<{ id?: string }>("/organizations", { method: "POST", json: { parentId: me.instanceId, name, slug } });
 					await reload();
+					if (organization?.id) router.push("/organizations/" + organization.id);
 				}}
 			/>
 		</Page>

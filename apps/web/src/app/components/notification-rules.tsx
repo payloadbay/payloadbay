@@ -1,13 +1,22 @@
 "use client";
 
-import { Page } from "@components/ui/page-header";
-import { EmptyState, ErrorState, ListSkeleton, NoAccessState } from "@components/ui/page-state";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { Button, Card, Switch, Label, NumberField, FieldError, Modal, Select, ListBox } from "@heroui/react";
-import { IconBell, IconPlus, IconPencil } from "@tabler/icons-react";
-import { api } from "@lib/api-client";
-import { useFeedbackToast } from "@lib/feedback";
+import { useCallback, useState, type FormEvent } from "react";
+import { Button, Card, Checkbox, Chip, Label, ListBox, Modal, NumberField, Select, Switch, Tabs } from "@heroui/react";
+import { IconBellBolt, IconPlus } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
+import { Page } from "@components/ui/page-header";
+import { ErrorState, ListSkeleton, NoAccessState } from "@components/ui/page-state";
+import { DialogFooter } from "@components/ui/dialog-form";
+import { ResourceTable, type ResourceColumn } from "@components/ui/resource-table";
+import { RowMenu } from "@components/ui/row-menu";
+import { StatusChip } from "@components/ui/status-chip";
+import { InheritedHeading, ScopeName } from "@components/scoped-settings";
+import { api } from "@lib/api-client";
+import { useApiResource } from "@lib/use-api-resource";
+import { RefreshHint } from "@components/ui/refresh-hint";
+import { notify } from "@lib/feedback";
+import { formatNumber } from "@lib/format";
+import { resolveStatus } from "@lib/status";
 
 type Rule = {
 	id: string;
@@ -21,335 +30,688 @@ type Rule = {
 	cooldownSeconds: number;
 	version: number;
 };
+
+type Preference = Rule & { smtpEnabled: boolean; channels: string[] };
+
 type Target = { id: string; name: string };
 
-export function NotificationRules({ projectId, workspaceId }: { projectId?: string; workspaceId?: string }) {
-	const { projects, workspaces } = useDashboard();
+type Channel = {
+	id: string;
+	name: string;
+	enabled: boolean;
+	kind: string;
+	activeRevisionId: string | null;
+};
 
-	const project = projectId ? projects.find((project) => project.id === projectId) : workspaces.find((workspace) => workspace.id === workspaceId);
-	const address = projectId ? "/projects/" + projectId : "/workspaces/" + workspaceId;
+type RuleScope = { projectId?: string; workspaceId?: string };
 
-	const [rules, setRules] = useState<Rule[]>([]);
-	const [routes, setRoutes] = useState<Target[]>([]);
-	const [destinations, setDestinations] = useState<Target[]>([]);
-	const [settled, setSettled] = useState(-1);
-	// A failed load is explained inline with a retry; only action failures raise a toast.
-	const [loadError, setLoadError] = useState("");
-	const [attempt, setAttempt] = useState(0);
+type Draft = {
+	enabled: boolean;
+	count: number;
+	windowSeconds: number;
+	endpointId: string;
+	destinationId: string;
+	severity: Rule["severity"];
+	recoveryPolicy: Rule["recoveryPolicy"];
+	cooldownSeconds: number;
+	channels: string[];
+};
 
-	const loading = settled !== attempt;
+/** "Alert when any operation fails, at most once every 30 minutes", plus email to the person who adds it. */
+export const recommendedRule = {
+	enabled: true,
+	count: 1,
+	windowSeconds: 300,
+	severity: "warning",
+	recoveryPolicy: "window",
+	cooldownSeconds: 1800,
+} as const;
 
-	const [error, setError] = useState("");
-	const [notice, setNotice] = useState("");
-	const [editing, setEditing] = useState<Rule | null>(null);
-	const [open, setOpen] = useState(false);
+const windowChoices = [60, 300, 600, 900, 1800, 3600];
+
+const cooldownChoices = [0, 300, 900, 1800, 3600, 21600, 86400];
+
+const severities: Rule["severity"][] = ["info", "warning", "critical"];
+
+/** "30 seconds", "5 minutes", "1 hour", "1 day" */
+export function formatDuration(seconds: number) {
+	if (seconds % 86400 === 0) return seconds === 86400 ? "1 day" : `${formatNumber(seconds / 86400)} days`;
+	if (seconds % 3600 === 0) return seconds === 3600 ? "1 hour" : `${formatNumber(seconds / 3600)} hours`;
+	if (seconds % 60 === 0) return seconds === 60 ? "1 minute" : `${formatNumber(seconds / 60)} minutes`;
+
+	return seconds === 1 ? "1 second" : `${formatNumber(seconds)} seconds`;
+}
+
+/** A rule as a sentence: "3 operations fail within 15 minutes". */
+export function ruleSentence(rule: Pick<Rule, "count" | "windowSeconds">) {
+	return `${formatNumber(rule.count)} ${rule.count === 1 ? "operation fails" : "operations fail"} within ${formatDuration(rule.windowSeconds)}`;
+}
+
+function base(scope: RuleScope) {
+	return scope.projectId ? "/projects/" + scope.projectId : "/workspaces/" + scope.workspaceId;
+}
+
+function message(cause: unknown, fallback: string) {
+	return cause instanceof Error ? cause.message : fallback;
+}
+
+/**
+ * Creates the recommended rule for a project or workspace and subscribes the
+ * signed-in user by email. Used by the empty state here and by "Set up failure
+ * alerts" elsewhere. Resolves to the new rule.
+ */
+export async function addRecommendedRule(scope: RuleScope) {
+	const rule = await api<Rule>(base(scope) + "/notification-rules", { method: "POST", json: recommendedRule });
+	await api("/notification-rules/" + rule.id + "/subscription", { method: "PUT", json: { enabled: true, channel: "smtp" } });
+
+	return rule;
+}
+
+/** Turns a rule off and stops the user's email again; the Undo for `addRecommendedRule`. */
+export async function removeRecommendedRule(rule: Rule) {
+	await api("/notification-rules/" + rule.id, { method: "PATCH", version: rule.version, json: { ...pick(rule), enabled: false } });
+	await api("/notification-rules/" + rule.id + "/subscription", { method: "PUT", json: { enabled: false, channel: "smtp" } });
+}
+
+function pick(rule: Rule) {
+	return {
+		enabled: rule.enabled,
+		count: rule.count,
+		windowSeconds: rule.windowSeconds,
+		endpointId: rule.endpointId,
+		destinationId: rule.destinationId,
+		severity: rule.severity,
+		recoveryPolicy: rule.recoveryPolicy,
+		cooldownSeconds: rule.cooldownSeconds,
+	};
+}
+
+type SeverityChipProps = {
+	severity: Rule["severity"];
+};
+
+function SeverityChip({ severity }: SeverityChipProps) {
+	return <StatusChip domain='severity' status={severity} className='shrink-0' />;
+}
+
+/** "Active" or "Paused", from the shared status vocabulary. */
+function ruleState(enabled: boolean) {
+	return resolveStatus("toggle", enabled ? "active" : "paused").label;
+}
+
+/** Workspace or project notification rules: what triggers an alert, and how it reaches you. */
+type NotificationRulesProps = {
+	projectId?: string;
+	workspaceId?: string;
+};
+
+export function NotificationRules({ projectId, workspaceId }: NotificationRulesProps) {
+	const { me, projects, workspaces } = useDashboard();
+
+	const project = projectId ? projects.find((item) => item.id === projectId) : undefined;
+	const workspace = workspaces.find((item) => item.id === (projectId ? project?.workspace_id : workspaceId));
+	const resource = projectId ? project : workspace;
+	const scope: RuleScope = projectId ? { projectId } : { workspaceId };
+	const address = base(scope);
+	const scopeName = resource?.name ?? (projectId ? "this project" : "this workspace");
+
+	const [editing, setEditing] = useState<{ rule: Rule | null; draft: Draft } | null>(null);
 	const [busy, setBusy] = useState(false);
-	const [enabled, setEnabled] = useState(false);
-	const [count, setCount] = useState("1");
-	const [windowSeconds, setWindowSeconds] = useState("60");
-	const [endpointId, setEndpointId] = useState("");
-	const [destinationId, setDestinationId] = useState("");
-	const [severity, setSeverity] = useState<Rule["severity"]>("warning");
-	const [recovery, setRecovery] = useState<Rule["recoveryPolicy"]>("window");
-	const [cooldown, setCooldown] = useState("0");
 
-	useFeedbackToast(error, notice, { error: "Notification rule error", success: "Notification rule status" });
+	const canInheritFromWorkspace = Boolean(projectId && workspace?.permissions.includes("notifications.read"));
 
-	const fetchData = useCallback(() => Promise.all([api<Rule[]>(address + "/notification-rules"), projectId ? api<Target[]>(address + "/endpoints") : Promise.resolve([]), projectId ? api<Target[]>(address + "/destinations") : Promise.resolve([])]), [address, projectId]);
+	const ruleList = useApiResource<Rule[]>(address + "/notification-rules");
+	const preferenceList = useApiResource<Preference[]>(address + "/notification-subscriptions");
+	const parentList = useApiResource<Preference[]>(canInheritFromWorkspace && workspace ? "/workspaces/" + workspace.id + "/notification-subscriptions" : null);
+	const routeList = useApiResource<Target[]>(projectId ? address + "/endpoints" : null);
+	const destinationList = useApiResource<Target[]>(projectId ? address + "/destinations" : null);
+	const channelList = useApiResource<Channel[]>("/notification-channels");
 
-	const receive = useCallback(([rules, routes, destinations]: [Rule[], Target[], Target[]]) => {
-		setRules(rules);
-		setRoutes(routes);
-		setDestinations(destinations);
-	}, []);
+	// Rules, routes and destinations are required; subscriptions and modules are optional extras.
+	const required = projectId ? [ruleList, routeList, destinationList] : [ruleList];
+	const optional = [preferenceList, ...(canInheritFromWorkspace ? [parentList] : []), channelList];
+	const loading = [...required, ...optional].some((item) => item.isLoading);
+	const failure = required.find((item) => item.data === undefined && item.error)?.error;
+	const loadError = failure ? message(failure, "") || "Notification rules are unavailable." : "";
+	const isRefreshing = [...required, ...optional].some((item) => item.isRefreshing);
 
-	const failed = useCallback((cause: unknown) => {
-		setError(cause instanceof Error ? cause.message : "Notification rules unavailable");
-	}, []);
+	const rules = ruleList.data ?? [];
+	const setRules = ruleList.mutate;
+	const mine: Record<string, Preference> = Object.fromEntries((preferenceList.data ?? []).map((item) => [item.id, item]));
+	const inherited = (canInheritFromWorkspace && parentList.data) || [];
+	const routes = routeList.data ?? [];
+	const destinations = destinationList.data ?? [];
+	const channels = (channelList.data ?? []).filter((channel) => channel.enabled && channel.id !== "smtp" && channel.activeRevisionId);
 
-	useEffect(() => {
-		let active = true;
-		fetchData().then(
-			(data) => {
-				if (active) {
-					receive(data);
-					setLoadError("");
-					setSettled(attempt);
-				}
+	const refreshRules = ruleList.refresh;
+	const refreshPreferences = preferenceList.refresh;
+	const refreshParent = parentList.refresh;
+	const refreshRoutes = routeList.refresh;
+	const refreshDestinations = destinationList.refresh;
+	const refreshChannels = channelList.refresh;
+
+	const reload = useCallback(async () => {
+		await Promise.all([refreshRules(), refreshPreferences(), refreshParent(), refreshRoutes(), refreshDestinations(), refreshChannels()]);
+	}, [refreshRules, refreshPreferences, refreshParent, refreshRoutes, refreshDestinations, refreshChannels]);
+
+	function delivery(ruleId: string) {
+		const preference = mine[ruleId];
+		if (!preference) return [];
+
+		return [...(preference.smtpEnabled ? ["smtp"] : []), ...preference.channels.filter((channel) => channel !== "smtp")];
+	}
+
+	function channelName(id: string) {
+		return id === "smtp" ? "Email" : (channels.find((channel) => channel.id === id)?.name ?? "HTTP module");
+	}
+
+	function target(rule: Pick<Rule, "endpointId" | "destinationId">) {
+		if (!projectId) return `Any route in ${scopeName}`;
+		const route = rule.endpointId ? (routes.find((item) => item.id === rule.endpointId)?.name ?? "Selected route") : "Any route";
+		const destination = rule.destinationId ? (destinations.find((item) => item.id === rule.destinationId)?.name ?? "selected destination") : "any destination";
+
+		return `${route} → ${destination}`;
+	}
+
+	function open(rule: Rule | null, preset?: Partial<Draft>) {
+		setEditing({
+			rule,
+			draft: {
+				enabled: rule?.enabled ?? true,
+				count: rule?.count ?? 1,
+				windowSeconds: rule?.windowSeconds ?? 300,
+				endpointId: rule?.endpointId ?? "",
+				destinationId: rule?.destinationId ?? "",
+				severity: rule?.severity ?? "warning",
+				recoveryPolicy: rule?.recoveryPolicy ?? "window",
+				cooldownSeconds: rule?.cooldownSeconds ?? 1800,
+				channels: rule ? delivery(rule.id) : ["smtp"],
+				...preset,
 			},
-			(cause) => {
-				if (active) {
-					setLoadError(cause instanceof Error ? cause.message : "");
-					setSettled(attempt);
-				}
-			},
-		);
+		});
+	}
 
-		return () => {
-			active = false;
-		};
-	}, [fetchData, receive, attempt]);
-
-	function edit(rule: Rule | null) {
-		setEditing(rule);
-		setEnabled(rule?.enabled ?? false);
-		setCount(String(rule?.count ?? 1));
-		setWindowSeconds(String(rule?.windowSeconds ?? 60));
-		setEndpointId(rule?.endpointId ?? "");
-		setDestinationId(rule?.destinationId ?? "");
-		setSeverity(rule?.severity ?? "warning");
-		setRecovery(rule?.recoveryPolicy ?? "window");
-		setCooldown(String(rule?.cooldownSeconds ?? 0));
-		setError("");
-		setNotice("");
-		setOpen(true);
+	/** Brings the user's own delivery for a rule in line with `wanted`. */
+	async function subscribe(ruleId: string, wanted: string[], current: string[]) {
+		for (const channel of new Set([...wanted, ...current])) {
+			const enabled = wanted.includes(channel);
+			if (enabled === current.includes(channel)) continue;
+			await api("/notification-rules/" + ruleId + "/subscription", { method: "PUT", json: { enabled, channel, ...(enabled && channel !== "smtp" ? { revisionId: channels.find((item) => item.id === channel)?.activeRevisionId } : {}) } });
+		}
 	}
 
 	async function save(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
+		if (!editing) return;
+		const { rule, draft } = editing;
+		const json = {
+			enabled: draft.enabled,
+			count: draft.count,
+			windowSeconds: draft.windowSeconds,
+			endpointId: draft.endpointId || null,
+			destinationId: draft.destinationId || null,
+			severity: draft.severity,
+			recoveryPolicy: draft.recoveryPolicy,
+			cooldownSeconds: draft.cooldownSeconds,
+		};
 		setBusy(true);
-		setError("");
-		setNotice("");
 		try {
-			const json = {
-				enabled,
-				count: Number(count),
-				windowSeconds: Number(windowSeconds),
-				endpointId: endpointId || null,
-				destinationId: destinationId || null,
-				severity,
-				recoveryPolicy: recovery,
-				cooldownSeconds: Number(cooldown),
-			};
-			await api(editing ? "/notification-rules/" + editing.id : address + "/notification-rules", { method: editing ? "PATCH" : "POST", ...(editing ? { version: editing.version } : {}), json });
-			setOpen(false);
-			receive(await fetchData());
-			setNotice("Notification rule saved. Only enabled rules create failure alerts.");
+			const saved = await api<Rule>(rule ? "/notification-rules/" + rule.id : address + "/notification-rules", { method: rule ? "PATCH" : "POST", ...(rule ? { version: rule.version } : {}), json });
+			await subscribe(saved?.id ?? rule!.id, draft.channels, rule ? delivery(rule.id) : []);
+			setEditing(null);
+			await reload();
 		} catch (cause) {
-			failed(cause);
+			notify.failed("Couldn't save the rule", { description: message(cause, "Try again.") });
 		} finally {
 			setBusy(false);
 		}
 	}
 
-	if (!project || !project.permissions.includes("notifications.rules.manage")) return <NoAccessState title='Notification rules are restricted' description='You do not have access to these notification settings.' />;
+	async function setEnabled(rule: Rule, enabled: boolean) {
+		setRules((items = []) => items.map((item) => (item.id === rule.id ? { ...item, enabled } : item)));
+		try {
+			const updated = await api<Rule>("/notification-rules/" + rule.id, { method: "PATCH", version: rule.version, json: { ...pick(rule), enabled } });
+			await reload();
+			notify.done(enabled ? "Rule is active" : "Rule paused", {
+				undo: () =>
+					void api("/notification-rules/" + rule.id, { method: "PATCH", version: updated?.version ?? rule.version + 1, json: { ...pick(rule), enabled: !enabled } })
+						.then(reload)
+						.catch((cause) => notify.failed("Couldn't undo", { description: message(cause, "Try again.") })),
+			});
+		} catch (cause) {
+			setRules((items = []) => items.map((item) => (item.id === rule.id ? rule : item)));
+			notify.failed("Couldn't change the rule", { description: message(cause, "Try again."), retry: () => void setEnabled(rule, enabled) });
+		}
+	}
+
+	async function toggleEmail(rule: Pick<Rule, "id">, enabled: boolean) {
+		try {
+			await api("/notification-rules/" + rule.id + "/subscription", { method: "PUT", json: { enabled, channel: "smtp" } });
+			await reload();
+			notify.done(enabled ? "You'll get these alerts by email" : "You won't get these alerts by email", {
+				undo: () => void api("/notification-rules/" + rule.id + "/subscription", { method: "PUT", json: { enabled: !enabled, channel: "smtp" } }).then(reload),
+			});
+		} catch (cause) {
+			notify.failed("Couldn't change your email alerts", { description: message(cause, "Try again.") });
+		}
+	}
+
+	async function addRecommended() {
+		setBusy(true);
+		try {
+			const rule = await addRecommendedRule(scope);
+			await reload();
+			notify.done(`Failure alerts on for ${scopeName}`, {
+				undo: () =>
+					void removeRecommendedRule(rule)
+						.then(reload)
+						.catch((cause) => notify.failed("Couldn't undo", { description: message(cause, "Try again.") })),
+			});
+		} catch (cause) {
+			notify.failed("Couldn't add the recommended rule", { description: message(cause, "Try again."), retry: () => void addRecommended() });
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	if (!resource || !resource.permissions.includes("notifications.rules.manage"))
+		return (
+			<Page title='Notification rules'>
+				<NoAccessState title='Notification rules are restricted' description='Ask an owner or admin for permission to manage notification rules.' />
+			</Page>
+		);
+
+	const deliveryChips = (ids: string[]) =>
+		ids.length ? (
+			<span className='flex min-w-0 flex-wrap gap-1'>
+				{ids.map((id) => (
+					<Chip key={id} size='sm' variant='soft' className='max-w-full'>
+						<Chip.Label className='truncate'>{channelName(id)}</Chip.Label>
+					</Chip>
+				))}
+			</span>
+		) : (
+			<span className='text-muted text-sm'>Inbox only</span>
+		);
+
+	const ruleCell = (rule: Rule) => (
+		<span className='flex min-w-0 flex-col'>
+			<span className='truncate font-medium'>{ruleSentence(rule)}</span>
+			<span className='text-muted truncate text-xs'>{target(rule)}</span>
+		</span>
+	);
+
+	const localColumns: ResourceColumn<Rule>[] = [
+		{ id: "rule", label: "Rule", render: ruleCell },
+		{
+			id: "severity",
+			label: "Severity",
+			width: 110,
+			render: (rule) => <SeverityChip severity={rule.severity} />,
+		},
+		{
+			id: "delivery",
+			label: "Notifies you via",
+			width: 200,
+			optional: true,
+			render: (rule) => deliveryChips(delivery(rule.id)),
+		},
+		{
+			id: "status",
+			label: "Status",
+			width: 120,
+			render: (rule) => (
+				<Switch aria-label={`Rule ${ruleSentence(rule)} on`} isSelected={rule.enabled} onChange={(enabled) => void setEnabled(rule, enabled)}>
+					<Switch.Content>
+						<Switch.Control>
+							<Switch.Thumb />
+						</Switch.Control>
+						<span className='text-sm'>{ruleState(rule.enabled)}</span>
+					</Switch.Content>
+				</Switch>
+			),
+		},
+	];
+
+	const inheritedColumns: ResourceColumn<Preference>[] = [
+		{ id: "rule", label: "Rule", render: (rule) => ruleCell(rule) },
+		{
+			id: "severity",
+			label: "Severity",
+			width: 110,
+			render: (rule) => <SeverityChip severity={rule.severity} />,
+		},
+		{
+			id: "delivery",
+			label: "Notifies you via",
+			width: 200,
+			optional: true,
+			render: (rule) => deliveryChips([...(rule.smtpEnabled ? ["smtp"] : []), ...rule.channels.filter((channel) => channel !== "smtp")]),
+		},
+		{
+			id: "status",
+			label: "Status",
+			width: 120,
+			render: (rule) => <StatusChip domain='toggle' status={rule.enabled ? "active" : "paused"} />,
+		},
+	];
+
+	const newRule = (
+		<Button onPress={() => open(null)}>
+			<IconPlus size={18} aria-hidden='true' />
+			New rule
+		</Button>
+	);
 
 	return (
 		<Page
-			title='Failure notification rules'
-			description={<>No default failure alerts. Thresholds count distinct failed operations, not repeated retry attempts. {workspaceId && "Workspace rules count across all projects in this workspace."}</>}
+			title='Notification rules'
+			description={`Alerts when operations in ${scopeName} keep failing`}
 			actions={
-				rules.length > 0 && (
-					<Button onPress={() => edit(null)}>
-						<IconPlus size={18} />
-						Create notification rule
-					</Button>
-				)
+				!loading && !loadError ? (
+					<>
+						<RefreshHint isRefreshing={isRefreshing} />
+						{newRule}
+					</>
+				) : undefined
 			}
 		>
-			{open && (
-				<Modal
-					isOpen={open}
-					onOpenChange={(next) => {
-						if (!busy) setOpen(next);
-					}}
-				>
-					<Modal.Backdrop>
-						<Modal.Container placement='auto' size='lg'>
-							<Modal.Dialog className='max-h-[calc(100dvh-2rem)] w-full max-w-xl overflow-y-auto'>
-								<Modal.CloseTrigger />
-								<Modal.Header>
-									<Modal.Heading>{editing ? "Edit notification rule" : "New notification rule"}</Modal.Heading>
-								</Modal.Header>
-								<Modal.Body>
-									<form onSubmit={save} className='flex flex-col gap-4'>
-										<Switch isSelected={enabled} onChange={setEnabled}>
-											<Switch.Content>
-												<Switch.Control>
-													<Switch.Thumb />
-												</Switch.Control>
-												<span>Enable failure notifications</span>
-											</Switch.Content>
-										</Switch>
-										<div className='grid gap-4 sm:grid-cols-2'>
-											<NumberField variant='secondary' minValue={1} maxValue={1000000} isRequired value={Number(count)} onChange={(value) => setCount(String(value))}>
-												<Label>Failure threshold</Label>
-												<NumberField.Group>
-													<NumberField.DecrementButton />
-													<NumberField.Input aria-label='Failure threshold' className='min-w-0 w-full' />
-													<NumberField.IncrementButton />
-												</NumberField.Group>
-												<FieldError />
-											</NumberField>
-											<NumberField variant='secondary' minValue={1} maxValue={2678400} isRequired value={Number(windowSeconds)} onChange={(value) => setWindowSeconds(String(value))}>
-												<Label>Window in seconds</Label>
-												<NumberField.Group>
-													<NumberField.DecrementButton />
-													<NumberField.Input aria-label='Failure window seconds' className='min-w-0 w-full' />
-													<NumberField.IncrementButton />
-												</NumberField.Group>
-												<FieldError />
-											</NumberField>
-											{projectId && (
-												<>
-													<Select variant='secondary' fullWidth aria-label='Rule ingress route' value={endpointId} onChange={(key) => setEndpointId(String(key ?? ""))}>
-														<Label>Ingress route</Label>
-														<Select.Trigger>
-															<Select.Value />
-															<Select.Indicator />
-														</Select.Trigger>
-														<Select.Popover>
-															<ListBox>
-																<ListBox.Item id=''>
-																	Every route in this project
-																	<ListBox.ItemIndicator />
-																</ListBox.Item>
-																{routes.map((route) => (
-																	<ListBox.Item key={route.id} id={route.id}>
-																		{route.name}
-																		<ListBox.ItemIndicator />
-																	</ListBox.Item>
-																))}
-															</ListBox>
-														</Select.Popover>
-													</Select>
-													<Select variant='secondary' fullWidth aria-label='Rule destination' value={destinationId} onChange={(key) => setDestinationId(String(key ?? ""))}>
-														<Label>Destination</Label>
-														<Select.Trigger>
-															<Select.Value />
-															<Select.Indicator />
-														</Select.Trigger>
-														<Select.Popover>
-															<ListBox>
-																<ListBox.Item id=''>
-																	Every managed destination
-																	<ListBox.ItemIndicator />
-																</ListBox.Item>
-																{destinations.map((destination) => (
-																	<ListBox.Item key={destination.id} id={destination.id}>
-																		{destination.name}
-																		<ListBox.ItemIndicator />
-																	</ListBox.Item>
-																))}
-															</ListBox>
-														</Select.Popover>
-													</Select>
-												</>
-											)}
-											<Select variant='secondary' fullWidth aria-label='Rule severity' value={severity} onChange={(key) => setSeverity(String(key ?? "") as Rule["severity"])}>
-												<Label>Severity</Label>
-												<Select.Trigger>
-													<Select.Value />
-													<Select.Indicator />
-												</Select.Trigger>
-												<Select.Popover>
-													<ListBox>
-														<ListBox.Item id='info'>
-															Information
-															<ListBox.ItemIndicator />
-														</ListBox.Item>
-														<ListBox.Item id='warning'>
-															Warning
-															<ListBox.ItemIndicator />
-														</ListBox.Item>
-														<ListBox.Item id='critical'>
-															Critical
-															<ListBox.ItemIndicator />
-														</ListBox.Item>
-													</ListBox>
-												</Select.Popover>
-											</Select>
-											<Select variant='secondary' fullWidth aria-label='Rule recovery policy' value={recovery} onChange={(key) => setRecovery(String(key ?? "") as Rule["recoveryPolicy"])}>
-												<Label>Recovery</Label>
-												<Select.Trigger>
-													<Select.Value />
-													<Select.Indicator />
-												</Select.Trigger>
-												<Select.Popover>
-													<ListBox>
-														<ListBox.Item id='window'>
-															Resolve when the threshold clears
-															<ListBox.ItemIndicator />
-														</ListBox.Item>
-														<ListBox.Item id='manual'>
-															Keep active until the rule is disabled
-															<ListBox.ItemIndicator />
-														</ListBox.Item>
-													</ListBox>
-												</Select.Popover>
-											</Select>
-											<NumberField className='sm:col-span-2' variant='secondary' minValue={0} maxValue={86400} isRequired value={Number(cooldown)} onChange={(value) => setCooldown(String(value))}>
-												<Label>Cooldown in seconds</Label>
-												<NumberField.Group>
-													<NumberField.DecrementButton />
-													<NumberField.Input aria-label='Rule cooldown seconds' className='min-w-0 w-full' />
-													<NumberField.IncrementButton />
-												</NumberField.Group>
-												<FieldError />
-											</NumberField>
-										</div>
-										<div className='flex flex-wrap justify-center gap-3 sm:justify-start'>
-											<Button type='submit' isDisabled={busy}>
-												Save notification rule
-											</Button>
-											<Button variant='ghost' isDisabled={busy} onPress={() => setOpen(false)}>
-												Cancel
-											</Button>
-										</div>
-									</form>
-								</Modal.Body>
-							</Modal.Dialog>
-						</Modal.Container>
-					</Modal.Backdrop>
-				</Modal>
-			)}
 			{loading ? (
 				<ListSkeleton label='Loading notification rules…' />
-			) : loadError && rules.length === 0 ? (
-				<ErrorState
-					title='Notification rules are unavailable.'
-					description={loadError}
-					retryLabel='Retry loading notification rules'
-					onRetry={() => {
-						setLoadError("");
-						setAttempt((value) => value + 1);
-					}}
-				/>
-			) : rules.length ? (
-				<div className='grid gap-4 md:grid-cols-2'>
-					{rules.map((rule) => (
-						<Card key={rule.id} role='group' aria-label={"Notification rule " + rule.id}>
-							<Card.Header>
-								<h2 className='flex items-center gap-2 font-semibold'>
-									<IconBell size={18} />
-									{rule.count} failed {rule.count === 1 ? "operation" : "operations"} in {rule.windowSeconds} seconds
-								</h2>
-								<Card.Description>
-									{rule.enabled ? "Enabled" : "Disabled"} / {rule.severity} / {rule.endpointId ? (routes.find((route) => route.id === rule.endpointId)?.name ?? "Selected route") : "Every route"} / {rule.destinationId ? (destinations.find((destination) => destination.id === rule.destinationId)?.name ?? "Selected destination") : "Every managed destination"}
-								</Card.Description>
-							</Card.Header>
-							<Card.Footer>
-								<Button variant='secondary' size='sm' onPress={() => edit(rule)}>
-									<IconPencil size={16} />
-									Edit rule
-								</Button>
-							</Card.Footer>
-						</Card>
-					))}
-				</div>
+			) : loadError ? (
+				<ErrorState title='Notification rules are unavailable.' description={loadError || undefined} retryLabel='Retry loading notification rules' onRetry={() => void reload()} />
 			) : (
-				<EmptyState
-					title='No failure notification rules'
-					description='Failures stay visible in event history. Enable a threshold only where notifications matter to this project.'
-					icon={<IconBell />}
-					action={
-						<Button onPress={() => edit(null)}>
-							<IconPlus size={18} />
-							Create notification rule
-						</Button>
-					}
-				/>
+				<div className='flex min-w-0 flex-col gap-6'>
+					{rules.length === 0 && (
+						<Card className='gap-4 p-5'>
+							<div className='flex min-w-0 items-start gap-3'>
+								<span className='bg-accent-soft text-accent flex size-9 shrink-0 items-center justify-center rounded-xl'>
+									<IconBellBolt size={20} aria-hidden='true' />
+								</span>
+								<div className='flex min-w-0 flex-col gap-1'>
+									<h2 className='font-semibold'>Recommended rule</h2>
+									<p className='text-sm'>Alert when any operation fails, at most once every 30 minutes.</p>
+								</div>
+							</div>
+							<div className='flex min-w-0 flex-wrap gap-1.5'>
+								<SeverityChip severity='warning' />
+								{["Any route and destination", "Resolves when failures stop", "Email to you"].map((label) => (
+									<Chip key={label} size='sm' variant='soft'>
+										<Chip.Label>{label}</Chip.Label>
+									</Chip>
+								))}
+							</div>
+							<div className='flex flex-wrap gap-2'>
+								<Button isPending={busy} onPress={() => void addRecommended()}>
+									Add recommended rule
+								</Button>
+								<Button variant='secondary' isDisabled={busy} onPress={() => open(null, { ...recommendedRule, channels: ["smtp"] })}>
+									Customize
+								</Button>
+							</div>
+						</Card>
+					)}
+
+					{inherited.length > 0 && workspace && (
+						<div className='flex min-w-0 flex-col gap-2'>
+							<InheritedHeading type='workspace' name={workspace.name} href={workspace.permissions.includes("notifications.rules.manage") ? `/workspaces/${workspace.id}/notifications` : undefined} label={`Open notification rules for ${workspace.name}`} />
+							<ResourceTable
+								label={`Notification rules from ${workspace.name}`}
+								rows={inherited}
+								getId={(rule) => rule.id}
+								columns={inheritedColumns}
+								renderMenu={(rule) => <RowMenu label={`Actions for ${ruleSentence(rule)}`} items={[{ id: "email", label: rule.smtpEnabled ? "Stop emailing me" : "Email me these alerts", onAction: () => void toggleEmail(rule, !rule.smtpEnabled) }, ...(workspace.permissions.includes("notifications.rules.manage") ? [{ id: "open", label: `Open in ${workspace.name}`, href: `/workspaces/${workspace.id}/notifications` }] : [])]} />}
+								mobile={(rule) => ({ title: ruleSentence(rule), meta: <SeverityChip severity={rule.severity} />, detail: `${ruleState(rule.enabled)} · Any route in ${workspace.name}` })}
+							/>
+						</div>
+					)}
+
+					{rules.length > 0 && (
+						<div className='flex min-w-0 flex-col gap-2'>
+							{inherited.length > 0 && <ScopeName type={projectId ? "project" : "workspace"} name={scopeName} className='px-1 text-sm font-medium' />}
+							<ResourceTable
+								label='Notification rules'
+								rows={rules}
+								getId={(rule) => rule.id}
+								columns={localColumns}
+								onRowAction={(rule) => open(rule)}
+								renderMenu={(rule) => (
+									<RowMenu
+										label={`Actions for ${ruleSentence(rule)}`}
+										items={[
+											{ id: "edit", label: "Edit rule", onAction: () => open(rule) },
+											{ id: "toggle", label: rule.enabled ? "Pause rule" : "Resume rule", onAction: () => void setEnabled(rule, !rule.enabled) },
+											{ id: "email", label: delivery(rule.id).includes("smtp") ? "Stop emailing me" : "Email me these alerts", onAction: () => void toggleEmail(rule, !delivery(rule.id).includes("smtp")) },
+										]}
+									/>
+								)}
+								mobile={(rule) => ({
+									title: ruleSentence(rule),
+									meta: <SeverityChip severity={rule.severity} />,
+									detail: (
+										<>
+											<span className='shrink-0'>{ruleState(rule.enabled)}</span>
+											<span>·</span>
+											<span className='truncate'>{target(rule)}</span>
+										</>
+									),
+								})}
+							/>
+						</div>
+					)}
+				</div>
 			)}
+
+			{editing && <RuleDialog isNew={!editing.rule} draft={editing.draft} onChange={(draft) => setEditing({ ...editing, draft })} onSubmit={(event) => void save(event)} onClose={() => !busy && setEditing(null)} busy={busy} projectScoped={Boolean(projectId)} routes={routes} destinations={destinations} channels={channels} email={me.user.email} />}
 		</Page>
+	);
+}
+
+type RuleDialogProps = {
+	isNew: boolean;
+	draft: Draft;
+	onChange: (draft: Draft) => void;
+	onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+	onClose: () => void;
+	busy: boolean;
+	projectScoped: boolean;
+	routes: Target[];
+	destinations: Target[];
+	channels: Channel[];
+	email: string;
+};
+
+type DurationSelectProps = {
+	label: string;
+	value: number;
+	choices: number[];
+	onChange: (value: number) => void;
+	zero?: string;
+};
+
+function DurationSelect({ label, value, choices, onChange, zero }: DurationSelectProps) {
+	const options = choices.includes(value) ? choices : [...choices, value].sort((a, b) => a - b);
+
+	return (
+		<Select aria-label={label} variant='secondary' className='w-40' value={String(value)} onChange={(key) => onChange(Number(key))}>
+			<Select.Trigger>
+				<Select.Value className='truncate' />
+				<Select.Indicator />
+			</Select.Trigger>
+			<Select.Popover>
+				<ListBox>
+					{options.map((seconds) => {
+						const text = seconds === 0 && zero ? zero : formatDuration(seconds);
+
+						return (
+							<ListBox.Item key={seconds} id={String(seconds)} textValue={text}>
+								{text}
+								<ListBox.ItemIndicator />
+							</ListBox.Item>
+						);
+					})}
+				</ListBox>
+			</Select.Popover>
+		</Select>
+	);
+}
+
+type TargetSelectProps = {
+	label: string;
+	value: string;
+	items: Target[];
+	any: string;
+	onChange: (value: string) => void;
+};
+
+function TargetSelect({ label, value, items, any, onChange }: TargetSelectProps) {
+	return (
+		<Select aria-label={label} variant='secondary' className='w-48 max-w-full' value={value} onChange={(key) => onChange(String(key ?? ""))}>
+			<Select.Trigger>
+				<Select.Value className='truncate' />
+				<Select.Indicator />
+			</Select.Trigger>
+			<Select.Popover>
+				<ListBox>
+					<ListBox.Item id='' textValue={any}>
+						{any}
+						<ListBox.ItemIndicator />
+					</ListBox.Item>
+					{items.map((item) => (
+						<ListBox.Item key={item.id} id={item.id} textValue={item.name}>
+							<span className='truncate'>{item.name}</span>
+							<ListBox.ItemIndicator />
+						</ListBox.Item>
+					))}
+				</ListBox>
+			</Select.Popover>
+		</Select>
+	);
+}
+
+/** The rule as a sentence with inline fields, then how it alerts and how it reaches you. */
+function RuleDialog({ isNew, draft, onChange, onSubmit, onClose, busy, projectScoped, routes, destinations, channels, email }: RuleDialogProps) {
+	const set = (patch: Partial<Draft>) => onChange({ ...draft, ...patch });
+
+	return (
+		<Modal
+			isOpen
+			onOpenChange={(open) => {
+				if (!open) onClose();
+			}}
+		>
+			<Modal.Backdrop>
+				<Modal.Container placement='auto' size='lg'>
+					<Modal.Dialog className='flex max-h-[calc(100dvh-2rem)] w-full max-w-xl flex-col'>
+						<Modal.CloseTrigger />
+						<Modal.Header>
+							<Modal.Heading>{isNew ? "New notification rule" : "Edit notification rule"}</Modal.Heading>
+						</Modal.Header>
+						<Modal.Body className='min-h-0 overflow-y-auto'>
+							<form id='notification-rule' className='flex flex-col gap-5' onSubmit={onSubmit}>
+								<div className='bg-surface-secondary flex min-w-0 flex-col gap-3 rounded-2xl p-4'>
+									<div className='flex min-w-0 flex-wrap items-center gap-2 text-sm'>
+										<span>Alert when</span>
+										<NumberField aria-label='Failed operations' variant='secondary' className='w-24' minValue={1} maxValue={1000000} value={draft.count} onChange={(count) => set({ count: Number.isFinite(count) ? count : 1 })}>
+											<NumberField.Group>
+												<NumberField.Input className='w-full min-w-0' />
+											</NumberField.Group>
+										</NumberField>
+										<span>{draft.count === 1 ? "operation fails within" : "operations fail within"}</span>
+										<DurationSelect label='Time window' value={draft.windowSeconds} choices={windowChoices} onChange={(windowSeconds) => set({ windowSeconds })} />
+									</div>
+									{projectScoped && (
+										<div className='flex min-w-0 flex-wrap items-center gap-2 text-sm'>
+											<span>on</span>
+											<TargetSelect label='Route' value={draft.endpointId} items={routes} any='Any route' onChange={(endpointId) => set({ endpointId })} />
+											<span>to</span>
+											<TargetSelect label='Destination' value={draft.destinationId} items={destinations} any='Any destination' onChange={(destinationId) => set({ destinationId })} />
+										</div>
+									)}
+									<p className='text-muted text-xs'>Counts failed operations, not retries.</p>
+								</div>
+
+								<div className='flex min-w-0 flex-col gap-2'>
+									<Label id='rule-severity-label'>Severity</Label>
+									<Tabs selectedKey={draft.severity} onSelectionChange={(key) => set({ severity: String(key) as Rule["severity"] })} variant='secondary'>
+										<Tabs.ListContainer className='w-full sm:w-auto'>
+											<Tabs.List aria-labelledby='rule-severity-label' className='w-full sm:w-auto'>
+												{severities.map((severity) => (
+													<Tabs.Tab key={severity} id={severity} className='w-auto min-w-0 flex-1 sm:flex-none'>
+														{resolveStatus("severity", severity).label}
+														<Tabs.Indicator />
+													</Tabs.Tab>
+												))}
+											</Tabs.List>
+										</Tabs.ListContainer>
+									</Tabs>
+								</div>
+
+								<div className='grid min-w-0 gap-4 sm:grid-cols-2'>
+									<Select variant='secondary' value={draft.recoveryPolicy} onChange={(key) => set({ recoveryPolicy: key === "manual" ? "manual" : "window" })}>
+										<Label>Resolve</Label>
+										<Select.Trigger>
+											<Select.Value className='truncate' />
+											<Select.Indicator />
+										</Select.Trigger>
+										<Select.Popover>
+											<ListBox>
+												<ListBox.Item id='window' textValue='When failures stop'>
+													When failures stop
+													<ListBox.ItemIndicator />
+												</ListBox.Item>
+												<ListBox.Item id='manual' textValue='When the rule is turned off'>
+													When the rule is turned off
+													<ListBox.ItemIndicator />
+												</ListBox.Item>
+											</ListBox>
+										</Select.Popover>
+									</Select>
+									<div className='flex min-w-0 flex-col gap-1'>
+										<Label id='rule-repeat-label'>Repeat at most every</Label>
+										<DurationSelect label='Repeat at most every' value={draft.cooldownSeconds} choices={cooldownChoices} zero='Every time' onChange={(cooldownSeconds) => set({ cooldownSeconds })} />
+									</div>
+								</div>
+
+								<fieldset className='flex min-w-0 flex-col gap-2'>
+									<legend className='mb-1 text-sm font-medium'>Notify me via</legend>
+									<Checkbox variant='secondary' isSelected={draft.channels.includes("smtp")} onChange={(checked) => set({ channels: checked ? [...draft.channels, "smtp"] : draft.channels.filter((channel) => channel !== "smtp") })}>
+										<Checkbox.Content className='min-w-0'>
+											<Checkbox.Control>
+												<Checkbox.Indicator />
+											</Checkbox.Control>
+											<Label>Email</Label>
+											<span className='text-muted min-w-0 truncate text-xs'>{email}</span>
+										</Checkbox.Content>
+									</Checkbox>
+									{channels.map((channel) => (
+										<Checkbox key={channel.id} variant='secondary' isSelected={draft.channels.includes(channel.id)} onChange={(checked) => set({ channels: checked ? [...draft.channels, channel.id] : draft.channels.filter((item) => item !== channel.id) })}>
+											<Checkbox.Content className='min-w-0'>
+												<Checkbox.Control>
+													<Checkbox.Indicator />
+												</Checkbox.Control>
+												<Label className='truncate'>{channel.name}</Label>
+												<span className='text-muted shrink-0 text-xs'>HTTP module</span>
+											</Checkbox.Content>
+										</Checkbox>
+									))}
+									<p className='text-muted text-xs'>Alerts always appear in your inbox.</p>
+								</fieldset>
+
+								<Switch isSelected={draft.enabled} onChange={(enabled) => set({ enabled })}>
+									<Switch.Content>
+										<Switch.Control>
+											<Switch.Thumb />
+										</Switch.Control>
+										<Label>Active</Label>
+									</Switch.Content>
+								</Switch>
+							</form>
+						</Modal.Body>
+						<DialogFooter form='notification-rule' busy={busy} submitLabel={isNew ? "Create rule" : "Save rule"} onCancel={onClose} />
+					</Modal.Dialog>
+				</Modal.Container>
+			</Modal.Backdrop>
+		</Modal>
 	);
 }

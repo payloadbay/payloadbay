@@ -4,7 +4,8 @@ import type { CompilationDiagnostic } from "@contracts/compilation";
 import { scriptTestContextDeclaration } from "@contracts/script-test";
 import { helperModuleBindings } from "@lib/helper-resolution";
 import { LoadingState } from "@components/ui/page-state";
-import { useEffect, useRef, useState } from "react";
+import { pluralize } from "@lib/format";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { scriptFrame, formatScript, type ScriptStage } from "@lib/script-document";
 import { api } from "@lib/api-client";
 import { sdkDeclarations } from "@sdk/declarations.generated";
@@ -22,9 +23,20 @@ type CodeEditorProps = {
 	bindings?: Record<string, string>;
 	onSave?: () => void;
 	helperScope?: { type: "instance" | "organization" | "workspace" | "project"; id: string };
+	/** Shows a status bar under the editor (language, cursor, problems); the node fills its right side, such as the saved version. */
+	status?: ReactNode;
+	/** Height of the editor surface; defaults to `h-96`. */
+	heightClassName?: string;
 };
 
-export function CodeEditor({ value, onChange, label, readOnly = false, language = "typescript", stage, bindings, onSave, helperScope, diagnostics }: CodeEditorProps) {
+const languageNames = {
+	typescript: "TypeScript",
+	json: "JSON",
+	xml: "XML",
+	plaintext: "Plain text",
+} as const;
+
+export function CodeEditor({ value, onChange, label, readOnly = false, language = "typescript", stage, bindings, onSave, helperScope, diagnostics, status, heightClassName = "h-96" }: CodeEditorProps) {
 	const helperType = helperScope?.type;
 	const helperId = helperScope?.id;
 
@@ -42,6 +54,7 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 	const [error, setError] = useState("");
 	const [ready, setReady] = useState(false);
 	const [problems, setProblems] = useState<MonacoEditor.IMarker[]>([]);
+	const [cursor, setCursor] = useState({ line: 1, column: 1 });
 
 	useEffect(() => {
 		changed.current = onChange;
@@ -137,6 +150,7 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 					padding: { top: 12, bottom: 12 },
 				});
 				editor.current = instance;
+				cleanups.push(instance.onDidChangeCursorPosition((event) => setCursor({ line: event.position.lineNumber, column: event.position.column })));
 				cleanups.push(
 					monaco.editor.onDidChangeMarkers((resources) => {
 						const model = instance.getModel();
@@ -257,15 +271,26 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 					</Alert.Content>
 				</Alert>
 			)}
-			{prefix && <p className='text-muted mb-2 text-xs'>The shaded signature stays fixed. Edit the code below; hover ctx to explore the available methods.</p>}
+			{prefix && <p className='text-muted mb-2 text-xs'>The shaded lines stay fixed. Hover ctx to see what it offers.</p>}
 			<div className='relative'>
 				{!ready && !error && (
 					<div className='bg-background absolute inset-0 z-10 flex items-center justify-center rounded-lg'>
 						<LoadingState label='Loading code editor…' />
 					</div>
 				)}
-				<div ref={container} className='border-border h-96 min-w-0 w-full overflow-hidden rounded-lg border' />
+				<div ref={container} className={`border-border min-w-0 w-full overflow-hidden border ${status === undefined ? "rounded-lg" : "rounded-t-lg"} ${heightClassName}`} />
 			</div>
+			{status !== undefined && (
+				<div className='border-border text-muted flex min-h-8 min-w-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-b-lg border border-t-0 px-3 py-1 text-xs'>
+					<span>{languageNames[language]}</span>
+					<span className='tabular-nums'>
+						Ln {cursor.line}, Col {cursor.column}
+					</span>
+					<span className={listedProblems.length ? "text-danger" : undefined}>{listedProblems.length ? pluralize(listedProblems.length, "problem") : "No problems"}</span>
+					{readOnly && <span>Read-only</span>}
+					{status && <span className='ms-auto min-w-0 truncate'>{status}</span>}
+				</div>
+			)}
 			{listedProblems.length > 0 && (
 				<section aria-label='Code problems'>
 					<Disclosure defaultExpanded className='mt-3 rounded-lg border border-border p-3'>

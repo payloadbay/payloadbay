@@ -1,132 +1,290 @@
 "use client";
 
-import { useFeedbackToast } from "@lib/feedback";
-import { useState, useEffect, useCallback, type FormEvent } from "react";
-import { Button, Card, Form, TextField, Label, Input, FieldError, Table, Modal, Checkbox, TextArea, Tooltip, Select, ListBox } from "@heroui/react";
-
-import { IconKey, IconX, IconLink, IconFileImport } from "@tabler/icons-react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useState, type FormEvent, type ReactNode, type Ref } from "react";
+import { Button, Card, Checkbox, Chip, Form, Input, InputGroup, Label, ListBox, Modal, SearchField, Select, TextArea, TextField } from "@heroui/react";
+import { IconEye, IconEyeOff, IconFileImport, IconKey, IconPlus } from "@tabler/icons-react";
+import { DialogFooter } from "@components/ui/dialog-form";
+import { ConfirmDialog } from "@components/ui/confirm-dialog";
+import { EmptyState } from "@components/ui/page-state";
+import { ResourceTable } from "@components/ui/resource-table";
+import { RowMenu, type RowMenuItem } from "@components/ui/row-menu";
 import { api } from "@lib/api-client";
+import { notify } from "@lib/feedback";
+import { pluralize } from "@lib/format";
+
+type ScopeType = "instance" | "organization" | "workspace" | "project";
 
 type Version = {
 	id: string;
 	name: string;
 	version: number;
+	scope_type?: ScopeType;
 	revoked_at: string | null;
 };
 
-type StageBindings = Record<"ingress" | "processing", Record<string, string>>;
+type Stage = "ingress" | "processing";
+
+type StageBindings = Record<Stage, Record<string, string>>;
+
+const stageList: Stage[] = ["ingress", "processing"];
+
+const stageLabels: Record<Stage, { title: string; description: string }> = {
+	ingress: { title: "Ingress", description: "Checks requests, such as signatures" },
+	processing: { title: "Processing", description: "Calls APIs when delivering" },
+};
+
+const scopeNames: Record<ScopeType, string> = {
+	instance: "the instance",
+	organization: "the organization",
+	workspace: "the workspace",
+	project: "this project",
+};
+
+const keyPattern = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
+
+/** Opens the dialogs from outside, for pages that put New secret and Import .env in their header. */
+export type SecretBindingsHandle = {
+	openCreate: () => void;
+	openImport: () => void;
+};
 
 type SecretBindingsProps = {
+	ref?: Ref<SecretBindingsHandle>;
+	/** Keys that changed in the unpublished draft; they get a Draft chip. */
+	draftKeys?: string[];
+	/** Route mode: one key per stage. Without it, `bindings` is a single set (notification modules). */
 	availability?: { bindings: StageBindings; onChange: (bindings: StageBindings) => void };
 	projectId?: string;
-	scope?: { type: "instance" | "organization" | "workspace" | "project"; id: string };
+	scope?: { type: ScopeType; id: string };
 	bindings: Record<string, string>;
 	onChange: (bindings: Record<string, string>) => void;
 	canUse: boolean;
 	canManage: boolean;
 	disabled: boolean;
+	/** Shown under the table, such as the draft's save state. */
+	footer?: ReactNode;
 };
 
-export function SecretBindings({ availability, projectId, scope, bindings, onChange, canUse, canManage, disabled }: SecretBindingsProps) {
+type Row = {
+	/** The key scripts read: `ctx.secrets.KEY`. */
+	key: string;
+	/** The bound version, or the newest one for a secret not on this route yet. */
+	version?: Version;
+	/** The bound version id, kept when the version isn't visible. */
+	boundId?: string;
+	stages: Stage[];
+	bound: boolean;
+	newer?: Version;
+};
+
+/**
+ * The secrets a script can read, in one table: where each is stored, which stage reads it
+ * and which version. Values are write-only: visible while typing, never read back.
+ */
+export function SecretBindings({ ref, draftKeys = [], availability, projectId, scope, bindings, onChange, canUse, canManage, disabled, footer }: SecretBindingsProps) {
 	const scopeType = scope?.type ?? "project";
 	const scopeId = scope?.id ?? projectId;
 
-	const [selectedStages, setSelectedStages] = useState({ ingress: true, processing: true });
+	const [versions, setVersions] = useState<Version[]>([]);
+	const [loaded, setLoaded] = useState(false);
+	const [query, setQuery] = useState("");
+	const [busy, setBusy] = useState(false);
+
+	const [creating, setCreating] = useState<{ name?: string; rebind?: Row } | null>(null);
+	const [name, setName] = useState("");
+	const [value, setValue] = useState("");
+	const [showValue, setShowValue] = useState(false);
+	const [nameError, setNameError] = useState("");
+	const [valueError, setValueError] = useState("");
+	const [selectedStages, setSelectedStages] = useState<Record<Stage, boolean>>({ ingress: true, processing: true });
+
 	const [importing, setImporting] = useState(false);
 	const [environmentText, setEnvironmentText] = useState("");
 
-	const [versions, setVersions] = useState<Version[]>([]);
-	const [binding, setBinding] = useState("");
-	const [selected, setSelected] = useState("");
-	const [creating, setCreating] = useState(false);
-	const [bindingOpen, setBindingOpen] = useState(false);
-	const [query, setQuery] = useState("");
-	const [name, setName] = useState("");
-	const [value, setValue] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
-	const [notice, setNotice] = useState("");
+	const [binding, setBinding] = useState<{ versionId: string; key: string } | null>(null);
+	const [bindingError, setBindingError] = useState("");
+	const [availabilityFor, setAvailabilityFor] = useState<Row | null>(null);
+	const [revoking, setRevoking] = useState<Version | null>(null);
 
-	useFeedbackToast(error, notice, { error: "Secret configuration error", success: "Secret status" });
-
-	const fetchData = useCallback(() => api<Version[]>("/secrets?scopeType=" + scopeType + "&scopeId=" + scopeId), [scopeType, scopeId]);
-
-	const receive = useCallback((versions: Version[]) => {
-		setVersions(versions);
-		setError("");
-	}, []);
-
-	const failed = useCallback((cause: unknown) => setError(cause instanceof Error ? cause.message : "Secrets unavailable"), []);
+	const fetchVersions = useCallback(() => api<Version[]>("/secrets?scopeType=" + scopeType + "&scopeId=" + scopeId), [scopeType, scopeId]);
 
 	const load = useCallback(async () => {
 		try {
-			receive(await fetchData());
+			setVersions(await fetchVersions());
 		} catch (cause) {
-			failed(cause);
+			notify.failed("Couldn't load secrets", { description: cause instanceof Error ? cause.message : undefined });
+		} finally {
+			setLoaded(true);
 		}
-	}, [fetchData, receive, failed]);
+	}, [fetchVersions]);
 
 	useEffect(() => {
 		if (!canUse && !canManage) return;
 		let active = true;
-		fetchData().then(
-			(data) => {
-				if (active) receive(data);
+
+		fetchVersions().then(
+			(rows) => {
+				if (!active) return;
+				setVersions(rows);
+				setLoaded(true);
 			},
 			(cause) => {
-				if (active) failed(cause);
+				if (!active) return;
+				setLoaded(true);
+				notify.failed("Couldn't load secrets", { description: cause instanceof Error ? cause.message : undefined });
 			},
 		);
 
 		return () => {
 			active = false;
 		};
-	}, [fetchData, receive, failed, canUse, canManage]);
+	}, [fetchVersions, canUse, canManage]);
 
-	function assign(keys: Record<string, string>) {
-		if (!availability) return;
-		availability.onChange({
-			ingress: { ...availability.bindings.ingress, ...(selectedStages.ingress ? keys : {}) },
-			processing: { ...availability.bindings.processing, ...(selectedStages.processing ? keys : {}) },
+	const stageBindings: StageBindings = useMemo(() => availability?.bindings ?? { ingress: bindings, processing: {} }, [availability, bindings]);
+
+	const rows = useMemo(() => {
+		const latest = new Map<string, Version>();
+		for (const version of versions) if (!version.revoked_at && (latest.get(version.name)?.version ?? 0) < version.version) latest.set(version.name, version);
+
+		const keys = [...new Set([...Object.keys(stageBindings.ingress), ...Object.keys(stageBindings.processing)])].sort();
+		const boundIds = new Set([...Object.values(stageBindings.ingress), ...Object.values(stageBindings.processing)]);
+
+		const result: Row[] = keys.map((key) => {
+			const boundId = stageBindings.ingress[key] ?? stageBindings.processing[key];
+			const version = versions.find((item) => item.id === boundId);
+			const newest = version ? latest.get(version.name) : undefined;
+
+			return {
+				key,
+				version,
+				boundId,
+				stages: stageList.filter((stage) => key in stageBindings[stage]),
+				bound: true,
+				newer: newest && version && newest.version > version.version ? newest : undefined,
+			};
 		});
+
+		for (const version of latest.values())
+			if (!versions.some((item) => item.name === version.name && boundIds.has(item.id)) && !keys.includes(version.name))
+				result.push({
+					key: version.name,
+					version,
+					stages: [],
+					bound: false,
+				});
+
+		return result;
+	}, [versions, stageBindings]);
+
+	const visibleRows = rows.filter((row) => row.key.toLowerCase().includes(query.trim().toLowerCase()));
+
+	useImperativeHandle(ref, () => ({
+		openCreate: () => openCreate(),
+		openImport: () => {
+			setSelectedStages({ ingress: true, processing: true });
+			setEnvironmentText("");
+			setImporting(true);
+		},
+	}));
+
+	if (!canUse && !canManage) return null;
+
+	function setStageBindings(next: StageBindings) {
+		if (availability) availability.onChange(next);
+		else onChange(next.ingress);
 	}
 
-	function changeAvailability(stage: "ingress" | "processing", secret: Version, enabled: boolean) {
-		if (!availability) return;
-		const next = { ...availability.bindings, [stage]: { ...availability.bindings[stage] } };
-		if (!enabled) {
-			for (const [key, id] of Object.entries(next[stage])) if (id === secret.id) delete next[stage][key];
-		} else {
-			const existing = Object.entries({ ...next.ingress, ...next.processing }).find(([, id]) => id === secret.id)?.[0];
-			const key = existing ?? secret.name;
-			if (!/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(key)) {
-				setBinding("");
-				setSelected(secret.id);
-				setSelectedStages({ ingress: stage === "ingress", processing: stage === "processing" });
-				setBindingOpen(true);
-
-				return;
-			}
-
-			next[stage][key] = secret.id;
+	function bindKey(key: string, versionId: string, stagesToBind: Stage[]) {
+		const next: StageBindings = { ingress: { ...stageBindings.ingress }, processing: { ...stageBindings.processing } };
+		for (const stage of stageList) {
+			if (stagesToBind.includes(stage)) next[stage][key] = versionId;
+			else delete next[stage][key];
 		}
 
-		availability.onChange(next);
+		setStageBindings(next);
+	}
+
+	function remove(row: Row) {
+		const next: StageBindings = { ingress: { ...stageBindings.ingress }, processing: { ...stageBindings.processing } };
+		for (const stage of stageList) delete next[stage][row.key];
+		setStageBindings(next);
+	}
+
+	function addToRoute(row: Row) {
+		if (!row.version) return;
+		if (!keyPattern.test(row.key)) {
+			setBindingError("");
+			setBinding({ versionId: row.version.id, key: "" });
+			setSelectedStages({ ingress: true, processing: true });
+
+			return;
+		}
+
+		if (availability) {
+			setSelectedStages({ ingress: true, processing: true });
+			setAvailabilityFor(row);
+		} else bindKey(row.key, row.version.id, ["ingress"]);
+	}
+
+	function openCreate(prefill?: { name?: string; rebind?: Row }) {
+		setName(prefill?.name ?? "");
+		setValue("");
+		setShowValue(false);
+		setNameError("");
+		setValueError("");
+		setSelectedStages({ ingress: true, processing: true });
+		setCreating(prefill ?? {});
+	}
+
+	function closeCreate() {
+		if (busy) return;
+		setCreating(null);
+		setValue("");
+		setShowValue(false);
+	}
+
+	async function create(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		const trimmed = name.trim();
+		const nameProblem = !trimmed ? "Name the secret." : availability && !keyPattern.test(trimmed) ? "Use letters, digits and underscores, starting with a letter." : "";
+		const valueProblem = value ? "" : "Enter the value.";
+		setNameError(nameProblem);
+		setValueError(valueProblem);
+		if (nameProblem || valueProblem) return;
+
+		setBusy(true);
+		try {
+			const secret = await api<Version>("/secrets", { method: "POST", json: { scope: { type: scopeType, id: scopeId }, name: trimmed, value } });
+			await load();
+			const rebind = creating?.rebind;
+			if (canUse && rebind?.bound) bindKey(rebind.key, secret.id, rebind.stages);
+			else if (canUse && !rebind) bindKey(trimmed, secret.id, availability ? stageList.filter((stage) => selectedStages[stage]) : ["ingress"]);
+			setValue("");
+			setShowValue(false);
+			setCreating(null);
+			if (rebind) notify.done(`${trimmed} v${secret.version} created`, { description: rebind.bound ? "This route uses it once you save the draft." : undefined });
+		} catch (cause) {
+			notify.failed(`Couldn't create ${trimmed}`, { description: cause instanceof Error ? cause.message : undefined });
+		} finally {
+			setBusy(false);
+		}
 	}
 
 	async function importEnvironment(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		setBusy(true);
-		setError("");
 		try {
 			const imported = await api<Version[]>("/secrets/import", { method: "POST", json: { scope: { type: scopeType, id: scopeId }, source: environmentText } });
-			assign(Object.fromEntries(imported.map((secret) => [secret.name, secret.id])));
+			const chosen = stageList.filter((stage) => selectedStages[stage]);
+			const next: StageBindings = { ingress: { ...stageBindings.ingress }, processing: { ...stageBindings.processing } };
+			for (const secret of imported) for (const stage of chosen) next[stage][secret.name] = secret.id;
+			if (canUse) setStageBindings(next);
 			setEnvironmentText("");
 			setImporting(false);
 			await load();
-			setNotice("Imported " + imported.length + " encrypted secret versions. Save the draft to keep stage bindings.");
+			notify.done(`Imported ${pluralize(imported.length, "secret")}`, { description: canUse ? "Save the draft to keep them on this route." : undefined });
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not import secrets");
+			notify.failed("Couldn't import the secrets", { description: cause instanceof Error ? cause.message : undefined });
 		} finally {
 			setBusy(false);
 		}
@@ -134,380 +292,482 @@ export function SecretBindings({ availability, projectId, scope, bindings, onCha
 
 	function bind(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		if (!/^[A-Za-z_][A-Za-z0-9_]{0,99}$/.test(binding) || !selected) {
-			setError("Choose a binding name and secret version.");
+		if (!binding) return;
+		if (!keyPattern.test(binding.key)) {
+			setBindingError("Use letters, digits and underscores, starting with a letter.");
 
 			return;
 		}
 
-		if (availability) assign({ [binding]: selected });
-		else onChange({ ...bindings, [binding]: selected });
-		setBindingOpen(false);
-		setNotice("");
-		setError("");
+		bindKey(binding.key, binding.versionId, availability ? stageList.filter((stage) => selectedStages[stage]) : ["ingress"]);
+		setBinding(null);
 	}
 
-	async function create(event: FormEvent<HTMLFormElement>) {
-		event.preventDefault();
-		setBusy(true);
-		setNotice("");
-		setError("");
+	async function revoke(version: Version) {
 		try {
-			const secret = await api<Version>("/secrets", { method: "POST", json: { scope: { type: scopeType, id: scopeId }, name, value } });
-			setValue("");
-			setCreating(false);
+			await api("/secrets/" + version.id, { method: "DELETE" });
 			await load();
-			setSelected(secret.id);
-			if (availability && canUse) assign({ [name]: secret.id });
-			setNotice("Secret version created. Its value will not be shown again.");
+			notify.done(`${version.name} v${version.version} revoked`);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not create secret");
-		} finally {
-			setBusy(false);
+			notify.failed(`Couldn't revoke ${version.name} v${version.version}`, { description: cause instanceof Error ? cause.message : undefined });
+			throw cause;
 		}
 	}
 
-	if (!canUse && !canManage) return null;
+	async function copyReference(key: string) {
+		try {
+			await navigator.clipboard.writeText(`ctx.secrets.${key}`);
+			notify.done("Reference copied");
+		} catch {
+			notify.failed("Couldn't copy the reference");
+		}
+	}
+
+	const locked = disabled || busy;
+
+	function menuItems(row: Row, withAdd = true): RowMenuItem[] {
+		const items: RowMenuItem[] = [];
+
+		if (withAdd && !row.bound && canUse)
+			items.push({
+				id: "add",
+				label: "Add to this route…",
+				isDisabled: locked || !row.version,
+				onAction: () => addToRoute(row),
+			});
+		if (canManage && row.version)
+			items.push({
+				id: "rotate",
+				label: "Rotate value…",
+				description: "Creates a new version",
+				isDisabled: locked,
+				onAction: () => openCreate({ name: row.version!.name, rebind: row }),
+			});
+		if (row.bound) items.push({ id: "copy", label: "Copy reference", onAction: () => void copyReference(row.key) });
+		if (row.bound && availability && canUse)
+			items.push({
+				id: "availability",
+				label: "Change availability…",
+				isDisabled: locked,
+				onAction: () => (setSelectedStages({ ingress: row.stages.includes("ingress"), processing: row.stages.includes("processing") }), setAvailabilityFor(row)),
+			});
+		if (row.bound && row.newer && canUse)
+			items.push({
+				id: "newer",
+				label: `Use v${row.newer.version}`,
+				description: "The newest value",
+				isDisabled: locked,
+				onAction: () => bindKey(row.key, row.newer!.id, row.stages),
+			});
+		if (row.bound && canUse)
+			items.push({
+				id: "remove",
+				label: "Remove from this route",
+				description: "A draft change; the value stays stored",
+				isDisabled: locked,
+				onAction: () => remove(row),
+			});
+		if (canManage && row.version && !row.version.revoked_at)
+			items.push({
+				id: "revoke",
+				label: `Revoke v${row.version.version}…`,
+				danger: true,
+				isDisabled: locked,
+				onAction: () => setRevoking(row.version!),
+			});
+
+		return items;
+	}
+
+	const storedIn = (row: Row) => (row.version?.scope_type ? `Stored in ${scopeNames[row.version.scope_type]}` : "Stored in this project");
+
+	const versionCell = (row: Row) =>
+		row.version ? (
+			<span className='flex min-w-0 items-center gap-2'>
+				<span className='font-mono text-[0.8125rem]'>v{row.version.version}</span>
+				{row.version.revoked_at && (
+					<Chip size='sm' variant='soft' color='danger'>
+						Revoked
+					</Chip>
+				)}
+				{row.newer && <span className='text-muted truncate text-xs'>v{row.newer.version} available</span>}
+			</span>
+		) : (
+			<span className='text-muted text-xs'>Not available</span>
+		);
+
+	const stageCell = (row: Row) =>
+		row.bound ? (
+			<span className='flex min-w-0 flex-wrap gap-1'>
+				{row.stages.map((stage) => (
+					<Chip key={stage} size='sm' variant='soft' color='accent'>
+						{stageLabels[stage].title}
+					</Chip>
+				))}
+			</span>
+		) : (
+			<span className='text-muted text-xs'>Not on this route</span>
+		);
+
+	const stageCheckboxes = (
+		<fieldset className='flex min-w-0 flex-col gap-2'>
+			<legend className='mb-2 text-sm font-medium'>Available in</legend>
+			<div className='grid min-w-0 gap-2 sm:grid-cols-2'>
+				{stageList.map((stage) => (
+					<Checkbox key={stage} variant='secondary' isSelected={selectedStages[stage]} isDisabled={busy || !canUse} onChange={(enabled) => setSelectedStages((previous) => ({ ...previous, [stage]: enabled }))} className='border-border data-[selected=true]:border-accent flex min-w-0 items-start rounded-2xl border p-3'>
+						<Checkbox.Content className='items-start'>
+							<Checkbox.Control className='mt-0.5'>
+								<Checkbox.Indicator />
+							</Checkbox.Control>
+							<span className='flex min-w-0 flex-col'>
+								<span className='text-sm font-medium'>{stageLabels[stage].title}</span>
+								<span className='text-muted text-xs'>{stageLabels[stage].description}</span>
+							</span>
+						</Checkbox.Content>
+					</Checkbox>
+				))}
+			</div>
+		</fieldset>
+	);
+
+	const routeMode = Boolean(availability);
+	const tableRows = routeMode ? visibleRows.filter((row) => row.bound) : visibleRows;
+	const storedRows = rows.filter((row) => !row.bound);
+	const routeEmpty = routeMode && loaded && !query && rows.every((row) => !row.bound);
+
+	const createButtons = (
+		<>
+			{availability && canManage && (
+				<Button
+					variant='secondary'
+					isDisabled={locked}
+					onPress={() => {
+						setSelectedStages({ ingress: true, processing: true });
+						setEnvironmentText("");
+						setImporting(true);
+					}}
+				>
+					<IconFileImport size={18} aria-hidden='true' />
+					Import .env
+				</Button>
+			)}
+			{canManage && (
+				<Button isDisabled={locked} onPress={() => openCreate()}>
+					<IconPlus size={18} aria-hidden='true' />
+					New secret
+				</Button>
+			)}
+		</>
+	);
+
+	const storedCard = (
+		<Card className='min-w-0'>
+			<Card.Header>
+				<Card.Title>Stored secrets</Card.Title>
+				<Card.Description>Not yet available to this route</Card.Description>
+			</Card.Header>
+			<Card.Content className='flex min-w-0 flex-1 flex-col gap-1'>
+				{storedRows.length ? (
+					<ul aria-label='Stored secrets' className='divide-separator flex min-w-0 flex-col divide-y'>
+						{storedRows.map((row) => {
+							const items = menuItems(row, false);
+
+							return (
+								<li key={row.key} className='flex min-w-0 items-center gap-3 py-2'>
+									<IconKey size={18} aria-hidden='true' className='text-muted shrink-0' />
+									<span className='flex min-w-0 flex-1 flex-col'>
+										<span className='truncate font-mono text-[0.8125rem]' title={row.key}>
+											{row.key}
+										</span>
+										<span className='text-muted truncate text-xs'>
+											{row.version ? `v${row.version.version} · ` : ""}
+											{storedIn(row)}
+										</span>
+									</span>
+									{canUse && (
+										<Button size='sm' variant='secondary' isDisabled={locked || !row.version} onPress={() => addToRoute(row)} aria-label={`Add ${row.key} to this route`}>
+											Add
+										</Button>
+									)}
+									{items.length > 0 && <RowMenu label={`Actions for ${row.key}`} items={items} />}
+								</li>
+							);
+						})}
+					</ul>
+				) : (
+					<p className='text-muted text-sm'>Nothing stored in this project yet.</p>
+				)}
+				{storedRows.length > 0 && canUse && <p className='text-muted mt-auto pt-2 text-xs'>Adding picks the stages and goes into this route&apos;s draft.</p>}
+			</Card.Content>
+		</Card>
+	);
 
 	return (
-		<Card>
-			<Card.Header>
-				<h3 className='flex items-center gap-2 font-semibold'>
-					<IconKey size={18} />
-					{availability ? "Secrets" : "Secrets for this stage"}
-				</h3>
-				<Card.Description>Access a secret in your script with ctx.secrets.YOUR_KEY. Choose which stages can use each value.</Card.Description>
-			</Card.Header>
-			<Card.Content className='flex flex-col gap-4'>
-				{!availability &&
-					(Object.keys(bindings).length ? (
-						<Table>
-							<Table.ScrollContainer>
-								<Table.Content aria-label='Secret bindings'>
-									<Table.Header>
-										<Table.Column isRowHeader>Binding</Table.Column>
-										<Table.Column className='hidden sm:table-cell'>Secret version</Table.Column>
-										<Table.Column aria-label='Actions' />
-									</Table.Header>
-									<Table.Body>
-										{Object.entries(bindings).map(([key, id]) => {
-											const secret = versions.find((item) => item.id === id);
-
-											return (
-												<Table.Row key={key} id={key}>
-													<Table.Cell>
-														<code className='break-all'>{key}</code>
-														<span className='text-muted mt-1 block text-xs sm:hidden'>{secret ? `${secret.name} / v${secret.version}${secret.revoked_at ? " / Revoked" : ""}` : "Unavailable version"}</span>
-													</Table.Cell>
-													<Table.Cell className='hidden sm:table-cell'>{secret ? `${secret.name} / v${secret.version}${secret.revoked_at ? " / Revoked" : ""}` : "Unavailable version"}</Table.Cell>
-													<Table.Cell className='text-right [&>div]:justify-end'>
-														{canUse && (
-															<Button
-																isIconOnly
-																size='sm'
-																variant='ghost'
-																aria-label={"Remove binding " + key}
-																isDisabled={disabled || busy}
-																onPress={() => {
-																	const next = { ...bindings };
-																	delete next[key];
-																	onChange(next);
-																}}
-															>
-																<IconX size={16} />
-															</Button>
-														)}
-													</Table.Cell>
-												</Table.Row>
-											);
-										})}
-									</Table.Body>
-								</Table.Content>
-							</Table.ScrollContainer>
-						</Table>
-					) : (
-						<p className='text-muted text-sm'>No secrets bound. Add one only if your script needs it.</p>
-					))}
-
-				<div className='flex flex-col gap-3'>
-					<div className='flex items-center justify-between gap-3'>
-						{canManage && (
-							<Button
-								aria-label='Create secret version'
-								isDisabled={disabled || busy}
-								onPress={() => {
-									setName("");
-									setSelectedStages({ ingress: true, processing: true });
-									setValue("");
-									setCreating(true);
-								}}
-							>
-								Create secret
-							</Button>
-						)}
-						<div className='ml-auto flex shrink-0 gap-2'>
-							{canUse && versions.some((version) => !version.revoked_at) && (
-								<Tooltip delay={0}>
-									<Button variant='secondary' isIconOnly aria-label='Bind secret version' isDisabled={disabled || busy} onPress={() => setBindingOpen(true)}>
-										<IconLink size={18} aria-hidden='true' />
-									</Button>
-									<Tooltip.Content>Bind secret version</Tooltip.Content>
-								</Tooltip>
-							)}
-							{availability && canManage && (
-								<Tooltip delay={0}>
-									<Button
-										variant='secondary'
-										isIconOnly
-										aria-label='Import .env'
-										isDisabled={disabled || busy}
-										onPress={() => {
-											setSelectedStages({ ingress: true, processing: true });
-											setImporting(true);
-										}}
-									>
-										<IconFileImport size={18} aria-hidden='true' />
-									</Button>
-									<Tooltip.Content>Import .env</Tooltip.Content>
-								</Tooltip>
-							)}
-						</div>
-					</div>
-					<TextField aria-label='Search secrets' value={query} onChange={setQuery} className='w-full min-w-0'>
-						<Input variant='secondary' placeholder='Search secrets…' />
-					</TextField>
+		<>
+			{routeEmpty ? (
+				<div className='grid min-w-0 items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_380px]'>
+					<Card className='min-w-0 justify-center'>
+						<EmptyState
+							bare
+							title='No secrets yet'
+							description={
+								<>
+									Keep API tokens and signing keys out of script code. Scripts read them as <code className='font-mono text-xs'>ctx.secrets.NAME</code>.
+								</>
+							}
+							icon={<IconKey aria-hidden='true' />}
+							action={canManage ? <div className='flex flex-wrap justify-center gap-2'>{createButtons}</div> : undefined}
+						/>
+						{footer && <Card.Footer className='flex-col items-stretch'>{footer}</Card.Footer>}
+					</Card>
+					{storedCard}
 				</div>
-				<Table>
-					<Table.ScrollContainer>
-						<Table.Content aria-label='Secret inventory' className='w-full'>
-							<Table.Header>
-								<Table.Column isRowHeader>Secret</Table.Column>
-								<Table.Column>Version / status</Table.Column>
-								{availability && (
-									<>
-										<Table.Column>Ingress</Table.Column>
-										<Table.Column>Processing</Table.Column>
-									</>
-								)}
-							</Table.Header>
-							<Table.Body>
-								{versions
-									.filter((version) => version.name.toLowerCase().includes(query.toLowerCase()))
-									.map((version) => (
-										<Table.Row key={version.id} id={version.id}>
-											<Table.Cell>
-												{version.name}
-												<span className='text-muted block text-xs'>Encrypted / value hidden</span>
-											</Table.Cell>
-											<Table.Cell>
-												v{version.version} / {version.revoked_at ? "Revoked" : "Available"}
-											</Table.Cell>
-											{availability &&
-												(["ingress", "processing"] as const).map((stage) => (
-													<Table.Cell key={stage}>
-														<Checkbox variant='secondary' aria-label={version.name + " v" + version.version + " available in " + stage} isSelected={Object.values(availability.bindings[stage]).includes(version.id)} isDisabled={!canUse || disabled || busy || Boolean(version.revoked_at)} onChange={(enabled) => changeAvailability(stage, version, enabled)}>
-															<Checkbox.Content>
-																<Checkbox.Control>
-																	<Checkbox.Indicator />
-																</Checkbox.Control>
-															</Checkbox.Content>
-														</Checkbox>
-													</Table.Cell>
-												))}
-										</Table.Row>
-									))}
-							</Table.Body>
-						</Table.Content>
-					</Table.ScrollContainer>
-				</Table>
-				<Modal isOpen={bindingOpen} onOpenChange={setBindingOpen}>
-					<Modal.Backdrop>
-						<Modal.Container placement='auto' size='lg'>
-							<Modal.Dialog className='max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto'>
-								<Modal.CloseTrigger />
-								<Modal.Header>
-									<Modal.Heading>Bind a secret</Modal.Heading>
-								</Modal.Header>
-								<Modal.Body>
-									<Form onSubmit={bind} className='flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end'>
-										<TextField isRequired value={binding} onChange={setBinding} isDisabled={disabled || busy} pattern='[A-Za-z_][A-Za-z0-9_]*'>
-											<Label>Script key</Label>
-											<Input variant='secondary' />
-											<FieldError />
-										</TextField>
-										<Select variant='secondary' className='min-w-0 w-full sm:w-auto' aria-label='Secret version' value={selected} onChange={(key) => setSelected(String(key ?? ""))} isDisabled={disabled || busy} isRequired>
-											<Label>Secret version</Label>
-											<Select.Trigger>
-												<Select.Value />
-												<Select.Indicator />
-											</Select.Trigger>
-											<Select.Popover>
-												<ListBox>
-													<ListBox.Item id=''>
-														Choose a version
-														<ListBox.ItemIndicator />
-													</ListBox.Item>
-													{versions
-														.filter((version) => !version.revoked_at)
-														.map((version) => (
-															<ListBox.Item key={version.id} id={version.id}>
-																{version.name} / v{version.version}
-																<ListBox.ItemIndicator />
-															</ListBox.Item>
-														))}
-												</ListBox>
-											</Select.Popover>
-										</Select>
-										{availability && (
-											<fieldset className='flex flex-wrap gap-4'>
-												<legend className='mb-2 text-sm'>Available in</legend>
-												{(["ingress", "processing"] as const).map((stage) => (
-													<Checkbox key={stage} variant='secondary' isSelected={selectedStages[stage]} isDisabled={busy || !canUse} onChange={(enabled) => setSelectedStages((previous) => ({ ...previous, [stage]: enabled }))}>
-														<Checkbox.Content>
-															<Checkbox.Control>
-																<Checkbox.Indicator />
-															</Checkbox.Control>
-															<span>{stage === "ingress" ? "Ingress" : "Processing"}</span>
-														</Checkbox.Content>
-													</Checkbox>
-												))}
-											</fieldset>
-										)}
-										<Button type='submit' variant='secondary' isDisabled={disabled || busy || !selected}>
-											Bind secret version
-										</Button>
-									</Form>
+			) : (
+				<>
+					<Card className='min-w-0'>
+						{!routeMode && (
+							<Card.Header className='flex flex-row flex-wrap items-start justify-between gap-3'>
+								<div className='min-w-0 flex-[1_1_14rem]'>
+									<Card.Title>Secrets for this module</Card.Title>
+									<Card.Description>
+										Scripts read them as <code className='font-mono text-xs'>ctx.secrets.NAME</code>
+									</Card.Description>
+								</div>
+								<div className='flex flex-wrap items-center gap-2'>{createButtons}</div>
+							</Card.Header>
+						)}
+						<Card.Content className='flex min-w-0 flex-col gap-3'>
+							{rows.length > 6 && (
+								<SearchField aria-label='Search secrets' value={query} onChange={setQuery} className='w-full sm:max-w-xs'>
+									<SearchField.Group>
+										<SearchField.SearchIcon />
+										<SearchField.Input placeholder='Search secrets…' />
+										<SearchField.ClearButton />
+									</SearchField.Group>
+								</SearchField>
+							)}
+							<ResourceTable<Row>
+								label='Secret inventory'
+								rows={tableRows}
+								isLoading={!loaded}
+								getId={(row) => row.key + (row.bound ? "" : ":unbound")}
+								columns={[
+									{
+										id: "secret",
+										label: "Secret",
+										render: (row) => (
+											<span className='flex min-w-0 flex-col'>
+												<span className='flex min-w-0 items-center gap-2'>
+													<span className='min-w-0 truncate font-mono text-[0.8125rem]' title={row.key}>
+														{row.key}
+													</span>
+													{draftKeys.includes(row.key) && (
+														<Chip size='sm' variant='soft' color='warning' className='shrink-0'>
+															Draft
+														</Chip>
+													)}
+												</span>
+												<span className='text-muted truncate text-xs'>
+													{storedIn(row)} · <span aria-label='Value hidden'>••••••••</span>
+												</span>
+											</span>
+										),
+									},
+									...(availability
+										? [
+												{
+													id: "stages",
+													label: "Available in",
+													width: 184,
+													render: stageCell,
+												},
+											]
+										: []),
+									{
+										id: "version",
+										label: "Version",
+										width: 120,
+										render: versionCell,
+									},
+								]}
+								renderMenu={(row) => {
+									const items = menuItems(row);
+
+									return items.length ? <RowMenu label={`Actions for ${row.key}`} items={items} /> : null;
+								}}
+								mobile={(row) => ({
+									leading: <IconKey size={18} aria-hidden='true' className='text-muted' />,
+									title: <span className='font-mono text-[0.8125rem]'>{row.key}</span>,
+									meta: row.version ? `v${row.version.version}` : undefined,
+									detail: row.bound ? (availability ? row.stages.map((stage) => stageLabels[stage].title).join(" · ") : storedIn(row)) : "Not on this route",
+								})}
+								empty={query ? <p className='text-muted py-6 text-center text-sm'>No secrets match “{query}”.</p> : <EmptyState bare title='No secrets yet' description={canManage ? "Create one, or import a .env file." : "Ask a project admin to create one."} icon={<IconKey aria-hidden='true' />} />}
+							/>
+							{footer}
+						</Card.Content>
+					</Card>
+					{routeMode && storedRows.length > 0 && storedCard}
+				</>
+			)}
+
+			<Modal isOpen={creating !== null} onOpenChange={(open) => !open && closeCreate()}>
+				<Modal.Backdrop>
+					<Modal.Container placement='auto' size='md'>
+						<Modal.Dialog className='max-h-[calc(100dvh-2rem)] overflow-y-auto'>
+							<Modal.CloseTrigger />
+							<Modal.Header>
+								<Modal.Heading>{creating?.rebind ? `Rotate ${creating.rebind.version?.name ?? creating.rebind.key}` : "New secret"}</Modal.Heading>
+							</Modal.Header>
+							<Form id='new-secret-form' onSubmit={create} autoComplete='off' validationBehavior='aria'>
+								<Modal.Body className='flex flex-col gap-4'>
+									<TextField value={name} onChange={(next) => (setName(next), setNameError(""))} isDisabled={busy || Boolean(creating?.rebind)} isInvalid={Boolean(nameError)}>
+										<Label>Secret key</Label>
+										<Input variant='secondary' className='font-mono' autoComplete='off' data-1p-ignore='true' data-lpignore='true' data-bwignore='true' spellCheck={false} placeholder='CREEM_API_KEY' />
+										<p className={nameError ? "text-danger min-h-4 text-xs" : "text-muted min-h-4 truncate text-xs"}>{nameError || (name.trim() ? `Read as ctx.secrets.${name.trim()}` : "")}</p>
+									</TextField>
+									<TextField type={showValue ? "text" : "password"} value={value} onChange={(next) => (setValue(next), setValueError(""))} isDisabled={busy} isInvalid={Boolean(valueError)}>
+										<Label>Secret value</Label>
+										<InputGroup variant='secondary'>
+											<InputGroup.Input className='font-mono' autoComplete='off' data-1p-ignore='true' data-lpignore='true' data-bwignore='true' spellCheck={false} />
+											<InputGroup.Suffix>
+												<Button isIconOnly size='sm' variant='ghost' aria-label={showValue ? "Hide value" : "Show value"} onPress={() => setShowValue((shown) => !shown)}>
+													{showValue ? <IconEyeOff size={16} aria-hidden='true' /> : <IconEye size={16} aria-hidden='true' />}
+												</Button>
+											</InputGroup.Suffix>
+										</InputGroup>
+										<p className={valueError ? "text-danger min-h-4 text-xs" : "text-muted min-h-4 text-xs"}>{valueError || "Visible until you save. After that it stays hidden, also to you."}</p>
+									</TextField>
+									{availability && !creating?.rebind && canUse && stageCheckboxes}
+									<p className='text-muted text-xs'>Stored in {scopeNames[scopeType]}.</p>
 								</Modal.Body>
-							</Modal.Dialog>
-						</Modal.Container>
-					</Modal.Backdrop>
-				</Modal>
-				{!versions.some((version) => !version.revoked_at) && <p className='text-muted text-sm'>No secret versions exist yet.{canManage ? " Create one, then bind it to your script." : " Ask a project administrator to create one."}</p>}
+								<DialogFooter submitLabel={creating?.rebind ? "Create new version" : "Create secret"} form='new-secret-form' busy={busy} onCancel={closeCreate} />
+							</Form>
+						</Modal.Dialog>
+					</Modal.Container>
+				</Modal.Backdrop>
+			</Modal>
+
+			{availability && (
 				<Modal
-					isOpen={creating}
+					isOpen={importing}
 					onOpenChange={(open) => {
-						if (!busy) {
-							setCreating(open);
-							if (!open) setValue("");
+						if (!busy && !open) {
+							setImporting(false);
+							setEnvironmentText("");
 						}
 					}}
 				>
 					<Modal.Backdrop>
 						<Modal.Container placement='auto' size='lg'>
-							<Modal.Dialog className='max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto'>
+							<Modal.Dialog className='max-h-[calc(100dvh-2rem)] overflow-y-auto'>
 								<Modal.CloseTrigger />
 								<Modal.Header>
-									<Modal.Heading>Create secret version</Modal.Heading>
+									<Modal.Heading>Import environment secrets</Modal.Heading>
 								</Modal.Header>
-								<Modal.Body>
-									<Form onSubmit={create} autoComplete='off' className='border-border flex flex-col gap-3 border-t pt-4'>
-										<TextField isRequired value={name} onChange={setName} isDisabled={busy} pattern={availability ? "[A-Za-z_][A-Za-z0-9_]*" : undefined}>
-											<Label>Secret key</Label>
-											<Input variant='secondary' autoComplete='off' data-1p-ignore='true' data-lpignore='true' data-bwignore='true' spellCheck={false} />
-											<FieldError />
-										</TextField>
-										<TextField isRequired type='password' value={value} onChange={setValue} isDisabled={busy}>
-											<Label>Secret value</Label>
-											<Input variant='secondary' autoComplete='off' data-1p-ignore='true' data-lpignore='true' data-bwignore='true' spellCheck={false} />
-											<FieldError />
-										</TextField>
-										{availability && (
-											<fieldset className='flex flex-wrap gap-4'>
-												<legend className='mb-2 text-sm'>Available in</legend>
-												{(["ingress", "processing"] as const).map((stage) => (
-													<Checkbox key={stage} variant='secondary' isSelected={selectedStages[stage]} isDisabled={busy || !canUse} onChange={(enabled) => setSelectedStages((previous) => ({ ...previous, [stage]: enabled }))}>
-														<Checkbox.Content>
-															<Checkbox.Control>
-																<Checkbox.Indicator />
-															</Checkbox.Control>
-															<span>{stage === "ingress" ? "Ingress" : "Processing"}</span>
-														</Checkbox.Content>
-													</Checkbox>
-												))}
-											</fieldset>
-										)}
-										<p className='text-muted text-xs'>Stored encrypted in this project. Rotate by creating another version with the same key.</p>
-										<div className='flex gap-2'>
-											<Button type='submit' isDisabled={busy}>
-												{busy ? "Creating…" : "Create secret version"}
-											</Button>
-											<Button
-												variant='ghost'
-												isDisabled={busy}
-												onPress={() => {
-													setCreating(false);
-													setValue("");
-												}}
-											>
-												Cancel
-											</Button>
+								<Form id='import-secrets-form' onSubmit={importEnvironment} autoComplete='off'>
+									<Modal.Body className='flex flex-col gap-4'>
+										<div className='flex flex-col gap-1.5'>
+											<Label htmlFor='environment-secret-import'>Environment text</Label>
+											<TextArea id='environment-secret-import' aria-label='Environment text' variant='secondary' value={environmentText} onChange={(event) => setEnvironmentText(event.target.value)} autoComplete='off' data-1p-ignore='true' data-lpignore='true' data-bwignore='true' spellCheck={false} className='min-h-48 font-mono' />
+											<p className='text-muted text-xs'>KEY=value lines, up to 256 KiB in total and 8 KiB per value. Existing keys get a new version.</p>
 										</div>
-									</Form>
-								</Modal.Body>
+										{canUse && stageCheckboxes}
+									</Modal.Body>
+									<DialogFooter
+										submitLabel='Import secrets'
+										form='import-secrets-form'
+										busy={busy}
+										isDisabled={!environmentText.trim()}
+										onCancel={() => {
+											setImporting(false);
+											setEnvironmentText("");
+										}}
+									/>
+								</Form>
 							</Modal.Dialog>
 						</Modal.Container>
 					</Modal.Backdrop>
 				</Modal>
-				{availability && (
-					<Modal
-						isOpen={importing}
-						onOpenChange={(open) => {
-							if (!busy) {
-								setImporting(open);
-								if (!open) setEnvironmentText("");
-							}
-						}}
-					>
-						<Modal.Backdrop>
-							<Modal.Container placement='auto' size='lg'>
-								<Modal.Dialog className='max-h-[calc(100dvh-2rem)] overflow-y-auto'>
-									<Modal.CloseTrigger />
-									<Modal.Header>
-										<Modal.Heading>Import environment secrets</Modal.Heading>
-									</Modal.Header>
-									<Modal.Body>
-										<Form onSubmit={importEnvironment} autoComplete='off' className='flex flex-col gap-4'>
-											<Label htmlFor='environment-secret-import'>Environment text</Label>
-											<TextArea id='environment-secret-import' aria-label='Environment text' variant='secondary' value={environmentText} onChange={(event) => setEnvironmentText(event.target.value)} autoComplete='off' data-1p-ignore='true' data-lpignore='true' data-bwignore='true' spellCheck={false} className='min-h-48 font-mono' />
-											<p className='text-muted text-sm'>Paste KEY=value entries, up to 256 KiB in total and 8 KiB per value. Quoted values and comments are supported. Existing keys receive new immutable versions; stored values cannot be read back.</p>
-											{availability && (
-												<fieldset className='flex flex-wrap gap-4'>
-													<legend className='mb-2 text-sm'>Available in</legend>
-													{(["ingress", "processing"] as const).map((stage) => (
-														<Checkbox key={stage} variant='secondary' isSelected={selectedStages[stage]} isDisabled={busy || !canUse} onChange={(enabled) => setSelectedStages((previous) => ({ ...previous, [stage]: enabled }))}>
-															<Checkbox.Content>
-																<Checkbox.Control>
-																	<Checkbox.Indicator />
-																</Checkbox.Control>
-																<span>{stage === "ingress" ? "Ingress" : "Processing"}</span>
-															</Checkbox.Content>
-														</Checkbox>
+			)}
+
+			<Modal isOpen={availabilityFor !== null} onOpenChange={(open) => !open && setAvailabilityFor(null)}>
+				<Modal.Backdrop>
+					<Modal.Container placement='auto' size='md'>
+						<Modal.Dialog>
+							<Modal.CloseTrigger />
+							<Modal.Header>
+								<Modal.Heading className='truncate'>{availabilityFor?.bound ? `Change availability of ${availabilityFor.key}` : `Add ${availabilityFor?.key ?? "secret"} to this route`}</Modal.Heading>
+							</Modal.Header>
+							<Modal.Body>{stageCheckboxes}</Modal.Body>
+							<DialogFooter
+								submitLabel={availabilityFor?.bound ? "Save" : "Add to route"}
+								isDisabled={!availabilityFor?.bound && !stageList.some((stage) => selectedStages[stage])}
+								onSubmit={() => {
+									if (!availabilityFor) return;
+									const versionId = availabilityFor.boundId ?? availabilityFor.version?.id;
+									if (versionId)
+										bindKey(
+											availabilityFor.key,
+											versionId,
+											stageList.filter((stage) => selectedStages[stage]),
+										);
+									setAvailabilityFor(null);
+								}}
+								onCancel={() => setAvailabilityFor(null)}
+							/>
+						</Modal.Dialog>
+					</Modal.Container>
+				</Modal.Backdrop>
+			</Modal>
+
+			<Modal isOpen={binding !== null} onOpenChange={(open) => !open && setBinding(null)}>
+				<Modal.Backdrop>
+					<Modal.Container placement='auto' size='md'>
+						<Modal.Dialog>
+							<Modal.CloseTrigger />
+							<Modal.Header>
+								<Modal.Heading>Add to this route</Modal.Heading>
+							</Modal.Header>
+							<Form id='bind-secret-form' onSubmit={bind} validationBehavior='aria'>
+								<Modal.Body className='flex flex-col gap-4'>
+									<Select variant='secondary' aria-label='Secret version' value={binding?.versionId ?? ""} onChange={(key) => setBinding((previous) => (previous ? { ...previous, versionId: String(key ?? "") } : previous))}>
+										<Label>Secret version</Label>
+										<Select.Trigger>
+											<Select.Value />
+											<Select.Indicator />
+										</Select.Trigger>
+										<Select.Popover>
+											<ListBox>
+												{versions
+													.filter((version) => !version.revoked_at)
+													.map((version) => (
+														<ListBox.Item key={version.id} id={version.id} textValue={`${version.name} v${version.version}`}>
+															{version.name} · v{version.version}
+															<ListBox.ItemIndicator />
+														</ListBox.Item>
 													))}
-												</fieldset>
-											)}
-											<div className='flex justify-end gap-2'>
-												<Button
-													variant='ghost'
-													isDisabled={busy}
-													onPress={() => {
-														setImporting(false);
-														setEnvironmentText("");
-													}}
-												>
-													Cancel
-												</Button>
-												<Button type='submit' isPending={busy} isDisabled={busy || !environmentText.trim()}>
-													Import secrets
-												</Button>
-											</div>
-										</Form>
-									</Modal.Body>
-								</Modal.Dialog>
-							</Modal.Container>
-						</Modal.Backdrop>
-					</Modal>
-				)}
-			</Card.Content>
-		</Card>
+											</ListBox>
+										</Select.Popover>
+									</Select>
+									<TextField value={binding?.key ?? ""} onChange={(key) => (setBinding((previous) => (previous ? { ...previous, key } : previous)), setBindingError(""))} isInvalid={Boolean(bindingError)}>
+										<Label>Script key</Label>
+										<Input variant='secondary' className='font-mono' />
+										<p className='text-danger min-h-4 text-xs'>{bindingError}</p>
+									</TextField>
+									{availability && stageCheckboxes}
+								</Modal.Body>
+								<DialogFooter submitLabel='Add to route' form='bind-secret-form' isDisabled={!binding?.versionId} onCancel={() => setBinding(null)} />
+							</Form>
+						</Modal.Dialog>
+					</Modal.Container>
+				</Modal.Backdrop>
+			</Modal>
+
+			{revoking && (
+				<ConfirmDialog isOpen onClose={() => setRevoking(null)} title={`Revoke ${revoking.name} v${revoking.version}?`} confirmLabel='Revoke version' onConfirm={() => revoke(revoking)}>
+					Scripts that read this version stop working until they use another one. Published versions that pin it fail when they run. This can&apos;t be undone.
+				</ConfirmDialog>
+			)}
+		</>
 	);
 }

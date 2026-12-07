@@ -1,71 +1,237 @@
 "use client";
 
-import { use, useState } from "react";
-import { Button, TextField, Input, Table } from "@heroui/react";
+import { use, useEffect, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Button, Label, Meter } from "@heroui/react";
+import { IconFolderPlus, IconPlus, IconStack2, IconUserPlus } from "@tabler/icons-react";
 
-import { IconChevronRight, IconFolders } from "@tabler/icons-react";
+import { api } from "@lib/api-client";
+import { formatNumber, pluralize } from "@lib/format";
+import type { OrganizationPolicy } from "@contracts/organization-policy";
+import type { UsageReport } from "@contracts/usage";
 import { useDashboard } from "@components/shell/dashboard-context";
+import { BentoGrid } from "@components/ui/bento-grid";
 import { CreateScopeDialog } from "@components/ui/dialog-form";
 import { Page } from "@components/ui/page-header";
-import { EmptyState, ErrorState } from "@components/ui/page-state";
-import { api } from "@lib/api-client";
+import { EmptyState, NotFoundState } from "@components/ui/page-state";
+import { ProblemAlert } from "@components/ui/problem-alert";
+import { RefreshHint } from "@components/ui/refresh-hint";
+import { StatusChip } from "@components/ui/status-chip";
+import { DeliveryAlert, KpiSkeletons, LinkList, ProjectList, RecentExecutions, RecentExecutionsSkeleton, StaleAlert, TrafficKpis, WidgetCard, WorkspaceTile, coversAllProjects, useOverviewSnapshot } from "@components/overview-widgets";
+
+type MonthUsage = {
+	usage: UsageReport;
+	policy: OrganizationPolicy;
+};
+
+/** This calendar month's usage and the organization's limits; null while loading or when the viewer can't read them. */
+function useMonthUsage(organizationId: string, enabled: boolean) {
+	const [result, setResult] = useState<{ key: string; data: MonthUsage } | null>(null);
+
+	useEffect(() => {
+		if (!enabled) return;
+		let active = true;
+		const to = new Date();
+		const from = new Date(to.getFullYear(), to.getMonth(), 1);
+		const query = new URLSearchParams({ from: from.toISOString(), to: to.toISOString() });
+
+		Promise.all([api<UsageReport>(`/organizations/${organizationId}/usage?${query}`), api<OrganizationPolicy>(`/organizations/${organizationId}/policy`)])
+			.then(([usage, policy]) => {
+				if (active) setResult({ key: organizationId, data: { usage, policy } });
+			})
+			.catch(() => undefined);
+
+		return () => {
+			active = false;
+		};
+	}, [organizationId, enabled]);
+
+	return enabled && result?.key === organizationId ? result.data : null;
+}
+
+type UsageRowProps = {
+	label: string;
+	used: number;
+	/** Null when there is no limit. */
+	limit: number | null;
+	unit: string;
+};
+
+/** One usage line: a meter against a finite limit, or just the count when there is none. */
+function UsageRow({ label, used, limit, unit }: UsageRowProps) {
+	if (limit === null)
+		return (
+			<div className='flex min-w-0 items-baseline justify-between gap-3 text-sm'>
+				<span className='truncate'>{label}</span>
+				<span className='text-muted shrink-0 tabular-nums'>{formatNumber(used)}</span>
+			</div>
+		);
+
+	const ratio = limit > 0 ? used / limit : used > 0 ? 1 : 0;
+	const text = `${formatNumber(used)} of ${formatNumber(limit)}`;
+
+	return (
+		<Meter aria-label={label} className='w-full' color={ratio >= 1 ? "danger" : ratio >= 0.8 ? "warning" : "accent"} maxValue={Math.max(limit, 1)} minValue={0} value={Math.min(used, Math.max(limit, 1))} valueLabel={`${text} ${unit}`}>
+			<Label className='text-sm font-normal'>{label}</Label>
+			<Meter.Output className='text-muted text-sm tabular-nums'>{text}</Meter.Output>
+			<Meter.Track>
+				<Meter.Fill />
+			</Meter.Track>
+		</Meter>
+	);
+}
 
 export default function OrganizationPage({ params }: { params: Promise<{ organizationId: string }> }) {
 	const { organizationId } = use(params);
 
 	const { organizations, workspaces, projects, reload } = useDashboard();
+	const router = useRouter();
 
-	const [query, setQuery] = useState("");
-	const [open, setOpen] = useState(false);
+	// `/overview` totals cover every visible project; they describe this organization only when nothing else is visible.
+	const scoped = coversAllProjects(projects, (project) => project.organization_id === organizationId);
+
+	const { overview, error, updatedAt, load, isRefreshing, liveStatus } = useOverviewSnapshot();
+
+	const [dialog, setDialog] = useState<"workspace" | "project" | null>(null);
 
 	const organization = organizations.find((item) => item.id === organizationId);
-	const inOrganization = workspaces.filter((item) => item.organization_id === organizationId);
-	const canCreate = Boolean(organization?.permissions.includes("workspaces.create") && organization.permissions.includes("ownership.transfer"));
 
-	if (!organization) return <ErrorState title='Organization unavailable' description='It may have been removed, or you may no longer have access to it.' />;
+	const monthUsage = useMonthUsage(organizationId, Boolean(organization?.permissions.includes("metadata.read")));
+
+	if (!organization) return <NotFoundState title='Organization not found' backHref='/organizations' backLabel='Back to organizations' />;
+
+	const inOrganization = workspaces.filter((item) => item.organization_id === organizationId);
+	const orgProjects = projects.filter((project) => project.organization_id === organizationId);
+	const projectIds = new Set(orgProjects.map((project) => project.id));
+	const creatable = inOrganization.filter((item) => item.permissions.includes("projects.create") && item.permissions.includes("ownership.transfer"));
+	const canWorkspace = organization.permissions.includes("workspaces.create") && organization.permissions.includes("ownership.transfer");
+	const canProject = creatable.length > 0;
+	const ruleWorkspace = inOrganization.find((item) => item.permissions.includes("notifications.rules.manage"));
+	const canInvite = organization.permissions.includes("members.manage");
+
+	// Recent executions and Usage share a row; either one alone takes the full width.
+	const showRecent = orgProjects.length > 0 && Boolean(overview || !error);
+	const acceptedThisMonth = monthUsage ? Number(monthUsage.usage.metrics["ingress.accepted"].window) : 0;
+
+	const projectCount = (workspaceId: string) => projects.filter((project) => project.workspace_id === workspaceId).length;
 
 	return (
-		<Page eyebrow='Organization' title={organization.name} description='Choose a workspace to manage its projects, members and shared settings.' actions={canCreate && <Button onPress={() => setOpen(true)}>Create workspace</Button>}>
-			<TextField aria-label='Search workspaces' value={query} onChange={setQuery} className='max-w-sm'>
-				<Input variant='secondary' placeholder='Search workspaces…' />
-			</TextField>
-			{inOrganization.length > 0 && (
-				<Table>
-					<Table.ScrollContainer>
-						<Table.Content aria-label='Workspaces' className='w-full'>
-							<Table.Header>
-								<Table.Column isRowHeader>Workspace</Table.Column>
-								<Table.Column>Accessible projects</Table.Column>
-								<Table.Column aria-label='Open resource' className='w-12 text-right' />
-							</Table.Header>
-							<Table.Body>
-								{inOrganization
-									.filter((item) => item.name.toLowerCase().includes(query.toLowerCase()))
-									.map((item) => (
-										<Table.Row id={item.id} key={item.id} href={"/workspaces/" + item.id}>
-											<Table.Cell>
-												<span className='flex items-center justify-between gap-3'>{item.name}</span>
-											</Table.Cell>
-											<Table.Cell>{projects.filter((project) => project.workspace_id === item.id).length}</Table.Cell>
-											<Table.Cell className='w-12 text-right'>
-												<IconChevronRight size={18} aria-hidden='true' className='text-muted ml-auto' />
-											</Table.Cell>
-										</Table.Row>
-									))}
-							</Table.Body>
-						</Table.Content>
-					</Table.ScrollContainer>
-				</Table>
-			)}
-			{!inOrganization.length && <EmptyState title='No workspaces available' description='Project-only access does not grant workspace access. Ask an administrator to add you to a workspace.' icon={<IconFolders aria-hidden='true' />} />}
+		<Page
+			eyebrow='Organization'
+			title={organization.name}
+			description={`${pluralize(inOrganization.length, "workspace")} · ${pluralize(orgProjects.length, "project")}`}
+			actions={
+				<>
+					{scoped && <RefreshHint isRefreshing={isRefreshing} />}
+					{scoped && <StatusChip domain='live' status={liveStatus} dot />}
+					{canInvite && (
+						<Link href={`/organizations/${organizationId}/members`} className='button button--secondary'>
+							<IconUserPlus size={18} aria-hidden='true' />
+							Invite members
+						</Link>
+					)}
+					{canProject ? (
+						<Button onPress={() => setDialog("project")}>
+							<IconPlus size={18} aria-hidden='true' />
+							New project
+						</Button>
+					) : (
+						canWorkspace && (
+							<Button onPress={() => setDialog("workspace")}>
+								<IconPlus size={18} aria-hidden='true' />
+								New workspace
+							</Button>
+						)
+					)}
+				</>
+			}
+		>
+			<BentoGrid>
+				{scoped && overview && error && <StaleAlert updatedAt={updatedAt} onReconnect={() => void load()} />}
+				{scoped && overview && <DeliveryAlert overview={overview} rulesHref={ruleWorkspace ? `/workspaces/${ruleWorkspace.id}/notifications` : undefined} />}
+				{scoped && !overview && error && (
+					<BentoGrid.Item>
+						<ProblemAlert status='warning' title='Traffic summary unavailable' cause={error} action={{ label: "Try again", onPress: () => void load() }} />
+					</BentoGrid.Item>
+				)}
+				{scoped && (overview ? <TrafficKpis overview={overview} show={["incoming", "accepted", "executions", "outgoing"]} span={3} /> : !error && <KpiSkeletons count={4} span={3} />)}
+
+				<BentoGrid.Item span={7}>
+					<WidgetCard title='Projects' description={pluralize(orgProjects.length, "project")} link={orgProjects.length ? { href: "/projects", label: "All projects" } : undefined}>
+						{orgProjects.length ? <ProjectList projects={orgProjects} workspaces={workspaces} showWorkspace={inOrganization.length > 1} /> : <EmptyState bare title={canProject ? "Create the first project" : "No projects shared with you"} description={canProject ? "A project holds the routes that receive webhooks." : "Ask an organization admin for access."} icon={<IconFolderPlus aria-hidden='true' />} />}
+					</WidgetCard>
+				</BentoGrid.Item>
+
+				<BentoGrid.Item span={5}>
+					<WidgetCard
+						title='Workspaces'
+						description={pluralize(inOrganization.length, "workspace")}
+						link={inOrganization.length ? { href: "/workspaces", label: "Manage" } : undefined}
+						footer={
+							canWorkspace &&
+							canProject && (
+								<Button size='sm' variant='ghost' onPress={() => setDialog("workspace")} className='text-muted -ml-2'>
+									<IconPlus size={16} aria-hidden='true' />
+									New workspace
+								</Button>
+							)
+						}
+					>
+						{inOrganization.length ? (
+							<LinkList
+								label='Workspaces'
+								items={inOrganization.map((item) => ({
+									id: item.id,
+									href: "/workspaces/" + item.id,
+									leading: <WorkspaceTile />,
+									title: item.name,
+									detail: pluralize(projectCount(item.id), "project"),
+								}))}
+							/>
+						) : (
+							<EmptyState bare title='No workspaces shared with you' description='Ask an organization admin for access.' icon={<IconStack2 aria-hidden='true' />} />
+						)}
+					</WidgetCard>
+				</BentoGrid.Item>
+
+				{showRecent && <BentoGrid.Item span={monthUsage ? 7 : 12}>{overview ? <RecentExecutions rows={overview.recent.filter((row) => projectIds.has(row.project_id))} description={`Latest processing runs in ${organization.name}`} /> : <RecentExecutionsSkeleton description={`Latest processing runs in ${organization.name}`} />}</BentoGrid.Item>}
+
+				{monthUsage && (
+					<BentoGrid.Item span={showRecent ? 5 : 12}>
+						<WidgetCard title='Usage this month' link={{ href: `/organizations/${organizationId}/usage`, label: "Usage and limits" }}>
+							<div className='flex min-w-0 flex-col gap-4'>
+								<UsageRow label='Accepted requests' used={acceptedThisMonth} limit={null} unit='accepted requests' />
+								<UsageRow label='Projects' used={monthUsage.usage.resources.projects} limit={monthUsage.policy.limits.projects} unit='projects' />
+								<UsageRow label='Workspaces' used={monthUsage.usage.resources.workspaces} limit={monthUsage.policy.limits.workspaces} unit='workspaces' />
+							</div>
+						</WidgetCard>
+					</BentoGrid.Item>
+				)}
+			</BentoGrid>
+
 			<CreateScopeDialog
 				scope='workspace'
-				isOpen={open}
-				onClose={() => setOpen(false)}
+				isOpen={dialog === "workspace"}
+				onClose={() => setDialog(null)}
 				parentId={organizationId}
 				onCreate={async ({ parentId, name, slug }) => {
-					await api("/workspaces", { method: "POST", json: { parentId, name, slug } });
+					const workspace = await api<{ id: string }>("/workspaces", { method: "POST", json: { parentId, name, slug } });
 					await reload();
+					router.push("/workspaces/" + workspace.id);
+				}}
+			/>
+			<CreateScopeDialog
+				scope='project'
+				isOpen={dialog === "project"}
+				onClose={() => setDialog(null)}
+				parents={creatable}
+				parentLabel='Workspace'
+				parentAriaLabel='Project workspace'
+				onCreate={async ({ parentId, name, slug }) => {
+					const project = await api<{ id: string }>("/projects", { method: "POST", json: { parentId, name, slug } });
+					await reload();
+					router.push("/projects/" + project.id);
 				}}
 			/>
 		</Page>

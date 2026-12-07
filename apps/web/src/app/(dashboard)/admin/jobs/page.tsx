@@ -1,160 +1,281 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Button, Card, Chip, Table } from "@heroui/react";
-import { LineChart } from "@components/ui/charts";
+import { formatElapsed, formatNumber, formatPercent, pluralize } from "@lib/format";
+
+import { useEffect, type ReactNode } from "react";
+import Link from "next/link";
+import { Card, Chip } from "@heroui/react";
+import { IconArrowRight, IconCircleCheck, IconInbox } from "@tabler/icons-react";
 import { KPI } from "@components/ui/display";
-import { IconRefresh } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { EmptyState, ErrorState, NoAccessState, TableSkeleton } from "@components/ui/page-state";
 import { Page } from "@components/ui/page-header";
-import { PageSection } from "@components/ui/page-section";
-import { api } from "@lib/api-client";
+import { BentoGrid } from "@components/ui/bento-grid";
+import { TimeHistogram, HistogramLegend, outcomeColors, type HistogramSeries } from "@components/ui/time-histogram";
+import { ResourceTable } from "@components/ui/resource-table";
+import { StatusChip } from "@components/ui/status-chip";
+import { Tooltip } from "@components/ui/tooltip";
+import { RelativeTime } from "@components/ui/relative-time";
+import { useApiResource } from "@lib/use-api-resource";
+import { RefreshHint } from "@components/ui/refresh-hint";
 import type { JobAdministration } from "@contracts/jobs";
 
-const states = {
-	queued: { label: "Queued", color: "default" },
-	running: { label: "Running", color: "accent" },
-	succeeded: { label: "Succeeded", color: "success" },
-	failed: { label: "Failed", color: "danger" },
-	expired: { label: "Expired", color: "warning" },
-} as const;
+/** How often the snapshot is loaded again while the page is open. */
+const REFRESH_INTERVAL_MS = 30_000;
+
+const jobKinds: Record<string, string> = {
+	invitation_mail: "Invitation email",
+	otp_mail: "Sign-in code email",
+	notification_mail: "Alert email",
+	channel_test: "Module test",
+	event_retention: "Retention sweep",
+	email: "Email",
+};
+
+const jobLabel = (kind: string) => jobKinds[kind] ?? kind.charAt(0).toUpperCase() + kind.slice(1).replace(/[_-]+/g, " ");
+
+const duration = (secondsValue: number) => (secondsValue === 0 ? "0 s" : formatElapsed(secondsValue * 1000));
+
+const activitySeries: HistogramSeries[] = [
+	{ key: "succeeded", label: "Delivered", color: outcomeColors.delivered },
+	{ key: "failed", label: "Failed", color: outcomeColors.failed },
+];
+
+type Lane = JobAdministration["backlog"][number];
+
+type Job = JobAdministration["items"][number];
+
+/** A card with a title (and optional one-line description) on the left and meta or actions on the right. */
+type PanelCardProps = {
+	title: string;
+	description?: string;
+	meta?: ReactNode;
+	children: ReactNode;
+};
+
+function PanelCard({ title, description, meta, children }: PanelCardProps) {
+	return (
+		<Card className='min-w-0 gap-4 p-5'>
+			<div className='flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2'>
+				<div className='flex min-w-0 flex-col'>
+					<h2 className='text-sm font-medium'>{title}</h2>
+					{description && <p className='text-muted text-sm'>{description}</p>}
+				</div>
+				{meta && <div className='text-muted flex min-w-0 flex-wrap items-center gap-4 text-sm'>{meta}</div>}
+			</div>
+			{children}
+		</Card>
+	);
+}
 
 export default function JobsPage() {
 	const { me } = useDashboard();
 
 	const authorized = me.permissions.includes("jobs.read");
 
-	const [revision, setRevision] = useState(0);
-	const [result, setResult] = useState<{ revision: number; data: JobAdministration } | null>(null);
-	const [failure, setFailure] = useState<{ revision: number; message: string } | null>(null);
+	const { data, error, isRefreshing, refresh } = useApiResource<JobAdministration>(authorized ? "/jobs" : null);
 
-	const data = authorized && result?.revision === revision ? result.data : null;
-	const error = failure?.revision === revision ? failure.message : "";
+	// The snapshot is loaded again in the background; a failed refresh keeps the last result.
+	const loaded = data !== undefined;
 
 	useEffect(() => {
-		if (!authorized) return;
-		let active = true;
-		api<JobAdministration>("/jobs")
-			.then((data) => {
-				if (active) setResult({ revision, data });
-			})
-			.catch((cause) => {
-				if (active) setFailure({ revision, message: cause instanceof Error ? cause.message : "Jobs are unavailable" });
-			});
+		if (!loaded) return;
+		const timer = window.setInterval(() => {
+			if (document.visibilityState === "visible") void refresh();
+		}, REFRESH_INTERVAL_MS);
 
-		return () => {
-			active = false;
-		};
-	}, [authorized, revision]);
+		return () => window.clearInterval(timer);
+	}, [loaded, refresh]);
 
 	if (!authorized)
 		return (
 			<Page title='Jobs and queues'>
-				<NoAccessState title='Job administration is restricted' description='Instance-level job access is required. Project access does not grant instance administration.' />
+				<NoAccessState title='Job administration is restricted' description='Ask an instance owner for job access. Project access does not include instance administration.' />
 			</Page>
 		);
+
+	const due = data ? data.backlog.reduce((sum, lane) => sum + lane.dueCount, 0) : 0;
+	const overdue = data ? Math.max(0, ...data.backlog.map((lane) => lane.oldestDueSeconds)) : 0;
+	const succeeded = data ? data.series.reduce((sum, point) => sum + point.succeeded, 0) : 0;
+	const failed = data ? data.series.reduce((sum, point) => sum + point.failed, 0) : 0;
+	const attempts = succeeded + failed;
 
 	return (
 		<Page
 			title='Jobs and queues'
-			description='Operational health across the installation. Customer content stays in its own scope.'
-			actions={
-				<Button variant='secondary' onPress={() => setRevision((value) => value + 1)}>
-					<IconRefresh aria-hidden='true' size={18} />
-					Refresh
-				</Button>
+			description='All organizations · last 24 hours'
+			meta={
+				data && (
+					<>
+						<StatusChip domain='live' status='connected' dot />
+						<RefreshHint isRefreshing={isRefreshing} />
+					</>
+				)
 			}
 		>
-			{error ? (
-				<ErrorState title='Job status is unavailable.' description={error} onRetry={() => setRevision((value) => value + 1)} />
+			{error && !data ? (
+				<ErrorState title='Job status is unavailable.' description={error.message} onRetry={() => void refresh()} />
 			) : !data ? (
 				<TableSkeleton label='Loading jobs and queues' columns={4} />
 			) : (
-				<>
-					<div className='grid min-w-0 grid-cols-2 gap-4 lg:grid-cols-4'>
-						<KPI title='Due deliveries' value={data.backlog.reduce((sum, lane) => sum + lane.dueCount, 0)} />
-						<KPI title='Oldest overdue' value={Math.max(0, ...data.backlog.map((lane) => lane.oldestDueSeconds)) + "s"} />
-						<KPI title='Successful attempts / 24h' value={data.series.reduce((sum, point) => sum + point.succeeded, 0)} />
-						<KPI title='Failed attempts / 24h' value={data.series.reduce((sum, point) => sum + point.failed, 0)} />
-					</div>
-					<Card className='min-w-0'>
-						<Card.Header>
-							<Card.Title>Delivery activity</Card.Title>
-							<Card.Description>Completed HTTP attempts over the last 24 hours, including retries.</Card.Description>
-						</Card.Header>
-						<Card.Content className='min-w-0'>
-							<LineChart data={data.series.map((point) => ({ ...point, hour: new Date(point.hour).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) }))} height={220} label='Aggregate delivery outcomes over 24 hours' className='min-w-0'>
-								<LineChart.Grid vertical={false} />
-								<LineChart.XAxis dataKey='hour' minTickGap={32} interval='preserveStartEnd' />
-								<LineChart.YAxis allowDecimals={false} width={32} />
-								<LineChart.Line dataKey='succeeded' name='Successful' stroke='var(--color-success)' dot={false} isAnimationActive={false} />
-								<LineChart.Line dataKey='failed' name='Failed' stroke='var(--color-danger)' dot={false} isAnimationActive={false} />
-								<LineChart.Tooltip />
-							</LineChart>
-						</Card.Content>
-					</Card>
-					<PageSection title='Due delivery backlog' description='Deliveries ready to run, grouped by priority. Paused routes are excluded.' className='min-w-0'>
-						<Table>
-							<Table.ScrollContainer>
-								<Table.Content aria-label='Due delivery backlog' className='w-full min-w-128'>
-									<Table.Header>
-										<Table.Column isRowHeader>Priority</Table.Column>
-										<Table.Column>Due executions</Table.Column>
-										<Table.Column>Oldest age</Table.Column>
-										<Table.Column>Oldest overdue</Table.Column>
-									</Table.Header>
-									<Table.Body renderEmptyState={() => <EmptyState bare title='No executions are waiting for delivery.' description='Ready deliveries appear here, grouped by priority.' />}>
-										{data.backlog.map((lane) => (
-											<Table.Row id={String(lane.priority)} key={lane.priority}>
-												<Table.Cell>{lane.priority}</Table.Cell>
-												<Table.Cell>{lane.dueCount.toLocaleString()}</Table.Cell>
-												<Table.Cell>{lane.oldestQueuedSeconds.toLocaleString()}s</Table.Cell>
-												<Table.Cell>{lane.oldestDueSeconds.toLocaleString()}s</Table.Cell>
-											</Table.Row>
-										))}
-									</Table.Body>
-								</Table.Content>
-							</Table.ScrollContainer>
-						</Table>
-						<p className='text-muted mt-3 text-sm'>Provider acknowledgement latency is not measured.</p>
-					</PageSection>
-					<PageSection title='Platform jobs' description='Recent background jobs, with active work first. Customer payloads, secrets and error contents are never shown here.' className='min-w-0'>
-						<Table>
-							<Table.ScrollContainer>
-								<Table.Content aria-label='Platform jobs' className='w-full min-w-160'>
-									<Table.Header>
-										<Table.Column isRowHeader>Job</Table.Column>
-										<Table.Column>Status</Table.Column>
-										<Table.Column>Attempts</Table.Column>
-										<Table.Column>Created</Table.Column>
-										<Table.Column>Due</Table.Column>
-									</Table.Header>
-									<Table.Body renderEmptyState={() => <EmptyState bare title='No platform jobs have been recorded.' description='Recent background jobs appear here.' />}>
-										{data.items.map((job) => (
-											<Table.Row id={job.id} key={job.id}>
-												<Table.Cell>
-													<span>{job.kind}</span>
-													<span className='text-muted hidden font-mono text-xs sm:block'>{job.id}</span>
-												</Table.Cell>
-												<Table.Cell>
-													<Chip size='sm' variant='soft' color={states[job.state].color}>
-														{states[job.state].label}
-													</Chip>
-												</Table.Cell>
-												<Table.Cell>
-													{job.attemptNumber} / {job.maxAttempts}
-												</Table.Cell>
-												<Table.Cell>{new Date(job.createdAt).toLocaleString()}</Table.Cell>
-												<Table.Cell>{new Date(job.dueAt).toLocaleString()}</Table.Cell>
-											</Table.Row>
-										))}
-									</Table.Body>
-								</Table.Content>
-							</Table.ScrollContainer>
-						</Table>
-					</PageSection>
-				</>
+				<BentoGrid>
+					<BentoGrid.Item span={3} mobile='half'>
+						<KPI title='Due deliveries' value={due} description={due === 0 ? "Nothing waiting" : "Ready to run now"} />
+					</BentoGrid.Item>
+					<BentoGrid.Item span={3} mobile='half'>
+						<KPI title='Oldest overdue' value={duration(overdue)} description={overdue === 0 ? "No overdue deliveries" : "Longest wait past its due time"} />
+					</BentoGrid.Item>
+					<BentoGrid.Item span={3} mobile='half'>
+						<KPI
+							title='Successful attempts'
+							value={succeeded}
+							badge={
+								attempts > 0 ? (
+									<Chip size='sm' variant='soft' color='success'>
+										{formatPercent(succeeded / attempts)}
+									</Chip>
+								) : undefined
+							}
+							chart={<KPI.Chart data={data.series} dataKey='succeeded' color='var(--success)' height={40} label='Successful attempts per hour' />}
+							description='Including retries'
+						/>
+					</BentoGrid.Item>
+					<BentoGrid.Item span={3} mobile='half'>
+						<KPI
+							title='Failed attempts'
+							value={failed}
+							badge={
+								attempts > 0 ? (
+									<Chip size='sm' variant='soft' color={failed > 0 ? "danger" : "default"}>
+										{formatPercent(failed / attempts)} failed
+									</Chip>
+								) : undefined
+							}
+							chart={<KPI.Chart data={data.series} dataKey='failed' color='var(--danger)' height={40} label='Failed attempts per hour' />}
+							segments={
+								attempts > 0
+									? [
+											{ value: succeeded, color: "success", label: "Delivered" },
+											{ value: failed, color: "danger", label: "Failed" },
+										]
+									: undefined
+							}
+							segmentsLabel={`${formatNumber(succeeded)} of ${formatNumber(attempts)} delivered`}
+						/>
+					</BentoGrid.Item>
+
+					<BentoGrid.Item span={12}>
+						<PanelCard
+							title='Delivery activity'
+							description='Attempts per hour, every retry counted'
+							meta={
+								<>
+									<HistogramLegend series={activitySeries} totals={{ succeeded, failed }} />
+									<Link href='/events?state=delivery_failed,failed_terminal' className='text-accent inline-flex items-center gap-1 text-sm font-medium'>
+										Failed attempts in Events
+										<IconArrowRight size={16} aria-hidden='true' />
+									</Link>
+								</>
+							}
+						>
+							<TimeHistogram data={data.series.map((point) => ({ time: point.hour, succeeded: point.succeeded, failed: point.failed }))} series={activitySeries} height={200} label='Aggregate delivery outcomes over 24 hours' />
+						</PanelCard>
+					</BentoGrid.Item>
+
+					<BentoGrid.Item span={6}>
+						<PanelCard title='Due delivery backlog' meta='By priority'>
+							<ResourceTable<Lane>
+								label='Due delivery backlog'
+								rows={data.backlog}
+								getId={(lane) => String(lane.priority)}
+								columns={[
+									{
+										id: "priority",
+										label: "Priority",
+										render: (lane) => <span className='font-medium'>{lane.priority}</span>,
+									},
+									{
+										id: "due",
+										label: "Due",
+										width: 80,
+										align: "end",
+										render: (lane) => formatNumber(lane.dueCount),
+									},
+									{
+										id: "age",
+										label: "Oldest age",
+										width: 110,
+										align: "end",
+										render: (lane) => duration(lane.oldestQueuedSeconds),
+									},
+									{
+										id: "overdue",
+										label: "Oldest overdue",
+										width: 130,
+										align: "end",
+										render: (lane) => duration(lane.oldestDueSeconds),
+									},
+								]}
+								mobile={(lane) => ({
+									title: `Priority ${lane.priority}`,
+									meta: pluralize(lane.dueCount, "due delivery", "due deliveries"),
+									detail: `Oldest ${duration(lane.oldestQueuedSeconds)} · overdue ${duration(lane.oldestDueSeconds)}`,
+								})}
+								empty={<EmptyState bare icon={<IconCircleCheck aria-hidden='true' className='text-success' />} title='No deliveries are due' description='Lanes appear here when deliveries are waiting.' />}
+							/>
+						</PanelCard>
+					</BentoGrid.Item>
+
+					<BentoGrid.Item span={6}>
+						<PanelCard title='Platform jobs' meta='Active first'>
+							<ResourceTable<Job>
+								label='Platform jobs'
+								rows={data.items}
+								getId={(job) => job.id}
+								columns={[
+									{
+										id: "job",
+										label: "Job",
+										render: (job) => (
+											<Tooltip delay={300}>
+												<Tooltip.Trigger className='min-w-0 truncate font-medium' aria-label={`${jobLabel(job.kind)}, job ID ${job.id}`}>
+													{jobLabel(job.kind)}
+												</Tooltip.Trigger>
+												<Tooltip.Content className='font-mono text-xs'>{job.id}</Tooltip.Content>
+											</Tooltip>
+										),
+									},
+									{
+										id: "status",
+										label: "Status",
+										width: 110,
+										render: (job) => <StatusChip domain='job' status={job.state} dot />,
+									},
+									{
+										id: "attempts",
+										label: "Attempts",
+										width: 84,
+										optional: true,
+										render: (job) => `${formatNumber(job.attemptNumber)} / ${formatNumber(job.maxAttempts)}`,
+									},
+									{
+										id: "due",
+										label: "Due",
+										width: 112,
+										render: (job) => <RelativeTime value={job.dueAt} />,
+									},
+								]}
+								mobile={(job) => ({
+									title: jobLabel(job.kind),
+									meta: <RelativeTime value={job.dueAt} />,
+									leading: <StatusChip domain='job' status={job.state} dot />,
+									detail: `${formatNumber(job.attemptNumber)} / ${formatNumber(job.maxAttempts)} attempts`,
+								})}
+								empty={<EmptyState bare icon={<IconInbox aria-hidden='true' />} title='No platform jobs yet' description='Background jobs appear here when they run.' />}
+							/>
+						</PanelCard>
+					</BentoGrid.Item>
+				</BentoGrid>
 			)}
 		</Page>
 	);

@@ -1,114 +1,73 @@
 "use client";
 
-import Link from "next/link";
+import { use, useState } from "react";
+import { Card, Description, Label, Switch } from "@heroui/react";
+import { IconFingerprint } from "@tabler/icons-react";
 import { Page } from "@components/ui/page-header";
-import { PageSection } from "@components/ui/page-section";
-import { IconKey } from "@tabler/icons-react";
-import { use, useEffect, useState } from "react";
-import { Button, Switch, Label, Description } from "@heroui/react";
-import { api } from "@lib/api-client";
-import { useFeedbackToast } from "@lib/feedback";
 import { ErrorState, LoadingState } from "@components/ui/page-state";
-import { useUnsavedChanges } from "@components/unsaved-changes";
 import { useDashboard } from "@components/shell/dashboard-context";
+import { api } from "@lib/api-client";
+import { useApiResource } from "@lib/use-api-resource";
+import { RefreshHint } from "@components/ui/refresh-hint";
+import { notify } from "@lib/feedback";
+
+type SecurityPolicy = { version: number; requirePasskey: boolean };
 
 export default function OrganizationSecurityPage({ params }: { params: Promise<{ organizationId: string }> }) {
 	const { organizationId } = use(params);
 
-	const { reload } = useDashboard();
+	const { organizations, reload } = useDashboard();
 
-	const [retry, setRetry] = useState(0);
-	const [policy, setPolicy] = useState<{ version: number; requirePasskey: boolean } | null>(null);
-	const [enabled, setEnabled] = useState(false);
-	const [error, setError] = useState("");
-	const [notice, setNotice] = useState("");
+	const organization = organizations.find((item) => item.id === organizationId);
+	const name = organization?.name ?? "this organization";
+
+	const resource = useApiResource<SecurityPolicy>("/organizations/" + organizationId + "/security");
+
 	const [busy, setBusy] = useState(false);
 
-	const { dialog: unsavedDialog } = useUnsavedChanges(Boolean(policy && enabled !== policy.requirePasskey));
+	const policy = resource.data ?? null;
+	const setPolicy = resource.mutate;
 
-	// A failed first load is explained inline with a retry; the toast covers a failed save.
-	useFeedbackToast(policy ? error : "", notice, { error: "Security settings error", success: "Security settings saved" });
-
-	useEffect(() => {
-		let active = true;
-		api<{ version: number; requirePasskey: boolean }>("/organizations/" + organizationId + "/security").then(
-			(value) => {
-				if (active) {
-					setPolicy(value);
-					setEnabled(value.requirePasskey);
-				}
-			},
-			(cause) => {
-				if (active) setError(cause.message);
-			},
-		);
-
-		return () => {
-			active = false;
-		};
-	}, [organizationId, retry]);
-
-	async function save() {
-		if (!policy) return;
+	/** Saves the switch at once; Undo stores the previous value against the new version. */
+	async function apply(current: SecurityPolicy, requirePasskey: boolean, undoable = true) {
 		setBusy(true);
-		setError("");
-		setNotice("");
+		setPolicy({ ...current, requirePasskey });
 		try {
-			const next = await api<{ version: number; requirePasskey: boolean }>("/organizations/" + organizationId + "/security", { method: "PUT", json: { version: policy.version, requirePasskey: enabled } });
+			const next = await api<SecurityPolicy>("/organizations/" + organizationId + "/security", { method: "PUT", json: { version: current.version, requirePasskey } });
 			setPolicy(next);
 			await reload();
-			setNotice("Organization security policy saved.");
+			if (undoable) notify.done(requirePasskey ? "Passkeys are now required" : "Passkeys are no longer required", { undo: () => void apply(next, !requirePasskey, false) });
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not save policy");
+			setPolicy(current);
+			notify.failed("Couldn't change the passkey requirement", { description: cause instanceof Error ? cause.message : "Try again.", retry: () => void apply(current, requirePasskey, undoable) });
 		} finally {
 			setBusy(false);
 		}
 	}
 
 	return (
-		<Page title='Organization security' description='Sign-in requirements for members of this organization.'>
-			{unsavedDialog}
+		<Page title='Security' description={`Sign-in requirements for ${name}`} actions={<RefreshHint isRefreshing={resource.isRefreshing} />}>
 			{!policy ? (
-				error ? (
-					<ErrorState
-						title='Security settings are unavailable.'
-						description={error}
-						retryLabel='Retry security settings'
-						onRetry={() => {
-							setError("");
-							setRetry((value) => value + 1);
-						}}
-					/>
+				resource.error ? (
+					<ErrorState title='Security settings are unavailable.' description={resource.error.message} retryLabel='Retry security settings' onRetry={() => void resource.refresh()} />
 				) : (
-					<LoadingState label='Loading security policy' />
+					<LoadingState label='Loading security settings…' />
 				)
 			) : (
-				<PageSection
-					card
-					className='max-w-2xl'
-					icon={<IconKey size={20} />}
-					title='Passkeys'
-					description='Set passkey requirements for members of this organization.'
-					footer={
-						<Button className='w-full sm:w-auto' isPending={busy} isDisabled={busy || enabled === policy.requirePasskey} onPress={() => void save()}>
-							Save security policy
-						</Button>
-					}
-				>
-					<Switch className='w-full' isSelected={enabled} onChange={setEnabled} isDisabled={busy}>
+				<Card className='flex-row items-start gap-4 p-5'>
+					<span aria-hidden='true' className='bg-surface-secondary text-muted flex size-9 shrink-0 items-center justify-center rounded-xl'>
+						<IconFingerprint size={20} />
+					</span>
+					<Switch className='min-w-0 flex-1' isSelected={policy.requirePasskey} isDisabled={busy} onChange={(selected) => void apply(policy, selected)}>
 						<Switch.Content className='w-full justify-between gap-4'>
-							<Label className='text-left'>Require a registered passkey</Label>
+							<Label className='text-left font-medium'>Require a passkey</Label>
 							<Switch.Control className='shrink-0'>
 								<Switch.Thumb />
 							</Switch.Control>
 						</Switch.Content>
-						<Description className='mt-1 ps-0'>Members need a passkey on their account to access this organization.</Description>
+						<Description className='mt-1 ps-0'>Members without a passkey can&apos;t open {name} until they add one.</Description>
 					</Switch>
-					<p className='text-muted mt-4 text-sm'>Email-code sign-in stays available. Members only need to register a passkey.</p>
-					<Link href='/account' className='button button--secondary button--sm mt-3'>
-						Manage your passkeys
-					</Link>
-				</PageSection>
+				</Card>
 			)}
 		</Page>
 	);

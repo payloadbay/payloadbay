@@ -1,27 +1,41 @@
 "use client";
 
+import { APP_LOCALE, formatNumber, pluralize } from "@lib/format";
+
 import { oauthProviderNames, type OAuthProvider, type OAuthClient } from "@contracts/oauth";
 import { useUnsavedChanges } from "@components/unsaved-changes";
 import { installationPolicySettings, type InstallationPolicy } from "@contracts/installation";
-import { useEffect, useState } from "react";
-import { AlertDialog, Button, Chip, Table, Modal, TextField, Input, Label, Select, ListBox, NumberField, Description, FieldError } from "@heroui/react";
-import { DialogFooter } from "@components/ui/dialog-form";
-import { IconPlus, IconPencil, IconTrash, IconRefresh, IconHeartbeat, IconShieldLock, IconLogin, IconAdjustments } from "@tabler/icons-react";
+import { useEffect, useState, type ReactNode } from "react";
+import { Button, Card, Chip, Link, Modal, TextField, Input, Label, Select, ListBox, NumberField, Description, FieldError } from "@heroui/react";
+import { IconAdjustments, IconCode, IconDatabase, IconHeartbeat, IconLogin, IconMail, IconPencil, IconPlus, IconSend, IconShieldLock } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
+import { DialogFooter } from "@components/ui/dialog-form";
 import { Page } from "@components/ui/page-header";
-import { PageSection } from "@components/ui/page-section";
-import { EmptyState, ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
+import { ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
+import { BentoGrid } from "@components/ui/bento-grid";
+import { StatusChip } from "@components/ui/status-chip";
+import { RelativeTime } from "@components/ui/relative-time";
+import { CopyableValue } from "@components/ui/copyable-value";
+import { ResourceTable } from "@components/ui/resource-table";
+import { RowMenu } from "@components/ui/row-menu";
+import { ConfirmDialog } from "@components/ui/confirm-dialog";
 import { api } from "@lib/api-client";
-import { useFeedbackToast } from "@lib/feedback";
+import { useApiResource } from "@lib/use-api-resource";
+import { RefreshHint } from "@components/ui/refresh-hint";
+import { notify } from "@lib/feedback";
+import { cn } from "@lib/cn";
 import type { ConfiguredInstallationSettings as InstallationSettings, InstallationHealth } from "@contracts/installation";
 
-const isolationLabels: Record<string, string> = { runc: "Standard", runsc: "Hardened", kata: "Hardened" };
-const observedLabels: Record<string, string> = { gvisor: "Confirmed from inside the script runner (gVisor)", none: "Not confirmed", unverified: "Set, but not checked from inside" };
+/** How often the service health is checked again while the page is open. */
+const HEALTH_INTERVAL_MS = 30_000;
 
-const kilobytes = (bytes: number) => `${(bytes / 1024).toLocaleString(undefined, { maximumFractionDigits: 3 })} KB`;
+/** Technical background on script protection lives in the deployment docs, not in the UI. */
+const PROTECTION_DOCS_URL = "https://github.com/payloadbay/payloadbay/blob/master/docs/deployment/executor.md";
+
+const kilobytes = (bytes: number) => `${formatNumber(bytes / 1024)} KB`;
 
 const seconds = (milliseconds: number) =>
-	new Intl.NumberFormat(undefined, {
+	new Intl.NumberFormat(APP_LOCALE, {
 		style: "unit",
 		unit: "second",
 		unitDisplay: "long",
@@ -129,6 +143,144 @@ function providerOptions(client?: Partial<OAuthClient>) {
 	};
 }
 
+/** A card with an icon title row and optional meta or action; stretches to the row height in a `BentoGrid`. */
+type InfoCardProps = {
+	title: string;
+	icon: ReactNode;
+	meta?: ReactNode;
+	action?: ReactNode;
+	children: ReactNode;
+	className?: string;
+};
+
+function InfoCard({ title, icon, meta, action, children, className }: InfoCardProps) {
+	return (
+		<Card className={cn("min-w-0 gap-4 p-5", className)}>
+			<div className='flex min-w-0 flex-wrap items-center justify-between gap-2'>
+				<h2 className='flex min-w-0 items-center gap-2 text-sm font-medium [&>svg]:size-4 [&>svg]:shrink-0'>
+					{icon}
+					<span className='truncate'>{title}</span>
+				</h2>
+				{meta && <span className='text-muted text-sm'>{meta}</span>}
+				{action}
+			</div>
+			{children}
+		</Card>
+	);
+}
+
+/** A setting row: its name, an optional detail line and a trailing value or control. */
+type SettingRowProps = {
+	label: string;
+	detail?: ReactNode;
+	trailing?: ReactNode;
+};
+
+function SettingRow({ label, detail, trailing }: SettingRowProps) {
+	return (
+		<div className='flex min-h-13 min-w-0 items-center justify-between gap-3 py-2'>
+			<div className='flex min-w-0 flex-col'>
+				<span className='truncate text-sm font-medium'>{label}</span>
+				{detail && <span className='text-muted truncate text-xs'>{detail}</span>}
+			</div>
+			{trailing}
+		</div>
+	);
+}
+
+/** One group of limits on a tinted tile, as grouped in the edit dialog. */
+type LimitGroupProps = {
+	title: string;
+	values: { label: string; value: string }[];
+};
+
+function LimitGroup({ title, values }: LimitGroupProps) {
+	return (
+		<section className='bg-surface-secondary flex min-w-0 flex-col gap-3 rounded-2xl p-3.5'>
+			<h3 className='text-muted text-sm font-semibold'>{title}</h3>
+			{values.map(({ label, value }) => (
+				<div key={label} className='flex min-w-0 flex-col'>
+					<span className='text-muted truncate text-sm'>{label}</span>
+					<span className='truncate font-medium tabular-nums'>{value}</span>
+				</div>
+			))}
+		</section>
+	);
+}
+
+type Protection = {
+	level: "Standard" | "Hardened";
+	detail: string;
+	confirmed: boolean;
+};
+
+/** Describes the script protection level in user terms; the runtime details are in the deployment docs. */
+function scriptProtection(health: InstallationHealth): Protection {
+	const { isolation, observedRuntime, state } = health.executor;
+
+	if (isolation === "hardened") {
+		if (observedRuntime === "gvisor") return { level: "Hardened", detail: "Confirmed by a live check", confirmed: true };
+		if (observedRuntime === "none") return { level: "Hardened", detail: "Turned on, but not in effect", confirmed: false };
+		if (observedRuntime === "unverified") return { level: "Hardened", detail: "Turned on, can't be confirmed automatically", confirmed: false };
+
+		return { level: "Hardened", detail: "Turned on, not checked yet", confirmed: false };
+	}
+
+	if (isolation === "degraded") return { level: "Standard", detail: "Scripts are paused until hardened protection is set up", confirmed: false };
+	if (isolation === "not_applicable" || state === "disabled") return { level: "Standard", detail: "Scripts are turned off", confirmed: true };
+
+	return { level: "Standard", detail: "Hardened protection is off", confirmed: true };
+}
+
+type Service = {
+	id: string;
+	name: string;
+	icon: ReactNode;
+	status: string;
+	detail: string;
+};
+
+function serviceTiles(health: InstallationHealth, smtpConfigured: boolean): Service[] {
+	const executorDetails: Record<InstallationHealth["executor"]["state"], string> = {
+		ready: "Scripts can run",
+		degraded: "Scripts run, but need a look",
+		not_ready: "Scripts can't run right now",
+		unavailable: "The script runner can't be reached",
+		disabled: "Turned off for this installation",
+	};
+
+	return [
+		{
+			id: "database",
+			name: "Database",
+			icon: <IconDatabase />,
+			status: "ready",
+			detail: "Connected",
+		},
+		{
+			id: "executor",
+			name: "Script execution",
+			icon: <IconCode />,
+			status: health.executor.state,
+			detail: executorDetails[health.executor.state],
+		},
+		{
+			id: "worker",
+			name: "Background delivery",
+			icon: <IconSend />,
+			status: health.worker === "recent" ? "ready" : "degraded",
+			detail: health.worker === "recent" ? "Ran recently" : "No recent activity",
+		},
+		{
+			id: "smtp",
+			name: "Email delivery",
+			icon: <IconMail />,
+			status: health.smtp === "ready" ? "ready" : smtpConfigured ? "not_ready" : "disabled",
+			detail: health.smtp === "ready" ? "Set up" : smtpConfigured ? "Email can't be sent right now" : "Not set up",
+		},
+	];
+}
+
 export default function InstallationPage() {
 	const { me } = useDashboard();
 
@@ -141,38 +293,39 @@ export default function InstallationPage() {
 
 	const [provider, setProvider] = useState<OAuthProvider>("google");
 	const [clientId, setClientId] = useState("");
+	const [clientIdError, setClientIdError] = useState("");
 	const [clientSecret, setClientSecret] = useState("");
 	const [options, setOptions] = useState<Partial<OAuthClient>>({});
-	const [editing, setEditing] = useState(false);
+	const [editing, setEditing] = useState<"new" | "edit" | null>(null);
 	const [removing, setRemoving] = useState<OAuthProvider | null>(null);
 	const [saving, setSaving] = useState(false);
-	const [actionError, setActionError] = useState("");
-	const [notice, setNotice] = useState("");
+	const [registrationSaving, setRegistrationSaving] = useState(false);
 
-	useFeedbackToast(actionError, notice, { error: "Installation settings error", success: "Installation settings saved" });
+	const settingsResource = useApiResource<InstallationSettings>(authorized ? "/installation/settings" : null);
+	const healthResource = useApiResource<InstallationHealth>(authorized ? "/health" : null);
 
-	const [revision, setRevision] = useState(0);
-	const [result, setResult] = useState<{ revision: number; settings: InstallationSettings; health: InstallationHealth } | null>(null);
-	const [failure, setFailure] = useState<{ revision: number; message: string } | null>(null);
+	const refreshSettings = settingsResource.refresh;
+	const refreshHealth = healthResource.refresh;
 
-	const data = authorized && result?.revision === revision ? result : null;
-	const error = failure?.revision === revision ? failure.message : "";
+	const data = settingsResource.data && healthResource.data ? { settings: settingsResource.data } : null;
+	const health = healthResource.data;
+	const loadError = (!settingsResource.data && settingsResource.error) || (!healthResource.data && healthResource.error) || null;
+	const error = loadError ? loadError.message || "Installation status could not be loaded" : "";
 
+	// Service health is checked again in the background; a failed check keeps the last result.
 	useEffect(() => {
 		if (!authorized) return;
-		let active = true;
-		Promise.all([api<InstallationSettings>("/installation/settings"), api<InstallationHealth>("/health")])
-			.then(([settings, health]) => {
-				if (active) setResult({ revision, settings, health });
-			})
-			.catch((cause) => {
-				if (active) setFailure({ revision, message: cause instanceof Error ? cause.message : "Installation status could not be loaded" });
-			});
+		const timer = window.setInterval(() => {
+			if (document.visibilityState === "visible") void refreshHealth();
+		}, HEALTH_INTERVAL_MS);
 
-		return () => {
-			active = false;
-		};
-	}, [authorized, revision]);
+		return () => window.clearInterval(timer);
+	}, [authorized, refreshHealth]);
+
+	function retry() {
+		void refreshSettings();
+		void refreshHealth();
+	}
 
 	const policyChanged = Boolean(policyDraft && data && Object.entries(policyDraft).some(([key, value]) => value !== data.settings.configuration.settings[key as keyof InstallationPolicy]));
 
@@ -182,7 +335,7 @@ export default function InstallationPage() {
 		if (!data || !policyDraft) return;
 		const valid = installationPolicySettings.safeParse(policyDraft);
 		if (!valid.success) {
-			setActionError("Enter valid values for each setting.");
+			notify.failed("Some values are out of range", { description: "Check the highlighted fields." });
 
 			return;
 		}
@@ -195,471 +348,471 @@ export default function InstallationPage() {
 		}
 
 		setPolicySaving(true);
-		setActionError("");
-		setNotice("");
 		try {
 			await api("/installation/settings", { method: "PUT", json: { version: policyVersion, settings: valid.data } });
 			setPolicyDraft(null);
 			setConfirmRetention(false);
-			setRevision((value) => value + 1);
-			setNotice("Installation settings saved.");
+			await refreshSettings();
 		} catch (cause) {
-			setActionError(cause instanceof Error ? cause.message : "Could not save installation settings");
+			notify.failed("Couldn't save installation settings", { description: cause instanceof Error ? cause.message : undefined, retry: () => void savePolicy() });
 		} finally {
 			setPolicySaving(false);
 		}
 	}
 
-	async function saveProvider(remove = false) {
+	async function saveProvider(remove?: OAuthProvider) {
 		if (!data) return;
+		if (!remove && !clientId.trim()) {
+			setClientIdError(provider === "tiktok" ? "Enter the client key." : "Enter the client ID.");
+
+			return;
+		}
+
 		setSaving(true);
-		setActionError("");
-		setNotice("");
 		try {
 			const oauth: Record<string, OAuthClient> = Object.fromEntries(Object.entries(data.settings.configuration.settings.oauth).map(([name, value]) => [name, { clientId: value!.clientId, ...providerOptions(value) }]));
-			if (remove && removing) delete oauth[removing];
+			if (remove) delete oauth[remove];
 			else oauth[provider] = { ...options, clientId, ...(clientSecret ? { clientSecret } : {}) };
 			await api("/installation/settings", { method: "PUT", json: { version: data.settings.configuration.version, settings: { oauth } } });
-			setEditing(false);
+			setEditing(null);
 			setRemoving(null);
 			setClientSecret("");
-			setRevision((value) => value + 1);
-			setNotice(remove ? "Sign-in provider removed." : "Sign-in provider saved.");
+			await refreshSettings();
 		} catch (cause) {
-			setActionError(cause instanceof Error ? cause.message : "Could not save the sign-in provider");
+			notify.failed(remove ? `Couldn't remove ${oauthProviderNames[remove]}` : "Couldn't save the sign-in provider", { description: cause instanceof Error ? cause.message : undefined });
+			if (remove) throw cause;
 		} finally {
 			setSaving(false);
 		}
 	}
 
+	async function saveRegistration(registrationPolicy: InstallationPolicy["registrationPolicy"]) {
+		if (!data || registrationPolicy === data.settings.configuration.settings.registrationPolicy) return;
+
+		setRegistrationSaving(true);
+		try {
+			await api("/installation/settings", { method: "PUT", json: { version: data.settings.configuration.version, settings: { registrationPolicy } } });
+			await refreshSettings();
+		} catch (cause) {
+			notify.failed("Couldn't change registration", { description: cause instanceof Error ? cause.message : undefined, retry: () => void saveRegistration(registrationPolicy) });
+		} finally {
+			setRegistrationSaving(false);
+		}
+	}
+
+	function openProvider(name: OAuthProvider | null) {
+		const value = name ? data?.settings.configuration.settings.oauth[name] : undefined;
+		setProvider(name ?? "google");
+		setOptions(providerOptions(value));
+		setClientId(value?.clientId ?? "");
+		setClientIdError("");
+		setClientSecret("");
+		setEditing(name ? "edit" : "new");
+	}
+
+	function editPolicy() {
+		if (!data) return;
+		setPolicyVersion(data.settings.configuration.version);
+		setPolicyDraft(installationPolicySettings.parse(Object.fromEntries(Object.keys(installationPolicySettings.shape).map((key) => [key, data.settings.configuration.settings[key as keyof InstallationPolicy]]))));
+		setConfirmRetention(false);
+	}
+
 	if (!authorized)
 		return (
 			<Page title='Installation'>
-				<NoAccessState title='Installation access is restricted' description='You need permission to manage installation settings to see this page.' />
+				<NoAccessState title='Installation access is restricted' description='Ask an instance owner for permission to manage installation settings.' />
 			</Page>
 		);
 
-	const services = data
-		? [
-				{
-					id: "database",
-					name: "Database",
-					label: "Available",
-					color: "success" as const,
-				},
-				{
-					id: "executor",
-					name: "Script execution",
-					label: data.health.executor.state === "ready" ? "Ready" : data.health.executor.state === "not_ready" ? "Not working" : data.health.executor.state === "degraded" ? "Needs attention" : data.health.executor.state === "disabled" ? "Turned off" : "Unavailable",
-					color: data.health.executor.state === "ready" ? ("success" as const) : data.health.executor.state === "disabled" ? ("default" as const) : ("warning" as const),
-				},
-				{
-					id: "worker",
-					name: "Background delivery",
-					label: data.health.worker === "recent" ? "Active" : "No recent activity",
-					color: data.health.worker === "recent" ? ("success" as const) : ("warning" as const),
-				},
-				{
-					id: "smtp",
-					name: "Email delivery",
-					label: data.health.smtp === "ready" ? "Working" : "Not working",
-					color: data.health.smtp === "ready" ? ("success" as const) : ("warning" as const),
-				},
-			]
-		: [];
+	const configured = data?.settings.configuration.settings;
+	const providers = configured ? (Object.entries(configured.oauth) as [OAuthProvider, NonNullable<(typeof configured.oauth)[OAuthProvider]>][]) : [];
+	const protection = health ? scriptProtection(health) : null;
 
 	return (
 		<Page
 			title='Installation'
-			description='Check the status and settings of this installation. Credentials stay private.'
-			actions={
-				<Button variant='secondary' onPress={() => setRevision((value) => value + 1)}>
-					<IconRefresh aria-hidden='true' size={18} />
-					Refresh
-				</Button>
+			meta={
+				health && (
+					<>
+						<StatusChip domain='live' status='connected' dot />
+						<RefreshHint isRefreshing={settingsResource.isRefreshing} />
+					</>
+				)
 			}
 		>
 			{error ? (
-				<ErrorState title='Installation status is unavailable.' description={error} onRetry={() => setRevision((value) => value + 1)} />
-			) : !data ? (
+				<ErrorState title='Installation status is unavailable.' description={error} onRetry={retry} />
+			) : !data || !health || !configured || !protection ? (
 				<LoadingState label='Loading installation' />
 			) : (
-				<>
-					<PageSection card icon={<IconHeartbeat size={20} />} title='Service health' description={`Last checked ${new Date(data.health.checkedAt).toLocaleString()}. A working status does not guarantee that every delivery will succeed.`}>
-						<Table>
-							<Table.ScrollContainer>
-								<Table.Content aria-label='Service health' className='w-full min-w-80'>
-									<Table.Header>
-										<Table.Column isRowHeader>Service</Table.Column>
-										<Table.Column>Status</Table.Column>
-									</Table.Header>
-									<Table.Body>
-										{services.map((service) => (
-											<Table.Row id={service.id} key={service.id}>
-												<Table.Cell>{service.name}</Table.Cell>
-												<Table.Cell>
-													<Chip color={service.color} size='sm' variant='soft'>
-														{service.label}
-													</Chip>
-												</Table.Cell>
-											</Table.Row>
-										))}
-									</Table.Body>
-								</Table.Content>
-							</Table.ScrollContainer>
-						</Table>
-					</PageSection>
-					{unsavedDialog}
-					<Modal.Backdrop
-						isOpen={policyDraft !== null}
-						onOpenChange={(open) => {
-							if (!open && !policySaving) {
-								setPolicyDraft(null);
-								setConfirmRetention(false);
+				<BentoGrid>
+					<BentoGrid.Item span={8}>
+						<InfoCard
+							title='Service health'
+							icon={<IconHeartbeat aria-hidden='true' />}
+							meta={
+								<>
+									Checked <RelativeTime value={health.checkedAt} />
+								</>
 							}
-						}}
-					>
-						<Modal.Container placement='center'>
-							<Modal.Dialog aria-label={confirmRetention ? "Delete old event history?" : "Edit installation settings"} className='sm:max-w-2xl'>
-								<Modal.CloseTrigger />
-								<Modal.Header>
-									<Modal.Heading>{confirmRetention ? "Delete old event history?" : "Edit installation settings"}</Modal.Heading>
-								</Modal.Header>
-								<Modal.Body className='flex flex-col gap-6'>
-									{policyDraft &&
-										(confirmRetention ? (
-											<p>Completed events older than {policyDraft.eventRetentionDays} days will be permanently deleted. Deliveries that are still waiting are kept. Deleted events cannot be recovered.</p>
-										) : (
-											<>
-												<Select variant='secondary' aria-label='Registration policy' value={policyDraft.registrationPolicy} onChange={(key) => setPolicyDraft((old) => old && { ...old, registrationPolicy: String(key) as InstallationPolicy["registrationPolicy"] })}>
-													<Label>Registration</Label>
-													<Select.Trigger>
-														<Select.Value />
-														<Select.Indicator />
-													</Select.Trigger>
-													<Select.Popover>
-														<ListBox>
-															<ListBox.Item id='invite_only' textValue='Invitation only'>
-																Invitation only
-																<ListBox.ItemIndicator />
-															</ListBox.Item>
-															<ListBox.Item id='organization' textValue='Open sign-up'>
-																Open sign-up
-																<ListBox.ItemIndicator />
-															</ListBox.Item>
-														</ListBox>
-													</Select.Popover>
-													<Description>Open sign-up lets anyone with a verified email create their own organization.</Description>
-												</Select>
-												{policyGroups.map((group) => (
-													<section key={group.title} className='flex flex-col gap-3'>
-														<h3 className='font-semibold'>{group.title}</h3>
-														<div className='grid gap-4 sm:grid-cols-2'>
-															{group.fields.map(({ key, label, min, max, unit, description }) => (
-																<NumberField key={key} variant='secondary' isRequired value={(policyDraft[key] as number) / unit} minValue={min / unit} maxValue={max / unit} formatOptions={{ maximumFractionDigits: 3 }} onChange={(value) => setPolicyDraft((old) => old && { ...old, [key]: Number.isNaN(value) ? value : Math.round(value * unit) })}>
-																	<Label>{label}</Label>
-																	<NumberField.Group>
-																		<NumberField.DecrementButton />
-																		<NumberField.Input />
-																		<NumberField.IncrementButton />
-																	</NumberField.Group>
-																	{description && <Description>{description}</Description>}
-																	<FieldError />
-																</NumberField>
-															))}
-														</div>
-													</section>
-												))}
-											</>
-										))}
-								</Modal.Body>
-								<DialogFooter
-									busy={policySaving}
-									isDisabled={!policyChanged}
-									variant={confirmRetention ? "danger" : "primary"}
-									cancelLabel={confirmRetention ? "Back to settings" : "Cancel"}
-									submitLabel={confirmRetention ? "Save and delete old events" : "Save settings"}
-									onCancel={() => {
-										if (confirmRetention) setConfirmRetention(false);
-										else setPolicyDraft(null);
-									}}
-									onSubmit={() => void savePolicy()}
-								/>
-							</Modal.Dialog>
-						</Modal.Container>
-					</Modal.Backdrop>
-					<PageSection card icon={<IconShieldLock size={20} />} title='Script execution' description='How strongly your scripts are kept apart from the rest of the system.'>
-						<dl className='grid gap-4 sm:grid-cols-2'>
-							<div>
-								<dt className='text-muted'>Protection level</dt>
-								<dd>{isolationLabels[data.settings.executorMode] ?? "Standard"}</dd>
-							</div>
-							{data.health.executor.observedRuntime ? (
-								<div>
-									<dt className='text-muted'>Runtime check</dt>
-									<dd>{observedLabels[data.health.executor.observedRuntime] ?? "Not confirmed"}</dd>
-								</div>
-							) : null}
-						</dl>
-					</PageSection>
+						>
+							<ul aria-label='Service health' className='grid min-w-0 flex-1 gap-2.5 sm:grid-cols-2'>
+								{serviceTiles(health, data.settings.smtpConfigured).map((service) => (
+									<li key={service.id} className='bg-surface-secondary flex min-w-0 items-center gap-3 rounded-2xl px-3 py-3'>
+										<span className='bg-surface text-muted flex size-9 shrink-0 items-center justify-center rounded-xl [&>svg]:size-5' aria-hidden='true'>
+											{service.icon}
+										</span>
+										<div className='flex min-w-0 flex-1 flex-col'>
+											<span className='truncate text-sm font-medium'>{service.name}</span>
+											<span className='text-muted truncate text-xs'>{service.detail}</span>
+										</div>
+										<StatusChip domain='service' status={service.status} dot />
+									</li>
+								))}
+							</ul>
+						</InfoCard>
+					</BentoGrid.Item>
 
-					<PageSection
-						card
-						icon={<IconLogin size={20} />}
-						title='Sign-in providers'
-						description='Email-code sign-in stays available.'
-						actions={
-							<Button
-								variant='secondary'
-								onPress={() => {
-									setProvider("google");
-									setOptions({});
-									setClientId("");
-									setClientSecret("");
-									setEditing(true);
-								}}
-							>
-								<IconPlus size={16} />
-								Add provider
-							</Button>
-						}
-					>
-						{Object.keys(data.settings.configuration.settings.oauth).length === 0 ? (
-							<EmptyState bare title='No sign-in providers added.' description='Add a provider to let people sign in with an existing account.' />
-						) : (
-							<Table>
-								<Table.ScrollContainer>
-									<Table.Content aria-label='Sign-in providers'>
-										<Table.Header>
-											<Table.Column isRowHeader>Provider</Table.Column>
-											<Table.Column>Client ID</Table.Column>
-											<Table.Column className='text-right'>Actions</Table.Column>
-										</Table.Header>
-										<Table.Body>
-											{Object.entries(data.settings.configuration.settings.oauth).map(([name, value]) => (
-												<Table.Row key={name} id={name}>
-													<Table.Cell>{oauthProviderNames[name as OAuthProvider]}</Table.Cell>
-													<Table.Cell className='max-w-64 truncate'>{value?.clientId}</Table.Cell>
-													<Table.Cell>
-														<div className='flex justify-end gap-2'>
-															<Button
-																isIconOnly
-																variant='ghost'
-																aria-label={"Edit " + name}
-																onPress={() => {
-																	setProvider(name as OAuthProvider);
-																	setOptions(providerOptions(value));
-																	setClientId(value?.clientId ?? "");
-																	setClientSecret("");
-																	setEditing(true);
-																}}
-															>
-																<IconPencil size={16} />
-															</Button>
-															<Button isIconOnly variant='danger-soft' aria-label={"Remove " + name} onPress={() => setRemoving(name as OAuthProvider)}>
-																<IconTrash size={16} />
-															</Button>
-														</div>
-													</Table.Cell>
-												</Table.Row>
-											))}
-										</Table.Body>
-									</Table.Content>
-								</Table.ScrollContainer>
-							</Table>
-						)}
-					</PageSection>
-					<Modal.Backdrop
-						isOpen={editing}
-						onOpenChange={(open) => {
-							if (!saving) {
-								setEditing(open);
-								if (!open) setClientSecret("");
-							}
-						}}
-					>
-						<Modal.Container placement='center'>
-							<Modal.Dialog className='sm:max-w-lg'>
-								<Modal.CloseTrigger />
-								<Modal.Header>
-									<Modal.Heading>Sign-in provider</Modal.Heading>
-								</Modal.Header>
-								<Modal.Body className='flex flex-col gap-4'>
-									<Select
-										variant='secondary'
-										aria-label='Provider'
-										value={provider}
-										onChange={(key) => {
-											const name = String(key) as OAuthProvider;
-											setProvider(name);
-											setOptions(providerOptions(data.settings.configuration.settings.oauth[name]));
-											setClientId(data.settings.configuration.settings.oauth[name]?.clientId ?? "");
-											setClientSecret("");
-										}}
-									>
-										<Label>Provider</Label>
-										<Select.Trigger>
-											<Select.Value />
-											<Select.Indicator />
-										</Select.Trigger>
-										<Select.Popover>
-											<ListBox>
-												{Object.entries(oauthProviderNames).map(([id, name]) => (
-													<ListBox.Item key={id} id={id} textValue={name}>
-														{name}
-														<ListBox.ItemIndicator />
-													</ListBox.Item>
-												))}
-											</ListBox>
-										</Select.Popover>
-									</Select>
-									<TextField value={clientId} onChange={setClientId} isRequired>
-										<Label>{provider === "tiktok" ? "Client key" : "Client ID"}</Label>
-										<Input variant='secondary' />
-									</TextField>
-									{(provider === "cognito"
-										? [
-												["domain", "Cognito domain"],
-												["region", "AWS region"],
-												["userPoolId", "User pool ID"],
-											]
-										: provider === "microsoft"
-											? [["tenantId", "Tenant ID"]]
-											: []
-									).map(([key, label]) => (
-										<TextField key={key} value={String(options[key as keyof OAuthClient] ?? "")} onChange={(value) => setOptions((old) => ({ ...old, [key]: value || undefined }))} isRequired={provider === "cognito"}>
-											<Label>{label}</Label>
-											<Input variant='secondary' />
-										</TextField>
+					<BentoGrid.Item span={4}>
+						<InfoCard title='Script protection' icon={<IconShieldLock aria-hidden='true' />} className={protection.confirmed ? undefined : "border-warning border"}>
+							<div className='flex min-w-0 items-center gap-3'>
+								<span className={cn("flex size-11 shrink-0 items-center justify-center rounded-2xl [&>svg]:size-5", protection.confirmed ? "bg-success-soft text-success" : "bg-warning-soft text-warning")} aria-hidden='true'>
+									<IconShieldLock />
+								</span>
+								<div className='flex min-w-0 flex-col'>
+									<span className='text-xl font-semibold'>{protection.level}</span>
+									<span className={cn("text-sm", protection.confirmed ? "text-muted" : "text-warning")}>{protection.detail}</span>
+								</div>
+							</div>
+
+							<div className='mt-auto flex min-w-0 flex-col gap-2'>
+								<div role='img' aria-label={`Protection level: ${protection.level}`} className='bg-surface-secondary grid grid-cols-2 gap-1 rounded-xl p-1 text-center text-xs font-medium'>
+									{["Standard", "Hardened"].map((level) => (
+										<span key={level} className={cn("rounded-lg px-2 py-1.5", level === protection.level ? "bg-surface text-foreground shadow-sm" : "text-muted")}>
+											{level}
+										</span>
 									))}
-									{(provider === "paypal" || provider === "salesforce") && (
-										<Select variant='secondary' aria-label='Environment' value={options.environment ?? (provider === "paypal" ? "sandbox" : "production")} onChange={(key) => setOptions((old) => ({ ...old, environment: String(key) as OAuthClient["environment"] }))}>
-											<Label>Environment</Label>
+								</div>
+								<Link href={PROTECTION_DOCS_URL} target='_blank' rel='noreferrer' className='text-sm'>
+									How script protection works
+									<Link.Icon />
+								</Link>
+							</div>
+						</InfoCard>
+					</BentoGrid.Item>
+
+					<BentoGrid.Item span={4}>
+						<InfoCard title='Sign-in and registration' icon={<IconLogin aria-hidden='true' />}>
+							<div className='divide-separator flex min-w-0 flex-col divide-y'>
+								<SettingRow
+									label='Registration'
+									trailing={
+										<Select variant='secondary' aria-label='Registration' className='w-40 shrink-0' value={configured.registrationPolicy} isDisabled={registrationSaving} onChange={(key) => void saveRegistration(String(key) as InstallationPolicy["registrationPolicy"])}>
 											<Select.Trigger>
 												<Select.Value />
 												<Select.Indicator />
 											</Select.Trigger>
 											<Select.Popover>
 												<ListBox>
-													{["sandbox", provider === "paypal" ? "live" : "production"].map((name) => (
-														<ListBox.Item key={name} id={name}>
-															{name === "sandbox" ? "Sandbox" : name === "live" ? "Live" : "Production"}
-															<ListBox.ItemIndicator />
-														</ListBox.Item>
-													))}
+													<ListBox.Item id='invite_only' textValue='Invitation only'>
+														Invitation only
+														<ListBox.ItemIndicator />
+													</ListBox.Item>
+													<ListBox.Item id='organization' textValue='Open sign-up'>
+														Open sign-up
+														<ListBox.ItemIndicator />
+													</ListBox.Item>
 												</ListBox>
 											</Select.Popover>
 										</Select>
-									)}
-									<TextField value={clientSecret} onChange={setClientSecret}>
-										<Label>Client secret</Label>
-										<Input type='password' variant='secondary' autoComplete='new-password' placeholder={data.settings.configuration.settings.oauth[provider]?.secretConfigured ? "Leave blank to keep the saved secret" : "Enter the application secret"} />
-									</TextField>
-									<div>
-										<Label>Redirect address</Label>
-										<code className='bg-field block overflow-x-auto rounded-lg p-3'>
-											{typeof window === "undefined" ? "" : window.location.origin}/api/auth/callback/{provider}
-										</code>
-										<p className='text-muted mt-1 text-sm'>Add this address to the provider&apos;s application settings.</p>
-									</div>
-								</Modal.Body>
-								<DialogFooter busy={saving} isDisabled={!clientId.trim()} submitLabel='Save provider' onSubmit={() => void saveProvider()} />
-							</Modal.Dialog>
-						</Modal.Container>
-					</Modal.Backdrop>
-					<AlertDialog
-						isOpen={removing !== null}
-						onOpenChange={(open) => {
-							if (!open && !saving) setRemoving(null);
-						}}
-					>
-						<AlertDialog.Backdrop isKeyboardDismissDisabled={false}>
-							<AlertDialog.Container size='sm'>
-								<AlertDialog.Dialog>
-									<AlertDialog.Header>
-										<AlertDialog.Icon status='danger' />
-										<AlertDialog.Heading>Remove sign-in provider?</AlertDialog.Heading>
-									</AlertDialog.Header>
-									<AlertDialog.Body>Email-code and passkey sign-in remain available.</AlertDialog.Body>
-									<AlertDialog.Footer>
-										<Button variant='secondary' slot='close'>
-											Cancel
-										</Button>
-										<Button variant='danger' isPending={saving} onPress={() => void saveProvider(true)}>
-											Remove provider
-										</Button>
-									</AlertDialog.Footer>
-								</AlertDialog.Dialog>
-							</AlertDialog.Container>
-						</AlertDialog.Backdrop>
-					</AlertDialog>
-					<PageSection
-						card
-						icon={<IconAdjustments size={20} />}
-						title='Configuration'
-						description='Settings apply to all workspaces and projects.'
-						actions={
-							<Button
-								variant='secondary'
-								onPress={() => {
-									if (data) {
-										setPolicyVersion(data.settings.configuration.version);
-										setPolicyDraft(installationPolicySettings.parse(Object.fromEntries(Object.keys(installationPolicySettings.shape).map((key) => [key, data.settings.configuration.settings[key as keyof InstallationPolicy]]))));
-										setConfirmRetention(false);
 									}
+								/>
+								<SettingRow
+									label='Email code'
+									detail={`${pluralize(configured.otpRequestLimit, "request")} per 5 minutes`}
+									trailing={
+										<Chip size='sm' variant='soft'>
+											Always on
+										</Chip>
+									}
+								/>
+								<SettingRow
+									label='Passkeys'
+									trailing={
+										<Chip size='sm' variant='soft'>
+											Always on
+										</Chip>
+									}
+								/>
+								<div className='flex min-w-0 flex-col gap-2 pb-1'>
+									<SettingRow
+										label='Sign-in providers'
+										detail={providers.length === 0 ? "None added" : undefined}
+										trailing={
+											<Button size='sm' variant='secondary' className='shrink-0' onPress={() => openProvider(null)}>
+												<IconPlus size={16} aria-hidden='true' />
+												Add provider
+											</Button>
+										}
+									/>
+									{providers.length > 0 && (
+										<ResourceTable
+											label='Sign-in providers'
+											rows={providers}
+											getId={([name]) => name}
+											columns={[
+												{
+													id: "provider",
+													label: "Provider",
+													width: 130,
+													render: ([name]) => <span className='truncate font-medium'>{oauthProviderNames[name]}</span>,
+												},
+												{
+													id: "client",
+													label: "Client ID",
+													render: ([, value]) => <CopyableValue value={value.clientId} label='Client ID' tail={6} />,
+												},
+											]}
+											renderMenu={([name]) => (
+												<RowMenu
+													label={"Actions for " + oauthProviderNames[name]}
+													items={[
+														{
+															id: "edit",
+															label: "Edit provider",
+															icon: <IconPencil />,
+															onAction: () => openProvider(name),
+														},
+														{
+															id: "remove",
+															label: "Remove provider",
+															danger: true,
+															onAction: () => setRemoving(name),
+														},
+													]}
+												/>
+											)}
+											mobile={([name, value]) => ({ title: oauthProviderNames[name], detail: value.clientId })}
+										/>
+									)}
+								</div>
+							</div>
+						</InfoCard>
+					</BentoGrid.Item>
+
+					<BentoGrid.Item span={8}>
+						<InfoCard
+							title='Limits and retention'
+							icon={<IconAdjustments aria-hidden='true' />}
+							action={
+								<Button size='sm' variant='secondary' onPress={editPolicy}>
+									<IconPencil size={16} aria-hidden='true' />
+									Edit
+								</Button>
+							}
+						>
+							<div className='grid min-w-0 flex-1 gap-2.5 sm:grid-cols-3'>
+								<LimitGroup
+									title='Incoming requests'
+									values={[
+										{ label: "Maximum request size", value: kilobytes(data.settings.limits.body) },
+										{ label: "Maximum size of request details", value: kilobytes(data.settings.limits.headers) },
+									]}
+								/>
+								<LimitGroup
+									title='Time limits'
+									values={[
+										{ label: "Time to accept a request", value: seconds(data.settings.deadlines.ingressMs) },
+										{ label: "Time to process an event", value: seconds(data.settings.deadlines.processingMs) },
+										{ label: "Time to wait for a reply", value: seconds(data.settings.deadlines.httpMs) },
+									]}
+								/>
+								<LimitGroup
+									title='Delivery and history'
+									values={[
+										{ label: "Default delivery attempts", value: formatNumber(configured.maxAttempts) },
+										{ label: "Keep completed events", value: data.settings.eventRetentionDays === 0 ? "Forever" : pluralize(data.settings.eventRetentionDays, "day") },
+									]}
+								/>
+							</div>
+						</InfoCard>
+					</BentoGrid.Item>
+				</BentoGrid>
+			)}
+
+			{unsavedDialog}
+
+			<Modal.Backdrop
+				isOpen={policyDraft !== null}
+				onOpenChange={(open) => {
+					if (!open && !policySaving) {
+						setPolicyDraft(null);
+						setConfirmRetention(false);
+					}
+				}}
+			>
+				<Modal.Container placement='center'>
+					<Modal.Dialog aria-label={confirmRetention ? "Delete old event history?" : "Edit installation settings"} className='sm:max-w-2xl'>
+						<Modal.CloseTrigger />
+						<Modal.Header>
+							<Modal.Heading>{confirmRetention ? "Delete old event history?" : "Edit installation settings"}</Modal.Heading>
+						</Modal.Header>
+						<Modal.Body className='flex flex-col gap-6'>
+							{policyDraft &&
+								(confirmRetention ? (
+									<p>Completed events older than {policyDraft.eventRetentionDays} days will be permanently deleted. Deliveries that are still waiting are kept. Deleted events cannot be recovered.</p>
+								) : (
+									<>
+										{policyGroups.map((group) => (
+											<section key={group.title} className='flex flex-col gap-3'>
+												<h3 className='font-semibold'>{group.title}</h3>
+												<div className='grid gap-4 sm:grid-cols-2'>
+													{group.fields.map(({ key, label, min, max, unit, description }) => (
+														<NumberField key={key} variant='secondary' isRequired value={(policyDraft[key] as number) / unit} minValue={min / unit} maxValue={max / unit} formatOptions={{ maximumFractionDigits: 3 }} onChange={(value) => setPolicyDraft((old) => old && { ...old, [key]: Number.isNaN(value) ? value : Math.round(value * unit) })}>
+															<Label>{label}</Label>
+															<NumberField.Group>
+																<NumberField.DecrementButton />
+																<NumberField.Input />
+																<NumberField.IncrementButton />
+															</NumberField.Group>
+															{description && <Description>{description}</Description>}
+															<FieldError />
+														</NumberField>
+													))}
+												</div>
+											</section>
+										))}
+									</>
+								))}
+						</Modal.Body>
+						<DialogFooter
+							busy={policySaving}
+							isDisabled={!policyChanged}
+							variant={confirmRetention ? "danger" : "primary"}
+							cancelLabel={confirmRetention ? "Back to settings" : "Cancel"}
+							submitLabel={confirmRetention ? "Save and delete old events" : "Save settings"}
+							onCancel={() => {
+								if (confirmRetention) setConfirmRetention(false);
+								else setPolicyDraft(null);
+							}}
+							onSubmit={() => void savePolicy()}
+						/>
+					</Modal.Dialog>
+				</Modal.Container>
+			</Modal.Backdrop>
+
+			<Modal.Backdrop
+				isOpen={editing !== null}
+				onOpenChange={(open) => {
+					if (!saving && !open) {
+						setEditing(null);
+						setClientSecret("");
+					}
+				}}
+			>
+				<Modal.Container placement='auto'>
+					<Modal.Dialog className='w-full sm:max-w-lg'>
+						<Modal.CloseTrigger />
+						<Modal.Header>
+							<Modal.Heading>{editing === "edit" ? `Edit ${oauthProviderNames[provider]}` : "Add sign-in provider"}</Modal.Heading>
+						</Modal.Header>
+						<Modal.Body className='flex flex-col gap-4'>
+							<Select
+								variant='secondary'
+								aria-label='Provider'
+								value={provider}
+								isDisabled={editing === "edit"}
+								onChange={(key) => {
+									const name = String(key) as OAuthProvider;
+									setProvider(name);
+									setOptions(providerOptions(configured?.oauth[name]));
+									setClientId(configured?.oauth[name]?.clientId ?? "");
+									setClientIdError("");
+									setClientSecret("");
 								}}
 							>
-								<IconPencil size={16} />
-								Edit settings
-							</Button>
-						}
-					>
-						<dl className='grid gap-4 sm:grid-cols-2'>
-							<div>
-								<dt className='text-muted'>Email delivery</dt>
-								<dd>{data.settings.smtpConfigured ? "Set up" : "Not set up"}</dd>
+								<Label>Provider</Label>
+								<Select.Trigger>
+									<Select.Value />
+									<Select.Indicator />
+								</Select.Trigger>
+								<Select.Popover>
+									<ListBox>
+										{Object.entries(oauthProviderNames).map(([id, name]) => (
+											<ListBox.Item key={id} id={id} textValue={name}>
+												{name}
+												<ListBox.ItemIndicator />
+											</ListBox.Item>
+										))}
+									</ListBox>
+								</Select.Popover>
+							</Select>
+							<TextField
+								value={clientId}
+								onChange={(value) => {
+									setClientId(value);
+									setClientIdError("");
+								}}
+								isInvalid={Boolean(clientIdError)}
+							>
+								<Label>{provider === "tiktok" ? "Client key" : "Client ID"}</Label>
+								<Input variant='secondary' />
+								<FieldError>{clientIdError}</FieldError>
+							</TextField>
+							{(provider === "cognito"
+								? [
+										["domain", "Cognito domain"],
+										["region", "AWS region"],
+										["userPoolId", "User pool ID"],
+									]
+								: provider === "microsoft"
+									? [["tenantId", "Tenant ID"]]
+									: []
+							).map(([key, label]) => (
+								<TextField key={key} value={String(options[key as keyof OAuthClient] ?? "")} onChange={(value) => setOptions((old) => ({ ...old, [key]: value || undefined }))}>
+									<Label>{label}</Label>
+									<Input variant='secondary' />
+								</TextField>
+							))}
+							{(provider === "paypal" || provider === "salesforce") && (
+								<Select variant='secondary' aria-label='Environment' value={options.environment ?? (provider === "paypal" ? "sandbox" : "production")} onChange={(key) => setOptions((old) => ({ ...old, environment: String(key) as OAuthClient["environment"] }))}>
+									<Label>Environment</Label>
+									<Select.Trigger>
+										<Select.Value />
+										<Select.Indicator />
+									</Select.Trigger>
+									<Select.Popover>
+										<ListBox>
+											{["sandbox", provider === "paypal" ? "live" : "production"].map((name) => (
+												<ListBox.Item key={name} id={name}>
+													{name === "sandbox" ? "Sandbox" : name === "live" ? "Live" : "Production"}
+													<ListBox.ItemIndicator />
+												</ListBox.Item>
+											))}
+										</ListBox>
+									</Select.Popover>
+								</Select>
+							)}
+							<TextField value={clientSecret} onChange={setClientSecret}>
+								<Label>Client secret</Label>
+								<Input type='password' variant='secondary' autoComplete='new-password' placeholder={configured?.oauth[provider]?.secretConfigured ? "Leave blank to keep the saved secret" : "Enter the application secret"} />
+							</TextField>
+							<div className='flex min-w-0 flex-col gap-1'>
+								<Label>Redirect address</Label>
+								<p className='text-muted text-sm'>Add this address to the provider&apos;s application settings.</p>
+								<div className='bg-surface-secondary flex min-w-0 items-center rounded-xl px-3 py-2'>
+									<CopyableValue value={`${typeof window === "undefined" ? "" : window.location.origin}/api/auth/callback/${provider}`} label='Redirect address' tail={16} className='flex-1' />
+								</div>
 							</div>
-							<div>
-								<dt className='text-muted'>Keep completed events</dt>
-								<dd>{data.settings.eventRetentionDays === 0 ? "Forever" : `${data.settings.eventRetentionDays.toLocaleString()} days`}</dd>
-							</div>
-							<div>
-								<dt className='text-muted'>Registration</dt>
-								<dd>{data.settings.registrationPolicy === "invite_only" ? "Invitation only" : "Open sign-up"}</dd>
-							</div>
+						</Modal.Body>
+						<DialogFooter busy={saving} submitLabel='Save provider' onCancel={() => setEditing(null)} onSubmit={() => void saveProvider()} />
+					</Modal.Dialog>
+				</Modal.Container>
+			</Modal.Backdrop>
 
-							<div>
-								<dt className='text-muted'>Maximum request size</dt>
-								<dd>{kilobytes(data.settings.limits.body)}</dd>
-							</div>
-							<div>
-								<dt className='text-muted'>Maximum size of request details</dt>
-								<dd>{kilobytes(data.settings.limits.headers)}</dd>
-							</div>
-							<div>
-								<dt className='text-muted'>Time to accept a request</dt>
-								<dd>{seconds(data.settings.deadlines.ingressMs)}</dd>
-							</div>
-							<div>
-								<dt className='text-muted'>Time to process an event</dt>
-								<dd>{seconds(data.settings.deadlines.processingMs)}</dd>
-							</div>
-							<div>
-								<dt className='text-muted'>Time to wait for a reply</dt>
-								<dd>{seconds(data.settings.deadlines.httpMs)}</dd>
-							</div>
-							<div>
-								<dt className='text-muted'>Default delivery attempts</dt>
-								<dd>{data.settings.configuration.settings.maxAttempts}</dd>
-							</div>
-							<div>
-								<dt className='text-muted'>Sign-in code requests per five minutes</dt>
-								<dd>{data.settings.configuration.settings.otpRequestLimit}</dd>
-							</div>
-						</dl>
-					</PageSection>
-				</>
-			)}
+			<ConfirmDialog isOpen={removing !== null} onClose={() => setRemoving(null)} title={`Remove ${removing ? oauthProviderNames[removing] : ""} sign-in?`} confirmLabel='Remove provider' onConfirm={() => (removing ? saveProvider(removing) : undefined)}>
+				People can no longer sign in with {removing ? oauthProviderNames[removing] : "this provider"}. Email codes and passkeys keep working.
+			</ConfirmDialog>
 		</Page>
 	);
 }

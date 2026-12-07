@@ -1,18 +1,27 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { Button, Chip, Dropdown, FieldError, Input, Label, ListBox, Modal, Switch, Table, TextArea, TextField } from "@heroui/react";
-import { IconShield, IconFilter, IconGauge, IconArrowDown, IconArrowUp, IconArrowUpRight, IconFlask, IconGripVertical, IconPencil, IconPlus, IconTrash } from "@tabler/icons-react";
-import { api } from "@lib/api-client";
-import { useFeedbackToast } from "@lib/feedback";
-import { useUnsavedChanges } from "@components/unsaved-changes";
+import { Button, Card, Chip, CloseButton, Drawer, Dropdown, FieldError, Input, Label, ListBox, Modal, NumberField, Switch, Table, TextField, Tooltip } from "@heroui/react";
+import { IconChevronRight, IconFilter, IconFlask, IconGauge, IconGripVertical, IconLock, IconPlus, IconTemplate } from "@tabler/icons-react";
 import { Page } from "@components/ui/page-header";
 import { PageSection } from "@components/ui/page-section";
-import { EmptyState, ErrorState, LoadingState } from "@components/ui/page-state";
-import { ConditionBuilder, RuleNumber, RuleSelect } from "@components/request-condition-builder";
+import { ErrorState, LoadingState } from "@components/ui/page-state";
+import { ProblemAlert } from "@components/ui/problem-alert";
+import { RowMenu } from "@components/ui/row-menu";
+import { ConfirmDialog } from "@components/ui/confirm-dialog";
+import { OptionCards } from "@components/ui/option-cards";
+import { DialogFooter } from "@components/ui/dialog-form";
 import { useTableReorder } from "@components/ui/use-table-reorder";
-import { ingressPolicy, ingressRule, ingressRateRule, filterTemplates, formatCondition, newConditionGroup, protectionTestInput, type IngressPolicy, type IngressRule, type IngressRateRule, type ProtectionScope } from "@contracts/ingress-policy";
+import { ConditionBuilder, RuleNumber, RuleSelect } from "@components/request-condition-builder";
+import { InheritedHeading, ScopeIcon, ScopeName, scopeNouns, useScopeLineage, type SettingsScopeType } from "@components/scoped-settings";
+import { api } from "@lib/api-client";
+import { useApiResource } from "@lib/use-api-resource";
+import { RefreshHint } from "@components/ui/refresh-hint";
+import { notify } from "@lib/feedback";
+import { cn } from "@lib/cn";
+import { formatNumber, pluralize } from "@lib/format";
+import { ingressRule, ingressRateRule, filterTemplates, formatCondition, newConditionGroup, protectionTestInput, type IngressPolicy, type IngressRule, type IngressRateRule, type ProtectionScope } from "@contracts/ingress-policy";
 
 type Inherited = {
 	scope: ProtectionScope;
@@ -24,6 +33,7 @@ type Inherited = {
 	rateLimits: Pick<IngressRateRule, "id" | "name" | "enabled">[];
 	editable: boolean;
 };
+
 type Snapshot = {
 	scope: ProtectionScope;
 	name: string;
@@ -31,6 +41,7 @@ type Snapshot = {
 	policy: IngressPolicy;
 	inherited: Inherited[];
 };
+
 type TestResult = {
 	blocked: boolean;
 	results: {
@@ -41,104 +52,150 @@ type TestResult = {
 	}[];
 };
 
+type Editor = { kind: "filter"; value: IngressRule; isNew: boolean } | { kind: "rate"; value: IngressRateRule; isNew: boolean } | { kind: "templates" };
+
 const plural = {
 	organization: "organizations",
 	workspace: "workspaces",
 	project: "projects",
 	endpoint: "endpoints",
 };
-const scopeLabels = {
-	organization: "Organization",
-	workspace: "Workspace",
-	project: "Project",
-	endpoint: "Ingress route",
-};
+
 const algorithms = [
 	{ key: "token_bucket", label: "Token bucket" },
 	{ key: "rolling", label: "Rolling window" },
 	{ key: "fixed", label: "Fixed window" },
 ];
 
-export function RequestProtection({ scope }: { scope: ProtectionScope }) {
-	const [saved, setSaved] = useState<Snapshot | null>(null);
-	const [policy, setPolicy] = useState<IngressPolicy>(ingressPolicy.parse({}));
-	const [editor, setEditor] = useState<"rule" | "rate" | "templates" | "test" | null>(null);
-	const [rule, setRule] = useState<IngressRule | null>(null);
-	const [rate, setRate] = useState<IngressRateRule | null>(null);
+const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+
+function protectionHref(scope: ProtectionScope, projectId?: string) {
+	if (scope.type === "endpoint") return projectId ? `/projects/${projectId}/routes/${scope.id}/protection` : undefined;
+
+	return "/" + plural[scope.type] + "/" + scope.id + "/protection";
+}
+
+function rateSummary(rule: Pick<IngressRateRule, "requests" | "windowSeconds" | "algorithm" | "burst">) {
+	return `${formatNumber(rule.requests)} requests / ${formatNumber(rule.windowSeconds)} s${rule.algorithm === "token_bucket" ? ` · burst ${formatNumber(rule.burst)}` : ""}`;
+}
+
+function countLabel(filters: number, limits: number) {
+	if (!filters && !limits) return "No rules";
+
+	return [filters ? pluralize(filters, "filter") : "", limits ? pluralize(limits, "limit") : ""].filter(Boolean).join(", ");
+}
+
+type ActionChipProps = {
+	action: "block" | "skip";
+	muted?: boolean;
+};
+
+function ActionChip({ action, muted = false }: ActionChipProps) {
+	return (
+		<Chip size='sm' variant='soft' color={muted ? "default" : action === "block" ? "danger" : "success"} className='shrink-0'>
+			<Chip.Label>{action === "block" ? "Block" : "Allow"}</Chip.Label>
+		</Chip>
+	);
+}
+
+function message(cause: unknown, fallback: string) {
+	return cause instanceof Error ? cause.message : fallback;
+}
+
+/**
+ * Filters and rate limits for one scope, shown in the order they run: inherited
+ * levels first (locked), then this scope. Every change saves at once with Undo.
+ */
+type RequestProtectionProps = {
+	scope: ProtectionScope;
+	/** The route's project, so the lineage and links can name it. */ projectId?: string;
+};
+
+export function RequestProtection({ scope, projectId }: RequestProtectionProps) {
 	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
-	const [notice, setNotice] = useState("");
-	const [retry, setRetry] = useState(0);
-	const [sample, setSample] = useState({
-		method: "POST",
-		path: "/",
-		headers: "{}",
-		body: "",
-	});
-	const [testResult, setTestResult] = useState<TestResult | null>(null);
+	const [editor, setEditor] = useState<Editor | null>(null);
+	const [deleting, setDeleting] = useState<{ kind: "filter" | "rate"; id: string; name: string } | null>(null);
+	const [testing, setTesting] = useState(false);
 
 	const address = "/" + plural[scope.type] + "/" + scope.id + "/protection";
-	const dirty = Boolean(saved && JSON.stringify(policy) !== JSON.stringify(saved.policy));
 
-	const { dialog } = useUnsavedChanges(dirty);
+	const resource = useApiResource<Snapshot>(address);
 
-	// A failed first load is explained inline with a retry; the toast covers later action failures.
-	useFeedbackToast(saved ? error : "", notice);
+	const saved = resource.data ?? null;
+	const setSaved = resource.mutate;
+
+	// The latest stored snapshot, so saves and Undo always send the current version.
+	const savedRef = useRef<Snapshot | null>(null);
 
 	useEffect(() => {
-		let active = true;
-		void api<Snapshot>(address).then(
-			(data) => {
-				if (active) {
-					setSaved(data);
-					setPolicy(data.policy);
-					setError("");
-				}
-			},
-			(cause) => {
-				if (active) setError(cause.message);
-			},
-		);
+		// A newer version (first load or a refresh) replaces the reference; optimistic edits keep the version and don't.
+		if (saved && saved.version !== savedRef.current?.version) savedRef.current = saved;
+	}, [saved]);
 
-		return () => {
-			active = false;
-		};
-	}, [address, retry]);
+	const lineage = useScopeLineage(scope.type as SettingsScopeType, scope.id, { projectId, endpointName: saved?.name });
 
-	async function save() {
-		if (!saved) return;
-		const submitted = policy;
+	/** Saves the whole policy against the latest version. Resolves to whether it was stored. */
+	async function store(next: IngressPolicy): Promise<boolean> {
+		const current = savedRef.current;
+		if (!current) return false;
 		setBusy(true);
-		setError("");
-		setNotice("");
+		setSaved({ ...current, policy: next });
 		try {
-			const data = await api<Snapshot>(address, { method: "PUT", json: { expectedVersion: saved.version, policy: submitted } });
+			const data = await api<Snapshot>(address, { method: "PUT", json: { expectedVersion: current.version, policy: next } });
+			savedRef.current = data;
 			setSaved(data);
-			setPolicy((current) => (current === submitted ? data.policy : current));
-			setNotice("Request protection saved.");
+
+			return true;
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not save request protection");
+			if (savedRef.current) setSaved(savedRef.current);
+			notify.failed("Couldn't save request protection", { description: message(cause, "Try again."), retry: () => void store(next) });
+
+			return false;
 		} finally {
 			setBusy(false);
 		}
 	}
 
-	function openRule(value?: IngressRule) {
-		setRule(
-			value ?? {
+	/** A change with a toast; Undo puts the previous policy back. */
+	async function commit(next: IngressPolicy, done: string) {
+		const previous = savedRef.current?.policy;
+		if (!(await store(next)) || !previous) return;
+		notify.done(done, {
+			undo: () =>
+				void store(previous).then((ok) => {
+					if (ok) notify.done("Change undone");
+				}),
+		});
+	}
+
+	if (!saved) return resource.error ? <ErrorState title='Request protection is unavailable.' description={resource.error.message} size='page' onRetry={() => void resource.refresh()} /> : <LoadingState label='Loading request protection…' size='page' />;
+
+	const policy = saved.policy;
+	const noun = scopeNouns[scope.type as SettingsScopeType];
+	const inheritedFilters = saved.inherited.filter((parent) => parent.rules.length > 0);
+	const inheritedLimits = saved.inherited.filter((parent) => parent.rateLimits.length > 0);
+	const hasFilters = policy.rules.length > 0 || inheritedFilters.length > 0;
+	const hasLimits = policy.rateLimits.length > 0 || inheritedLimits.length > 0;
+
+	function openFilter(value?: IngressRule) {
+		setEditor({
+			kind: "filter",
+			isNew: !value,
+			value: value ?? {
 				id: crypto.randomUUID(),
 				name: "",
 				enabled: true,
 				action: "block",
 				condition: newConditionGroup(),
 			},
-		);
-		setEditor("rule");
+		});
 	}
 
 	function openRate(value?: IngressRateRule) {
-		setRate(
-			value ?? {
+		setEditor({
+			kind: "rate",
+			isNew: !value,
+			value: value ?? {
 				id: crypto.randomUUID(),
 				name: "",
 				enabled: true,
@@ -149,451 +206,425 @@ export function RequestProtection({ scope }: { scope: ProtectionScope }) {
 				burst: 20,
 				groupBy: "scope",
 			},
-		);
-		setEditor("rate");
-	}
-
-	function closeEditor() {
-		setEditor(null);
-		setRule(null);
-		setRate(null);
-		setTestResult(null);
-	}
-
-	let sampleInput: ReturnType<typeof protectionTestInput.safeParse>;
-	try {
-		sampleInput = protectionTestInput.safeParse({
-			policy,
-			request: {
-				method: sample.method,
-				path: sample.path,
-				headers: JSON.parse(sample.headers),
-				bodySize: new TextEncoder().encode(sample.body).byteLength,
-			},
 		});
-	} catch {
-		sampleInput = protectionTestInput.safeParse({});
 	}
 
-	async function runTest() {
-		if (!sampleInput.success) return;
-		setBusy(true);
-		setError("");
-		setNotice("");
-		try {
-			setTestResult(await api<TestResult>(address + "/test", { method: "POST", json: sampleInput.data }));
-		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not test request protection");
-		} finally {
-			setBusy(false);
+	async function saveFilter(rule: IngressRule, isNew: boolean) {
+		const parsed = ingressRule.parse(rule);
+		const rules = policy.rules.some((item) => item.id === parsed.id) ? policy.rules.map((item) => (item.id === parsed.id ? parsed : item)) : [...policy.rules, parsed];
+		// The first filter turns filtering on; there is no separate master switch.
+		const enabled = policy.rules.length === 0 ? true : policy.enabled;
+		if (await store({ ...policy, enabled, rules })) {
+			setEditor(null);
+			notify.done(isNew ? `Added ${parsed.name}` : `Saved ${parsed.name}`);
 		}
 	}
 
-	if (!saved) return error ? <ErrorState title='Request protection is unavailable.' description={error} size='page' onRetry={() => setRetry((value) => value + 1)} /> : <LoadingState label='Loading request protection…' size='page' />;
+	async function saveRate(rule: IngressRateRule, isNew: boolean) {
+		const parsed = ingressRateRule.parse(rule);
+		const rateLimits = policy.rateLimits.some((item) => item.id === parsed.id) ? policy.rateLimits.map((item) => (item.id === parsed.id ? parsed : item)) : [...policy.rateLimits, parsed];
+		if (await store({ ...policy, rateLimits })) {
+			setEditor(null);
+			notify.done(isNew ? `Added ${parsed.name}` : `Saved ${parsed.name}`);
+		}
+	}
+
+	const addFilterMenu = (
+		<Dropdown>
+			<Button variant='secondary' isDisabled={policy.rules.length >= 100 || busy}>
+				<IconPlus size={16} aria-hidden='true' />
+				Add filter
+			</Button>
+			<Dropdown.Popover placement='bottom end'>
+				<Dropdown.Menu aria-label='Add filter' onAction={(key) => (key === "template" ? setEditor({ kind: "templates" }) : openFilter())}>
+					<Dropdown.Item id='scratch' textValue='Create from scratch'>
+						<IconPlus size={16} aria-hidden='true' />
+						<Label>Create from scratch</Label>
+					</Dropdown.Item>
+					<Dropdown.Item id='template' textValue='Start from a template'>
+						<IconTemplate size={16} aria-hidden='true' />
+						<Label>Start from a template</Label>
+					</Dropdown.Item>
+				</Dropdown.Menu>
+			</Dropdown.Popover>
+		</Dropdown>
+	);
+
+	const addRateButton = (
+		<Button variant='secondary' isDisabled={policy.rateLimits.length >= 10 || busy} onPress={() => openRate()}>
+			<IconPlus size={16} aria-hidden='true' />
+			Add rate limit
+		</Button>
+	);
 
 	return (
 		<Page
 			title='Request protection'
-			description='Choose which requests this resource accepts and how many a sender can make.'
+			description={`Filters and rate limits for requests to ${saved.name}`}
 			actions={
-				<Button
-					variant='secondary'
-					onPress={() => {
-						setTestResult(null);
-						setEditor("test");
-					}}
-					isDisabled={busy || !ingressPolicy.safeParse(policy).success}
-				>
-					<IconFlask size={18} />
-					Test request
-				</Button>
+				<>
+					<RefreshHint isRefreshing={resource.isRefreshing} />
+					<Button variant='secondary' onPress={() => setTesting(true)}>
+						<IconFlask size={18} aria-hidden='true' />
+						Test request
+					</Button>
+				</>
 			}
 		>
-			{dialog}
-			{saved.inherited.length > 0 && (
-				<PageSection card icon={<IconShield size={20} />} title='Inherited protection' description='Review rules applied by parent resources.'>
-					{saved.inherited.map((parent) => (
-						<section key={parent.scope.type + parent.scope.id} className='space-y-2 rounded-xl border border-separator p-3'>
-							<div className='flex flex-wrap items-center justify-between gap-2'>
-								<p className='font-medium'>
-									{scopeLabels[parent.scope.type]}: {parent.name}
+			<LineageBar scope={scope} projectId={projectId} snapshot={saved} levels={lineage} />
+
+			{!policy.enabled && policy.rules.length > 0 && <ProblemAlert status='warning' title={`Filters in ${saved.name} are off`} cause='Requests skip these filters. Rate limits still apply.' action={{ label: "Turn on filters", onPress: () => void commit({ ...policy, enabled: true }, "Filters turned on") }} />}
+
+			<div className={cn("grid min-w-0 gap-4", !hasFilters && !hasLimits && "lg:grid-cols-2")}>
+				<PageSection card className='h-full' icon={<IconFilter size={20} />} title='Request filters' description={hasFilters ? undefined : "Block or allow requests by method, path, header, content type or size."} actions={hasFilters ? addFilterMenu : undefined}>
+					{!hasFilters ? (
+						<div className='flex flex-wrap gap-2'>
+							<Button isDisabled={busy} onPress={() => openFilter()}>
+								<IconPlus size={16} aria-hidden='true' />
+								Add filter
+							</Button>
+							<Button variant='ghost' isDisabled={busy} onPress={() => setEditor({ kind: "templates" })}>
+								<IconTemplate size={16} aria-hidden='true' />
+								Start from a template
+							</Button>
+						</div>
+					) : (
+						<div className='flex min-w-0 flex-col gap-4'>
+							{inheritedFilters.map((parent) => (
+								<div key={parent.scope.type + parent.scope.id} className='flex min-w-0 flex-col gap-1'>
+									<InheritedHeading type={parent.scope.type as SettingsScopeType} name={parent.name} href={parent.editable ? protectionHref(parent.scope, projectId) : undefined} label={`Open request protection for ${parent.name}`} />
+									<ul aria-label={`Filters from ${parent.name}`} className='border-border divide-separator flex min-w-0 flex-col divide-y rounded-xl border'>
+										{parent.rules.map((rule) => (
+											<li key={rule.id} className='flex min-h-11 min-w-0 items-center gap-3 px-3 py-2'>
+												<IconLock size={14} aria-hidden='true' className='text-muted shrink-0' />
+												<span className='min-w-0 flex-1 truncate text-sm'>{rule.name}</span>
+												<ActionChip action={rule.action} muted={!parent.enabled || !rule.enabled} />
+												<span className='text-muted w-8 shrink-0 text-right text-xs'>{parent.enabled && rule.enabled ? "On" : "Off"}</span>
+											</li>
+										))}
+									</ul>
+									{parent.enabled && parent.defaultAction === "block" && <p className='text-muted px-1 text-xs'>When no filter matches: Block</p>}
+								</div>
+							))}
+
+							<div className='flex min-w-0 flex-col gap-1'>
+								<p className='flex min-w-0 items-center gap-1.5 px-1 text-sm'>
+									<ScopeName type={scope.type as SettingsScopeType} name={saved.name} className='font-medium' />
+									<span className='text-muted shrink-0'>· first match wins</span>
 								</p>
-								{parent.editable && (
-									<Link className='button button--ghost button--sm' href={"/" + plural[parent.scope.type] + "/" + parent.scope.id + "/protection"} aria-label={"Open " + parent.name + " protection"}>
-										<IconArrowUpRight size={16} />
-										Edit at source
-									</Link>
+								{policy.rules.length === 0 ? (
+									<p className='border-border text-muted rounded-xl border border-dashed px-3 py-3 text-sm'>No filters in {saved.name} yet.</p>
+								) : (
+									<RuleList
+										kind='filter'
+										label='Request filter rules'
+										items={policy.rules}
+										disabled={busy}
+										onReorder={(rules) => void commit({ ...policy, rules }, "Filter order saved")}
+										onToggle={(rule, enabled) => void commit({ ...policy, rules: policy.rules.map((item) => (item.id === rule.id ? { ...item, enabled } : item)) }, `${rule.name} turned ${enabled ? "on" : "off"}`)}
+										onEdit={(rule) => openFilter(rule)}
+										onDuplicate={(rule) => openFilter({ ...rule, id: crypto.randomUUID(), name: `${rule.name} copy`.slice(0, 100) })}
+										onDelete={(rule) => setDeleting({ kind: "filter", id: rule.id, name: rule.name })}
+									/>
+								)}
+								{policy.rules.length > 0 && (
+									<div className='flex min-w-0 flex-wrap items-center justify-between gap-2 px-1 pt-2'>
+										<span className='text-muted text-sm'>When no filter matches</span>
+										<div className='w-40'>
+											<RuleSelect
+												label='When no filter matches'
+												disabled={busy}
+												value={policy.defaultAction}
+												items={[
+													{ key: "allow", label: "Allow" },
+													{ key: "block", label: "Block" },
+												]}
+												onChange={(value) => void commit({ ...policy, defaultAction: value === "block" ? "block" : "allow" }, value === "block" ? "Unmatched requests are blocked" : "Unmatched requests are allowed")}
+											/>
+										</div>
+									</div>
 								)}
 							</div>
-							<div className='flex flex-wrap gap-2'>
-								{parent.rules.map((item) => (
-									<Chip key={item.id} size='sm' color={!parent.enabled || !item.enabled ? "default" : item.action === "block" ? "danger" : "accent"} variant='soft'>
-										{item.name}
-										{!parent.enabled || !item.enabled ? " (disabled)" : ""}
-									</Chip>
-								))}
-								{parent.rateLimits.map((item) => (
-									<Chip key={item.id} size='sm' color={item.enabled ? "warning" : "default"} variant='soft'>
-										{item.name}
-										{!item.enabled ? " (disabled)" : ""}
-									</Chip>
-								))}
-								{parent.enabled && parent.defaultAction === "block" && (
-									<Chip size='sm' color='danger' variant='soft'>
-										Block unmatched requests
-									</Chip>
-								)}
-							</div>
-						</section>
-					))}
+						</div>
+					)}
 				</PageSection>
-			)}
-			<PageSection
-				card
-				icon={<IconFilter size={20} />}
-				title='Request filters'
-				description='Choose which requests this resource accepts or blocks.'
-				actions={
-					<Dropdown>
-						<Button variant='secondary' isDisabled={policy.rules.length >= 100 || busy}>
-							<IconPlus size={16} />
-							Add rule
-						</Button>
-						<Dropdown.Popover>
-							<Dropdown.Menu aria-label='Add request filter' onAction={(key) => (key === "template" ? setEditor("templates") : openRule())}>
-								<Dropdown.Item id='scratch' textValue='Create from scratch'>
-									Create from scratch
-								</Dropdown.Item>
-								<Dropdown.Item id='template' textValue='Create from template'>
-									Create from template
-								</Dropdown.Item>
-							</Dropdown.Menu>
-						</Dropdown.Popover>
-					</Dropdown>
-				}
-			>
-				<Switch isSelected={policy.enabled} onChange={(enabled) => setPolicy((current) => ({ ...current, enabled }))}>
-					<Switch.Content>
-						<Label>Enable request filters</Label>
-						<Switch.Control>
-							<Switch.Thumb />
-						</Switch.Control>
-					</Switch.Content>
-				</Switch>
-				{policy.enabled && (
-					<RuleSelect
-						label='When no rule matches'
-						value={policy.defaultAction}
-						items={[
-							{ key: "allow", label: "Continue to the next protection checks" },
-							{ key: "block", label: "Block the request" },
-						]}
-						onChange={(value) => setPolicy((current) => ({ ...current, defaultAction: value === "block" ? "block" : "allow" }))}
-					/>
-				)}
-				<ProtectionRuleTable kind='filter' items={policy.rules} disabled={busy} onChange={(rules) => setPolicy((current) => ({ ...current, rules }))} onEdit={openRule} onToggle={(id, enabled) => setPolicy((current) => ({ ...current, rules: current.rules.map((item) => (item.id === id ? { ...item, enabled } : item)) }))} onDelete={(id) => setPolicy((current) => ({ ...current, rules: current.rules.filter((item) => item.id !== id) }))} />
-			</PageSection>
-			<PageSection
-				card
-				icon={<IconGauge size={20} />}
-				title='Rate limits'
-				description='Control how many requests a sender can make.'
-				actions={
-					<Button variant='secondary' isDisabled={policy.rateLimits.length >= 10 || busy} onPress={() => openRate()}>
-						<IconPlus size={16} />
-						Add rate limit
-					</Button>
-				}
-			>
-				<ProtectionRuleTable kind='rate' items={policy.rateLimits} disabled={busy} onChange={(rateLimits) => setPolicy((current) => ({ ...current, rateLimits }))} onEdit={openRate} onToggle={(id, enabled) => setPolicy((current) => ({ ...current, rateLimits: current.rateLimits.map((item) => (item.id === id ? { ...item, enabled } : item)) }))} onDelete={(id) => setPolicy((current) => ({ ...current, rateLimits: current.rateLimits.filter((item) => item.id !== id) }))} />
-			</PageSection>
-			<div className='flex justify-center sm:justify-end'>
-				<Button isDisabled={busy || !dirty || !ingressPolicy.safeParse(policy).success} onPress={() => void save()}>
-					Save request protection
-				</Button>
+
+				<PageSection card className='h-full' icon={<IconGauge size={20} />} title='Rate limits' description={hasLimits ? undefined : "Cap how many requests are accepted per second, minute or hour."} actions={hasLimits ? addRateButton : undefined}>
+					{!hasLimits ? (
+						<div className='flex flex-wrap gap-2'>{addRateButton}</div>
+					) : (
+						<div className='flex min-w-0 flex-col gap-4'>
+							{inheritedLimits.map((parent) => (
+								<div key={parent.scope.type + parent.scope.id} className='flex min-w-0 flex-col gap-1'>
+									<InheritedHeading type={parent.scope.type as SettingsScopeType} name={parent.name} href={parent.editable ? protectionHref(parent.scope, projectId) : undefined} label={`Open request protection for ${parent.name}`} />
+									<ul aria-label={`Rate limits from ${parent.name}`} className='border-border divide-separator flex min-w-0 flex-col divide-y rounded-xl border'>
+										{parent.rateLimits.map((rule) => (
+											<li key={rule.id} className='flex min-h-11 min-w-0 items-center gap-3 px-3 py-2'>
+												<IconLock size={14} aria-hidden='true' className='text-muted shrink-0' />
+												<span className='min-w-0 flex-1 truncate text-sm'>{rule.name}</span>
+												<span className='text-muted w-8 shrink-0 text-right text-xs'>{rule.enabled ? "On" : "Off"}</span>
+											</li>
+										))}
+									</ul>
+								</div>
+							))}
+							<div className='flex min-w-0 flex-col gap-1'>
+								{inheritedLimits.length > 0 && (
+									<p className='flex min-w-0 items-center gap-1.5 px-1 text-sm'>
+										<ScopeName type={scope.type as SettingsScopeType} name={saved.name} className='font-medium' />
+										<span className='text-muted shrink-0'>· each limit counts on its own</span>
+									</p>
+								)}
+								{policy.rateLimits.length === 0 ? (
+									<p className='border-border text-muted rounded-xl border border-dashed px-3 py-3 text-sm'>No rate limits in {saved.name} yet.</p>
+								) : (
+									<RuleList
+										kind='rate'
+										label='Rate limit rules'
+										items={policy.rateLimits}
+										disabled={busy}
+										onReorder={(rateLimits) => void commit({ ...policy, rateLimits }, "Rate limit order saved")}
+										onToggle={(rule, enabled) => void commit({ ...policy, rateLimits: policy.rateLimits.map((item) => (item.id === rule.id ? { ...item, enabled } : item)) }, `${rule.name} turned ${enabled ? "on" : "off"}`)}
+										onEdit={(rule) => openRate(rule)}
+										onDuplicate={(rule) => openRate({ ...rule, id: crypto.randomUUID(), name: `${rule.name} copy`.slice(0, 100) })}
+										onDelete={(rule) => setDeleting({ kind: "rate", id: rule.id, name: rule.name })}
+									/>
+								)}
+							</div>
+						</div>
+					)}
+				</PageSection>
 			</div>
-			<Modal
-				isOpen={editor !== null}
-				onOpenChange={(open) => {
-					if (!open) closeEditor();
+
+			<RuleEditor editor={editor} scopeNoun={noun} scopeName={saved.name} busy={busy} onClose={() => setEditor(null)} onPickTemplate={(rule) => setEditor({ kind: "filter", value: rule, isNew: true })} onSaveFilter={(rule, isNew) => void saveFilter(rule, isNew)} onSaveRate={(rule, isNew) => void saveRate(rule, isNew)} />
+
+			<ConfirmDialog
+				isOpen={deleting !== null}
+				onClose={() => setDeleting(null)}
+				title={`Delete ${deleting?.name ?? ""}?`}
+				confirmLabel={deleting?.kind === "rate" ? "Delete rate limit" : "Delete filter"}
+				onConfirm={async () => {
+					if (!deleting) return;
+					const next = deleting.kind === "filter" ? { ...policy, rules: policy.rules.filter((item) => item.id !== deleting.id) } : { ...policy, rateLimits: policy.rateLimits.filter((item) => item.id !== deleting.id) };
+					await commit(next, `Deleted ${deleting.name}`);
 				}}
 			>
-				<Modal.Backdrop>
-					<Modal.Container placement='center' size='lg'>
-						<Modal.Dialog className='flex max-h-[calc(100dvh-2rem)] flex-col'>
-							<Modal.CloseTrigger />
-							<Modal.Header>
-								<Modal.Heading>{editor === "rule" ? "Request filter rule" : editor === "rate" ? "Rate limit rule" : editor === "templates" ? "Choose a rule template" : "Test request protection"}</Modal.Heading>
-							</Modal.Header>
-							<Modal.Body className='min-h-0 space-y-4 overflow-y-auto'>
-								{editor === "templates" && (
-									<ListBox
-										aria-label='Rule templates'
-										onAction={(key) => {
-											const template = filterTemplates.find((item) => item.id === key);
-											if (template) openRule(template.create());
-										}}
-									>
-										{filterTemplates.map((template) => (
-											<ListBox.Item id={template.id} key={template.id} textValue={template.name}>
-												<Label>{template.name}</Label>
-												<p className='mt-1 text-sm text-muted'>{template.description}</p>
-											</ListBox.Item>
-										))}
-									</ListBox>
-								)}
-								{editor === "rule" && rule && (
-									<>
-										<TextField value={rule.name} onChange={(name) => setRule({ ...rule, name })} isRequired>
-											<Label>Rule name</Label>
-											<Input variant='secondary' />
-										</TextField>
-										<RuleSelect
-											label='Action'
-											value={rule.action}
-											items={[
-												{ key: "block", label: "Block request (403)" },
-												{ key: "skip", label: "Skip remaining filters at this scope" },
-											]}
-											onChange={(action) => setRule({ ...rule, action: action === "skip" ? "skip" : "block" })}
-										/>
-										<ConditionBuilder value={rule.condition} onChange={(condition) => setRule({ ...rule, condition })} />
-									</>
-								)}
-								{editor === "rate" && rate && (
-									<>
-										<TextField value={rate.name} onChange={(name) => setRate({ ...rate, name })} isRequired>
-											<Label>Rate limit name</Label>
-											<Input variant='secondary' />
-										</TextField>
-										<RuleSelect label='Algorithm' value={rate.algorithm} items={algorithms} onChange={(algorithm) => setRate({ ...rate, algorithm: algorithm as IngressRateRule["algorithm"] })} />
-										<p className='text-sm text-muted'>{rate.algorithm === "token_bucket" ? "Capacity refills continuously. Burst size controls how many requests can arrive together." : rate.algorithm === "rolling" ? "Counts requests within the preceding interval, without a window-reset burst." : "Counts requests in a window that starts with its first request."}</p>
-										<div className='grid gap-4 sm:grid-cols-2'>
-											<RuleNumber label={rate.algorithm === "token_bucket" ? "Refill requests" : "Requests per window"} value={rate.requests} min={1} max={rate.algorithm === "rolling" ? 10000 : 1000000} onChange={(requests) => setRate({ ...rate, requests })} />
-											<RuleNumber label='Interval (seconds)' value={rate.windowSeconds} min={1} max={86400} onChange={(windowSeconds) => setRate({ ...rate, windowSeconds })} />
-										</div>
-										{rate.algorithm === "token_bucket" && <RuleNumber label='Burst size' value={rate.burst} min={1} max={1000000} onChange={(burst) => setRate({ ...rate, burst })} />}
-										<RuleSelect
-											label='Count requests together'
-											value={rate.groupBy}
-											items={[
-												{ key: "scope", label: "Share one counter across this " + (scope.type === "endpoint" ? "route" : scope.type) },
-												{ key: "route", label: "Separate counter for each route" },
-											]}
-											onChange={(groupBy) => setRate({ ...rate, groupBy: groupBy === "route" ? "route" : "scope" })}
-										/>
-										<RuleSelect
-											label='Requests to count'
-											value={rate.condition ? "matching" : "all"}
-											items={[
-												{ key: "all", label: "All requests" },
-												{ key: "matching", label: "Only matching requests" },
-											]}
-											onChange={(match) => setRate({ ...rate, condition: match === "matching" ? newConditionGroup() : null })}
-										/>
-										{rate.condition && <ConditionBuilder value={rate.condition} onChange={(condition) => setRate({ ...rate, condition })} />}
-									</>
-								)}
-								{editor === "test" && (
-									<>
-										<p className='text-sm text-muted'>Check filters and matching limits without sending a request or consuming quota.</p>
-										<div className='grid gap-3 sm:grid-cols-[10rem_1fr]'>
-											<RuleSelect
-												label='HTTP method'
-												disabled={busy}
-												value={sample.method}
-												items={["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].map((key) => ({ key, label: key }))}
-												onChange={(method) => {
-													setSample({ ...sample, method });
-													setTestResult(null);
-												}}
-											/>
-											<TextField
-												isDisabled={busy}
-												value={sample.path}
-												onChange={(path) => {
-													setSample({ ...sample, path });
-													setTestResult(null);
-												}}
-											>
-												<Label>URL path</Label>
-												<Input variant='secondary' />
-											</TextField>
-										</div>
-										<TextField
-											isDisabled={busy}
-											value={sample.headers}
-											onChange={(headers) => {
-												setSample({ ...sample, headers });
-												setTestResult(null);
-											}}
-											isInvalid={!sampleInput.success}
-										>
-											<Label>Request headers (JSON)</Label>
-											<TextArea variant='secondary' rows={4} className='font-mono text-sm' />
-											<FieldError>Enter a JSON object of header names and string values, and a valid URL path.</FieldError>
-										</TextField>
-										<TextField
-											isDisabled={busy}
-											value={sample.body}
-											onChange={(body) => {
-												setSample({ ...sample, body });
-												setTestResult(null);
-											}}
-										>
-											<Label>Request body</Label>
-											<TextArea variant='secondary' rows={3} />
-										</TextField>
-										{testResult && (
-											<section aria-label='Protection test result' className='space-y-3 rounded-xl border border-separator p-3'>
-												<Chip color={testResult.blocked ? "danger" : "success"} variant='soft'>
-													{testResult.blocked ? "Would be blocked" : "Filters permit this request"}
-												</Chip>
-												{testResult.results.map((result, index) => (
-													<div key={result.scope.type + result.scope.id}>
-														<p className='font-medium'>
-															{index + 1}. {scopeLabels[result.scope.type]}
-														</p>
-														<p className='text-sm text-muted'>
-															{result.rule?.name ?? "No matching filter"}
-															{result.action === "block" ? " — Block" : result.action === "skip" ? " — Skip remaining filters here" : " — Continue"}
-														</p>
-														{result.rateRules.map((limit) => (
-															<p key={limit.id} className='text-sm'>
-																Matching limit: {limit.name}
-															</p>
-														))}
-													</div>
-												))}
-											</section>
-										)}
-									</>
-								)}
-							</Modal.Body>
-							<Modal.Footer className='shrink-0'>
-								<Button variant='tertiary' onPress={closeEditor}>
-									Cancel
-								</Button>
-								{editor === "rule" && rule && (
-									<Button
-										isDisabled={!ingressRule.safeParse(rule).success}
-										onPress={() => {
-											const parsed = ingressRule.parse(rule);
-											setPolicy((current) => ({ ...current, rules: current.rules.some((item) => item.id === parsed.id) ? current.rules.map((item) => (item.id === parsed.id ? parsed : item)) : [...current.rules, parsed] }));
-											closeEditor();
-										}}
-									>
-										Apply rule
-									</Button>
-								)}
-								{editor === "rate" && rate && (
-									<Button
-										isDisabled={!ingressRateRule.safeParse(rate).success}
-										onPress={() => {
-											const parsed = ingressRateRule.parse(rate);
-											setPolicy((current) => ({ ...current, rateLimits: current.rateLimits.some((item) => item.id === parsed.id) ? current.rateLimits.map((item) => (item.id === parsed.id ? parsed : item)) : [...current.rateLimits, parsed] }));
-											closeEditor();
-										}}
-									>
-										Apply rate limit
-									</Button>
-								)}
-								{editor === "test" && (
-									<Button isPending={busy} isDisabled={!sampleInput.success} onPress={() => void runTest()}>
-										Test request
-									</Button>
-								)}
-							</Modal.Footer>
-						</Modal.Dialog>
-					</Modal.Container>
-				</Modal.Backdrop>
-			</Modal>
+				{deleting?.kind === "rate" ? `Requests to ${saved.name} are no longer counted by this limit.` : `Requests to ${saved.name} are no longer checked by this filter.`}
+			</ConfirmDialog>
+
+			<TestRequestSheet isOpen={testing} onClose={() => setTesting(false)} address={address} policy={policy} snapshot={saved} />
 		</Page>
 	);
 }
 
-type ProtectionRuleTableProps<T extends IngressRule | IngressRateRule> = {
-	kind: "filter" | "rate";
-	items: T[];
-	disabled: boolean;
-
-	onChange: (items: T[]) => void;
-	onEdit: (item: T) => void;
-	onDelete: (id: string) => void;
-	onToggle: (id: string, enabled: boolean) => void;
+/** The order of checks at a glance: organization → workspace → project → routes, this scope highlighted. */
+type LineageBarProps = {
+	scope: ProtectionScope;
+	projectId?: string;
+	snapshot: Snapshot;
+	levels: ReturnType<typeof useScopeLineage>;
 };
 
-function ProtectionRuleTable<T extends IngressRule | IngressRateRule>({ kind, items, disabled, onChange, onEdit, onDelete, onToggle }: ProtectionRuleTableProps<T>) {
-	const ordering = useTableReorder(items, onChange, kind, disabled);
+function LineageBar({ scope, projectId, snapshot, levels }: LineageBarProps) {
+	const steps: {
+		key: string;
+		type: SettingsScopeType;
+		name: string;
+		detail: string;
+		href?: string;
+		current: boolean;
+	}[] = levels.map((level) => {
+		const current = level.type === scope.type && level.id === scope.id;
+		const parent = snapshot.inherited.find((item) => item.scope.type === level.type && item.scope.id === level.id);
+		const counts = current ? countLabel(snapshot.policy.rules.length, snapshot.policy.rateLimits.length) : countLabel(parent?.rules.length ?? 0, parent?.rateLimits.length ?? 0);
+
+		return {
+			key: level.type + level.id,
+			type: level.type,
+			name: current ? snapshot.name : level.name,
+			detail: current ? `This ${scopeNouns[level.type]} · ${counts.charAt(0).toLowerCase() + counts.slice(1)}` : counts,
+			href: current ? undefined : protectionHref({ type: level.type as ProtectionScope["type"], id: level.id }, projectId),
+			current,
+		};
+	});
+
+	if (scope.type !== "endpoint")
+		steps.push({
+			key: "routes",
+			type: "endpoint",
+			name: "Routes",
+			detail: "Per route",
+			current: false,
+		});
+
+	return (
+		<Card className='p-2'>
+			<ol aria-label='Order of checks' className='grid min-w-0 grid-cols-2 gap-1 md:flex md:items-stretch'>
+				{steps.map((step, index) => {
+					const body = (
+						<>
+							<ScopeIcon type={step.type} name={step.name} />
+							<span className='flex min-w-0 flex-col gap-0.5'>
+								<span className='truncate text-sm font-medium'>{step.name}</span>
+								<span className='text-muted truncate text-xs'>{step.detail}</span>
+							</span>
+						</>
+					);
+
+					return (
+						<Fragment key={step.key}>
+							<li className='flex min-w-0 md:flex-1' aria-current={step.current ? "step" : undefined}>
+								{step.href ? (
+									<Link href={step.href} className='hover:bg-surface-secondary flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-2 transition-colors'>
+										{body}
+									</Link>
+								) : (
+									<span className={cn("flex min-w-0 flex-1 items-center gap-2.5 rounded-xl px-3 py-2", step.current && "bg-default ring-border ring-1 ring-inset")}>{body}</span>
+								)}
+							</li>
+							{index < steps.length - 1 && <IconChevronRight size={16} aria-hidden='true' className='text-muted hidden shrink-0 self-center md:block' />}
+						</Fragment>
+					);
+				})}
+			</ol>
+		</Card>
+	);
+}
+
+type RuleListProps<T extends IngressRule | IngressRateRule> = {
+	kind: "filter" | "rate";
+	label: string;
+	items: T[];
+	disabled: boolean;
+	onReorder: (items: T[]) => void;
+	onToggle: (item: T, enabled: boolean) => void;
+	onEdit: (item: T) => void;
+	onDuplicate: (item: T) => void;
+	onDelete: (item: T) => void;
+};
+
+/**
+ * A local, ordered list: drag handle (or keyboard drag and drop), name, condition,
+ * an enabled switch that saves at once, and the ⋯ menu. Fits 390 px without
+ * scrolling sideways.
+ */
+function RuleList<T extends IngressRule | IngressRateRule>({ kind, label, items, disabled, onReorder, onToggle, onEdit, onDuplicate, onDelete }: RuleListProps<T>) {
+	const ordering = useTableReorder(items, onReorder, kind, disabled);
 
 	function move(index: number, offset: number) {
 		const next = [...items];
 		[next[index], next[index + offset]] = [next[index + offset], next[index]];
-		onChange(next);
+		onReorder(next);
 	}
 
 	return (
 		<Table variant='secondary'>
 			<Table.ScrollContainer>
-				<Table.Content aria-label={kind === "filter" ? "Request filter rules" : "Rate limit rules"} dragAndDropHooks={ordering.dragAndDropHooks}>
+				<Table.Content aria-label={label} dragAndDropHooks={ordering.dragAndDropHooks} className='table-fixed'>
 					<Table.Header>
-						<Table.Column className='w-8' aria-label='Order' />
-						<Table.Column isRowHeader>Rule</Table.Column>
-						<Table.Column className='hidden sm:table-cell'>{kind === "filter" ? "Action" : "Limit"}</Table.Column>
-						<Table.Column className='w-24 text-right'>Actions</Table.Column>
+						<Table.Column className='w-10'>
+							<span className='sr-only'>Order</span>
+						</Table.Column>
+						<Table.Column isRowHeader>{kind === "filter" ? "Filter" : "Rate limit"}</Table.Column>
+						<Table.Column className='hidden w-36 sm:table-cell'>{kind === "filter" ? "Action" : "Counts"}</Table.Column>
+						<Table.Column className='w-14'>
+							<span className='sr-only'>On</span>
+						</Table.Column>
+						<Table.Column className='w-12'>
+							<span className='sr-only'>Actions</span>
+						</Table.Column>
 					</Table.Header>
-					<Table.Body items={items} dependencies={[disabled, ordering.visual, items]} renderEmptyState={() => <EmptyState bare title={kind === "filter" ? "No request filters yet." : "No rate limits yet."} description={kind === "filter" ? "Add a rule to accept or block matching requests." : "Add a limit to cap how many requests a sender can make."} />}>
+					<Table.Body items={items} dependencies={[disabled, ordering.visual, items]}>
 						{(item) => {
-							const summary = "action" in item ? (item.action === "block" ? "Block" : "Skip filters") : `${item.requests} / ${item.windowSeconds}s${item.algorithm === "token_bucket" ? " / burst " + item.burst : ""}`;
+							const index = items.indexOf(item);
+							const filter = "action" in item ? (item as IngressRule) : null;
+							const rate = "algorithm" in item ? (item as IngressRateRule) : null;
+							const detail = filter ? formatCondition(filter.condition) : rate ? rateSummary(rate) : "";
 
 							return (
-								<Table.Row id={item.id} data-reorder-id={item.id} data-reorder-group={kind} className={ordering.visual?.source === item.id ? "opacity-50" : ordering.visual?.target === item.id ? "outline outline-2 outline-accent" : undefined}>
-									<Table.Cell className='w-8 p-1'>
-										<span {...ordering.handle(item.id)} data-drag-handle className='inline-flex touch-none cursor-grab active:cursor-grabbing'>
-											<Button slot='drag' isIconOnly variant='ghost' size='sm' aria-label={"Drag " + item.name} aria-description='Drag the handle to reorder, or press Enter for keyboard drag and drop' className='touch-none cursor-grab active:cursor-grabbing' isDisabled={disabled}>
-												<IconGripVertical size={16} />
+								<Table.Row id={item.id} textValue={item.name} data-reorder-id={item.id} data-reorder-group={kind} className={ordering.visual?.source === item.id ? "opacity-50" : ordering.visual?.target === item.id ? "outline-accent outline-2" : undefined}>
+									<Table.Cell className='p-1'>
+										<span {...ordering.handle(item.id)} data-drag-handle className='inline-flex cursor-grab touch-none items-center gap-0.5 active:cursor-grabbing'>
+											<Button slot='drag' isIconOnly variant='ghost' size='sm' aria-label={"Drag " + item.name} aria-description='Drag the handle to reorder, or press Enter for keyboard drag and drop' className='cursor-grab touch-none active:cursor-grabbing' isDisabled={disabled}>
+												<IconGripVertical size={16} aria-hidden='true' />
 											</Button>
 										</span>
 									</Table.Cell>
-									<Table.Cell className='min-w-0'>
-										<strong className='break-words text-sm'>{item.name}</strong>
-										{item.condition && <p className='mt-1 line-clamp-2 break-all font-mono text-xs text-muted'>{formatCondition(item.condition)}</p>}
-										{"algorithm" in item && (
-											<p className='mt-1 text-xs text-muted'>
-												{algorithms.find((algorithm) => algorithm.key === item.algorithm)?.label}
-												{item.groupBy === "route" ? " / per route" : " / shared"}
-											</p>
-										)}
-										<p className='mt-1 text-xs sm:hidden'>{summary}</p>
-										<Switch isSelected={item.enabled} onChange={(enabled) => onToggle(item.id, enabled)} isDisabled={disabled} className='mt-2'>
+									<Table.Cell className='min-w-0 overflow-hidden'>
+										<span className='flex min-w-0 flex-col gap-0.5'>
+											<span className='flex min-w-0 items-center gap-2'>
+												<span className='text-muted w-4 shrink-0 text-xs tabular-nums'>{index + 1}</span>
+												<span className={cn("truncate text-sm font-medium", !item.enabled && "text-muted")}>{item.name}</span>
+												{filter && (
+													<span className='sm:hidden'>
+														<ActionChip action={filter.action} muted={!item.enabled} />
+													</span>
+												)}
+											</span>
+											<Tooltip delay={400}>
+												<Tooltip.Trigger className='flex min-w-0 pl-6'>
+													<span className='text-muted truncate font-mono text-xs'>{detail}</span>
+												</Tooltip.Trigger>
+												<Tooltip.Content className='max-w-[min(32rem,90vw)] font-mono text-xs break-all'>{detail}</Tooltip.Content>
+											</Tooltip>
+										</span>
+									</Table.Cell>
+									<Table.Cell className='hidden sm:table-cell'>
+										{filter ? (
+											<ActionChip action={filter.action} muted={!item.enabled} />
+										) : rate ? (
+											<span className='flex min-w-0 flex-wrap gap-1'>
+												<Chip size='sm' variant='soft'>
+													<Chip.Label>{algorithms.find((algorithm) => algorithm.key === rate.algorithm)?.label}</Chip.Label>
+												</Chip>
+												<Chip size='sm' variant='soft'>
+													<Chip.Label>{rate.groupBy === "route" ? "Per route" : "Shared"}</Chip.Label>
+												</Chip>
+											</span>
+										) : null}
+									</Table.Cell>
+									<Table.Cell>
+										<Switch aria-label={`${item.name} on`} isSelected={item.enabled} isDisabled={disabled} onChange={(enabled) => onToggle(item, enabled)}>
+											{/* Switch.Content renders the input; without it the switch has no role, name or keyboard support. */}
 											<Switch.Content>
-												<Label className='text-xs'>{item.enabled ? "Enabled" : "Disabled"}</Label>
 												<Switch.Control>
 													<Switch.Thumb />
 												</Switch.Control>
 											</Switch.Content>
 										</Switch>
 									</Table.Cell>
-									<Table.Cell className='hidden sm:table-cell'>
-										<Chip size='sm' color={"action" in item && item.action === "block" ? "danger" : "accent"} variant='soft'>
-											{summary}
-										</Chip>
-									</Table.Cell>
-									<Table.Cell className='w-24 align-top'>
-										<div className='ml-auto grid w-fit grid-cols-2 gap-1'>
-											<Button isIconOnly size='sm' variant='ghost' aria-label={"Move " + item.name + " up"} isDisabled={disabled || items[0].id === item.id} onPress={() => move(items.indexOf(item), -1)}>
-												<IconArrowUp size={15} />
-											</Button>
-											<Button isIconOnly size='sm' variant='ghost' aria-label={"Move " + item.name + " down"} isDisabled={disabled || items.at(-1)?.id === item.id} onPress={() => move(items.indexOf(item), 1)}>
-												<IconArrowDown size={15} />
-											</Button>
-											<Button isIconOnly size='sm' variant='ghost' aria-label={"Edit " + item.name} isDisabled={disabled} onPress={() => onEdit(item)}>
-												<IconPencil size={15} />
-											</Button>
-											<Button isIconOnly size='sm' variant='ghost' className='text-danger' aria-label={"Delete " + item.name} isDisabled={disabled} onPress={() => onDelete(item.id)}>
-												<IconTrash size={15} />
-											</Button>
-										</div>
+									<Table.Cell className='text-right [&>div]:justify-end'>
+										<RowMenu
+											label={"Actions for " + item.name}
+											items={[
+												{ id: "edit", label: "Edit", onAction: () => onEdit(item) },
+												{
+													id: "duplicate",
+													label: "Duplicate",
+													isDisabled: disabled,
+													onAction: () => onDuplicate(item),
+												},
+												{
+													id: "up",
+													label: "Move up",
+													isDisabled: disabled || index === 0,
+													onAction: () => move(index, -1),
+												},
+												{
+													id: "down",
+													label: "Move down",
+													isDisabled: disabled || index === items.length - 1,
+													onAction: () => move(index, 1),
+												},
+												{
+													id: "delete",
+													label: kind === "filter" ? "Delete filter" : "Delete rate limit",
+													danger: true,
+													isDisabled: disabled,
+													onAction: () => onDelete(item),
+												},
+											]}
+										/>
 									</Table.Cell>
 								</Table.Row>
 							);
@@ -602,5 +633,356 @@ function ProtectionRuleTable<T extends IngressRule | IngressRateRule>({ kind, it
 				</Table.Content>
 			</Table.ScrollContainer>
 		</Table>
+	);
+}
+
+type RuleEditorProps = {
+	editor: Editor | null;
+	scopeNoun: string;
+	scopeName: string;
+	busy: boolean;
+	onClose: () => void;
+	onPickTemplate: (rule: IngressRule) => void;
+	onSaveFilter: (rule: IngressRule, isNew: boolean) => void;
+	onSaveRate: (rule: IngressRateRule, isNew: boolean) => void;
+};
+
+/** One dialog for templates, filters and rate limits. Only dialogs have a submit button on this page. */
+function RuleEditor({ editor, scopeNoun, scopeName, busy, onClose, onPickTemplate, onSaveFilter, onSaveRate }: RuleEditorProps) {
+	const [draft, setDraft] = useState<Editor | null>(editor);
+	const [nameError, setNameError] = useState("");
+	const [shown, setShown] = useState<Editor | null>(editor);
+
+	if (editor !== shown) {
+		setShown(editor);
+		setDraft(editor);
+		setNameError("");
+	}
+
+	const filter = draft?.kind === "filter" ? draft.value : null;
+	const rate = draft?.kind === "rate" ? draft.value : null;
+	const valid = filter ? ingressRule.safeParse(filter).success : rate ? ingressRateRule.safeParse(rate).success : false;
+
+	function submit(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		const value = filter ?? rate;
+		if (!value || !draft || draft.kind === "templates") return;
+		if (!value.name.trim()) {
+			setNameError("Enter a name.");
+
+			return;
+		}
+
+		if (!valid) return;
+		if (filter) onSaveFilter(filter, draft.isNew);
+		else if (rate) onSaveRate(rate, draft.isNew);
+	}
+
+	const heading = !draft ? "" : draft.kind === "templates" ? "Start from a template" : draft.kind === "filter" ? (draft.isNew ? "New filter" : "Edit filter") : draft.isNew ? "New rate limit" : "Edit rate limit";
+
+	return (
+		<Modal
+			isOpen={editor !== null}
+			onOpenChange={(open) => {
+				if (!open && !busy) onClose();
+			}}
+		>
+			<Modal.Backdrop>
+				<Modal.Container placement='auto' size='lg'>
+					<Modal.Dialog className='flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col'>
+						<Modal.CloseTrigger />
+						<Modal.Header>
+							<Modal.Heading>{heading}</Modal.Heading>
+						</Modal.Header>
+						<Modal.Body className='min-h-0 overflow-y-auto'>
+							{draft?.kind === "templates" && (
+								<ListBox
+									aria-label='Filter templates'
+									onAction={(key) => {
+										const template = filterTemplates.find((item) => item.id === key);
+										if (template) onPickTemplate(template.create());
+									}}
+								>
+									{filterTemplates.map((template) => (
+										<ListBox.Item id={template.id} key={template.id} textValue={template.name}>
+											<span className='flex min-w-0 flex-col'>
+												<Label>{template.name}</Label>
+												<span className='text-muted text-sm'>{template.description}</span>
+											</span>
+										</ListBox.Item>
+									))}
+								</ListBox>
+							)}
+							{(filter || rate) && (
+								<form id='protection-rule' className='flex flex-col gap-5' onSubmit={submit}>
+									<TextField
+										value={(filter ?? rate)!.name}
+										maxLength={100}
+										isInvalid={Boolean(nameError)}
+										onChange={(name) => {
+											setNameError("");
+											setDraft(filter ? { ...(draft as Extract<Editor, { kind: "filter" }>), value: { ...filter, name } } : { ...(draft as Extract<Editor, { kind: "rate" }>), value: { ...rate!, name } });
+										}}
+									>
+										<Label>Name</Label>
+										<Input variant='secondary' placeholder={filter ? "Require Stripe signature" : "Burst guard"} />
+										<FieldError>{nameError}</FieldError>
+									</TextField>
+
+									{filter && (
+										<>
+											<OptionCards
+												label='Action'
+												value={filter.action}
+												onChange={(action) => setDraft({ ...(draft as Extract<Editor, { kind: "filter" }>), value: { ...filter, action: action === "skip" ? "skip" : "block" } })}
+												options={[
+													{ id: "block", title: "Block", description: "Rejects with 403 and stops checking." },
+													{ id: "skip", title: "Allow", description: `Skips the remaining filters in ${scopeName}.` },
+												]}
+											/>
+											<ConditionBuilder value={filter.condition} onChange={(condition) => setDraft({ ...(draft as Extract<Editor, { kind: "filter" }>), value: { ...filter, condition } })} />
+										</>
+									)}
+
+									{rate && <RateFields rate={rate} scopeNoun={scopeNoun} onChange={(value) => setDraft({ ...(draft as Extract<Editor, { kind: "rate" }>), value })} />}
+								</form>
+							)}
+						</Modal.Body>
+						{draft && draft.kind !== "templates" ? (
+							<DialogFooter form='protection-rule' busy={busy} isDisabled={!valid && Boolean((filter ?? rate)?.name.trim())} submitLabel={draft.isNew ? (draft.kind === "filter" ? "Add filter" : "Add rate limit") : "Save changes"} onCancel={onClose} />
+						) : (
+							<Modal.Footer>
+								<Button variant='secondary' slot='close'>
+									Cancel
+								</Button>
+							</Modal.Footer>
+						)}
+					</Modal.Dialog>
+				</Modal.Container>
+			</Modal.Backdrop>
+		</Modal>
+	);
+}
+
+type RateFieldsProps = {
+	rate: IngressRateRule;
+	scopeNoun: string;
+	onChange: (value: IngressRateRule) => void;
+};
+
+function RateFields({ rate, scopeNoun, onChange }: RateFieldsProps) {
+	return (
+		<>
+			<OptionCards
+				label='Algorithm'
+				columns={3}
+				value={rate.algorithm}
+				onChange={(algorithm) => onChange({ ...rate, algorithm: algorithm as IngressRateRule["algorithm"] })}
+				options={[
+					{ id: "token_bucket", title: "Token bucket", description: "Refills steadily; allows short bursts." },
+					{ id: "rolling", title: "Rolling window", description: "Counts the last interval, no reset burst." },
+					{ id: "fixed", title: "Fixed window", description: "Counts from the first request in a window." },
+				]}
+			/>
+			<div className='grid gap-4 sm:grid-cols-2'>
+				<RuleNumber label={rate.algorithm === "token_bucket" ? "Refill requests" : "Requests per window"} value={rate.requests} min={1} max={rate.algorithm === "rolling" ? 10000 : 1000000} onChange={(requests) => onChange({ ...rate, requests })} />
+				<RuleNumber label='Interval (seconds)' value={rate.windowSeconds} min={1} max={86400} onChange={(windowSeconds) => onChange({ ...rate, windowSeconds })} />
+			</div>
+			{rate.algorithm === "token_bucket" && <RuleNumber label='Burst size' value={rate.burst} min={1} max={1000000} onChange={(burst) => onChange({ ...rate, burst })} />}
+			<OptionCards
+				label='Count requests'
+				value={rate.groupBy}
+				onChange={(groupBy) => onChange({ ...rate, groupBy: groupBy === "route" ? "route" : "scope" })}
+				options={[
+					{ id: "scope", title: "Shared", description: `One counter for the whole ${scopeNoun}.` },
+					{ id: "route", title: "Per route", description: "A separate counter for each route." },
+				]}
+			/>
+			<RuleSelect
+				label='Requests to count'
+				value={rate.condition ? "matching" : "all"}
+				items={[
+					{ key: "all", label: "All requests" },
+					{ key: "matching", label: "Only matching requests" },
+				]}
+				onChange={(match) => onChange({ ...rate, condition: match === "matching" ? newConditionGroup() : null })}
+			/>
+			{rate.condition && <ConditionBuilder value={rate.condition} onChange={(condition) => onChange({ ...rate, condition })} />}
+		</>
+	);
+}
+
+type HeaderRow = { id: string; name: string; value: string };
+
+/** One level of the test trace: "Require Stripe signature matched → Block", "No filter matched", "No rules". */
+function traceLabel(item: TestResult["results"][number], rules: number) {
+	if (item.action === "block") return item.rule ? `${item.rule.name} matched → Block` : "No filter matched → Block";
+	if (item.action === "skip") return `${item.rule?.name ?? "A filter"} matched → Allow`;
+
+	return rules === 0 ? "No rules" : "No filter matched";
+}
+
+/**
+ * Walks the same chain as a real request, level by level, and names the filter
+ * that decided. Runs as the request changes; nothing is sent and no quota is used.
+ */
+type TestRequestSheetProps = {
+	isOpen: boolean;
+	onClose: () => void;
+	address: string;
+	policy: IngressPolicy;
+	snapshot: Snapshot;
+};
+
+function TestRequestSheet({ isOpen, onClose, address, policy, snapshot }: TestRequestSheetProps) {
+	const [method, setMethod] = useState("POST");
+	const [path, setPath] = useState("/");
+	const [headers, setHeaders] = useState<HeaderRow[]>([{ id: "first", name: "content-type", value: "application/json" }]);
+	const [bodySize, setBodySize] = useState(0);
+	const [result, setResult] = useState<{ key: string; value: TestResult } | null>(null);
+	const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
+
+	const headerRecord = Object.fromEntries(headers.filter((header) => header.name.trim()).map((header) => [header.name.trim().toLowerCase(), header.value]));
+	const input = protectionTestInput.safeParse({
+		policy,
+		request: {
+			method,
+			path,
+			headers: headerRecord,
+			bodySize,
+		},
+	});
+	const requestKey = JSON.stringify(input.success ? input.data : null);
+	const current = result?.key === requestKey ? result.value : null;
+	const failed = failure?.key === requestKey ? failure.message : "";
+
+	useEffect(() => {
+		if (!isOpen || !input.success) return;
+		let active = true;
+		const timer = window.setTimeout(() => {
+			api<TestResult>(address + "/test", { method: "POST", json: input.data }).then(
+				(value) => {
+					if (active) setResult({ key: requestKey, value });
+				},
+				(cause) => {
+					if (active) setFailure({ key: requestKey, message: message(cause, "The check failed.") });
+				},
+			);
+		}, 350);
+
+		return () => {
+			active = false;
+			window.clearTimeout(timer);
+		};
+		// The key captures every input the check depends on.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [isOpen, requestKey, address]);
+
+	const names = new Map<string, string>([...snapshot.inherited.map((parent) => [parent.scope.type + parent.scope.id, parent.name] as const), [snapshot.scope.type + snapshot.scope.id, snapshot.name]]);
+	const deciding = current?.results.findIndex((item) => item.action === "block") ?? -1;
+	const limits = current?.results.flatMap((item) => item.rateRules) ?? [];
+	const chain = [...snapshot.inherited.map((parent) => ({ scope: parent.scope, name: parent.name })), { scope: snapshot.scope, name: snapshot.name }];
+	const decidingScope = current && deciding >= 0 ? current.results[deciding].scope : null;
+	const decidingAt = decidingScope ? chain.findIndex((level) => level.scope.type === decidingScope.type && level.scope.id === decidingScope.id) : -1;
+	const unreached = decidingAt >= 0 ? chain.slice(decidingAt + 1) : [];
+
+	const ruleCount = (level: ProtectionScope) => (level.type === snapshot.scope.type && level.id === snapshot.scope.id ? policy.rules.length : (snapshot.inherited.find((parent) => parent.scope.type === level.type && parent.scope.id === level.id)?.rules.length ?? 0));
+
+	const pathError = !path.startsWith("/") ? "Start the path with /." : /[?#]/.test(path) ? "Leave out the query string." : "";
+
+	return (
+		<Drawer.Backdrop
+			isOpen={isOpen}
+			onOpenChange={(next) => {
+				if (!next) onClose();
+			}}
+		>
+			<Drawer.Content placement='right'>
+				<Drawer.Dialog className='flex h-full w-full max-w-[min(30rem,100vw)] flex-col'>
+					<Drawer.CloseTrigger />
+					<Drawer.Header>
+						<Drawer.Heading>Test request</Drawer.Heading>
+					</Drawer.Header>
+					<Drawer.Body className='flex min-h-0 flex-col gap-5 overflow-y-auto'>
+						<div className='grid min-w-0 grid-cols-[7.5rem_minmax(0,1fr)] gap-3'>
+							<RuleSelect label='Method' value={method} items={methods.map((key) => ({ key, label: key }))} onChange={setMethod} />
+							<TextField value={path} onChange={setPath} isInvalid={Boolean(pathError)}>
+								<Label>Path</Label>
+								<Input variant='secondary' className='font-mono text-sm' />
+								<FieldError>{pathError}</FieldError>
+							</TextField>
+						</div>
+
+						<fieldset className='flex min-w-0 flex-col gap-2'>
+							<legend className='mb-1 text-sm font-medium'>Headers</legend>
+							{headers.map((header, index) => (
+								<div key={header.id} className='grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2'>
+									<TextField aria-label={`Header ${index + 1} name`} value={header.name} onChange={(name) => setHeaders((rows) => rows.map((row) => (row.id === header.id ? { ...row, name } : row)))}>
+										<Input variant='secondary' placeholder='Name' className='font-mono text-sm' />
+									</TextField>
+									<TextField aria-label={`Header ${index + 1} value`} value={header.value} onChange={(value) => setHeaders((rows) => rows.map((row) => (row.id === header.id ? { ...row, value } : row)))}>
+										<Input variant='secondary' placeholder='Value' className='font-mono text-sm' />
+									</TextField>
+									<CloseButton aria-label={`Remove header ${header.name || index + 1}`} onPress={() => setHeaders((rows) => rows.filter((row) => row.id !== header.id))} />
+								</div>
+							))}
+							<Button variant='ghost' size='sm' className='self-start' isDisabled={headers.length >= 100} onPress={() => setHeaders((rows) => [...rows, { id: crypto.randomUUID(), name: "", value: "" }])}>
+								<IconPlus size={16} aria-hidden='true' />
+								Add header
+							</Button>
+						</fieldset>
+
+						<NumberField variant='secondary' value={bodySize} minValue={0} maxValue={1000000000} onChange={(value) => setBodySize(Number.isFinite(value) ? value : 0)}>
+							<Label>Body size (bytes)</Label>
+							<NumberField.Group>
+								<NumberField.Input />
+							</NumberField.Group>
+						</NumberField>
+
+						<section aria-label='Test result' aria-live='polite' className='border-border flex min-w-0 flex-col gap-3 rounded-2xl border p-3'>
+							{failed ? (
+								<p className='text-danger text-sm'>{failed}</p>
+							) : !input.success ? (
+								<p className='text-muted text-sm'>Fix the request above to see the result.</p>
+							) : !current ? (
+								<p className='text-muted text-sm'>Checking…</p>
+							) : (
+								<>
+									<div className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1'>
+										<Chip variant='soft' color={current.blocked ? "danger" : "success"} className='shrink-0'>
+											<Chip.Label>{current.blocked ? "Blocked · 403" : "Allowed"}</Chip.Label>
+										</Chip>
+										<span className='text-muted text-xs'>Checked without sending or using quota</span>
+									</div>
+									<ol className='flex min-w-0 flex-col gap-1'>
+										{current.results.map((item, index) => {
+											const name = names.get(item.scope.type + item.scope.id) ?? scopeNouns[item.scope.type];
+
+											return (
+												<li key={item.scope.type + item.scope.id} className={cn("flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2", index === deciding && "bg-danger-soft")}>
+													<ScopeName type={item.scope.type as SettingsScopeType} name={name} className='text-sm font-medium' />
+													<span className='text-muted truncate text-xs'>{traceLabel(item, ruleCount(item.scope))}</span>
+												</li>
+											);
+										})}
+										{unreached.map((level) => (
+											<li key={level.scope.type + level.scope.id} className='flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2 opacity-60'>
+												<ScopeName type={level.scope.type as SettingsScopeType} name={level.name} className='text-sm font-medium' />
+												<span className='text-muted text-xs'>Not reached</span>
+											</li>
+										))}
+									</ol>
+									{limits.length > 0 && (
+										<p className='text-muted text-xs'>
+											{limits.length === 1 ? "Rate limit" : "Rate limits"} {limits.map((limit) => limit.name).join(", ")} would count this request.
+										</p>
+									)}
+								</>
+							)}
+						</section>
+					</Drawer.Body>
+				</Drawer.Dialog>
+			</Drawer.Content>
+		</Drawer.Backdrop>
 	);
 }

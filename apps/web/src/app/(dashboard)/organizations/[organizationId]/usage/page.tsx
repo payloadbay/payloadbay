@@ -1,25 +1,24 @@
 "use client";
 
 import { use, useEffect, useState } from "react";
-import { Button, Label, ListBox, Meter, Select, Table } from "@heroui/react";
-
+import { Card, Label, Meter, Skeleton, Tabs } from "@heroui/react";
 import { Page } from "@components/ui/page-header";
-import { PageSection } from "@components/ui/page-section";
-import { ErrorState, TableSkeleton } from "@components/ui/page-state";
+import { ErrorState } from "@components/ui/page-state";
+import { BentoGrid } from "@components/ui/bento-grid";
+import { KPI } from "@components/ui/display";
+import { StatusChip } from "@components/ui/status-chip";
+import { useDashboard } from "@components/shell/dashboard-context";
+import { useLiveSubscription } from "@components/live-subscription";
 import { api } from "@lib/api-client";
-import { usageMetrics, type UsageMetric, type UsageReport } from "@contracts/usage";
+import { formatDateTimeRange, formatNumber, formatPercent } from "@lib/format";
+import type { UsageMetric, UsageReport } from "@contracts/usage";
 import type { OrganizationPolicy } from "@contracts/organization-policy";
 
-const metricLabels: Record<UsageMetric, string> = {
-	"ingress.recorded": "Incoming requests",
-	"ingress.accepted": "Accepted requests",
-	"execution.created": "Executions created",
-	"execution.replayed": "Replays created",
-	"processing.attempt.started": "Processing attempts",
-	"delivery.attempt.started": "Managed delivery attempts",
-	"execution.succeeded": "Successful executions",
-	"execution.failed": "Failed executions",
-};
+const windows = [
+	{ id: "24", label: "24 hours" },
+	{ id: "168", label: "7 days" },
+	{ id: "720", label: "30 days" },
+];
 
 type LimitMeterProps = {
 	label: string;
@@ -33,12 +32,12 @@ type LimitMeterProps = {
 function LimitMeter({ label, used, limit, unit }: LimitMeterProps) {
 	const ratio = limit > 0 ? used / limit : used > 0 ? 1 : 0;
 	const color = ratio >= 1 ? "danger" : ratio >= 0.8 ? "warning" : "accent";
-	const text = `${used.toLocaleString()} of ${limit.toLocaleString()}`;
+	const text = `${formatNumber(used)} of ${formatNumber(limit)}`;
 
 	return (
 		<Meter aria-label={label} className='w-full' color={color} maxValue={Math.max(limit, 1)} minValue={0} value={Math.min(used, Math.max(limit, 1))} valueLabel={`${text} ${unit}${ratio >= 1 ? ", limit reached" : ratio >= 0.8 ? ", close to the limit" : ""}`}>
-			<Label>{label}</Label>
-			<Meter.Output>{text}</Meter.Output>
+			<Label className='text-sm'>{label}</Label>
+			<Meter.Output className='text-sm tabular-nums'>{text}</Meter.Output>
 			<Meter.Track>
 				<Meter.Fill />
 			</Meter.Track>
@@ -46,8 +45,33 @@ function LimitMeter({ label, used, limit, unit }: LimitMeterProps) {
 	);
 }
 
+/** An unlimited resource: the count with an empty dashed track, no bar. */
+function UnlimitedRow({ label, used, detail }: { label: string; used: number | string; detail?: string }) {
+	return (
+		<div className='flex min-w-0 flex-col gap-1.5'>
+			<div className='flex min-w-0 items-baseline justify-between gap-3 text-sm'>
+				<span className='truncate font-medium'>{label}</span>
+				<span className='text-muted shrink-0 tabular-nums'>
+					{typeof used === "number" ? formatNumber(used) : used} / <span>Unlimited</span>
+				</span>
+			</div>
+			<div aria-hidden='true' className='border-border h-1.5 rounded-full border border-dashed' />
+			{detail && <p className='text-muted text-xs'>{detail}</p>}
+		</div>
+	);
+}
+
+function count(usage: UsageReport, metric: UsageMetric, part: "window" | "lifetime" = "window") {
+	return Number(usage.metrics[metric][part]);
+}
+
 export default function OrganizationUsagePage({ params }: { params: Promise<{ organizationId: string }> }) {
 	const { organizationId } = use(params);
+
+	const { organizations } = useDashboard();
+	const { subscribe, status: liveStatus } = useLiveSubscription();
+
+	const organization = organizations.find((item) => item.id === organizationId);
 
 	const [hours, setHours] = useState("24");
 	const [attempt, setAttempt] = useState(0);
@@ -56,7 +80,6 @@ export default function OrganizationUsagePage({ params }: { params: Promise<{ or
 
 	const requestKey = `${organizationId}:${hours}:${attempt}`;
 	const error = failure?.key === requestKey ? failure.message : "";
-	const data = result?.key === requestKey ? result : null;
 
 	useEffect(() => {
 		let active = true;
@@ -76,112 +99,170 @@ export default function OrganizationUsagePage({ params }: { params: Promise<{ or
 		};
 	}, [organizationId, hours, requestKey]);
 
+	// Live: new traffic refreshes the numbers, at most every few seconds.
+	useEffect(() => {
+		let timer: number | undefined;
+
+		const schedule = () => {
+			if (timer !== undefined) return;
+			timer = window.setTimeout(() => {
+				timer = undefined;
+				setAttempt((value) => value + 1);
+			}, 3000);
+		};
+
+		const stops = (["event.recorded", "event.accepted", "execution.changed", "attempt.completed", "configuration.changed"] as const).map((kind) => subscribe(kind, schedule));
+
+		return () => {
+			stops.forEach((stop) => stop());
+			if (timer !== undefined) window.clearTimeout(timer);
+		};
+	}, [subscribe]);
+
+	// While a live refresh is in flight, keep showing the previous numbers for the same window.
+	const data = result && (result.key === requestKey || (!error && result.key.startsWith(`${organizationId}:${hours}:`))) ? result : null;
+	const name = organization?.name ?? "This organization";
+
 	return (
 		<Page
 			title='Usage and limits'
-			description='Operational counts for this organization. Retries count as attempts; a replay creates a new execution.'
+			description={data ? `${name} · ${formatDateTimeRange(data.usage.from, data.usage.to)}` : name}
 			actions={
-				<Button variant='secondary' onPress={() => setAttempt((value) => value + 1)}>
-					Refresh
-				</Button>
+				<>
+					<StatusChip domain='live' status={liveStatus} dot />
+					<Tabs selectedKey={hours} onSelectionChange={(key) => setHours(String(key))} variant='secondary'>
+						<Tabs.ListContainer>
+							<Tabs.List aria-label='Usage window'>
+								{windows.map((window) => (
+									<Tabs.Tab key={window.id} id={window.id}>
+										{window.label}
+										<Tabs.Indicator />
+									</Tabs.Tab>
+								))}
+							</Tabs.List>
+						</Tabs.ListContainer>
+					</Tabs>
+				</>
 			}
 		>
-			<Select className='w-full sm:w-56' variant='secondary' id='usage-window' aria-label='Usage window' value={hours} onChange={(key) => setHours(String(key ?? ""))}>
-				<Label htmlFor='usage-window'>Usage window</Label>
-				<Select.Trigger>
-					<Select.Value />
-					<Select.Indicator />
-				</Select.Trigger>
-				<Select.Popover>
-					<ListBox>
-						<ListBox.Item id='24'>
-							Last 24 hours
-							<ListBox.ItemIndicator />
-						</ListBox.Item>
-						<ListBox.Item id='168'>
-							Last 7 days
-							<ListBox.ItemIndicator />
-						</ListBox.Item>
-						<ListBox.Item id='720'>
-							Last 30 days
-							<ListBox.ItemIndicator />
-						</ListBox.Item>
-					</ListBox>
-				</Select.Popover>
-			</Select>
-			{!data && !error ? (
-				<TableSkeleton label='Loading usage…' rows={8} columns={3} />
-			) : !data ? (
-				<ErrorState title='Usage is unavailable.' description={error} retryLabel='Try again' onRetry={() => setAttempt((value) => value + 1)} size='page' />
-			) : (
-				<>
-					<p className='text-muted text-sm'>
-						Usage window: {new Date(data.usage.from).toLocaleString()} – {new Date(data.usage.to).toLocaleString()}. Window end is excluded.
-					</p>
-					<Table>
-						<Table.ScrollContainer>
-							<Table.Content aria-label='Organization usage' className='w-full min-w-80'>
-								<Table.Header>
-									<Table.Column isRowHeader>Activity</Table.Column>
-									<Table.Column>Selected window</Table.Column>
-									<Table.Column>Lifetime</Table.Column>
-								</Table.Header>
-								<Table.Body>
-									{usageMetrics.map((metric) => (
-										<Table.Row id={metric} key={metric}>
-											<Table.Cell>{metricLabels[metric]}</Table.Cell>
-											<Table.Cell>{BigInt(data.usage.metrics[metric].window).toLocaleString()}</Table.Cell>
-											<Table.Cell>{BigInt(data.usage.metrics[metric].lifetime).toLocaleString()}</Table.Cell>
-										</Table.Row>
-									))}
-								</Table.Body>
-							</Table.Content>
-						</Table.ScrollContainer>
-					</Table>
-					<PageSection title='Current limits' description='Instance operators manage these limits. Work that was already accepted is kept.'>
-						{(data.policy.limits.workspaces !== null || data.policy.limits.projects !== null || data.usage.admission !== null) && (
-							<div className='mb-4 grid gap-5 sm:grid-cols-2'>
-								{data.policy.limits.workspaces !== null && <LimitMeter label='Workspaces' used={data.usage.resources.workspaces} limit={data.policy.limits.workspaces} unit='workspaces' />}
-								{data.policy.limits.projects !== null && <LimitMeter label='Projects' used={data.usage.resources.projects} limit={data.policy.limits.projects} unit='projects' />}
-								{data.policy.limits.admission && data.usage.admission && <LimitMeter label='Accepted requests in the configured window' used={Number(data.usage.admission.used)} limit={data.policy.limits.admission.limit} unit='accepted requests' />}
-							</div>
-						)}
-						<Table>
-							<Table.ScrollContainer>
-								<Table.Content aria-label='Organization limits' className='w-full'>
-									<Table.Header>
-										<Table.Column isRowHeader>Resource</Table.Column>
-										<Table.Column>Limit</Table.Column>
-									</Table.Header>
-									<Table.Body>
-										<Table.Row id='workspaces'>
-											<Table.Cell>Workspaces</Table.Cell>
-											<Table.Cell>{data.policy.limits.workspaces ?? "Unlimited"}</Table.Cell>
-										</Table.Row>
-										<Table.Row id='projects'>
-											<Table.Cell>Projects</Table.Cell>
-											<Table.Cell>{data.policy.limits.projects ?? "Unlimited"}</Table.Cell>
-										</Table.Row>
-										<Table.Row id='admission'>
-											<Table.Cell>Accepted requests</Table.Cell>
-											<Table.Cell>{data.policy.limits.admission ? `${data.policy.limits.admission.limit.toLocaleString()} in the configured window` : "Unlimited"}</Table.Cell>
-										</Table.Row>
-										<Table.Row id='processing'>
-											<Table.Cell>Concurrent processing</Table.Cell>
-											<Table.Cell>{data.policy.processingConcurrency === 0 ? "Paused" : data.policy.processingConcurrency}</Table.Cell>
-										</Table.Row>
-									</Table.Body>
-								</Table.Content>
-							</Table.ScrollContainer>
-						</Table>
-						{data.policy.limits.admission && (
-							<p className='text-muted text-sm'>
-								Acceptance window (UTC): {data.policy.limits.admission.from} – {data.policy.limits.admission.to}. This window does not reset automatically.
-							</p>
-						)}
-					</PageSection>
-				</>
-			)}
+			{error && !data ? <ErrorState title='Usage is unavailable.' description={error} retryLabel='Try again' onRetry={() => setAttempt((value) => value + 1)} size='page' /> : !data ? <UsageSkeleton /> : <UsageView usage={data.usage} policy={data.policy} />}
 		</Page>
+	);
+}
+
+function UsageView({ usage, policy }: { usage: UsageReport; policy: OrganizationPolicy }) {
+	const incoming = count(usage, "ingress.recorded");
+	const accepted = count(usage, "ingress.accepted");
+	const executions = count(usage, "execution.created");
+	const replays = count(usage, "execution.replayed");
+	const succeeded = count(usage, "execution.succeeded");
+	const failed = count(usage, "execution.failed");
+	const outgoing = count(usage, "delivery.attempt.started");
+	const processing = count(usage, "processing.attempt.started");
+
+	const outcomes = [
+		{ label: "Executions succeeded", value: succeeded },
+		{ label: "Executions failed", value: failed, danger: failed > 0 },
+		{ label: "Replays", value: replays },
+		{ label: "Processing attempts", value: processing },
+		{ label: "Outgoing attempts", value: outgoing },
+	];
+
+	return (
+		<BentoGrid>
+			<BentoGrid.Item span={3} mobile='half'>
+				<KPI title='Incoming requests' value={incoming} description={`Lifetime ${formatNumber(count(usage, "ingress.recorded", "lifetime"))}`} />
+			</BentoGrid.Item>
+			<BentoGrid.Item span={3} mobile='half'>
+				<KPI title='Accepted' value={accepted} trend={incoming > 0 ? { direction: "neutral", label: formatPercent(accepted / incoming) } : undefined} description={`Lifetime ${formatNumber(count(usage, "ingress.accepted", "lifetime"))}`} />
+			</BentoGrid.Item>
+			<BentoGrid.Item span={3} mobile='half'>
+				<KPI
+					title='Executions'
+					value={executions}
+					segments={
+						succeeded + failed > 0
+							? [
+									{ value: succeeded, color: "success", label: "Succeeded" },
+									{ value: failed, color: "danger", label: "Failed" },
+								]
+							: undefined
+					}
+					segmentsLabel={`${formatNumber(succeeded)} succeeded, ${formatNumber(failed)} failed`}
+					description={`${formatNumber(replays)} ${replays === 1 ? "replay" : "replays"} · lifetime ${formatNumber(count(usage, "execution.created", "lifetime"))}`}
+				/>
+			</BentoGrid.Item>
+			<BentoGrid.Item span={3} mobile='half'>
+				<KPI title='Outgoing attempts' value={outgoing} description={`Lifetime ${formatNumber(count(usage, "delivery.attempt.started", "lifetime"))}`} />
+			</BentoGrid.Item>
+
+			<BentoGrid.Item span={7}>
+				<Card className='gap-4 p-5'>
+					<div className='flex min-w-0 items-center justify-between gap-3'>
+						<h2 className='font-semibold'>Limits</h2>
+						<span className='text-muted text-xs'>Set by instance admins</span>
+					</div>
+					<div className='flex min-w-0 flex-col gap-4'>
+						{policy.limits.workspaces !== null ? <LimitMeter label='Workspaces' used={usage.resources.workspaces} limit={policy.limits.workspaces} unit='workspaces' /> : <UnlimitedRow label='Workspaces' used={usage.resources.workspaces} />}
+						{policy.limits.projects !== null ? <LimitMeter label='Projects' used={usage.resources.projects} limit={policy.limits.projects} unit='projects' /> : <UnlimitedRow label='Projects' used={usage.resources.projects} />}
+						{policy.limits.admission && usage.admission ? (
+							<div className='flex min-w-0 flex-col gap-1'>
+								<LimitMeter label='Accepted requests in the configured window' used={Number(usage.admission.used)} limit={policy.limits.admission.limit} unit='accepted requests' />
+								<p className='text-muted text-xs'>{formatDateTimeRange(policy.limits.admission.from, policy.limits.admission.to)} · doesn&apos;t reset on its own</p>
+							</div>
+						) : (
+							<UnlimitedRow label='Accepted requests' used={count(usage, "ingress.accepted")} />
+						)}
+						<div className='flex min-w-0 items-baseline justify-between gap-3 text-sm'>
+							<span className='truncate font-medium'>Concurrent processing</span>
+							<span className='text-muted shrink-0 tabular-nums'>{policy.processingConcurrency === 0 ? "Paused" : `${formatNumber(policy.processingConcurrency)} at a time`}</span>
+						</div>
+					</div>
+				</Card>
+			</BentoGrid.Item>
+
+			<BentoGrid.Item span={5}>
+				<Card className='gap-4 p-5'>
+					<h2 className='font-semibold'>Outcomes</h2>
+					<dl className='flex min-w-0 flex-col'>
+						{outcomes.map((item) => (
+							<div key={item.label} className='border-separator flex min-w-0 items-baseline justify-between gap-3 border-b py-2 text-sm last:border-b-0'>
+								<dt className='text-muted truncate'>{item.label}</dt>
+								<dd className={item.danger ? "text-danger font-medium tabular-nums" : "font-medium tabular-nums"}>{formatNumber(item.value)}</dd>
+							</div>
+						))}
+					</dl>
+				</Card>
+			</BentoGrid.Item>
+		</BentoGrid>
+	);
+}
+
+function UsageSkeleton() {
+	return (
+		<div role='status' aria-busy='true' aria-live='polite'>
+			<span className='sr-only'>Loading usage…</span>
+			<BentoGrid>
+				{[0, 1, 2, 3].map((index) => (
+					<BentoGrid.Item key={index} span={3} mobile='half'>
+						<Card className='h-32 gap-3 p-4' aria-hidden='true'>
+							<Skeleton className='h-3 w-1/2 rounded' />
+							<Skeleton className='h-6 w-1/3 rounded' />
+							<Skeleton className='mt-auto h-3 w-2/3 rounded' />
+						</Card>
+					</BentoGrid.Item>
+				))}
+				<BentoGrid.Item span={7}>
+					<Card className='h-64 gap-3 p-5' aria-hidden='true'>
+						<Skeleton className='h-4 w-1/4 rounded' />
+					</Card>
+				</BentoGrid.Item>
+				<BentoGrid.Item span={5}>
+					<Card className='h-64 gap-3 p-5' aria-hidden='true'>
+						<Skeleton className='h-4 w-1/4 rounded' />
+					</Card>
+				</BentoGrid.Item>
+			</BentoGrid>
+		</div>
 	);
 }

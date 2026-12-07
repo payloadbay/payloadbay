@@ -1,46 +1,111 @@
 "use client";
 
+import { formatDate, pluralize } from "@lib/format";
+
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { PageSection } from "@components/ui/page-section";
+import { useState, useEffect, useCallback, type ReactNode } from "react";
+import { AlertDialog, Avatar, Button, Card, Chip, FieldError, Form, Input, Label, Modal, Skeleton, TextField } from "@heroui/react";
+import { IconChevronRight, IconDevices, IconFingerprint, IconKey, IconLogin, IconLogout, IconMail, IconPlus } from "@tabler/icons-react";
 import { Page } from "@components/ui/page-header";
-import { LoadingState, ErrorState } from "@components/ui/page-state";
-import { useState, useEffect, useCallback, type FormEvent } from "react";
-import { AlertDialog, Button, Chip, FieldError, Form, Input, Label, TextField, Table } from "@heroui/react";
+import { ErrorState } from "@components/ui/page-state";
+import { CopyableValue } from "@components/ui/copyable-value";
+import { RowMenu } from "@components/ui/row-menu";
+import { ConfirmDialog } from "@components/ui/confirm-dialog";
+import { ProblemAlert } from "@components/ui/problem-alert";
+import { DialogFooter } from "@components/ui/dialog-form";
 import { authClient } from "@lib/auth-client";
 import { api } from "@lib/api-client";
 import { oauthProviderNames, type OAuthProvider } from "@contracts/oauth";
-import { IconDevices, IconFingerprint, IconLogin, IconTrash, IconUser } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
-import { useFeedbackToast } from "@lib/feedback";
+import { notify } from "@lib/feedback";
+
+type Passkey = { id: string; name?: string | null; createdAt?: Date | string | null };
+
+type TokenMetadata = { id: string; expires_at: string; revoked_at: string | null };
+
+function initialsOf(name: string) {
+	const parts = name.trim().split(/\s+/).filter(Boolean);
+
+	return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? (parts.at(-1)?.[0] ?? "") : "")).toUpperCase() || "?";
+}
+
+/** A settings topic: label column on the left, one card on the right; stacked on phones. */
+function SettingsGroup({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+	return (
+		<section className='grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(0,14.5rem)_minmax(0,1fr)] lg:gap-6'>
+			<div className='min-w-0'>
+				<h2 className='text-[0.9375rem] font-semibold'>{title}</h2>
+				<p className='text-muted mt-0.5 text-[0.8125rem]'>{description}</p>
+			</div>
+			<Card className='min-w-0 p-0'>
+				<Card.Content className='divide-separator flex min-w-0 flex-col divide-y'>{children}</Card.Content>
+			</Card>
+		</section>
+	);
+}
+
+/** One row inside a settings card: icon, title, one supporting line, and a trailing control. */
+type SettingsRowProps = {
+	icon?: ReactNode;
+	title: ReactNode;
+	detail?: ReactNode;
+	children?: ReactNode;
+	nested?: boolean;
+};
+
+function SettingsRow({ icon, title, detail, children, nested = false }: SettingsRowProps) {
+	return (
+		<div className={`flex min-h-16 min-w-0 flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 ${nested ? "bg-surface-secondary/50 pl-8 sm:pl-14" : ""}`}>
+			{icon && <span className={`bg-surface-secondary text-muted flex shrink-0 items-center justify-center rounded-xl ${nested ? "size-7 [&>svg]:size-4" : "size-9 [&>svg]:size-5"}`}>{icon}</span>}
+			<div className='flex min-w-0 flex-[1_1_9rem] flex-col'>
+				<span className='truncate text-sm font-medium'>{title}</span>
+				{detail && <span className='text-muted truncate text-xs'>{detail}</span>}
+			</div>
+			{children && <div className='ml-auto flex shrink-0 items-center gap-2'>{children}</div>}
+		</div>
+	);
+}
+
+/** A label + value line inside the Profile card. */
+function FieldRow({ label, children }: { label: string; children: ReactNode }) {
+	return (
+		<div className='grid min-w-0 gap-1 px-4 py-4 sm:grid-cols-[8rem_minmax(0,1fr)] sm:items-center sm:gap-4'>
+			<span className='text-muted text-sm'>{label}</span>
+			<div className='min-w-0'>{children}</div>
+		</div>
+	);
+}
 
 export default function AccountPage() {
 	const { me, reload } = useDashboard();
 	const router = useRouter();
 
-	const [passkeys, setPasskeys] = useState<{ id: string; name?: string | null; createdAt?: Date | string | null }[]>([]);
-	const [passkeyName, setPasskeyName] = useState("My passkey");
+	const [passkeys, setPasskeys] = useState<Passkey[]>([]);
 	const [loadingKeys, setLoadingKeys] = useState(true);
 	const [keysUnavailable, setKeysUnavailable] = useState(false);
+	const [addingPasskey, setAddingPasskey] = useState(false);
+	const [passkeyName, setPasskeyName] = useState("");
+	const [passkeyBusy, setPasskeyBusy] = useState(false);
+	const [removingPasskey, setRemovingPasskey] = useState<Passkey | null>(null);
+
 	const [name, setName] = useState(me.user.name);
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
-	const [notice, setNotice] = useState("");
+	const [nameError, setNameError] = useState("");
+	const [savingName, setSavingName] = useState(false);
+
 	const [providers, setProviders] = useState<string[]>([]);
 	const [accounts, setAccounts] = useState<{ id: string; providerId: string }[]>([]);
 	const [loadingProviders, setLoadingProviders] = useState(true);
 	const [providersUnavailable, setProvidersUnavailable] = useState(false);
 	const [providerRetry, setProviderRetry] = useState(0);
 	const [providerNeedsLogin, setProviderNeedsLogin] = useState(false);
+	const [connecting, setConnecting] = useState<string | null>(null);
+	const [disconnecting, setDisconnecting] = useState<{ id: string; label: string } | null>(null);
+
+	const [activeKeyCount, setActiveKeyCount] = useState<number | null>(null);
 
 	const [signingOut, setSigningOut] = useState<"others" | "everywhere" | null>(null);
 	const [signOutBusy, setSignOutBusy] = useState(false);
-	const [signOutError, setSignOutError] = useState("");
-	const [signOutNotice, setSignOutNotice] = useState("");
-
-	useFeedbackToast(error, notice, { error: "Could not update account", success: "Account saved" });
-
-	useFeedbackToast(signOutError, signOutNotice, { error: "Could not sign out", success: "Signed out of other devices" });
 
 	const loadPasskeys = useCallback(async () => {
 		const result = await authClient.passkey.listUserPasskeys();
@@ -55,11 +120,8 @@ export default function AccountPage() {
 			.then((keys) => {
 				if (active) setPasskeys(keys);
 			})
-			.catch((cause) => {
-				if (active) {
-					setKeysUnavailable(true);
-					setError(cause.message);
-				}
+			.catch(() => {
+				if (active) setKeysUnavailable(true);
 			})
 			.finally(() => {
 				if (active) setLoadingKeys(false);
@@ -81,11 +143,8 @@ export default function AccountPage() {
 					setProvidersUnavailable(false);
 				}
 			})
-			.catch((cause) => {
-				if (active) {
-					setProvidersUnavailable(true);
-					setError(cause.message);
-				}
+			.catch(() => {
+				if (active) setProvidersUnavailable(true);
 			})
 			.finally(() => {
 				if (active) setLoadingProviders(false);
@@ -96,14 +155,41 @@ export default function AccountPage() {
 		};
 	}, [providerRetry]);
 
+	useEffect(() => {
+		let active = true;
+		api<TokenMetadata[]>(`/tokens?${new URLSearchParams({ scopeType: "personal", scopeId: me.instanceId })}`)
+			.then((keys) => {
+				if (active) setActiveKeyCount(keys.filter((key) => !key.revoked_at && new Date(key.expires_at).getTime() > Date.now()).length);
+			})
+			.catch(() => {
+				// The row still links to the keys page, which explains a failed load itself.
+			});
+
+		return () => {
+			active = false;
+		};
+	}, [me.instanceId]);
+
+	function retryPasskeys() {
+		setLoadingKeys(true);
+		loadPasskeys()
+			.then(
+				(keys) => {
+					setPasskeys(keys);
+					setKeysUnavailable(false);
+				},
+				() => setKeysUnavailable(true),
+			)
+			.finally(() => setLoadingKeys(false));
+	}
+
 	function retryProviders() {
 		setLoadingProviders(true);
 		setProviderRetry((value) => value + 1);
 	}
 
 	async function connectProvider(provider: string) {
-		setBusy(true);
-		setError("");
+		setConnecting(provider);
 		try {
 			if (providerNeedsLogin) {
 				const signedOut = await authClient.signOut();
@@ -119,81 +205,75 @@ export default function AccountPage() {
 				throw Error(result.error.message ?? "Could not connect the sign-in method");
 			}
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not connect the sign-in method");
+			notify.failed(`Couldn't connect ${oauthProviderNames[provider as OAuthProvider] ?? provider}`, { description: cause instanceof Error ? cause.message : undefined });
 		} finally {
-			setBusy(false);
+			setConnecting(null);
 		}
 	}
 
-	async function disconnectProvider(id: string) {
-		setBusy(true);
-		setError("");
+	async function disconnectProvider(id: string, label: string) {
 		try {
 			const result = await authClient.unlinkAccount({ accountId: id });
 			if (result.error) throw Error(result.error.message ?? "Could not disconnect the sign-in method");
 			retryProviders();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not disconnect the sign-in method");
-		} finally {
-			setBusy(false);
+			notify.failed(`Couldn't disconnect ${label}`, { description: cause instanceof Error ? cause.message : undefined });
+			throw cause;
 		}
 	}
 
 	async function addPasskey() {
-		setBusy(true);
-		setError("");
-		setNotice("");
+		setPasskeyBusy(true);
 		try {
 			const result = await authClient.passkey.addPasskey({ name: passkeyName.trim() || "My passkey" });
 			if (result.error) throw Error(result.error.message ?? "Passkey registration was not completed");
 			setPasskeys(await loadPasskeys());
+			setKeysUnavailable(false);
 			await reload();
-			setNotice("Your passkey is ready for sign-in.");
+			setAddingPasskey(false);
+			setPasskeyName("");
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not register passkey");
+			notify.failed("Couldn't add the passkey", { description: cause instanceof Error ? cause.message : undefined, retry: () => void addPasskey() });
 		} finally {
-			setBusy(false);
+			setPasskeyBusy(false);
 		}
 	}
 
-	async function removePasskey(id: string) {
-		setBusy(true);
-		setError("");
-		setNotice("");
+	async function removePasskey(passkey: Passkey) {
 		try {
-			const result = await authClient.passkey.deletePasskey({ id });
+			const result = await authClient.passkey.deletePasskey({ id: passkey.id });
 			if (result.error) throw Error(result.error.message ?? "Could not remove passkey");
 			setPasskeys(await loadPasskeys());
-			setNotice("Passkey removed. Email-code sign-in remains available.");
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not remove passkey");
-		} finally {
-			setBusy(false);
+			notify.failed("Couldn't remove the passkey", { description: cause instanceof Error ? cause.message : undefined });
+			throw cause;
 		}
 	}
 
-	async function save(event: FormEvent<HTMLFormElement>) {
-		event.preventDefault();
-		setBusy(true);
-		setError("");
-		setNotice("");
+	async function saveName() {
+		const trimmed = name.trim();
+		if (!trimmed) {
+			setNameError("Enter a display name.");
+
+			return;
+		}
+
+		setSavingName(true);
+		setNameError("");
 		try {
-			const result = await fetch("/api/auth/update-user", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: name.trim() }) });
-			if (!result.ok) throw Error("Your name could not be saved. Please retry.");
+			const result = await fetch("/api/auth/update-user", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: trimmed }) });
+			if (!result.ok) throw Error("Your name could not be saved.");
 			await reload();
-			setNotice("Your display name has been updated.");
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not update account");
+			notify.failed("Couldn't save your display name", { description: cause instanceof Error ? cause.message : undefined, retry: () => void saveName() });
 		} finally {
-			setBusy(false);
+			setSavingName(false);
 		}
 	}
 
 	async function confirmSignOut() {
 		if (!signingOut) return;
 		setSignOutBusy(true);
-		setSignOutError("");
-		setSignOutNotice("");
 		try {
 			const result = signingOut === "others" ? await authClient.revokeOtherSessions() : await authClient.revokeSessions();
 			if (result.error) throw Error();
@@ -205,9 +285,9 @@ export default function AccountPage() {
 			}
 
 			setSigningOut(null);
-			setSignOutNotice("Your other devices are signed out. You are still signed in here.");
+			notify.done("Signed out of other devices", { description: "You're still signed in here." });
 		} catch {
-			setSignOutError(signingOut === "everywhere" ? "You are still signed in on your devices. Please try again." : "Your other devices are still signed in. Please try again.");
+			notify.failed(signingOut === "everywhere" ? "Couldn't sign out everywhere" : "Couldn't sign out other devices", { description: "You're still signed in on your devices.", retry: () => void confirmSignOut() });
 		} finally {
 			setSignOutBusy(false);
 		}
@@ -215,159 +295,201 @@ export default function AccountPage() {
 
 	const signInProviders = [...new Set([...providers, ...accounts.map((account) => account.providerId)])].filter((provider) => Object.hasOwn(oauthProviderNames, provider));
 
+	const lastRequiredPasskey = Boolean(me.passkeyRequired) && passkeys.length <= 1;
+
+	const nameChanged = name.trim() !== me.user.name;
+
 	return (
-		<Page
-			className='max-w-2xl'
-			title='Account settings'
-			description={
-				<>
-					{me.passkeyEnrollmentRequired && <span className='text-warning mb-1 block'>Your organization requires a passkey. Add one to access its resources.</span>}
-					Manage your profile and sign-in methods.
-				</>
-			}
-		>
-			<Link href='/account/api-keys' className='text-accent w-fit font-medium'>
-				Manage personal API keys
-			</Link>
-			<PageSection card icon={<IconUser size={20} />} title='Profile' description='Manage your display name and account details.'>
-				<Form onSubmit={save} className='flex flex-col gap-5'>
-					<TextField name='name' value={name} onChange={setName} isRequired maxLength={100} isDisabled={busy}>
-						<Label>Display name</Label>
-						<Input variant='secondary' autoComplete='name' />
-						<FieldError />
-					</TextField>
-					<TextField name='email' type='email' value={me.user.email} isReadOnly>
-						<Label>Email address</Label>
-						<Input variant='secondary' autoComplete='email' />
-					</TextField>
-					<p className='text-muted text-sm'>Sign in with a one-time email code. Email changes are not available.</p>
-					<Button type='submit' className='self-start' isPending={busy} isDisabled={busy || !name.trim() || name.trim() === me.user.name}>
-						Save changes
-					</Button>
-				</Form>
-			</PageSection>
+		<Page className='max-w-5xl' title='Account settings'>
+			{me.passkeyEnrollmentRequired && <ProblemAlert status='warning' title='Your organization requires a passkey' cause='Add one to access its resources.' action={{ label: "Add passkey", onPress: () => setAddingPasskey(true) }} />}
 
-			{(loadingProviders || providersUnavailable || signInProviders.length > 0) && (
-				<PageSection card icon={<IconLogin size={20} />} title='Connected sign-in methods' description='Connect a provider to your account. Email codes remain available.'>
-					{loadingProviders ? (
-						<LoadingState label='Loading sign-in methods…' />
-					) : providersUnavailable ? (
-						<ErrorState title='Sign-in methods could not be loaded.' retryLabel='Retry loading sign-in methods' onRetry={retryProviders} />
-					) : (
-						<Table variant='secondary'>
-							<Table.ScrollContainer>
-								<Table.Content aria-label='Connected sign-in methods'>
-									<Table.Header>
-										<Table.Column isRowHeader>Provider</Table.Column>
-										<Table.Column>Status</Table.Column>
-										<Table.Column aria-label='Actions' />
-									</Table.Header>
-									<Table.Body>
-										{signInProviders.map((provider) => {
-											const account = accounts.find((value) => value.providerId === provider);
-											const label = oauthProviderNames[provider as OAuthProvider];
-
-											return (
-												<Table.Row key={provider} id={provider}>
-													<Table.Cell>{label}</Table.Cell>
-													<Table.Cell>
-														{account ? (
-															<Chip color='success' variant='soft' size='sm'>
-																Connected
-															</Chip>
-														) : (
-															<span className='text-muted text-sm'>Not connected</span>
-														)}
-													</Table.Cell>
-													<Table.Cell className='text-right [&>div]:justify-end'>
-														{account ? (
-															<Button isIconOnly size='sm' variant='danger-soft' aria-label={"Disconnect " + label} isDisabled={busy} onPress={() => void disconnectProvider(account.id)}>
-																<IconTrash size={18} />
-															</Button>
-														) : (
-															<Button size='sm' variant='secondary' aria-label={(providerNeedsLogin ? "Sign in again to connect " : "Connect ") + label} isDisabled={busy || !providers.includes(provider)} onPress={() => void connectProvider(provider)}>
-																{providerNeedsLogin ? "Sign in again" : "Connect"}
-															</Button>
-														)}
-													</Table.Cell>
-												</Table.Row>
-											);
-										})}
-									</Table.Body>
-								</Table.Content>
-							</Table.ScrollContainer>
-						</Table>
-					)}
-				</PageSection>
-			)}
-			<PageSection card icon={<IconFingerprint size={20} />} title='Security and passkeys' description='Sign in with your device or security key. Email codes remain available for recovery.'>
-				{loadingKeys ? (
-					<LoadingState label='Loading passkeys…' />
-				) : keysUnavailable ? (
-					<ErrorState
-						title='Passkeys could not be loaded.'
-						retryLabel='Retry loading passkeys'
-						onRetry={() => {
-							setLoadingKeys(true);
-							loadPasskeys()
-								.then(
-									(keys) => {
-										setPasskeys(keys);
-										setKeysUnavailable(false);
-									},
-									(cause) => setError(cause.message),
-								)
-								.finally(() => setLoadingKeys(false));
+			<SettingsGroup title='Profile' description='How you appear to other members.'>
+				<FieldRow label='Display name'>
+					<Form
+						className='flex min-w-0 items-start gap-3'
+						onSubmit={(event) => {
+							event.preventDefault();
+							void saveName();
 						}}
-					/>
+					>
+						<Avatar size='sm' className='mt-1 shrink-0'>
+							<Avatar.Fallback>{initialsOf(me.user.name)}</Avatar.Fallback>
+						</Avatar>
+						<TextField
+							aria-label='Display name'
+							name='name'
+							value={name}
+							onChange={(value) => {
+								setName(value);
+								setNameError("");
+							}}
+							maxLength={100}
+							isDisabled={savingName}
+							isInvalid={Boolean(nameError)}
+							className='min-w-0 flex-1'
+						>
+							<Input variant='secondary' autoComplete='name' />
+							<FieldError>{nameError}</FieldError>
+						</TextField>
+						<Button type='submit' variant='secondary' isPending={savingName} isDisabled={savingName || !nameChanged}>
+							Save
+						</Button>
+					</Form>
+				</FieldRow>
+				<FieldRow label='Email'>
+					<p className='truncate text-sm'>{me.user.email}</p>
+					<p className='text-muted text-xs'>Sign-in codes are sent to this address.</p>
+				</FieldRow>
+				<FieldRow label='User ID'>
+					<CopyableValue value={me.user.id} label='User ID' tail={6} className='max-w-80' />
+				</FieldRow>
+			</SettingsGroup>
+
+			<SettingsGroup title='Sign-in methods' description='Ways you can sign in to Payload Bay.'>
+				<SettingsRow icon={<IconMail />} title='Email code' detail={me.user.email}>
+					<Chip size='sm' variant='soft'>
+						Always on
+					</Chip>
+				</SettingsRow>
+				<SettingsRow icon={<IconFingerprint />} title='Passkeys' detail={loadingKeys ? "Loading…" : keysUnavailable ? "Couldn't load your passkeys" : passkeys.length ? pluralize(passkeys.length, "passkey") : "No passkeys registered yet."}>
+					<Button size='sm' variant='secondary' onPress={() => setAddingPasskey(true)} isDisabled={loadingKeys}>
+						<IconPlus size={16} aria-hidden='true' />
+						Add passkey
+					</Button>
+				</SettingsRow>
+				{loadingKeys ? (
+					<div className='px-4 py-3' role='status' aria-label='Loading passkeys…'>
+						<Skeleton className='h-8 w-full rounded-lg' />
+					</div>
+				) : keysUnavailable ? (
+					<ErrorState title='Passkeys could not be loaded.' retryLabel='Retry loading passkeys' onRetry={retryPasskeys} />
 				) : passkeys.length ? (
-					<Table>
-						<Table.ScrollContainer>
-							<Table.Content aria-label='Your passkeys'>
-								<Table.Header>
-									<Table.Column isRowHeader>Passkey</Table.Column>
-									<Table.Column aria-label='Actions' />
-								</Table.Header>
-								<Table.Body>
-									{passkeys.map((key) => (
-										<Table.Row key={key.id} id={key.id}>
-											<Table.Cell>
-												{key.name || "Unnamed passkey"}
-												<p className='text-muted text-xs'>{key.createdAt ? new Date(key.createdAt).toLocaleDateString() : ""}</p>
-											</Table.Cell>
-											<Table.Cell className='text-right [&>div]:justify-end'>
-												<Button isIconOnly size='sm' variant='ghost' aria-label={"Remove passkey " + (key.name || "Unnamed passkey")} isDisabled={busy || (Boolean(me.passkeyRequired) && passkeys.length <= 1)} onPress={() => void removePasskey(key.id)}>
-													<IconTrash size={18} />
-												</Button>
-											</Table.Cell>
-										</Table.Row>
-									))}
-								</Table.Body>
-							</Table.Content>
-						</Table.ScrollContainer>
-					</Table>
+					<ul aria-label='Your passkeys' className='divide-separator flex flex-col divide-y'>
+						{passkeys.map((key) => {
+							const label = key.name || "Unnamed passkey";
+
+							return (
+								<li key={key.id}>
+									<SettingsRow nested icon={<IconKey />} title={label} detail={key.createdAt ? `Added ${formatDate(key.createdAt)}` : undefined}>
+										<RowMenu
+											label={"Actions for " + label}
+											items={[
+												{
+													id: "remove",
+													label: "Remove passkey",
+													danger: true,
+													isDisabled: lastRequiredPasskey,
+													description: lastRequiredPasskey ? "Your organization requires a passkey" : undefined,
+													onAction: () => setRemovingPasskey(key),
+												},
+											]}
+										/>
+									</SettingsRow>
+								</li>
+							);
+						})}
+					</ul>
+				) : null}
+
+				{loadingProviders ? null : providersUnavailable ? (
+					<SettingsRow icon={<IconLogin />} title='Sign-in providers' detail="Couldn't load your connected providers">
+						<Button size='sm' variant='secondary' onPress={retryProviders} aria-label='Retry loading sign-in methods'>
+							Try again
+						</Button>
+					</SettingsRow>
 				) : (
-					<p className='text-muted text-sm'>No passkeys registered yet.</p>
+					signInProviders.map((provider) => {
+						const account = accounts.find((value) => value.providerId === provider);
+						const label = oauthProviderNames[provider as OAuthProvider];
+
+						return (
+							<SettingsRow key={provider} icon={<IconLogin />} title={label} detail={account ? "Connected" : "Not connected"}>
+								{account ? (
+									<RowMenu
+										label={"Actions for " + label}
+										items={[
+											{
+												id: "disconnect",
+												label: "Disconnect",
+												danger: true,
+												onAction: () => setDisconnecting({ id: account.id, label }),
+											},
+										]}
+									/>
+								) : (
+									<Button size='sm' variant='secondary' aria-label={(providerNeedsLogin ? "Sign in again to connect " : "Connect ") + label} isPending={connecting === provider} isDisabled={connecting !== null || !providers.includes(provider)} onPress={() => void connectProvider(provider)}>
+										{providerNeedsLogin ? "Sign in again" : "Connect"}
+									</Button>
+								)}
+							</SettingsRow>
+						);
+					})
 				)}
-				<TextField value={passkeyName} onChange={setPasskeyName} maxLength={100}>
-					<Label>Passkey name</Label>
-					<Input variant='secondary' />
-				</TextField>
-				<Button className='self-center sm:self-start' variant='secondary' onPress={() => void addPasskey()} isDisabled={busy || loadingKeys}>
-					<IconFingerprint size={18} />
-					Add passkey
-				</Button>
-			</PageSection>
-			<PageSection card icon={<IconDevices size={20} />} title='Sessions' description='Signed in on a device you no longer use? Sign out there. You stay signed in on this device unless you sign out everywhere.'>
-				<div className='flex flex-col gap-3 sm:flex-row'>
-					<Button variant='danger' onPress={() => setSigningOut("others")}>
+			</SettingsGroup>
+
+			<SettingsGroup title='Developer' description='Keys that call the API as you.'>
+				<SettingsRow icon={<IconKey />} title='Personal API keys' detail={activeKeyCount === null ? undefined : activeKeyCount === 0 ? "No active keys" : pluralize(activeKeyCount, "active key")}>
+					<Link href='/account/api-keys' aria-label='Manage personal API keys' className='button button--secondary button--sm'>
+						Manage
+						<IconChevronRight size={16} aria-hidden='true' />
+					</Link>
+				</SettingsRow>
+			</SettingsGroup>
+
+			<SettingsGroup title='Sessions' description='Where you are signed in.'>
+				<SettingsRow icon={<IconDevices />} title='Other devices' detail='You stay signed in here.'>
+					<Button size='sm' variant='secondary' onPress={() => setSigningOut("others")}>
 						Sign out of all other devices
 					</Button>
-					<Button variant='danger-soft' onPress={() => setSigningOut("everywhere")}>
+				</SettingsRow>
+				<SettingsRow icon={<IconLogout />} title='Every device' detail='Including this one.'>
+					<Button size='sm' variant='danger-soft' onPress={() => setSigningOut("everywhere")}>
 						Sign out everywhere
 					</Button>
-				</div>
-			</PageSection>
+				</SettingsRow>
+			</SettingsGroup>
+
+			<Modal.Backdrop
+				isOpen={addingPasskey}
+				onOpenChange={(open) => {
+					if (!open && !passkeyBusy) {
+						setAddingPasskey(false);
+						setPasskeyName("");
+					}
+				}}
+			>
+				<Modal.Container placement='auto'>
+					<Modal.Dialog className='w-full sm:max-w-md'>
+						<Modal.CloseTrigger />
+						<Modal.Header>
+							<Modal.Heading>Add passkey</Modal.Heading>
+						</Modal.Header>
+						<Form
+							onSubmit={(event) => {
+								event.preventDefault();
+								void addPasskey();
+							}}
+						>
+							<Modal.Body className='flex flex-col gap-4'>
+								<TextField value={passkeyName} onChange={setPasskeyName} maxLength={100} autoFocus>
+									<Label>Passkey name</Label>
+									<Input variant='secondary' placeholder='For example: Work laptop' />
+								</TextField>
+							</Modal.Body>
+							<DialogFooter submit busy={passkeyBusy} submitLabel='Add passkey' onCancel={() => setAddingPasskey(false)} />
+						</Form>
+					</Modal.Dialog>
+				</Modal.Container>
+			</Modal.Backdrop>
+
+			<ConfirmDialog isOpen={removingPasskey !== null} onClose={() => setRemovingPasskey(null)} title={`Remove ${removingPasskey?.name || "Unnamed passkey"}?`} confirmLabel='Remove passkey' onConfirm={() => (removingPasskey ? removePasskey(removingPasskey) : undefined)}>
+				You can no longer sign in with this passkey. Email codes keep working.
+			</ConfirmDialog>
+
+			<ConfirmDialog isOpen={disconnecting !== null} onClose={() => setDisconnecting(null)} title={`Disconnect ${disconnecting?.label ?? ""}?`} confirmLabel='Disconnect' onConfirm={() => (disconnecting ? disconnectProvider(disconnecting.id, disconnecting.label) : undefined)}>
+				You can no longer sign in with {disconnecting?.label}. You can connect it again later.
+			</ConfirmDialog>
+
 			<AlertDialog
 				isOpen={signingOut !== null}
 				onOpenChange={(next) => {
