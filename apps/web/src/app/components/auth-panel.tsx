@@ -1,412 +1,312 @@
 "use client";
 
-import { LOGIN_CODE_COOLDOWN_SECONDS } from "@contracts/auth";
 import { oauthProviderNames, type OAuthProvider } from "@contracts/oauth";
 import { authClient } from "@lib/auth-client";
-import { useFeedbackToast } from "@lib/feedback";
-import Link from "next/link";
+import { notify } from "@lib/feedback";
+import { api } from "@lib/api-client";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useSyncExternalStore, type FormEvent } from "react";
-import { Button, Card, Form, TextField, Label, Input, InputOTP, REGEXP_ONLY_DIGITS, Spinner, FieldError } from "@heroui/react";
-import { SetupSteps } from "@components/ui/setup-steps";
-import { IconMail, IconRefresh, IconFingerprint } from "@tabler/icons-react";
-import { api, ApiFailure } from "@lib/api-client";
+import { useEffect, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from "react";
+import { Alert, Button, Card, FieldError, Form, Input, Label, Spinner, TextField } from "@heroui/react";
+import { IconBrandApple, IconBrandDiscord, IconBrandDropbox, IconBrandFacebook, IconBrandFigma, IconBrandGithub, IconBrandGitlab, IconBrandGoogle, IconBrandLinkedin, IconBrandNotion, IconBrandPaypal, IconBrandReddit, IconBrandSlack, IconBrandTwitch, IconBrandWindows, IconBrandX, IconFingerprint, IconFingerprintOff, IconInfoCircle, IconLock, IconLogin2, IconMail } from "@tabler/icons-react";
+import { AuthHeader, IdentityRow, OrSeparator } from "@components/auth-card";
+import { CodeRequestFailure, CodeStep, sendSignInCode, useCodeCooldown } from "@components/auth-code-step";
 
 type AuthPanelProps = {
-	setup?: boolean;
-	loginHint?: string;
-	initialEmail?: string;
+	/** Where to go after signing in. Only same-origin paths are followed. */
 	returnTo?: string;
+	/** Optional admin notice from the deployment, shown above the email field. */
+	loginHint?: string;
+	/** Invitations: the code can only go to this address, so it is shown locked instead of as a field. */
+	lockedEmail?: string;
+	/** Replaces the default header on the first step (the invitation summary). */
+	intro?: ReactNode;
+	/** Divider label between `intro` and the sign-in methods. */
+	introLabel?: string;
+	/** Line above "Check your email" that keeps the context in view (the invitation). */
+	codeLead?: ReactNode;
+	/** Open on the code step: a code was just sent to `lockedEmail` at this time. */
+	codeSentAt?: number;
 };
 
-const loginCooldowns = new Map<string, number>();
+const providerIcons: Partial<Record<string, ComponentType<{ size?: number; "aria-hidden"?: boolean | "true" }>>> = {
+	apple: IconBrandApple,
+	discord: IconBrandDiscord,
+	dropbox: IconBrandDropbox,
+	facebook: IconBrandFacebook,
+	figma: IconBrandFigma,
+	github: IconBrandGithub,
+	gitlab: IconBrandGitlab,
+	google: IconBrandGoogle,
+	linkedin: IconBrandLinkedin,
+	microsoft: IconBrandWindows,
+	notion: IconBrandNotion,
+	paypal: IconBrandPaypal,
+	reddit: IconBrandReddit,
+	slack: IconBrandSlack,
+	twitch: IconBrandTwitch,
+	twitter: IconBrandX,
+};
 
-function remainingLoginCooldown(key: string) {
-	let until = loginCooldowns.get(key) ?? 0;
-	try {
-		until = Math.max(until, Number(sessionStorage.getItem(key)) || 0);
-	} catch {
-		// Browser storage can be unavailable in a restricted browsing context.
-	}
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-	return Math.max(0, Math.ceil((until - Date.now()) / 1000));
+function safeReturnTo(returnTo: string) {
+	return returnTo.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\") ? returnTo : "/";
 }
 
-function subscribeLoginCooldown(onChange: () => void) {
-	const timer = setInterval(onChange, 1000);
-	window.addEventListener("storage", onChange);
-	window.addEventListener("payloadbay:login-code-cooldown", onChange);
-
-	return () => {
-		clearInterval(timer);
-		window.removeEventListener("storage", onChange);
-		window.removeEventListener("payloadbay:login-code-cooldown", onChange);
-	};
+function emailProblem(value: string) {
+	return emailPattern.test(value.trim()) ? "" : "Enter a full email address, like name@company.com.";
 }
 
-export function AuthPanel({ setup = false, loginHint, initialEmail, returnTo = "/" }: AuthPanelProps) {
+/**
+ * Sign-in in one card that changes in place: identify (email first, then
+ * passkey and providers under "or"), then verify with the emailed code.
+ * Better Auth does the work: email OTP, passkeys (also offered in the email
+ * field's autofill) and the instance's OAuth providers.
+ */
+export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, introLabel = "or", codeLead, codeSentAt }: AuthPanelProps) {
 	const router = useRouter();
 
-	const [email, setEmail] = useState(initialEmail ?? "");
-	const [name, setName] = useState("");
-	const [secret, setSecret] = useState("");
-	const [otp, setOtp] = useState("");
-	const [stage, setStage] = useState<"name" | "secret" | "email" | "code">(setup ? "name" : "email");
-
-	const sent = stage === "code";
-
-	const [busy, setBusy] = useState(setup);
-	const [error, setError] = useState("");
-	const [available, setAvailable] = useState(!setup);
-	const [configured, setConfigured] = useState(false);
+	const [view, setView] = useState<"identify" | "passkey" | "code">(codeSentAt ? "code" : "identify");
+	const [email, setEmail] = useState(lockedEmail ?? "");
+	const [emailError, setEmailError] = useState("");
+	const [touched, setTouched] = useState(false);
+	const [sentAt, setSentAt] = useState(codeSentAt ?? 0);
+	const [sending, setSending] = useState(false);
+	const [provider, setProvider] = useState("");
+	const [passkeyFailed, setPasskeyFailed] = useState(false);
 	const [oauthProviders, setOauthProviders] = useState<string[]>([]);
-	const [registrationEnabled, setRegistrationEnabled] = useState(false);
 
-	const cooldownKey = "payloadbay:login-code-cooldown:" + email.trim().toLowerCase();
+	const passkeyAttempt = useRef(0);
 
-	const cooldownSeconds = useSyncExternalStore(
-		subscribeLoginCooldown,
-		() => remainingLoginCooldown(cooldownKey),
-		() => 0,
-	);
+	const cooldown = useCodeCooldown(email);
 
-	function startCooldown(seconds: number) {
-		const until = Date.now() + seconds * 1000;
-		loginCooldowns.set(cooldownKey, until);
-		try {
-			sessionStorage.setItem(cooldownKey, String(until));
-		} catch {
-			// The in-memory countdown still works; the server enforces the limit.
-		}
-
-		window.dispatchEvent(new Event("payloadbay:login-code-cooldown"));
-	}
-
-	useFeedbackToast(stage === "secret" ? "" : error, "", { error: setup ? "Setup unavailable" : "Could not sign in" });
+	const busy = sending || Boolean(provider);
+	const destination = safeReturnTo(returnTo);
+	const hint = loginHint?.trim();
 
 	useEffect(() => {
-		if (setup) return;
 		let active = true;
-		api<{ registrationEnabled: boolean; oauthProviders?: string[] }>("/onboarding")
+		api<{ oauthProviders?: string[] }>("/onboarding")
 			.then((status) => {
-				if (active) {
-					setRegistrationEnabled(status.registrationEnabled);
-					setOauthProviders(status.oauthProviders ?? []);
-				}
+				if (active) setOauthProviders(status.oauthProviders ?? []);
 			})
-			.catch(() => {});
+			.catch(() => {
+				// Providers are optional; email and passkeys still work.
+			});
 
 		return () => {
 			active = false;
 		};
-	}, [setup]);
+	}, []);
 
-	async function check() {
-		try {
-			const result = await api<{ configured: boolean }>("/bootstrap");
-			setConfigured(result.configured);
-			setAvailable(true);
-		} catch {
-			setAvailable(false);
-			setError("Setup service unavailable. Check the database and SMTP configuration, then retry.");
-		} finally {
-			setBusy(false);
-		}
-	}
-
+	// Offer saved passkeys in the email field's autofill (conditional mediation) while the field is on screen.
 	useEffect(() => {
-		if (!setup) return;
+		if (view !== "identify" || lockedEmail) return;
 		let active = true;
-		api<{ configured: boolean }>("/bootstrap")
-			.then(
-				(result) => {
-					if (active) {
-						setConfigured(result.configured);
-						setAvailable(true);
-					}
-				},
-				() => {
-					if (active) {
-						setAvailable(false);
-						setError("Setup service unavailable. Check the database and SMTP configuration, then retry.");
-					}
-				},
-			)
-			.finally(() => {
-				if (active) setBusy(false);
-			});
+
+		void (async () => {
+			const available = await window.PublicKeyCredential?.isConditionalMediationAvailable?.().catch(() => false);
+			if (!available || !active) return;
+			const result = await authClient.signIn.passkey({ autoFill: true }).catch(() => null);
+			if (!active || !result || result.error) return;
+			router.push(destination);
+			router.refresh();
+		})();
 
 		return () => {
 			active = false;
 		};
-	}, [setup]);
+	}, [view, lockedEmail, destination, router]);
 
-	async function requestCode() {
-		if (setup)
-			await api("/bootstrap", {
-				method: "POST",
-				json: {
-					action: "request-code",
-					secret,
-					email,
-					name,
-				},
-			}).catch((cause) => {
-				if (cause instanceof ApiFailure && cause.status === 429) startCooldown(LOGIN_CODE_COOLDOWN_SECONDS);
-				throw cause;
-			});
-		else {
-			const response = await fetch("/api/auth/email-otp/send-verification-otp", {
-				method: "POST",
-				credentials: "same-origin",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ email, type: "sign-in" }),
-			});
-			if (response.status === 429) {
-				const seconds = Number(response.headers.get("Retry-After"));
-				startCooldown(Number.isFinite(seconds) && seconds > 0 ? seconds : LOGIN_CODE_COOLDOWN_SECONDS);
-				throw Error("Please wait before requesting another sign-in code.");
-			}
-
-			if (!response.ok) throw Error("Could not request a code. Please retry.");
-		}
-
-		startCooldown(LOGIN_CODE_COOLDOWN_SECONDS);
-		setStage("code");
-		setOtp("");
+	function finishSignIn() {
+		router.push(destination);
+		router.refresh();
 	}
 
 	async function signInWithPasskey() {
-		setBusy(true);
-		setError("");
+		const attempt = ++passkeyAttempt.current;
+		setPasskeyFailed(false);
+		setView("passkey");
+		const result = await authClient.signIn.passkey().catch(() => null);
+		if (attempt !== passkeyAttempt.current) return;
+		if (result && !result.error) {
+			finishSignIn();
+
+			return;
+		}
+
+		setPasskeyFailed(true);
+		setView("identify");
+	}
+
+	async function signInWithProvider(name: string) {
+		setProvider(name);
 		try {
-			const result = await authClient.signIn.passkey();
-			if (result.error) throw Error(result.error.message ?? "Passkey sign-in was not completed");
-			router.push(returnTo.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\") ? returnTo : "/");
-			router.refresh();
-		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Could not sign in with a passkey");
-		} finally {
-			setBusy(false);
+			const result = await authClient.signIn.social({ provider: name, callbackURL: new URL(destination, window.location.origin).href });
+			if (result.error) throw Error();
+		} catch {
+			notify.failed("Could not sign in", { description: `Couldn't start ${oauthProviderNames[name as OAuthProvider] ?? name} sign-in. Try again.` });
+			setProvider("");
 		}
 	}
 
-	async function submit(event: FormEvent<HTMLFormElement>) {
+	async function requestCode() {
+		await sendSignInCode(email.trim());
+		setSentAt(Date.now());
+	}
+
+	async function sendCode() {
+		setSending(true);
+		try {
+			await requestCode();
+			setPasskeyFailed(false);
+			setView("code");
+		} catch (cause) {
+			// A rate limit shows as the countdown on the button; anything else is a failure.
+			if (!(cause instanceof CodeRequestFailure && cause.rateLimited)) notify.failed("Could not sign in", { description: cause instanceof Error ? cause.message : undefined, retry: () => void sendCode() });
+		} finally {
+			setSending(false);
+		}
+	}
+
+	function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
-		setBusy(true);
-		setError("");
-		try {
-			if (stage === "name" || stage === "secret") {
-				setStage(stage === "name" ? "secret" : "email");
-
-				return;
-			}
-
-			if (!sent) {
-				await requestCode();
-
-				return;
-			}
-
-			const signed = await fetch("/api/auth/sign-in/email-otp", {
-				method: "POST",
-				credentials: "same-origin",
-				headers: { "content-type": "application/json" },
-				body: JSON.stringify({ email, otp }),
-			});
-			if (!signed.ok) throw Error("Code is invalid or expired. Request a new code and try again.");
-			if (setup) await api("/bootstrap", { method: "POST", json: { action: "complete", secret } });
-			setSecret("");
-			setOtp("");
-			router.push(returnTo.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\") ? returnTo : "/");
-			router.refresh();
-		} catch (cause) {
-			if (setup && cause instanceof ApiFailure && cause.code === "invalid_setup_secret") setStage("secret");
-			setError(cause instanceof ApiFailure || cause instanceof Error ? cause.message : "Please try again.");
-		} finally {
-			setBusy(false);
-		}
+		const problem = lockedEmail ? "" : emailProblem(email);
+		setTouched(true);
+		setEmailError(problem);
+		if (!problem) void sendCode();
 	}
+
+	if (view === "code")
+		return (
+			<CodeStep
+				email={email.trim()}
+				sentAt={sentAt}
+				lead={codeLead}
+				onChangeEmail={
+					lockedEmail
+						? undefined
+						: () => {
+								setView("identify");
+							}
+				}
+				onResend={requestCode}
+				onVerified={async () => finishSignIn()}
+			/>
+		);
+
+	if (view === "passkey")
+		return (
+			<>
+				<Card.Header className='flex flex-col items-center gap-3 pt-2 text-center'>
+					<span className='bg-accent-soft text-accent relative grid size-14 place-items-center rounded-full'>
+						<IconFingerprint size={28} aria-hidden='true' />
+						<span aria-hidden='true' className='border-accent absolute -inset-1.5 animate-spin rounded-full border-2 border-r-transparent border-b-transparent motion-reduce:animate-none' />
+					</span>
+					<h1 className='text-xl leading-7 font-semibold tracking-tight'>Waiting for your passkey</h1>
+					<Card.Description className='max-w-72 text-sm'>Confirm with Touch ID, Windows Hello, your phone or a security key when your browser asks.</Card.Description>
+				</Card.Header>
+				<Card.Content>
+					<Button
+						fullWidth
+						variant='tertiary'
+						onPress={() => {
+							passkeyAttempt.current++;
+							setView("identify");
+						}}
+					>
+						Cancel
+					</Button>
+				</Card.Content>
+			</>
+		);
+
+	const PasskeyIcon = passkeyFailed ? IconFingerprintOff : IconFingerprint;
 
 	return (
 		<>
-			<Card.Header className='items-center gap-2 text-center'>
-				<h1 className='text-2xl font-semibold'>{sent ? "Check your email" : setup ? (stage === "name" ? "Set up Payload Bay" : stage === "secret" ? "Confirm this installation" : "Where should we send your code?") : registrationEnabled ? "Welcome to Payload Bay" : "Welcome back"}</h1>
-				<Card.Description>
-					{sent ? (
-						<>
-							Enter the six-digit code sent to
-							<strong className='text-foreground mt-1 block font-medium [overflow-wrap:anywhere]'>{email}</strong>
-							<span className='mt-1 block'>The code expires in five minutes.</span>
-						</>
-					) : setup ? (
-						stage === "name" ? (
-							"Create the first instance owner. What should we call you?"
-						) : stage === "secret" ? (
-							"Enter the setup secret from your server configuration."
-						) : (
-							"We will email a six-digit code to verify the owner account."
-						)
-					) : registrationEnabled ? (
-						"Sign in or create your organization with a code sent to your email. No password required."
-					) : (
-						"Sign in with a code sent to your email. No password required."
+			{intro ?? <AuthHeader title='Sign in to Payload Bay' description='Enter your email to get started.' />}
+			<Card.Content>
+				<Form validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submit}>
+					{passkeyFailed && (
+						<Alert status='danger' role='alert'>
+							<Alert.Indicator>
+								<IconFingerprintOff size={18} aria-hidden='true' />
+							</Alert.Indicator>
+							<Alert.Content>
+								<Alert.Title>Passkey sign-in didn&apos;t finish</Alert.Title>
+								<Alert.Description>It was cancelled or no passkey for this site was found. Try again, or use an email code.</Alert.Description>
+							</Alert.Content>
+						</Alert>
 					)}
-				</Card.Description>
-			</Card.Header>
-			<Card.Content className='flex flex-col gap-6'>
-				{setup && <SetupSteps currentStep={["name", "secret", "email", "code"].indexOf(stage)} items={["Your name", "Setup secret", "Email", "Verify"]} />}
 
-				{configured ? (
-					<p>
-						This instance is already set up.{" "}
-						<Link href='/login' className='text-accent underline'>
-							Sign in
-						</Link>{" "}
-						to continue.
-					</p>
-				) : !available ? (
-					<Button
-						isDisabled={busy}
-						variant='secondary'
-						onPress={() => {
-							setBusy(true);
-							setError("");
-							void check();
-						}}
-					>
-						<IconRefresh aria-hidden='true' size={18} />
-						Retry setup check
+					{hint && !intro && (
+						<Alert status='accent' role='note' aria-label='Sign-in information'>
+							<Alert.Indicator>
+								<IconInfoCircle size={18} aria-hidden='true' />
+							</Alert.Indicator>
+							<Alert.Content>
+								<Alert.Description className='whitespace-pre-line wrap-anywhere'>{hint}</Alert.Description>
+							</Alert.Content>
+						</Alert>
+					)}
+
+					{intro && <OrSeparator label={introLabel} />}
+
+					{lockedEmail ? (
+						<IdentityRow email={lockedEmail} icon={<IconLock size={16} />} />
+					) : (
+						<TextField
+							name='email'
+							type='email'
+							value={email}
+							isInvalid={Boolean(emailError)}
+							isReadOnly={sending}
+							maxLength={254}
+							autoFocus
+							onChange={(next) => {
+								setEmail(next);
+								if (emailError) setEmailError("");
+							}}
+							onBlur={() => {
+								if (touched) setEmailError(emailProblem(email));
+							}}
+						>
+							<Label>Email address</Label>
+							<Input variant='secondary' placeholder='you@company.com' autoComplete='email webauthn' />
+							<div className='min-h-4'>
+								<FieldError>{emailError}</FieldError>
+							</div>
+						</TextField>
+					)}
+
+					<Button type='submit' fullWidth isPending={sending} isDisabled={Boolean(provider) || cooldown > 0}>
+						{sending && <Spinner size='sm' color='current' />}
+						{sending ? "Sending code…" : cooldown > 0 ? `Send code in ${cooldown}s` : "Send sign-in code"}
+						{lockedEmail && !sending && <IconMail size={18} aria-hidden='true' />}
 					</Button>
-				) : (
-					<Form className='flex w-full flex-col items-stretch gap-5' onSubmit={submit}>
-						{stage === "name" && (
-							<TextField name='name' value={name} onChange={setName} isRequired maxLength={100} autoFocus>
-								<Label>Your name</Label>
-								<Input variant='secondary' autoComplete='name' />
-								<FieldError />
-							</TextField>
-						)}
-						{stage === "secret" && (
-							<TextField name='setup-secret' type='password' value={secret} onChange={setSecret} isRequired maxLength={512} autoFocus isInvalid={Boolean(error)}>
-								<Label>Setup secret</Label>
-								<Input variant='secondary' autoComplete='off' />
-								<FieldError>{error}</FieldError>
-							</TextField>
-						)}
-						{!setup && !sent && loginHint?.trim() && (
-							<Card variant='transparent' role='note' aria-label='Sign-in information' className='border-warning/30 bg-warning-soft border shadow-none'>
-								<Card.Content className='text-warning-soft-foreground text-sm whitespace-pre-line wrap-anywhere'>{loginHint.trim()}</Card.Content>
-							</Card>
-						)}
-						{stage === "email" && (
-							<TextField name='email' type='email' value={email} onChange={setEmail} isRequired maxLength={254}>
-								<Label>Email address</Label>
-								<Input variant='secondary' autoComplete='email' />
-								<FieldError />
-							</TextField>
-						)}
-						{sent && (
-							<div className='flex flex-col gap-2'>
-								<Label htmlFor='sign-in-code'>Sign-in code</Label>
-								<InputOTP id='sign-in-code' name='otp' aria-label='Sign-in code' value={otp} onChange={setOtp} maxLength={6} pasteTransformer={(text) => text.replace(/\D/g, "")} pattern={REGEXP_ONLY_DIGITS} variant='secondary' autoComplete='one-time-code' autoFocus isDisabled={busy} className='mx-auto w-fit justify-center'>
-									<InputOTP.Group>
-										<InputOTP.Slot index={0} />
-										<InputOTP.Slot index={1} />
-										<InputOTP.Slot index={2} />
-									</InputOTP.Group>
-									<InputOTP.Separator />
-									<InputOTP.Group>
-										<InputOTP.Slot index={3} />
-										<InputOTP.Slot index={4} />
-										<InputOTP.Slot index={5} />
-									</InputOTP.Group>
-								</InputOTP>
-							</div>
-						)}
 
-						<Button type='submit' fullWidth className='w-full justify-center' isDisabled={busy || (sent ? otp.length !== 6 : stage === "email" && cooldownSeconds > 0)} isPending={busy}>
-							{busy ? "Please wait…" : stage === "name" || stage === "secret" ? "Continue" : sent ? (setup ? "Create owner and continue" : "Sign in") : cooldownSeconds > 0 ? `Send code in ${cooldownSeconds}s` : "Send sign-in code"}
-							{busy ? <Spinner size='sm' color='current' /> : stage === "email" && <IconMail aria-hidden='true' size={18} />}
+					{!intro && <OrSeparator />}
+
+					<div className='flex flex-col gap-2'>
+						<Button variant='secondary' fullWidth isDisabled={busy} onPress={() => void signInWithPasskey()}>
+							<PasskeyIcon size={18} aria-hidden='true' />
+							{passkeyFailed ? "Try passkey again" : "Sign in with a passkey"}
 						</Button>
-						{setup && (stage === "secret" || stage === "email") && (
-							<Button
-								size='sm'
-								variant='ghost'
-								isDisabled={busy}
-								onPress={() => {
-									setStage(stage === "secret" ? "name" : "secret");
-									setError("");
-								}}
-							>
-								Back
-							</Button>
-						)}
-						{!setup && !sent && (
-							<>
-								{oauthProviders.map((provider) => (
-									<Button
-										key={provider}
-										variant='secondary'
-										className='w-full'
-										isDisabled={busy}
-										onPress={async () => {
-											setBusy(true);
-											setError("");
-											try {
-												const result = await authClient.signIn.social({ provider, callbackURL: new URL(returnTo, window.location.origin).href });
-												if (result.error) throw Error("Could not start provider sign-in");
-											} catch (cause) {
-												setError(cause instanceof Error ? cause.message : "Could not start sign-in");
-												setBusy(false);
-											}
-										}}
-									>
-										Continue with {oauthProviderNames[provider as OAuthProvider] ?? provider}
+						<div className={oauthProviders.length >= 4 ? "grid grid-cols-1 gap-2 sm:grid-cols-2" : "flex flex-col gap-2"}>
+							{oauthProviders.map((name) => {
+								const ProviderIcon = providerIcons[name] ?? IconLogin2;
+
+								return (
+									<Button key={name} variant='secondary' fullWidth isDisabled={busy} isPending={provider === name} onPress={() => void signInWithProvider(name)}>
+										{provider === name ? <Spinner size='sm' color='current' /> : <ProviderIcon size={18} aria-hidden='true' />}
+										<span className='min-w-0 truncate'>Continue with {oauthProviderNames[name as OAuthProvider] ?? name}</span>
 									</Button>
-								))}
-								<Button variant='secondary' fullWidth onPress={() => void signInWithPasskey()} isDisabled={busy}>
-									<IconFingerprint size={18} />
-									Sign in with a passkey
-								</Button>
-							</>
-						)}
-						{sent && (
-							<div className='grid w-full grid-cols-2 gap-3'>
-								<Button
-									size='sm'
-									variant='ghost'
-									isDisabled={busy}
-									onPress={() => {
-										setStage("email");
-										setOtp("");
-										setError("");
-									}}
-								>
-									Change email
-								</Button>
-								<Button
-									size='sm'
-									variant='ghost'
-									isDisabled={busy || cooldownSeconds > 0}
-									onPress={async () => {
-										setBusy(true);
-										setError("");
-										try {
-											await requestCode();
-										} catch (cause) {
-											setError(cause instanceof Error ? cause.message : "Could not resend code");
-										} finally {
-											setBusy(false);
-										}
-									}}
-								>
-									{cooldownSeconds > 0 ? `Resend in ${cooldownSeconds}s` : "Resend code"}
-								</Button>
-							</div>
-						)}
-					</Form>
-				)}
+								);
+							})}
+						</div>
+					</div>
+				</Form>
 			</Card.Content>
 		</>
 	);

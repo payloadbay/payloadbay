@@ -1,11 +1,14 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Card, Form, Button, TextField, Input, Label, FieldError } from "@heroui/react";
-import { api } from "@lib/api-client";
-import { useFeedbackToast } from "@lib/feedback";
-import { LoadingState, ErrorState } from "@components/ui/page-state";
+import { Button, Card, FieldError, Form, Input, Label, Spinner, TextField, Description } from "@heroui/react";
+import { api, ApiFailure } from "@lib/api-client";
+import { authClient } from "@lib/auth-client";
+import { notify } from "@lib/feedback";
+import { ErrorState } from "@components/ui/page-state";
+import { slugify } from "@components/ui/dialog-form";
+import { AuthCardSkeleton, AuthHeader } from "@components/auth-card";
 
 type OnboardingStatus = {
 	authenticated: boolean;
@@ -14,90 +17,200 @@ type OnboardingStatus = {
 	blocked: boolean;
 };
 
+const slugPattern = /^[a-z0-9][a-z0-9-]{0,62}$/;
+
+type OnboardingCheck = { redirect: string } | { error: string } | { account: string };
+
+/** Only a signed-out visitor belongs on sign-in; anyone else who can't create an organization goes to the app. */
+async function checkOnboarding(): Promise<OnboardingCheck> {
+	try {
+		const status = await api<OnboardingStatus>("/onboarding");
+		if (!status.authenticated) return { redirect: "/login" };
+		if (!status.needsOrganization) return { redirect: "/" };
+		const session = await authClient.getSession().catch(() => null);
+
+		return { account: session?.data?.user.email ?? "" };
+	} catch (cause) {
+		return { error: cause instanceof Error ? cause.message : "Try again in a moment." };
+	}
+}
+
 export default function OnboardingPage() {
 	const router = useRouter();
 
-	const [ready, setReady] = useState(false);
+	const [state, setState] = useState<"loading" | "error" | "ready">("loading");
+	const [loadError, setLoadError] = useState("");
+	const [account, setAccount] = useState("");
 	const [name, setName] = useState("");
+	const [nameError, setNameError] = useState("");
 	const [slug, setSlug] = useState("");
-	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState("");
+	const [slugError, setSlugError] = useState("");
+	const [suggestion, setSuggestion] = useState("");
+	const [editingSlug, setEditingSlug] = useState(false);
+	const [creating, setCreating] = useState(false);
+	const [signingOut, setSigningOut] = useState(false);
 
-	// A failed status check is explained by the page itself; only a failed create needs a toast.
-	useFeedbackToast(ready ? error : "", "", { error: "Organization setup could not be completed" });
+	const apply = useCallback(
+		(result: OnboardingCheck) => {
+			if ("redirect" in result) router.replace(result.redirect);
+			else if ("error" in result) {
+				setLoadError(result.error);
+				setState("error");
+			} else {
+				setAccount(result.account);
+				setState("ready");
+			}
+		},
+		[router],
+	);
 
 	useEffect(() => {
 		let active = true;
-		api<OnboardingStatus>("/onboarding")
-			.then((status) => {
-				if (!active) return;
-				if (!status.authenticated || status.blocked || !status.registrationEnabled) router.replace("/login");
-				else if (!status.needsOrganization) router.replace("/");
-				else setReady(true);
-			})
-			.catch((cause) => {
-				if (active) setError(cause instanceof Error ? cause.message : "Setup unavailable");
-			});
+		void checkOnboarding().then((result) => {
+			if (active) apply(result);
+		});
 
 		return () => {
 			active = false;
 		};
-	}, [router]);
+	}, [apply]);
 
-	async function create(event: FormEvent<HTMLFormElement>) {
-		event.preventDefault();
-		setBusy(true);
-		setError("");
+	async function retry() {
+		setState("loading");
+		apply(await checkOnboarding());
+	}
+
+	async function create() {
+		setCreating(true);
 		try {
-			const result = await api<{ organizationId: string; workspaceId: string }>("/onboarding", { method: "POST", json: { name, slug } });
-			router.replace("/workspaces/" + result.workspaceId);
+			await api<{ organizationId: string; workspaceId: string }>("/onboarding", { method: "POST", json: { name: name.trim(), slug } });
+			notify.done(`${name.trim()} is ready`, { description: "You’re its owner." });
+			router.replace("/");
 			router.refresh();
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Organization setup failed");
-		} finally {
-			setBusy(false);
+			if (cause instanceof ApiFailure && cause.code === "slug_conflict") {
+				setEditingSlug(true);
+				setSlugError("This slug is taken.");
+				setSuggestion(`${slug.slice(0, 61)}-2`);
+			} else notify.failed("Couldn't create the organization", { description: cause instanceof Error ? cause.message : undefined, retry: () => void create() });
+			setCreating(false);
 		}
 	}
 
-	if (!ready && error) return <ErrorState title='Organization setup unavailable' description={error} retryLabel='Retry setup' onRetry={() => window.location.reload()} />;
-	if (!ready) return <LoadingState label='Preparing organization setup…' />;
+	function submit(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		const nameProblem = name.trim() ? "" : "Enter a name for your organization.";
+		const slugProblem = nameProblem || slugPattern.test(slug) ? "" : "Use lowercase letters, numbers and dashes.";
+		setNameError(nameProblem);
+		setSlugError(slugProblem);
+		setSuggestion("");
+		if (slugProblem) setEditingSlug(true);
+		if (!nameProblem && !slugProblem) void create();
+	}
+
+	async function signOut() {
+		setSigningOut(true);
+		await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => {});
+		router.replace("/login");
+		router.refresh();
+	}
+
+	if (state === "loading") return <AuthCardSkeleton label='Checking your account…' />;
+	if (state === "error") return <ErrorState title='Organization setup unavailable' description={loadError} retryLabel='Retry setup' onRetry={() => void retry()} />;
 
 	return (
 		<>
-			<Card.Header>
-				<Card.Title>Create your organization</Card.Title>
-				<Card.Description>Your organization owns its workspaces and projects. You can invite collaborators after setup.</Card.Description>
-			</Card.Header>
+			<AuthHeader title='Create your organization' description='Usually your company or team name.' />
 			<Card.Content>
-				<Form onSubmit={create} className='flex flex-col gap-4'>
-					<TextField
-						isRequired
-						value={name}
-						onChange={(next) => {
-							setName(next);
-							setSlug(
-								next
-									.toLowerCase()
-									.replace(/[^a-z0-9]+/g, "-")
-									.replace(/^-|-$/g, ""),
-							);
-						}}
-						maxLength={100}
-					>
-						<Label>Organization name</Label>
-						<Input variant='secondary' autoFocus />
-						<FieldError />
-					</TextField>
-					<TextField isRequired value={slug} onChange={setSlug} pattern='[a-z0-9][a-z0-9-]*' maxLength={63}>
-						<Label>Slug</Label>
-						<Input variant='secondary' />
-						<FieldError />
-					</TextField>
-					<Button type='submit' isPending={busy} isDisabled={busy}>
-						Create organization and continue
+				<Form validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submit}>
+					<div className='flex flex-col gap-1.5'>
+						<TextField
+							name='organization'
+							value={name}
+							isInvalid={Boolean(nameError)}
+							isReadOnly={creating}
+							maxLength={100}
+							autoFocus
+							onChange={(next) => {
+								setName(next);
+								setNameError("");
+								if (!editingSlug) setSlug(slugify(next));
+							}}
+						>
+							<Label>Organization name</Label>
+							<Input variant='secondary' autoComplete='organization' />
+							<FieldError>{nameError}</FieldError>
+						</TextField>
+						{!editingSlug && (
+							<p className='text-muted flex min-h-7 min-w-0 items-center gap-1.5 text-xs'>
+								<span className='shrink-0'>Slug</span>
+								<code className='text-foreground/90 min-w-0 truncate font-mono' title={slug}>
+									{slug || "—"}
+								</code>
+								{!creating && (
+									<Button size='sm' variant='ghost' className='text-accent h-7 shrink-0 px-1.5 text-xs' onPress={() => setEditingSlug(true)}>
+										Edit
+									</Button>
+								)}
+							</p>
+						)}
+					</div>
+
+					{editingSlug && (
+						<TextField
+							name='slug'
+							value={slug}
+							isInvalid={Boolean(slugError)}
+							isReadOnly={creating}
+							maxLength={63}
+							onChange={(next) => {
+								setSlug(next);
+								setSlugError("");
+								setSuggestion("");
+							}}
+						>
+							<Label>Slug</Label>
+							<Input variant='secondary' className='font-mono' spellCheck={false} />
+							<FieldError className='flex flex-wrap items-center gap-x-1'>
+								{slugError}
+								{suggestion && (
+									<Button
+										size='sm'
+										variant='ghost'
+										className='text-accent h-auto min-h-0 px-0 text-xs'
+										onPress={() => {
+											setSlug(suggestion);
+											setSlugError("");
+											setSuggestion("");
+										}}
+									>
+										Use {suggestion}
+									</Button>
+								)}
+							</FieldError>
+							<Description>Lowercase letters, numbers and dashes.</Description>
+						</TextField>
+					)}
+
+					<Button type='submit' fullWidth isPending={creating}>
+						{creating && <Spinner size='sm' color='current' />}
+						{creating ? "Creating organization…" : "Create organization"}
 					</Button>
 				</Form>
 			</Card.Content>
+			{account && (
+				<Card.Footer className='border-separator text-muted flex min-w-0 items-center justify-between gap-3 border-t pt-4 text-xs'>
+					<span className='min-w-0 truncate'>
+						Signed in as{" "}
+						<b className='text-foreground font-medium' title={account}>
+							{account}
+						</b>
+					</span>
+					<Button size='sm' variant='ghost' className='text-accent h-7 shrink-0 px-1.5 text-xs' isDisabled={creating || signingOut} onPress={() => void signOut()}>
+						Sign out
+					</Button>
+				</Card.Footer>
+			)}
 		</>
 	);
 }

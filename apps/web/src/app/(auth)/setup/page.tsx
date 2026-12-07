@@ -1,7 +1,5 @@
-"use client";
-
-import { AuthPanel } from "@components/auth-panel";
+import { SetupPanel } from "@components/auth-setup-panel";
 
 export default function SetupPage() {
-	return <AuthPanel setup />;
+	return <SetupPanel />;
 }
