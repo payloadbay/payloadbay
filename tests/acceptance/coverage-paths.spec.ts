@@ -629,10 +629,16 @@ test("an event opens from its link and offers copy, download, stages, attempts a
 	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 	const events = await (await page.request.get("/api/v1/events?endpointId=" + demo.route.id)).json();
 	const id = events.items[0].id as string;
-	await failOnce(page, new RegExp("/api/v1/events/" + id + "$"));
+	// A queued event refreshes itself, so keep its load failing until "Try again" rather than once.
+	let eventLoadFails = true;
+	await page.route(new RegExp("/api/v1/events/" + id + "$"), async (route) => {
+		if (eventLoadFails && route.request().method() === "GET") await route.fulfill({ status: 503, json: outage });
+		else await route.continue();
+	});
 	await page.goto("/events/" + id);
 	await expect(page).toHaveURL(new RegExp("/events\\?event=" + id));
 	await expect(page.getByRole("heading", { name: "Event unavailable", exact: true })).toBeVisible();
+	eventLoadFails = false;
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	const inspector = page.getByRole("region", { name: "Event", exact: true });
 	await expect(inspector).toBeVisible();
