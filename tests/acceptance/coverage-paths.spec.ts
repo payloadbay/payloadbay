@@ -629,10 +629,16 @@ test("an event opens from its link and offers copy, download, stages, attempts a
 	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 	const events = await (await page.request.get("/api/v1/events?endpointId=" + demo.route.id)).json();
 	const id = events.items[0].id as string;
+	await failOnce(page, new RegExp("/api/v1/events/" + id + "$"));
 	await page.goto("/events/" + id);
 	await expect(page).toHaveURL(new RegExp("/events\\?event=" + id));
+	await expect(page.getByRole("heading", { name: "Event unavailable", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	const inspector = page.getByRole("region", { name: "Event", exact: true });
 	await expect(inspector).toBeVisible();
+	await inspector.getByRole("tab", { name: /^Ingress/ }).click();
+	await inspector.getByRole("button", { name: "Copy as cURL", exact: true }).click();
+	await closeToasts(page);
 	await inspector.getByRole("button", { name: "Copy link", exact: true }).click();
 	await closeToasts(page);
 	await inspector.getByRole("button", { name: "More event actions", exact: true }).click();
@@ -735,8 +741,11 @@ test("route secrets copy, rotate, change availability, remove and revoke", async
 	await choose(/^Copy reference/);
 	await closeToasts(page);
 	await choose(/^Change availability/);
-	await page.keyboard.press("Escape");
+	await page.getByRole("dialog").last().getByRole("button", { name: "Cancel", exact: true }).click();
 	await choose(/^Rotate value/);
+	const rotate = page.getByRole("dialog").last();
+	await rotate.getByRole("button", { name: "Show value", exact: true }).click();
+	await expect(rotate.getByRole("button", { name: "Hide value", exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await choose(/^Remove from this route/);
 	await closeToasts(page);
@@ -879,7 +888,12 @@ test("a project recovers from a failed 24 hour summary and opens the new route d
 	await page.goto("/projects/" + demo.project.id);
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await page.getByRole("button", { name: "New route", exact: true }).click();
-	await page.getByRole("dialog", { name: "New route", exact: true }).getByRole("button", { name: "Cancel", exact: true }).click();
+	const newRoute = page.getByRole("dialog", { name: "New route", exact: true });
+	await newRoute.getByRole("textbox", { name: "Name", exact: true }).fill("Stripe payments");
+	await expect(newRoute.getByText("stripe-payments", { exact: true })).toBeVisible();
+	await newRoute.getByRole("button", { name: "Edit", exact: true }).click();
+	await expect(newRoute.getByRole("textbox", { name: "URL name", exact: true })).toHaveValue("stripe-payments");
+	await newRoute.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
 test("the scope switcher browses workspaces, searches and survives a failed route list", async ({ page }) => {
@@ -968,7 +982,8 @@ test("the workspace list filters by name and clears an empty search", async ({ p
 	await page.goto("/workspaces");
 	await page.getByRole("searchbox", { name: "Search workspaces" }).fill("zzzz");
 	await expect(page.getByRole("heading", { name: "No workspaces match", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Clear search", exact: true }).first().click();
+	// The search field has its own "Clear search" button; use the one in the empty state.
+	await page.getByRole("button", { name: "Clear search", exact: true }).last().click();
 	await expect(page.getByRole("row", { name: /Listed 7/ })).toBeVisible();
 });
 
@@ -992,6 +1007,7 @@ test("the shared code list filters by origin and name and opens a file", async (
 		.getByRole("button", { name: /\.(ts|js)$|Helpers|Demo/ })
 		.first()
 		.click();
+	await page.getByRole("button", { name: "New in Processing middleware", exact: true }).click();
 });
 
 test("the slash key jumps to the filter search", async ({ page }) => {
