@@ -1,12 +1,13 @@
 import { normalizeNextSourceMaps } from "./coverage.ts";
 import { execFileSync } from "node:child_process";
+import { sourceFiles } from "./source-files.ts";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
 
 let failedBuild: { hash: string; error: Error } | undefined;
 
 export function nextBuildFingerprint(sourceCoverage = false) {
-	const files = execFileSync("rg", ["--files", "apps/web/src", "packages/domain/src", "packages/contracts/src", "packages/script-sdk/src", "apps/executor/src"], { encoding: "utf8" }).trim().split("\n").sort();
+	const files = sourceFiles("apps/web/src", "packages/domain/src", "packages/contracts/src", "packages/script-sdk/src", "apps/executor/src").sort();
 	files.push("bun.lock", "apps/web/package.json", "apps/web/next.config.ts", "apps/web/tsconfig.json", "apps/web/scripts/prepare-standalone.mjs", "scripts/tests/coverage.ts", "scripts/tests/function-coverage.ts", "scripts/tests/next-build.ts");
 	const digest = createHash("sha256");
 	for (const file of files) {

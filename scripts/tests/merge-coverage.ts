@@ -17,6 +17,33 @@ export interface CoverageProvenance {
 	complete: boolean;
 	testCount: number;
 	testFiles: string[];
+	/** Present when the owner ran as one of several parallel jobs that each ran a part of the same test files. */
+	shard?: {
+		index: number;
+		total: number;
+		/** Tests or files in the whole plan. */ planned?: number;
+		/** The tests or files this shard ran. */ ran?: string[];
+	};
+}
+
+/** A sharded owner is complete only when every shard 1..total reported exactly once; an unsharded owner reports once. */
+export function validateShards(owner: string, provenance: CoverageProvenance[]) {
+	if (!provenance.length) throw Error("Expected one complete coverage owner: " + owner);
+	if (provenance.every((value) => !value.shard)) {
+		if (provenance.length !== 1) throw Error("Expected one complete coverage owner: " + owner);
+
+		return;
+	}
+
+	const total = provenance[0].shard?.total;
+	if (!Number.isInteger(total) || !total || total < 2 || provenance.some((value) => value.shard?.total !== total)) throw Error("Coverage shards of " + owner + " disagree about the shard count");
+	const indexes = provenance.map((value) => value.shard?.index).sort((a, b) => (a ?? 0) - (b ?? 0));
+	if (indexes.length !== total || indexes.some((index, position) => index !== position + 1)) throw Error("Coverage requires every shard of " + owner + " exactly once");
+	// Shards that report what they ran must together run the whole plan, each test or file once.
+	const ran = provenance.flatMap((value) => value.shard?.ran ?? []);
+	const planned = provenance[0].shard?.planned;
+	if (provenance.some((value) => value.shard?.planned !== planned || !value.shard?.ran?.length)) throw Error("Coverage shards of " + owner + " must report their plan");
+	if (new Set(ran).size !== ran.length || ran.length !== planned) throw Error("Coverage shards of " + owner + " must run every test exactly once");
 }
 
 /** Include untested executable source; declaration-only modules have no runtime. */
@@ -131,42 +158,51 @@ export function mergeCoverageArtifacts(folder: string, threshold: Threshold, roo
 	const names = (readdirSync(folder, { recursive: true }) as string[]).map((file) => file.replaceAll("\\", "/"));
 	const reports: CoverageMapData[] = [];
 	let unitLcov = "";
-	for (const owner of ["unit", "node", "executor", "browser", "deployment"]) {
+	for (const owner of ["unit", "component", "node", "executor", "browser", "deployment"]) {
 		const matches = names.filter((name) => ("/" + name).endsWith("/" + owner + "/coverage/provenance.json"));
-		if (matches.length !== 1) throw Error("Expected one complete coverage owner: " + owner);
-		const metadataPath = resolve(folder, matches[0]);
-		const metadata = JSON.parse(readFileSync(metadataPath, "utf8")) as CoverageProvenance;
-		validateCoverageProvenance(
-			metadata,
-			sourceSha,
+		if (!matches.length || (owner !== "browser" && owner !== "node" && matches.length !== 1)) throw Error("Expected one complete coverage owner: " + owner);
+		const loaded = matches.map((match) => {
+			const metadataPath = resolve(folder, match);
+			const metadata = JSON.parse(readFileSync(metadataPath, "utf8")) as CoverageProvenance;
+			validateCoverageProvenance(
+				metadata,
+				sourceSha,
+				owner,
+				Object.entries(registry.owners)
+					.filter(([, lane]) => lane === owner)
+					.map(([file]) => file),
+			);
+
+			return { metadata, directory: metadataPath.slice(0, -"provenance.json".length) };
+		});
+		validateShards(
 			owner,
-			Object.entries(registry.owners)
-				.filter(([, lane]) => lane === owner)
-				.map(([file]) => file),
+			loaded.map((entry) => entry.metadata),
 		);
-		const directory = metadataPath.slice(0, -"provenance.json".length);
-		if (owner === "unit") {
-			unitLcov = readFileSync(resolve(directory, "lcov.info"), "utf8").replace(/^SF:(.+)$/gm, (_line, file: string) => "SF:" + (file.startsWith("data:") ? file : relocate(file, metadata.sourceRoot, root)));
-			continue;
-		}
-
-		const paths = [resolve(directory, "coverage-final.json")];
-		if (owner === "browser") {
-			const browser = resolve(directory, "browser");
-			const client = readdirSync(browser).filter((file) => file.endsWith(".json"));
-			if (!client.length) throw Error("Browser source coverage is empty");
-			paths.push(...client.map((file) => resolve(browser, file)));
-		}
-
-		for (const path of paths) {
-			const original = JSON.parse(readFileSync(path, "utf8")) as CoverageMapData;
-			const moved: CoverageMapData = {};
-			for (const entry of Object.values(original)) {
-				const filename = relocate(entry.path, metadata.sourceRoot, root);
-				moved[filename] = { ...entry, path: filename };
+		for (const { metadata, directory } of loaded) {
+			if (owner === "unit") {
+				unitLcov = readFileSync(resolve(directory, "lcov.info"), "utf8").replace(/^SF:(.+)$/gm, (_line, file: string) => "SF:" + (file.startsWith("data:") ? file : relocate(file, metadata.sourceRoot, root)));
+				continue;
 			}
 
-			reports.push(moved);
+			const paths = [resolve(directory, "coverage-final.json")];
+			if (owner === "browser") {
+				const browser = resolve(directory, "browser");
+				const client = readdirSync(browser).filter((file) => file.endsWith(".json"));
+				if (!client.length) throw Error("Browser source coverage is empty");
+				paths.push(...client.map((file) => resolve(browser, file)));
+			}
+
+			for (const path of paths) {
+				const original = JSON.parse(readFileSync(path, "utf8")) as CoverageMapData;
+				const moved: CoverageMapData = {};
+				for (const entry of Object.values(original)) {
+					const filename = relocate(entry.path, metadata.sourceRoot, root);
+					moved[filename] = { ...entry, path: filename };
+				}
+
+				reports.push(moved);
+			}
 		}
 	}
 

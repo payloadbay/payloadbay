@@ -1,0 +1,6 @@
+{
+	"extends": "./tsconfig.json",
+	// The component lane renders the web app's own components, so tsx must compile them with this JSX setting too.
+	// The tooling type check does not use this file: it would pull the web app's Next types into the tooling project.
+	"include": ["../**/*.ts", "../**/*.tsx", "../../packages/**/*.ts", "../../packages/**/*.tsx", "../../apps/web/src/**/*.tsx"]
+}

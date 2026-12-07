@@ -12,6 +12,7 @@ import { selectAffected, assertNonemptyRun, checkCoverage, testLanes } from "./p
 import { changedPaths } from "./changes.ts";
 import { createImpactResolver, currentUiImpact } from "./impact.ts";
 import { parseFailures, rerunPlan, type Failure } from "./failures.ts";
+import { listedTests, loadDurations, planNodeShards, planShards } from "./shards.ts";
 
 const args = process.argv.slice(2);
 const mode = args.shift() ?? "suite";
@@ -95,6 +96,12 @@ if (!files.length) throw Error("Empty test selection");
 const grep = mode === "file" && args[0] === "--name" ? args[1] : undefined;
 if (mode === "file" && args.length && (!grep || args.length !== 2)) throw Error("Expected --name followed by test name");
 const runId = process.env.PAB_TEST_RUN_ID ?? randomUUID();
+// A browser or node job may run one slice of its lane (`PAB_TEST_SHARD=2/4`). Slices are balanced by recorded durations
+// (tests/config/durations.json); tests without a recorded duration count as the average, so an empty file splits evenly by count.
+const shardMatch = process.env.PAB_TEST_SHARD?.match(/^([1-9]\d*)\/([2-9]|[1-9]\d+)$/);
+if (process.env.PAB_TEST_SHARD && (!shardMatch || Number(shardMatch[1]) > Number(shardMatch[2]))) throw Error("PAB_TEST_SHARD must look like 2/4");
+const shard = shardMatch ? { index: Number(shardMatch[1]), total: Number(shardMatch[2]) } : undefined;
+if (shard && mode !== "browser" && mode !== "node") throw Error("PAB_TEST_SHARD applies to the browser and node lanes only");
 // Child test processes inherit the run id, label their Docker resources with it and share one executor image.
 // This runner removes whatever the run still holds when it ends. It has no signal handler on purpose:
 // it blocks in spawnSync, so each test process handles SIGINT/SIGTERM itself and `bun run test:clean` sweeps the rest.
@@ -113,11 +120,40 @@ for (const lane of lanes) {
 	const env: NodeJS.ProcessEnv & { PAB_TEST_ARTIFACT_DIR: string } = {
 		...process.env,
 		TZ: "UTC",
-		TSX_TSCONFIG_PATH: resolve("tests/config/tsconfig.json"),
+		TSX_TSCONFIG_PATH: resolve(lane === "component" ? "tests/config/tsconfig.component.json" : "tests/config/tsconfig.json"),
 		PAB_TEST_ARTIFACT_DIR: `${reports}/${lane}`,
 	};
 	if (collectCoverage && ["browser", "node", "deployment"].includes(lane)) env.PAB_TEST_SOURCE_COVERAGE = "true";
 	mkdirSync(env.PAB_TEST_ARTIFACT_DIR, { recursive: true });
+	// The part of this lane this job runs when it is one of several shards.
+	let shardPlan: { planned: number; ran: string[] } | undefined;
+	let testList = "";
+	let laneFiles = selected;
+	if (shard && lane === mode && lane === "node") {
+		laneFiles = planNodeShards(selected, registry.nextBuildConsumers, shard.total, loadDurations().node ?? {})[shard.index - 1];
+		if (!laneFiles.length) throw Error("This node shard has no test files");
+		shardPlan = { planned: selected.length, ran: laneFiles };
+	} else if (shard && lane === mode && lane === "browser") {
+		const listing = spawnSync("bun", ["x", "--no-install", "playwright", "test", "--config=tests/config/playwright.config.ts", "--list"], { encoding: "utf8", env, maxBuffer: 16 * 1024 * 1024 });
+		const tests = listedTests(listing.stdout ?? "");
+		if (listing.status !== 0 || !tests.length) throw Error("Could not list the browser tests to shard");
+		const ran = planShards(
+			tests.map((entry) => entry.key),
+			shard.total,
+			loadDurations().browser ?? {},
+		)[shard.index - 1].items;
+		if (!ran.length) throw Error("This browser shard has no tests");
+		testList = `${env.PAB_TEST_ARTIFACT_DIR}/shard-tests.txt`;
+		writeFileSync(
+			testList,
+			tests
+				.filter((entry) => ran.includes(entry.key))
+				.map((entry) => entry.line)
+				.join("\n") + "\n",
+		);
+		shardPlan = { planned: tests.length, ran };
+	}
+
 	if (lane === "browser") {
 		const listener = createServer();
 		await new Promise<void>((r) => listener.listen(0, "127.0.0.1", r));
@@ -126,7 +162,7 @@ for (const lane of lanes) {
 	}
 
 	// Prepare shared app artifacts before launching owning test processes.
-	if (lane === "browser" || selected.some((file) => registry.nextBuildConsumers.includes(file))) ensureNextBuild(env.PAB_TEST_SOURCE_COVERAGE === "true");
+	if (lane === "browser" || laneFiles.some((file) => registry.nextBuildConsumers.includes(file))) ensureNextBuild(env.PAB_TEST_SOURCE_COVERAGE === "true");
 
 	let command = "bun";
 	let options: string[] = [];
@@ -153,10 +189,10 @@ for (const lane of lanes) {
 		}
 	} else if (lane === "browser") {
 		command = "node";
-		options = ["--import", "tsx", "scripts/tests/browser.ts", ...selected, ...(grep ? ["--grep", grep] : [])];
+		options = ["--import", "tsx", "scripts/tests/browser.ts", ...selected, ...(grep ? ["--grep", grep] : []), ...(testList ? [`--test-list=${testList}`] : [])];
 	} else {
 		command = "node";
-		options = ["--import", "tsx", "--test", lane === "performance" ? "--test-concurrency=1" : "--test-concurrency=2", ...(grep ? ["--test-name-pattern", grep] : []), ...selected];
+		options = ["--import", "tsx", "--test", lane === "performance" ? "--test-concurrency=1" : "--test-concurrency=2", "--test-reporter=tap", "--test-reporter-destination=stdout", "--test-reporter=./scripts/tests/duration-reporter.mjs", `--test-reporter-destination=${env.PAB_TEST_ARTIFACT_DIR}/durations.json`, ...(grep ? ["--test-name-pattern", grep] : []), ...laneFiles];
 	}
 
 	const result = laneCoverage && lane !== "unit" ? runNodeCoverage(options, { directory: `${env.PAB_TEST_ARTIFACT_DIR}/coverage`, env, include: ["apps/**/src/**/*.ts", "apps/**/src/**/*.tsx", "packages/**/src/**/*.ts", "packages/**/src/**/*.tsx", "scripts/**/*.ts"] }) : spawnSync(command, options, { encoding: "utf8", env, maxBuffer: 16 * 1024 * 1024 });
@@ -196,6 +232,7 @@ for (const lane of lanes) {
 					complete: !grep && JSON.stringify([...selected].sort()) === JSON.stringify([...ownerFiles].sort()),
 					testCount: lanePassed,
 					testFiles: selected,
+					...(shardPlan ? { shard: { ...shard, ...shardPlan } } : {}),
 				},
 				null,
 				2,

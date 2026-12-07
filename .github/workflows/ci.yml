@@ -95,21 +95,38 @@ jobs:
           fi
 
   checks:
-    name: CI / ${{ matrix.lane }}
+    name: CI / ${{ matrix.lane }}${{ matrix.shard && format(' ({0})', matrix.shard) || '' }}
     needs: [policy, authorize]
     if: ${{ !cancelled() && needs.policy.result == 'success' && needs.authorize.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      max-parallel: 4
       matrix:
-        lane: [static, unit, node, executor, browser, performance, deployment]
+        # Every job runs at once. Node and browser run as shards, each with its own database and server;
+        # their slices are balanced by the durations recorded in tests/config/durations.json.
+        include:
+          - { lane: static }
+          - { lane: unit }
+          - { lane: component }
+          - { lane: node, shard: "1/3", slug: 1of3 }
+          - { lane: node, shard: "2/3", slug: 2of3 }
+          - { lane: node, shard: "3/3", slug: 3of3 }
+          - { lane: executor }
+          - { lane: browser, shard: "1/6", slug: 1of6 }
+          - { lane: browser, shard: "2/6", slug: 2of6 }
+          - { lane: browser, shard: "3/6", slug: 3of6 }
+          - { lane: browser, shard: "4/6", slug: 4of6 }
+          - { lane: browser, shard: "5/6", slug: 5of6 }
+          - { lane: browser, shard: "6/6", slug: 6of6 }
+          - { lane: performance }
+          - { lane: deployment }
     env:
       NEXT_TELEMETRY_DISABLED: "1"
       # Source-mapped, unminified coverage builds exceed a 3 GiB V8 heap.
       NODE_OPTIONS: --max-old-space-size=6144
-      PAB_TEST_RUN_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.lane }}
+      PAB_TEST_RUN_ID: ci-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.lane }}${{ matrix.slug && format('-{0}', matrix.slug) || '' }}
+      PAB_TEST_SHARD: ${{ matrix.shard }}
     steps:
       - name: Check out the tested source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -159,13 +176,13 @@ jobs:
           path: ${{ runner.temp }}/bun-public-cache
           key: bun-public-${{ runner.os }}-1.3.14-${{ hashFiles('bun.lock') }}
 
-      - name: Install source inventory prerequisite
-        if: matrix.lane == 'node' || matrix.lane == 'browser' || matrix.lane == 'performance' || matrix.lane == 'deployment'
-        run: sudo apt-get update && sudo apt-get install --yes ripgrep
-
-      - name: Install the browser test runtime
+      - name: Install the browser and build the instrumented web app together
         if: matrix.lane == 'browser'
-        run: bun x --no-install playwright install --with-deps chromium
+        run: |
+          bun x --no-install playwright install --with-deps chromium &
+          installer=$!
+          PAB_TEST_SOURCE_COVERAGE=true bun scripts/tests/build.ts
+          wait "$installer"
 
       - name: Run the owning checks once
         env:
@@ -179,6 +196,7 @@ jobs:
               bun run format:check
               ;;
             unit) bun run test:unit --collect-coverage ;;
+            component) bun run test:component --collect-coverage ;;
             node) bun run test:integration --collect-coverage ;;
             executor) bun run test:executor --collect-coverage ;;
             browser) bun run test:browser --collect-coverage ;;
@@ -191,7 +209,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-${{ matrix.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ci-${{ matrix.lane }}${{ matrix.slug && format('-{0}', matrix.slug) || '' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: test-results/
           if-no-files-found: warn
           retention-days: 7

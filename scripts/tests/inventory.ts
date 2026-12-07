@@ -6,7 +6,7 @@ export const registry = JSON.parse(readFileSync(new URL("../../tests/config/inve
 
 export function discover(dir = "tests"): string[] {
 	return readdirSync(dir, { withFileTypes: true })
-		.flatMap((e) => (e.isDirectory() ? discover(join(dir, e.name)) : /\.(test|spec)\.ts$/.test(e.name) ? [join(dir, e.name).replaceAll("\\", "/")] : []))
+		.flatMap((e) => (e.isDirectory() ? discover(join(dir, e.name)) : /\.(test|spec)\.tsx?$/.test(e.name) ? [join(dir, e.name).replaceAll("\\", "/")] : []))
 		.sort();
 }
 
