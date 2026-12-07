@@ -510,7 +510,9 @@ test("U116 event inspector displays HTML payload as escaped text", async ({ page
 	await expect.poll(async () => (await (await page.request.get("/api/v1/events/" + entry.id)).json()).executions.length).toBe(before + 2);
 	await page.getByRole("link", { name: "Back to events", exact: true }).click();
 	await expect(inspector).toHaveCount(0);
-	await selectRow.click();
+	// The checkbox input is visually hidden; a pointer click lands on its visible control.
+	await selectRow.locator('xpath=ancestor::*[@data-slot="checkbox"][1]').click();
+	await expect(selectRow).toBeChecked();
 	await expect(selectionBar).toContainText("1 selected");
 	await selectionBar.getByRole("button", { name: "Clear", exact: true }).click();
 	await expect(selectionBar).toHaveCount(0);
@@ -722,7 +724,7 @@ test("U83 route editor binds helper version and supports editable file imports",
 	await expect(
 		page
 			.getByRole("listbox", { name: "Suggest" })
-			.getByRole("listitem", { name: /^message\b/ })
+			.getByRole("option", { name: /^message\b/ })
 			.first(),
 	).toBeVisible();
 	await page.keyboard.press("Escape");
@@ -1399,7 +1401,7 @@ test("project-only preview reviewers cannot navigate into workspace or instance 
 	await page.setViewportSize({ width: 390, height: 844 });
 	await signInBrowser(page, "project-admin@preview.payloadbay.test");
 	await page.goto("/projects");
-	await expect(page.getByRole("main").getByText("Demo integrations", { exact: true })).toBeVisible();
+	await expect(page.getByRole("grid", { name: "Projects", exact: true }).getByRole("row").filter({ hasText: "Demo integrations" })).toBeVisible();
 	await expect(page.getByRole("main").getByText("Admin-only example", { exact: true })).toHaveCount(0);
 	await page.goto("/projects/" + projectId);
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
