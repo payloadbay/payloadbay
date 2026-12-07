@@ -42,7 +42,14 @@ function matches(option: Option, query: string) {
 	return option.label.toLowerCase().includes(query) || Boolean(option.meta?.toLowerCase().includes(query));
 }
 
-function OptionRow({ option, position, mac, onOpen }: { option: Option; position: number; mac: boolean; onOpen: () => void }) {
+type OptionRowProps = {
+	option: Option;
+	position: number;
+	mac: boolean;
+	onOpen: () => void;
+};
+
+function OptionRow({ option, position, mac, onOpen }: OptionRowProps) {
 	return (
 		<MenuItem id={option.id} href={option.href} textValue={option.label} onAction={onOpen} className='group/item data-[focused]:bg-default flex h-9 min-h-9 cursor-pointer items-center gap-2.5 rounded-xl px-2.5 text-[13.5px] outline-none max-sm:h-11'>
 			{option.kind === "list" ? <IconLayoutList size={16} aria-hidden='true' className='text-muted shrink-0' /> : <ScopeTile kind={option.kind} label={option.label} />}
