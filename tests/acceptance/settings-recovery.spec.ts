@@ -9,38 +9,54 @@ test.beforeEach(resetBrowserData);
 test.describe.configure({ mode: "parallel" });
 
 test("UX41 organization creation preserves edits after a conflict and collection search follows the result", async ({ page }) => {
+	const { commandHeaders } = await import("../helpers/browser-auth.ts");
 	await ensureBrowserOwner(page);
+	const me = await (await page.request.get("/api/v1/me")).json();
+	for (const index of [1, 2, 3, 4]) {
+		const created = await page.request.post("/api/v1/organizations", { headers: commandHeaders(), data: { parentId: me.instanceId, name: "Filler organization " + index, slug: "filler-organization-" + index } });
+		expect(created.status()).toBe(200);
+	}
+
 	await page.goto("/organizations");
-	await page.getByRole("button", { name: "Create organization", exact: true }).click();
+	await page.getByRole("button", { name: "New organization", exact: true }).click();
 	let dialog = page.getByRole("dialog", { name: "New organization" });
 	await expect(dialog).toBeVisible();
 	await dialog.getByLabel("Name", { exact: true }).fill("Cancelled organization");
 	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
-	await page.getByRole("button", { name: "Create organization", exact: true }).click();
+	await page.getByRole("button", { name: "New organization", exact: true }).click();
 	dialog = page.getByRole("dialog", { name: "New organization" });
 	await dialog.getByLabel("Name", { exact: true }).fill("Review organization");
-	await expect(dialog.getByLabel("Slug", { exact: true })).toHaveValue("review-organization");
-	await dialog.getByLabel("Slug", { exact: true }).fill("review-company");
+	await expect(dialog).toContainText("review-organization");
+	await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+	await expect(dialog.getByLabel("URL slug", { exact: true })).toHaveValue("review-organization");
+	await dialog.getByLabel("URL slug", { exact: true }).fill("review-company");
 	await dialog.getByRole("button", { name: "Create organization", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
+	await expect(page).toHaveURL(/\/organizations\/[0-9a-f-]+$/);
+	await expect(page.getByRole("heading", { name: "Review organization", exact: true })).toBeVisible();
+	await page.goto("/organizations");
 	const collection = page.getByRole("grid", { name: "Organizations", exact: true });
 	await expect(collection.getByRole("row").filter({ hasText: "Review organization" })).toContainText("0");
-	await page.getByRole("button", { name: "Create organization", exact: true }).click();
+	await page.getByRole("button", { name: "New organization", exact: true }).click();
 	dialog = page.getByRole("dialog", { name: "New organization" });
 	await dialog.getByLabel("Name", { exact: true }).fill("Second organization");
-	await dialog.getByLabel("Slug", { exact: true }).fill("review-company");
+	await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+	await dialog.getByLabel("URL slug", { exact: true }).fill("review-company");
 	await dialog.getByRole("button", { name: "Create organization", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Organization could not be created" })).toBeVisible();
+	await expect(page.getByRole("alertdialog", { name: "Couldn't create the organization" })).toBeVisible();
 	await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Second organization");
-	await dialog.getByLabel("Slug", { exact: true }).fill("second-company");
+	await dialog.getByLabel("URL slug", { exact: true }).fill("second-company");
 	await dialog.getByRole("button", { name: "Create organization", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
-	await page.getByRole("textbox", { name: "Search organizations", exact: true }).fill("Second");
-	await expect(collection.getByRole("link", { name: "Second organization", exact: true })).toBeVisible();
-	await expect(collection.getByRole("link", { name: "Review organization", exact: true })).toHaveCount(0);
-	await page.getByRole("textbox", { name: "Search organizations", exact: true }).clear();
-	await expect(collection.getByRole("link", { name: "Review organization", exact: true })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Second organization", exact: true })).toBeVisible();
+	await page.goto("/organizations");
+	const search = page.getByRole("searchbox", { name: "Search organizations", exact: true });
+	await search.fill("Second");
+	await expect(collection.getByRole("row").filter({ hasText: "Second organization" })).toBeVisible();
+	await expect(collection.getByRole("row").filter({ hasText: "Review organization" })).toHaveCount(0);
+	await search.clear();
+	await expect(collection.getByRole("row").filter({ hasText: "Review organization" })).toBeVisible();
 });
 
 test("UX42b notification modules recover from an unavailable list and explain the failure once", async ({ page }) => {
@@ -54,7 +70,7 @@ test("UX42b notification modules recover from an unavailable list and explain th
 	await expect(page.getByText("Notification modules are unavailable.", { exact: true })).toBeVisible();
 	await expect(page.getByRole("alertdialog")).toHaveCount(0);
 	unavailable = false;
-	await page.getByRole("button", { name: "Retry", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await expect(page.getByRole("grid", { name: "Notification modules", exact: true })).toBeVisible();
 	await expect(page.getByText("Notification modules are unavailable.", { exact: true })).toHaveCount(0);
 });
@@ -85,13 +101,12 @@ test("UX43 job administration retries a transient snapshot failure using the act
 	await page.goto("/admin/jobs");
 	await expect(page.getByText("Job status is unavailable.", { exact: true })).toBeVisible();
 	unavailable = false;
-	await page.getByRole("button", { name: "Retry", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await expect(page.getByRole("grid", { name: "Platform jobs", exact: true })).toBeVisible();
 	await expect(page.getByText("Job status is unavailable.", { exact: true })).toHaveCount(0);
-	await expect(page.getByText("Provider acknowledgement latency is not measured.", { exact: true })).toBeVisible();
 });
 
-test("UX44 installation health recovers after an outage and can be refreshed without exposing credentials", async ({ page }) => {
+test("UX44 installation health recovers after an outage without exposing credentials", async ({ page }) => {
 	await ensureBrowserOwner(page);
 	let unavailable = true;
 	await page.route("**/api/v1/installation/settings", async (route) => {
@@ -101,9 +116,7 @@ test("UX44 installation health recovers after an outage and can be refreshed wit
 	await page.goto("/admin/installation");
 	await expect(page.getByText("Installation status is unavailable.", { exact: true })).toBeVisible();
 	unavailable = false;
-	await page.getByRole("button", { name: "Retry", exact: true }).click();
-	await expect(page.getByRole("heading", { name: "Service health", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Refresh", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Service health", exact: true })).toBeVisible();
 	await expect(page.locator("main")).not.toContainText(process.env.PAYLOADBAY_ENCRYPTION_KEY!);
 });
@@ -118,7 +131,7 @@ test("UX45 audit inspection retries its first page and refreshes the real author
 	await page.goto("/admin/audit");
 	await expect(page.getByText("Audit history is unavailable.", { exact: true })).toBeVisible();
 	unavailable = false;
-	await page.getByRole("button", { name: "Retry", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await expect(page.getByRole("grid", { name: "Audit log", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Refresh", exact: true }).click();
 	await expect(page.getByRole("grid", { name: "Audit log", exact: true })).toBeVisible();
@@ -137,13 +150,12 @@ test("UX46 organization usage retries a failed window and switches its actual UT
 	await expect(page.getByText("Usage is unavailable.", { exact: true })).toBeVisible();
 	unavailable = false;
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
-	await expect(page.getByRole("grid", { name: "Organization usage", exact: true })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Limits", exact: true })).toBeVisible();
 	const changed = page.waitForResponse((response) => response.url().includes("/organizations/" + id + "/usage?") && response.ok());
-	await chooseOption(page.getByRole("button", { name: new RegExp("Usage window") }), "168");
+	await page.getByRole("tablist", { name: "Usage window", exact: true }).getByRole("tab", { name: "7 days", exact: true }).click();
 	const query = new URL((await changed).url()).searchParams;
 	expect(new Date(query.get("to")!).getTime() - new Date(query.get("from")!).getTime()).toBe(168 * 3600000);
-	await page.getByRole("button", { name: "Refresh", exact: true }).click();
-	await expect(page.getByRole("grid", { name: "Organization usage", exact: true })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Limits", exact: true })).toBeVisible();
 });
 
 test("UX47 passkey list recovery leaves normal passwordless account settings available", async ({ page }) => {
@@ -167,12 +179,12 @@ test("UX48 cancelling organization-scoped workspace creation leaves the collecti
 	const id = await browserOrganization(page);
 	const before = await (await page.request.get("/api/v1/workspaces")).json();
 	await page.goto("/organizations/" + id);
-	await page.getByRole("button", { name: "Create workspace", exact: true }).click();
+	await page.getByRole("button", { name: "New workspace", exact: true }).click();
 	let dialog = page.getByRole("dialog", { name: "New workspace" });
 	await dialog.getByLabel("Name", { exact: true }).fill("Cancelled workspace");
 	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
-	await page.getByRole("button", { name: "Create workspace", exact: true }).click();
+	await page.getByRole("button", { name: "New workspace", exact: true }).click();
 	dialog = page.getByRole("dialog", { name: "New workspace" });
 	await expect(dialog).toBeVisible();
 	await page.keyboard.press("Escape");
@@ -195,61 +207,70 @@ test("UX50 resource collections create scoped projects and preserve their lists 
 	await ensureBrowserOwner(page);
 	const organizationId = await browserOrganization(page);
 	await page.goto("/workspaces");
-	await page.getByRole("button", { name: "Create workspace", exact: true }).click();
+	await page.getByRole("button", { name: "New workspace", exact: true }).click();
 	let dialog = page.getByRole("dialog", { name: "New workspace", exact: true });
 	await chooseOption(dialog.getByRole("button", { name: new RegExp("Organization") }), organizationId);
 	await dialog.getByLabel("Name", { exact: true }).fill("Collection workspace");
-	await expect(dialog.getByLabel("Slug", { exact: true })).toHaveValue("collection-workspace");
-	await dialog.getByLabel("Slug", { exact: true }).fill("collection-review");
+	await expect(dialog).toContainText("collection-workspace");
+	await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+	await dialog.getByLabel("URL slug", { exact: true }).fill("collection-review");
 	await dialog.getByRole("button", { name: "Create workspace", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
+	await expect(page.getByRole("heading", { name: "Collection workspace", exact: true })).toBeVisible();
 	const workspaces = await (await page.request.get("/api/v1/workspaces")).json();
 	const workspace = workspaces.find((item: { name: string }) => item.name === "Collection workspace");
 	expect(workspace.organization_id).toBe(organizationId);
-	await page.getByRole("button", { name: "Create workspace", exact: true }).click();
+	expect(workspace.slug).toBe("collection-review");
+	await page.goto("/workspaces");
+	await page.getByRole("button", { name: "New workspace", exact: true }).click();
 	await expect(dialog).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(dialog).toHaveCount(0);
+	await page.getByRole("button", { name: "New workspace", exact: true }).click();
+	await chooseOption(dialog.getByRole("button", { name: new RegExp("Organization") }), organizationId);
+	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(dialog).toHaveCount(0);
 	await page.goto("/projects");
-	await page.getByRole("button", { name: "Create project", exact: true }).click();
+	// The empty list repeats the header's New project button.
+	await page.getByRole("button", { name: "New project", exact: true }).first().click();
 	dialog = page.getByRole("dialog", { name: "New project", exact: true });
 	await chooseOption(dialog.getByRole("button", { name: new RegExp("Project workspace") }), workspace.id);
 	await dialog.getByLabel("Name", { exact: true }).fill("Collection project");
-	await dialog.getByLabel("Slug", { exact: true }).fill("collection-project");
+	await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+	await dialog.getByLabel("URL slug", { exact: true }).fill("collection-project");
 	await dialog.getByRole("button", { name: "Create project", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
-	await chooseOption(page.getByRole("button", { name: new RegExp("Workspace") }), workspace.id);
-	await page.getByRole("textbox", { name: "Search projects", exact: true }).fill("Collection project");
+	await expect(page.getByRole("heading", { name: "Collection project", exact: true })).toBeVisible();
+	await page.goto("/projects?workspace=" + workspace.id);
+	await page.getByRole("searchbox", { name: "Search projects", exact: true }).fill("Collection project");
 	await expect(page.getByRole("grid", { name: "Projects", exact: true }).getByRole("row").filter({ hasText: "Collection project" })).toBeVisible();
-	await page.getByRole("button", { name: "Create project", exact: true }).click();
-	dialog = page.getByRole("dialog", { name: "New project", exact: true });
+	await page.getByRole("button", { name: "New project", exact: true }).click();
+	await expect(dialog).toBeVisible();
 	await page.keyboard.press("Escape");
-	await expect(dialog).toHaveCount(0);
-	await page.getByRole("button", { name: "Create workspace", exact: true }).click();
-	dialog = page.getByRole("dialog", { name: "New workspace", exact: true });
-	await chooseOption(dialog.getByRole("button", { name: new RegExp("Organization") }), organizationId);
-	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 	const projects = await (await page.request.get("/api/v1/projects")).json();
 	const project = projects.find((item: { name: string }) => item.name === "Collection project");
 	expect(project.workspace_id).toBe(workspace.id);
+	expect(projects.filter((item: { name: string }) => item.name === "Collection project")).toHaveLength(1);
 	await page.goto("/workspaces/" + workspace.id);
-	await page.getByRole("button", { name: "Create project", exact: true }).click();
-	dialog = page.getByRole("dialog", { name: "New project", exact: true });
+	await page.getByRole("button", { name: "New project", exact: true }).first().click();
 	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
-	await page.getByRole("button", { name: "Create project", exact: true }).click();
+	await page.getByRole("button", { name: "New project", exact: true }).first().click();
+	await expect(dialog).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(dialog).toHaveCount(0);
 	await page.goto("/projects/" + project.id);
-	await page.getByRole("button", { name: "Add destination", exact: true }).click();
+	await page.getByRole("link", { name: "Add HTTP endpoint", exact: true }).click();
 	dialog = page.getByRole("dialog", { name: "New destination", exact: true });
 	await dialog.getByLabel("Name", { exact: true }).fill("Cancelled destination");
 	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
-	await page.getByRole("button", { name: "Add destination", exact: true }).click();
+	await page.getByRole("button", { name: "New destination", exact: true }).first().click();
+	await expect(dialog).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(dialog).toHaveCount(0);
+	expect(await (await page.request.get("/api/v1/projects/" + project.id + "/target-groups")).json()).toEqual([]);
 	expect(await (await page.request.get("/api/v1/projects/" + project.id + "/destinations")).json()).toEqual([]);
 });
 
@@ -257,16 +278,20 @@ test("UX51 notification modules support catalog creation, keyboard publishing, p
 	await ensureBrowserOwner(page);
 	await page.goto("/admin/notification-channels");
 	const before = await (await page.request.get("/api/v1/notification-channels")).json();
-	await page.getByRole("button", { name: "Create module", exact: true }).click();
-	await page.getByLabel("Module name", { exact: true }).fill("Cancelled module");
-	await page.getByRole("button", { name: "Cancel", exact: true }).click();
+	await page.getByRole("button", { name: "New module", exact: true }).click();
+	let dialog = page.getByRole("dialog", { name: "New module", exact: true });
+	await dialog.getByLabel("Module name", { exact: true }).fill("Cancelled module");
+	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(page.getByRole("dialog")).toHaveCount(0);
 	expect(await (await page.request.get("/api/v1/notification-channels")).json()).toEqual(before);
-	await page.getByRole("button", { name: "Create module", exact: true }).click();
-	await page.getByLabel("Module name", { exact: true }).fill("Lifecycle email");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Transport") }), "webhook");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Transport") }), "email");
-	await page.getByRole("button", { name: "Open editor", exact: true }).click();
+	await page.getByRole("button", { name: "New module", exact: true }).click();
+	dialog = page.getByRole("dialog", { name: "New module", exact: true });
+	await dialog.getByLabel("Module name", { exact: true }).fill("Lifecycle email");
+	await dialog.getByText("HTTP", { exact: true }).click();
+	await expect(dialog.getByRole("radio", { name: "HTTP" })).toBeChecked();
+	await dialog.getByText("Email", { exact: true }).click();
+	await expect(dialog.getByRole("radio", { name: "Email" })).toBeChecked();
+	await dialog.getByRole("button", { name: "Open editor", exact: true }).click();
 	await expect(page).toHaveURL(/\/admin\/notification-channels\/new\?/);
 	const editor = page.getByRole("textbox", { name: "Notification module source", exact: true });
 	const firstPublish = page.waitForResponse((response) => response.url().endsWith("/api/v1/notification-channels") && response.request().method() === "POST");
@@ -279,48 +304,58 @@ test("UX51 notification modules support catalog creation, keyboard publishing, p
 	expect(saved.name).toBe("Lifecycle email");
 	expect(saved.activeVersion).toBe(1);
 	const firstRevision = saved.activeRevisionId;
-	await page.getByRole("button", { name: "Pause module", exact: true }).click();
-	await expect(page.getByRole("button", { name: "Enable module", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Pause", exact: true }).click();
+	await expect(page.getByRole("button", { name: "Resume", exact: true })).toBeVisible();
 	expect((await (await page.request.get("/api/v1/notification-channels/" + channelId)).json()).enabled).toBe(false);
-	await page.getByRole("button", { name: "Enable module", exact: true }).click();
-	await expect(page.getByRole("button", { name: "Pause module", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Resume", exact: true }).click();
+	await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+	const details = page.getByRole("tablist", { name: "Module details", exact: true });
+	await details.getByRole("tab", { name: "Settings", exact: true }).click();
 	await page.getByLabel("Module name", { exact: true }).fill("Lifecycle email updated");
 	const secondPublish = page.waitForResponse((response) => response.url().endsWith("/api/v1/notification-channels") && response.request().method() === "POST");
 	await editor.focus();
 	await page.keyboard.press("ControlOrMeta+s");
 	expect((await secondPublish).status()).toBe(200);
-	await expect(page.getByRole("button", { name: /Module version/ })).toContainText("v2 / Active / Latest");
+	await details.getByRole("tab", { name: "Settings", exact: true }).click();
+	await expect(page.getByRole("button", { name: /Module version/ })).toContainText("v2 · Active · Latest");
 	await chooseOption(page.getByRole("button", { name: /Module version/ }), firstRevision);
-	await expect(page.getByRole("button", { name: "Use selected version", exact: true })).toBeEnabled();
-	await page.getByRole("button", { name: "Use selected version", exact: true }).click();
-	await expect(page.getByRole("button", { name: /Module version/ })).toContainText("v1 / Active");
+	await expect(page.getByRole("button", { name: "Make active", exact: true })).toBeEnabled();
+	await page.getByRole("button", { name: "Make active", exact: true }).click();
+	await expect(page.getByRole("button", { name: /Module version/ })).toContainText("v1 · Active");
 	saved = await (await page.request.get("/api/v1/notification-channels/" + channelId)).json();
 	expect(saved.activeRevisionId).toBe(firstRevision);
 	expect(saved.revisions).toHaveLength(2);
-	await page.getByRole("button", { name: "Send published test", exact: true }).click();
+	await details.getByRole("tab", { name: "Preview", exact: true }).click();
+	await page.getByRole("button", { name: "Send test email", exact: true }).click();
 	await expect(page.getByRole("alertdialog").filter({ hasText: "Queued a real test" })).toBeVisible();
-	await page.getByRole("navigation", { name: "Breadcrumbs", exact: true }).getByRole("link", { name: "Notification modules", exact: true }).click();
+	await page.goto("/admin/notification-channels");
 	await expect(page.getByRole("grid", { name: "Notification modules", exact: true })).toContainText("Lifecycle email updated");
 });
 
 test("UX52 overview recovers a failed snapshot and exposes the hourly graph values on hover", async ({ page }) => {
+	const { commandHeaders } = await import("../helpers/browser-auth.ts");
 	await ensureBrowserOwner(page);
+	// The traffic summary only shows once a project exists; an empty instance gets the first-run guide.
+	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
+	expect((await page.request.post("/api/v1/projects", { headers: commandHeaders(), data: { parentId: workspace.id, name: "Traffic summary", slug: "traffic-summary" } })).status()).toBe(200);
 	let unavailable = true;
 	await page.route("**/api/v1/overview", async (route) => {
 		if (unavailable) await route.fulfill({ status: 503, contentType: "text/html", body: "<html><body>Synthetic reverse proxy outage</body></html>" });
 		else await route.continue();
 	});
 	await page.goto("/");
-	await expect(page.getByRole("button", { name: "Retry loading overview", exact: true })).toBeVisible();
-	await expect(page.getByRole("alert").filter({ hasText: "Overview unavailable" })).toContainText("Request failed");
+	const failure = page.getByRole("alert").filter({ hasText: "Traffic summary unavailable" });
+	await expect(failure.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
+	await expect(failure).toContainText("Request failed");
 	unavailable = false;
-	await page.getByRole("button", { name: "Retry loading overview", exact: true }).click();
-	const graph = page.getByRole("img", { name: /^24-hour traffic:/ });
+	await failure.getByRole("button", { name: "Try again", exact: true }).click();
+	const graph = page.getByRole("img", { name: /^24-hour traffic: .*incoming request/ });
 	await expect(graph).toBeVisible();
-	await expect(page.getByRole("button", { name: "Retry loading overview", exact: true })).toHaveCount(0);
+	await expect(failure).toHaveCount(0);
 	await graph.hover({ position: { x: 120, y: 100 } });
-	await expect(page.locator(".recharts-tooltip-wrapper")).toContainText("Ingress");
-	await expect(page.locator(".recharts-tooltip-wrapper")).toContainText("Accepted");
+	await expect(graph.locator(".recharts-tooltip-wrapper")).toContainText("Accepted");
+	// Series without traffic in the window are left out, so the empty chart lists the two leading outcomes.
+	await expect(graph.locator(".recharts-tooltip-wrapper")).toContainText("Response only");
 });
 
 test("UX53 route keyboard saves and publication rollback preserve already queued version pins", async ({ page }) => {
@@ -342,10 +377,10 @@ test("UX53 route keyboard saves and publication rollback preserve already queued
 	const first = await firstResponse.json();
 	await page.goto("/projects/" + project.id + "/routes/" + route.id);
 	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-	await page.getByRole("button", { name: "Copy URL", exact: true }).click();
+	await page.getByRole("button", { name: "Copy receiving URL" }).click();
 	const endpoint = await (await page.request.get("/api/v1/endpoints/" + route.id)).json();
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(endpoint.ingressUrl);
-	await page.getByRole("link", { name: "Open scripts", exact: true }).click();
+	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=code");
 	await page.getByRole("tab", { name: "Processing", exact: true }).click();
 	const editor = page.getByRole("textbox", { name: "Processing code", exact: true });
 	await editor.focus();
@@ -361,19 +396,36 @@ test("UX53 route keyboard saves and publication rollback preserve already queued
 	expect(secondResponse.status()).toBe(200);
 	const second = await secondResponse.json();
 	expect((await page.request.post(endpoint.ingressUrl, { data: "queued version fixture" })).status()).toBe(202);
-	await page.reload();
-	await page.getByRole("link", { name: "Publications", exact: true }).click();
-	const publications = page.getByRole("grid", { name: "Publication history", exact: true });
-	await expect(publications.getByRole("row").filter({ hasText: "v2" })).toContainText("Active");
-	const firstRow = publications.getByRole("row").filter({ hasText: "v1" });
-	await expect(firstRow.getByRole("button", { name: "Delete publication v1", exact: true })).toBeDisabled();
-	await expect(publications.getByRole("button", { name: "Archive publication v2", exact: true })).toBeDisabled();
-	await firstRow.getByRole("button", { name: "Archive publication v1", exact: true }).click();
+	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=history");
+	const versions = page.getByRole("list", { name: "Versions", exact: true });
+
+	const versionMenu = async (version: string) => {
+		await page.getByRole("button", { name: "Actions for " + version, exact: true }).click();
+
+		return page.getByRole("menu", { name: "Actions for " + version, exact: true });
+	};
+
+	const secondRow = versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v2", exact: true }) });
+	const firstRow = versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v1", exact: true }) });
+	await expect(secondRow).toContainText("Current");
+	let menu = await versionMenu("v1");
+	await expect(menu.getByRole("menuitem", { name: /^Delete/ })).toBeDisabled();
+	await page.keyboard.press("Escape");
+	await expect(menu).toHaveCount(0);
+	menu = await versionMenu("v2");
+	await expect(menu.getByRole("menuitem", { name: /^Archive/ })).toBeDisabled();
+	await page.keyboard.press("Escape");
+	await expect(menu).toHaveCount(0);
+	menu = await versionMenu("v1");
+	await menu.getByRole("menuitem", { name: "Archive", exact: true }).click();
 	await expect(firstRow).toContainText("Archived");
-	await expect(firstRow.getByRole("button", { name: "Activate publication v1", exact: true })).toBeDisabled();
-	await firstRow.getByRole("button", { name: "Restore publication v1", exact: true }).click();
+	menu = await versionMenu("v1");
+	await expect(menu.getByRole("menuitem", { name: /^Make current…/ })).toBeDisabled();
+	await menu.getByRole("menuitem", { name: "Restore", exact: true }).click();
 	await expect(firstRow).not.toContainText("Archived");
-	await firstRow.getByRole("button", { name: "Activate publication v1", exact: true }).click();
+	menu = await versionMenu("v1");
+	await menu.getByRole("menuitem", { name: "Make current…", exact: true }).click();
+	await page.getByRole("alertdialog", { name: "Make v1 current?" }).getByRole("button", { name: "Make v1 current", exact: true }).click();
 	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id)).json()).activePublicationId).toBe(first.id);
 	const events = await (await page.request.get("/api/v1/projects/" + project.id + "/events")).json();
 	expect(events.items).toHaveLength(1);
@@ -408,8 +460,7 @@ test("UX64 mobile middleware handles reorder with touch and retain keyboard alte
 	const cdp = await page.context().newCDPSession(page);
 	await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
 	await cdp.send("Emulation.setUserAgentOverride", { userAgent: "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36", platform: "Linux armv8l" });
-	await page.goto("/code/project/" + project.id + "?section=middleware");
-	await page.getByRole("tab", { name: "Middleware", exact: true }).click();
+	await page.goto("/code/project/" + project.id);
 	const handle = page.getByRole("button", { name: "Drag Second policy", exact: true });
 	await handle.scrollIntoViewIfNeeded();
 	const source = await handle.boundingBox();
@@ -438,6 +489,8 @@ test("UX64 mobile middleware handles reorder with touch and retain keyboard alte
 	await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
 
 	await expect.poll(order).toEqual(["Second policy", "First policy"]);
+	// The file entry opens the middleware, whose settings keep the keyboard Move up / Move down controls.
+	await page.getByRole("button", { name: "2 First policy", exact: true }).click();
 	await page.getByRole("button", { name: "Move First policy up", exact: true }).click();
 	await expect.poll(order).toEqual(["First policy", "Second policy"]);
 	await page.screenshot({ path: test.info().outputPath("middleware-touch-order-mobile.png") });
@@ -463,9 +516,9 @@ test("UX65 secret rotation pins stages independently and cancelled forms discard
 	const project = await (await page.request.post("/api/v1/projects", { headers: commandHeaders(), data: { parentId: workspace.id, name: "Secret rotation", slug: "secret-rotation" } })).json();
 	const endpoint = await (await page.request.post("/api/v1/projects/" + project.id + "/endpoints", { headers: commandHeaders(), data: { name: "Rotation route", slug: "rotation-route" } })).json();
 	await page.goto("/projects/" + project.id + "/routes/" + endpoint.id + "?section=secrets");
-	const create = page.getByRole("dialog", { name: "Create secret version", exact: true });
+	const create = page.getByRole("dialog", { name: "New secret", exact: true });
 	for (const dismiss of ["cancel", "escape"]) {
-		await page.getByRole("button", { name: "Create secret version", exact: true }).click();
+		await page.getByRole("button", { name: "New secret", exact: true }).click();
 		await expect(create.getByLabel("Secret value", { exact: true })).toHaveValue("");
 		await create.getByLabel("Secret key", { exact: true }).fill("DISCARDED_KEY");
 		await create.getByLabel("Secret value", { exact: true }).fill("discarded-synthetic-value");
@@ -479,46 +532,70 @@ test("UX65 secret rotation pins stages independently and cancelled forms discard
 		await page.getByRole("button", { name: "Import .env", exact: true }).click();
 		await expect(environment.getByLabel("Environment text", { exact: true })).toHaveValue("");
 		await environment.getByLabel("Environment text", { exact: true }).fill("DISCARDED_KEY=discarded-synthetic-value");
-		await environment.getByRole("checkbox", { name: "Processing", exact: true }).press("Space");
+		await environment.getByRole("checkbox", { name: "Processing" }).press("Space");
 		if (dismiss === "cancel") await environment.getByRole("button", { name: "Cancel", exact: true }).click();
 		else await page.keyboard.press("Escape");
 		await expect(environment).toHaveCount(0);
 	}
 
 	expect(await (await page.request.get("/api/v1/secrets?scopeType=project&scopeId=" + project.id)).json()).toEqual([]);
-	for (const [index, excluded] of ["Processing", "Ingress"].entries()) {
-		await page.getByRole("button", { name: "Create secret version", exact: true }).click();
-		await expect(create.getByLabel("Secret key", { exact: true })).toHaveValue("");
-		await expect(create.getByLabel("Secret value", { exact: true })).toHaveValue("");
-		await create.getByLabel("Secret key", { exact: true }).fill("SHARED_KEY");
-		await create.getByLabel("Secret value", { exact: true }).fill("synthetic-version-" + (index + 1));
-		await create.getByRole("checkbox", { name: excluded, exact: true }).press("Space");
-		await create.getByRole("button", { name: "Create secret version", exact: true }).click();
-		await expect(create).toHaveCount(0);
-		await page.getByRole("alertdialog", { name: "Secret status", exact: true }).getByRole("button", { name: "Close", exact: true }).press("Enter");
-	}
+
+	const rowMenu = async (key: string) => {
+		await page.getByRole("button", { name: "Actions for " + key, exact: true }).click();
+
+		return page.getByRole("menu", { name: "Actions for " + key, exact: true });
+	};
+
+	await page.getByRole("button", { name: "New secret", exact: true }).click();
+	await expect(create.getByLabel("Secret key", { exact: true })).toHaveValue("");
+	await expect(create.getByLabel("Secret value", { exact: true })).toHaveValue("");
+	await create.getByLabel("Secret key", { exact: true }).fill("SHARED_KEY");
+	await create.getByLabel("Secret value", { exact: true }).fill("synthetic-version-1");
+	await create.getByRole("checkbox", { name: "Processing" }).press("Space");
+	await create.getByRole("button", { name: "Create secret", exact: true }).click();
+	await expect(create).toHaveCount(0);
+	await (await rowMenu("SHARED_KEY")).getByRole("menuitem", { name: /^Rotate value…/ }).click();
+	const rotate = page.getByRole("dialog", { name: "Rotate SHARED_KEY", exact: true });
+	await expect(rotate.getByLabel("Secret value", { exact: true })).toHaveValue("");
+	await rotate.getByLabel("Secret value", { exact: true }).fill("synthetic-version-2");
+	await rotate.getByRole("button", { name: "Create new version", exact: true }).click();
+	await expect(rotate).toHaveCount(0);
+	await expect(page.getByRole("alertdialog", { name: "SHARED_KEY v2 created" })).toBeVisible();
 
 	const versions = await (await page.request.get("/api/v1/secrets?scopeType=project&scopeId=" + project.id)).json();
 	expect(versions).toHaveLength(2);
 	expect(JSON.stringify(versions)).not.toContain("synthetic-version-");
-	const first = versions.find((item: { version: number }) => item.version === 1);
 	const second = versions.find((item: { version: number }) => item.version === 2);
-	await page.getByRole("button", { name: "Bind secret version", exact: true }).click();
-	const bind = page.getByRole("dialog", { name: "Bind a secret", exact: true });
-	await bind.getByLabel("Script key", { exact: true }).fill("LEGACY_KEY");
-	await chooseOption(bind.getByRole("button", { name: new RegExp("Secret version") }), first.id);
-	const ingress = bind.getByRole("checkbox", { name: "Ingress", exact: true });
+	await (await rowMenu("SHARED_KEY")).getByRole("menuitem", { name: "Change availability…", exact: true }).click();
+	const availability = page.getByRole("dialog", { name: "Change availability of SHARED_KEY", exact: true });
+	await expect(availability.getByRole("checkbox", { name: "Ingress" })).toBeChecked();
+	await expect(availability.getByRole("checkbox", { name: "Processing" })).not.toBeChecked();
+	await availability.getByRole("checkbox", { name: "Processing" }).press("Space");
+	await availability.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(availability).toHaveCount(0);
+
+	await page.getByRole("button", { name: "New secret", exact: true }).click();
+	await create.getByLabel("Secret key", { exact: true }).fill("LEGACY_KEY");
+	await create.getByLabel("Secret value", { exact: true }).fill("synthetic-legacy-1");
+	await create.getByRole("button", { name: "Create secret", exact: true }).click();
+	await expect(create).toHaveCount(0);
+	await (await rowMenu("LEGACY_KEY")).getByRole("menuitem", { name: /^Remove from this route/ }).click();
+	// Unbound secrets show Add on the row instead of in the menu.
+	await page.getByRole("button", { name: "Add LEGACY_KEY to this route", exact: true }).click();
+	const add = page.getByRole("dialog", { name: "Add LEGACY_KEY to this route", exact: true });
+	const ingress = add.getByRole("checkbox", { name: "Ingress" });
+	await expect(ingress).toBeChecked();
+	await ingress.press("Space");
 	await expect(ingress).not.toBeChecked();
-	await ingress.press("Space");
-	await ingress.press("Space");
-	await bind.getByRole("button", { name: "Bind secret version", exact: true }).click();
-	await expect(bind).toHaveCount(0);
+	await add.getByRole("button", { name: "Add to route", exact: true }).click();
+	await expect(add).toHaveCount(0);
+	const legacy = (await (await page.request.get("/api/v1/secrets?scopeType=project&scopeId=" + project.id)).json()).find((item: { name: string }) => item.name === "LEGACY_KEY");
 	await page.getByRole("button", { name: "Save draft", exact: true }).click();
 	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
 	const inDraft = await (await page.request.get("/api/v1/endpoints/" + endpoint.id + "/drafts/ingress")).json();
 	const outDraft = await (await page.request.get("/api/v1/endpoints/" + endpoint.id + "/drafts/processing")).json();
-	expect(inDraft.secret_bindings).toEqual({ SHARED_KEY: first.id });
-	expect(outDraft.secret_bindings).toEqual({ SHARED_KEY: second.id, LEGACY_KEY: first.id });
+	expect(inDraft.secret_bindings).toEqual({ SHARED_KEY: second.id });
+	expect(outDraft.secret_bindings).toEqual({ SHARED_KEY: second.id, LEGACY_KEY: legacy.id });
 });
 
 test("UX77 OAuth providers are edited in the dashboard while SMTP stays deployment-only", async ({ page }) => {
@@ -526,7 +603,7 @@ test("UX77 OAuth providers are edited in the dashboard while SMTP stays deployme
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	await page.goto("/admin/installation");
 	await page.getByRole("button", { name: "Add provider", exact: true }).click();
-	let dialog = page.getByRole("dialog", { name: "Sign-in provider", exact: true });
+	let dialog = page.getByRole("dialog", { name: "Add sign-in provider", exact: true });
 	await dialog.locator("[data-slot=select-trigger]").first().click();
 	await page.getByRole("option", { name: "Discord", exact: true }).click();
 	await expect(dialog.locator("[data-slot=select-trigger]").first()).toContainText("Discord");
@@ -547,7 +624,7 @@ test("UX77 OAuth providers are edited in the dashboard while SMTP stays deployme
 	await dialog.getByLabel("Client secret", { exact: true }).fill("synthetic-review-secret");
 	await dialog.getByRole("button", { name: "Save provider", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
-	await expect(page.getByRole("grid", { name: "Sign-in providers" })).toContainText("synthetic-review-client");
+	await expect(page.getByRole("list", { name: "Sign-in providers" })).toContainText("synthetic-review-client");
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.evaluate(() => window.scrollTo(0, 700));
 	const chrome = page.getByRole("banner");
@@ -562,24 +639,26 @@ test("UX77 OAuth providers are edited in the dashboard while SMTP stays deployme
 	expect(settings.configuration.settings.smtp).toBeUndefined();
 	expect((await (await page.request.get("/api/v1/onboarding")).json()).oauthProviders).toEqual(["google"]);
 	await page.setViewportSize({ width: 390, height: 844 });
-	await page.getByRole("button", { name: "Edit google", exact: true }).click();
-	dialog = page.getByRole("dialog", { name: "Sign-in provider", exact: true });
+	await page.getByRole("button", { name: "Actions for Google", exact: true }).click();
+	await page.getByRole("menu", { name: "Actions for Google", exact: true }).getByRole("menuitem", { name: "Edit provider", exact: true }).click();
+	dialog = page.getByRole("dialog", { name: "Edit Google", exact: true });
 	await expect(dialog.getByLabel("Client secret", { exact: true })).toHaveValue("");
 	await expect(dialog).toBeInViewport();
 	await page.screenshot({ path: "/tmp/pab-audit-oauth-mobile.png", animations: "disabled" });
 	await dialog.getByRole("button", { name: "Save provider", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
-	await page.getByRole("button", { name: "Remove google", exact: true }).click();
-	await page.getByRole("alertdialog", { name: "Remove sign-in provider?" }).getByRole("button", { name: "Remove provider", exact: true }).click();
-	await expect(page.getByText("No sign-in providers added.", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Actions for Google", exact: true }).click();
+	await page.getByRole("menu", { name: "Actions for Google", exact: true }).getByRole("menuitem", { name: "Remove provider", exact: true }).click();
+	await page.getByRole("alertdialog", { name: "Remove Google sign-in?" }).getByRole("button", { name: "Remove provider", exact: true }).click();
+	await expect(page.getByText("None added", { exact: true })).toBeVisible();
 });
 
-// The save button is also disabled while the request is in flight, so only the completed PUT proves the policy was stored.
-async function saveSecurityPolicy(page: Page, organizationId: string) {
+// The switch saves on change and is disabled while the request is in flight, so only the completed PUT proves the policy was stored.
+async function toggleSecurityPolicy(page: Page, organizationId: string) {
 	const stored = page.waitForResponse((response) => response.url().endsWith("/api/v1/organizations/" + organizationId + "/security") && response.request().method() === "PUT");
-	await page.getByRole("button", { name: "Save security policy", exact: true }).click();
+	await page.getByText("Require a passkey", { exact: true }).click();
 	expect((await stored).ok()).toBe(true);
-	await expect(page.getByRole("button", { name: "Save security policy", exact: true })).toBeDisabled();
+	await expect(page.getByRole("switch", { name: /Require a passkey/ })).toBeEnabled();
 }
 
 test("UX79 organization owner can require passkeys after enrolling their device", async ({ page, context }) => {
@@ -598,9 +677,12 @@ test("UX79 organization owner can require passkeys after enrolling their device"
 		},
 	});
 	await page.goto("/account");
-	await page.getByLabel("Passkey name", { exact: true }).fill("Organization device");
 	await page.getByRole("button", { name: "Add passkey", exact: true }).click();
-	await expect(page.getByRole("grid", { name: "Your passkeys" })).toContainText("Organization device");
+	const enroll = page.getByRole("dialog", { name: "Add passkey", exact: true });
+	await enroll.getByLabel("Passkey name", { exact: true }).fill("Organization device");
+	await enroll.getByRole("button", { name: "Add passkey", exact: true }).click();
+	await expect(enroll).toHaveCount(0);
+	await expect(page.getByRole("list", { name: "Your passkeys" })).toContainText("Organization device");
 	const organization = (await (await page.request.get("/api/v1/organizations")).json())[0];
 	await page.setViewportSize({ width: 390, height: 844 });
 
@@ -611,15 +693,15 @@ test("UX79 organization owner can require passkeys after enrolling their device"
 	unavailable = false;
 	await page.getByRole("button", { name: "Retry security settings", exact: true }).click();
 	const breadcrumbs = page.getByRole("navigation", { name: "Breadcrumbs", exact: true });
-	await expect(breadcrumbs.getByRole("link", { name: organization.name, exact: true })).toHaveAttribute("href", "/organizations/" + organization.id);
-	await expect(breadcrumbs.getByText("Security", { exact: true })).toBeVisible();
+	// Inside the organization scope its breadcrumb leads to the overview.
+	await expect(breadcrumbs.getByRole("link", { name: organization.name, exact: true })).toHaveAttribute("href", "/");
+	await expect(page.getByRole("heading", { name: "Security", exact: true })).toBeVisible();
 
 	const switchBox = await page.locator('[data-slot="switch-control"]').boundingBox();
-	const labelBox = await page.getByText("Require a registered passkey", { exact: true }).boundingBox();
+	const labelBox = await page.getByText("Require a passkey", { exact: true }).boundingBox();
 	expect(switchBox!.x).toBeGreaterThan(labelBox!.x + labelBox!.width);
 	expect(Math.abs(switchBox!.y + switchBox!.height / 2 - (labelBox!.y + labelBox!.height / 2))).toBeLessThan(3);
-	await page.getByText("Require a registered passkey", { exact: true }).click();
-	await saveSecurityPolicy(page, organization.id);
+	await toggleSecurityPolicy(page, organization.id);
 	const saved = await (await page.request.get("/api/v1/organizations/" + organization.id + "/security")).json();
 	expect(saved.requirePasskey).toBe(true);
 	await page.screenshot({ path: "/tmp/pab-audit-passkey-mobile.png", fullPage: true, animations: "disabled" });
@@ -632,18 +714,18 @@ test("UX79 organization owner can require passkeys after enrolling their device"
 	expect((await removed.json()).message).toContain("requires at least one registered passkey");
 	const still = await (await page.request.get("/api/auth/passkey/list-user-passkeys")).json();
 	expect(still).toHaveLength(1);
-	await page.getByText("Require a registered passkey", { exact: true }).click();
-	await saveSecurityPolicy(page, organization.id);
+	await toggleSecurityPolicy(page, organization.id);
+	expect((await (await page.request.get("/api/v1/organizations/" + organization.id + "/security")).json()).requirePasskey).toBe(false);
 });
 
 test("UX85 installation editing persists policy, changes public onboarding and confirms retention", async ({ page }) => {
 	await ensureBrowserOwner(page);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto("/admin/installation");
-	await page.getByRole("button", { name: "Edit settings", exact: true }).click();
+	await chooseOption(page.getByRole("button", { name: /Registration/ }), "organization");
+	await expect.poll(async () => (await (await page.request.get("/api/v1/onboarding")).json()).registrationEnabled).toBe(true);
+	await page.getByRole("button", { name: "Edit", exact: true }).click();
 	let dialog = page.getByRole("dialog", { name: "Edit installation settings", exact: true });
-	await dialog.getByRole("button", { name: /Registration policy/ }).click();
-	await page.getByRole("option", { name: "Open sign-up", exact: true }).click();
 	await dialog.getByRole("textbox", { name: "Maximum request size (KB)" }).fill("0.5");
 	await dialog.getByRole("textbox", { name: "Time to accept a request (seconds)" }).fill("1.5");
 	await dialog.getByRole("textbox", { name: "Default delivery attempts" }).fill("2");
@@ -671,7 +753,7 @@ test("UX85 installation editing persists policy, changes public onboarding and c
 	expect(oversized.status()).toBe(413);
 
 	await page.reload();
-	await page.getByRole("button", { name: "Edit settings", exact: true }).click();
+	await page.getByRole("button", { name: "Edit", exact: true }).click();
 	dialog = page.getByRole("dialog", { name: "Edit installation settings", exact: true });
 	await expect(dialog.getByRole("textbox", { name: "Maximum request size (KB)" })).toHaveValue("0.5");
 	await expect(dialog.getByText("SMTP", { exact: true })).toHaveCount(0);
@@ -703,12 +785,12 @@ test("UX91 signing out of other devices asks first, keeps this device and recove
 		expect((await otherPage.request.get("/api/v1/me")).status()).toBe(200);
 		await page.getByRole("button", { name: "Sign out of all other devices", exact: true }).click();
 		await dialog.getByRole("button", { name: "Sign out other devices", exact: true }).click();
-		await expect(page.getByText("Your other devices are still signed in. Please try again.", { exact: true })).toBeVisible();
+		await expect(page.getByRole("alertdialog", { name: "Couldn't sign out other devices" })).toContainText("You're still signed in on your devices.");
 		await expect(dialog).toBeVisible();
 		expect((await otherPage.request.get("/api/v1/me")).status()).toBe(200);
 		failing = false;
 		await dialog.getByRole("button", { name: "Sign out other devices", exact: true }).click();
-		await expect(page.getByText("Your other devices are signed out. You are still signed in here.", { exact: true })).toBeVisible();
+		await expect(page.getByRole("alertdialog", { name: "Signed out of other devices" })).toContainText("You're still signed in here.");
 		await expect(dialog).toHaveCount(0);
 		expect((await otherPage.request.get("/api/v1/me")).status()).toBe(401);
 		expect((await page.request.get("/api/v1/me")).status()).toBe(200);
@@ -775,7 +857,7 @@ test("UX93 usage shows used of limit for finite limits only, warns near the limi
 	await expect(accepted).toHaveClass(/meter--accent/);
 	await expect(page.getByText("4 of 5", { exact: true })).toBeVisible();
 	limits = { workspaces: null, projects: null, admission: null };
-	await page.getByRole("button", { name: "Refresh", exact: true }).click();
+	await page.reload();
 	await expect(page.getByText("Unlimited", { exact: true })).toHaveCount(3);
 	await expect(page.getByRole("meter")).toHaveCount(0);
 });
@@ -792,7 +874,7 @@ test("UX94 table loading shows a labelled placeholder that stays still for reduc
 		await route.continue();
 	});
 	await page.goto("/events");
-	const status = page.getByRole("status").filter({ hasText: "Loading events…" });
+	const status = page.getByRole("status").filter({ hasText: "Loading stored events…", visible: true });
 	await expect(status).toBeVisible();
 	await expect(status).toHaveAttribute("aria-busy", "true");
 	const skeleton = status.locator(".skeleton").first();

@@ -25,11 +25,12 @@ test("customers manage connected sign-in methods and restart authentication on d
 	await expect(page.getByRole("button", { name: "Retry loading sign-in methods", exact: true })).toBeVisible();
 	unavailable = false;
 	await page.getByRole("button", { name: "Retry loading sign-in methods", exact: true }).click();
-	const table = page.getByRole("grid", { name: "Connected sign-in methods", exact: true });
-	await expect(table).toBeVisible();
+	const githubActions = page.getByRole("button", { name: "Actions for GitHub", exact: true });
+	await expect(githubActions).toBeVisible();
 	for (const width of [390, 1440]) {
 		await page.setViewportSize({ width, height: 1000 });
-		await expect(table.getByRole("row").filter({ hasText: "GitHub" })).toContainText("Connected");
+		await expect(githubActions).toBeVisible();
+		await expect(page.getByText("Connected", { exact: true })).toBeVisible();
 		await expect(page.getByRole("button", { name: "Connect Google", exact: true })).toBeVisible();
 		expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 		await page.evaluate(() => window.scrollTo(0, 0));
@@ -40,7 +41,11 @@ test("customers manage connected sign-in methods and restart authentication on d
 	await page.getByRole("button", { name: "Connect Google", exact: true }).click();
 	await expect.poll(() => connections.length).toBe(1);
 	expect(connections[0]).toEqual({ provider: "google", callbackURL: new URL("/account", page.url()).href });
-	await page.getByRole("button", { name: "Disconnect GitHub", exact: true }).click();
+	await githubActions.click();
+	await page.getByRole("menuitem", { name: "Disconnect", exact: true }).click();
+	const disconnect = page.getByRole("alertdialog", { name: "Disconnect GitHub?", exact: true });
+	await disconnect.getByRole("button", { name: "Disconnect", exact: true }).click();
+	await expect(disconnect).toHaveCount(0);
 	await expect(page.getByRole("button", { name: "Connect GitHub", exact: true })).toBeVisible();
 	needsLogin = true;
 	await page.getByRole("button", { name: "Connect Google", exact: true }).click();
