@@ -25,10 +25,35 @@ export async function dashboardOverview(pool: Pool, actor: Actor, endpointId?: s
 		[ids, endpointId ?? null],
 	);
 	const series = result.rows.map((row) => ({ ...row, hour: row.hour.toISOString() }));
-	const totals = Object.fromEntries(["ingress", "accepted", "rejected", "responded", "errored", "deliveries", "delivered", "failed", "executions"].map((key) => [key, series.reduce((sum, row) => sum + row[key], 0)]));
+	const totals = Object.fromEntries(["ingress", "accepted", "rejected", "responded", "errored", "deliveries", "delivered", "failed", "executions"].map((key) => [key, series.reduce((sum, row) => sum + row[key], 0)])) as Record<string, number>;
+	const attention = (
+		await pool.query(
+			`SELECT count(*)::int AS events,count(*) FILTER(WHERE s.listed AND s.status IN ('retry_wait','failed_terminal','delivery_failed','failed','partial'))::int AS attention FROM (
+ SELECT CASE
+ WHEN e.ingress_outcome<>'accept' THEN e.ingress_outcome
+ WHEN latest.state='retry_wait' THEN 'retry_wait'
+ WHEN fan.total>0 THEN CASE
+ WHEN fan.total-fan.delivered-fan.failed>0 AND latest.state NOT IN ('failed_terminal','succeeded') THEN 'pending'
+ WHEN fan.delivered=fan.total THEN 'delivered'
+ WHEN fan.delivered>0 THEN 'partial' ELSE 'failed' END
+ WHEN last_delivery.id IS NULL THEN COALESCE(latest.state,'accept')
+ WHEN last_delivery.ended_at IS NULL THEN 'pending'
+ WHEN last_delivery.status_code BETWEEN 200 AND 299 THEN 'delivered'
+ ELSE 'delivery_failed' END AS status,
+ (latest.state IN ('failed_terminal','retry_wait') OR (last_delivery.ended_at IS NOT NULL AND (last_delivery.status_code IS NULL OR last_delivery.status_code NOT BETWEEN 200 AND 299))) AS listed
+ FROM payloadbay.event e JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id
+ LEFT JOIN LATERAL(SELECT x.id,x.state FROM payloadbay.execution x WHERE x.event_id=e.id AND x.role='primary' ORDER BY x.created_at DESC,x.id DESC LIMIT 1)latest ON true
+ LEFT JOIN LATERAL(SELECT count(*)::int AS total,count(*) FILTER(WHERE et.state='delivered')::int AS delivered,count(*) FILTER(WHERE et.state='failed')::int AS failed FROM payloadbay.execution_target et WHERE et.execution_id=latest.id)fan ON true
+ LEFT JOIN LATERAL(SELECT a.id,a.status_code,a.ended_at FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id WHERE x.event_id=e.id AND x.role='primary' ORDER BY a.started_at DESC,a.id DESC LIMIT 1)last_delivery ON true
+ WHERE ep.project_id=ANY($1::uuid[]) AND ($2::uuid IS NULL OR ep.id=$2) AND e.received_at>=now()-interval '24 hours'
+ ) s`,
+			[ids, endpointId ?? null],
+		)
+	).rows[0];
 	const recent = (await pool.query(`SELECT x.id,x.state,x.attempt_number,x.created_at,ep.name AS endpoint_name,ep.project_id,ep.id AS endpoint_id,p.name AS project_name FROM payloadbay.execution x JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.project p ON p.id=ep.project_id WHERE ep.project_id=ANY($1::uuid[]) AND ($2::uuid IS NULL OR ep.id=$2) ORDER BY x.created_at DESC,x.id DESC LIMIT 12`, [ids, endpointId ?? null])).rows;
 
-	return { series, totals, recent };
+	/** Events (not attempts) in the last 24 hours, and those the Events page lists under "Needs attention". */
+	return { series, totals: { ...totals, events: attention.events as number, eventsNeedingAttention: attention.attention as number } as Record<string, number>, recent };
 }
 
 /** Installation-only operational metadata; encrypted payloads and raw upstream errors stay private. */

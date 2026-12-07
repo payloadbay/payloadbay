@@ -171,8 +171,8 @@ export default function JobsPage() {
 							meta={
 								<>
 									<HistogramLegend series={activitySeries} totals={{ succeeded, failed }} />
-									<Link href='/events?state=delivery_failed,failed_terminal' className='text-accent inline-flex items-center gap-1 text-sm font-medium'>
-										Failed attempts in Events
+									<Link href='/events?tab=attention&range=24h' className='text-accent inline-flex items-center gap-1 text-sm font-medium'>
+										Events that need attention
 										<IconArrowRight size={16} aria-hidden='true' />
 									</Link>
 								</>

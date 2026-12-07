@@ -365,6 +365,41 @@ test("U265 route editor binds an encrypted signing secret version", async ({ pag
 	expect(JSON.stringify(versions)).not.toContain("fixture-private-signing-key");
 });
 
+test("U116a the delivery alert opens a Needs attention list with the events it counts", async ({ page }) => {
+	const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	const headers = commandHeaders();
+	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Alert workspace", slug: "alert-workspace" } })).json();
+	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Alert project", slug: "alert-project" } })).json();
+	const route = await (await page.request.post("/api/v1/projects/" + project.id + "/endpoints", { headers, data: { name: "Alert route", slug: "alert" } })).json();
+	const published = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: 1, draftVersions: { ingress: 1, processing: 1 } } });
+	const publication = await published.json();
+	const { database } = await import("../../packages/domain/src/db.ts");
+	const pool = database(process.env.DATABASE_URL!);
+	try {
+		// One delivered after a failed attempt, one that ended failed.
+		for (const [state, statuses] of [
+			["succeeded", [500, 204]],
+			["failed_terminal", [500]],
+		] as const) {
+			const event = (await pool.query("INSERT INTO payloadbay.event(endpoint_id,publication_id,original_body,accepted_body,headers,content_type) VALUES($1,$2,$3,$3,'{}','text/plain') RETURNING id", [route.id, publication.id, Buffer.from(state)])).rows[0].id;
+			const execution = (await pool.query('INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id,state,final_result) VALUES($1,$2,$3,$4,\'{"kind":"complete"}\') RETURNING id', [event, route.id, publication.id, state])).rows[0].id;
+			await pool.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation) VALUES($1,'primary','fixture','{}',1)", [execution]);
+			for (const [index, status] of statuses.entries()) await pool.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,started_at,ended_at,status_code) VALUES($1,'primary',$2,1,now()-interval '2 seconds',now()-interval '1 second',$3)", [execution, index + 1, status]);
+		}
+	} finally {
+		await pool.end();
+	}
+
+	await page.goto("/");
+	await expect(page.getByText("1 of 2 events failed in the last 24 hours.", { exact: true })).toBeVisible();
+	await page.getByRole("link", { name: "Review failed events", exact: true }).click();
+	await expect(page).toHaveURL(/\/events\?tab=attention&range=24h/);
+	await expect(page.getByRole("tab", { name: /Needs attention/ })).toHaveAttribute("aria-selected", "true");
+	await expect(page.getByRole("tab", { name: "Needs attention 1", exact: true })).toBeVisible();
+	await expect(page.getByRole("grid", { name: "Stored events", exact: true }).getByRole("row").filter({ hasText: "Alert route" })).toHaveCount(1);
+});
+
 test("U116 event inspector displays HTML payload as escaped text", async ({ page }) => {
 	await page.setViewportSize({ width: 390, height: 844 });
 	const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");

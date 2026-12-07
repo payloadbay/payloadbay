@@ -69,25 +69,25 @@ export function coversAllProjects(projects: ProjectSummary[], inScope: (project:
 
 type Health = { status: "danger" | "warning"; title: string } | null;
 
-/** Danger at ≥ 50 % failed attempts or ≥ 20 failures, warning at ≥ 5 %, nothing otherwise. */
+/** Danger at ≥ 50 % of events failed or ≥ 20 failed events, warning at ≥ 5 %, nothing otherwise. Counts events, so a delivery that succeeded after retries is not a failure. */
 export function deliveryHealth(totals: Record<string, number>): Health {
-	const failed = totals.failed ?? 0;
-	const attempts = totals.deliveries ?? 0;
+	const failed = totals.eventsNeedingAttention ?? 0;
+	const events = totals.events ?? 0;
 
-	if (!failed || !attempts) return null;
-	const ratio = failed / attempts;
+	if (!failed || !events) return null;
+	const ratio = failed / events;
 
-	if (ratio >= 0.5) return { status: "danger", title: "Most deliveries are failing" };
-	if (failed >= 20) return { status: "danger", title: "Deliveries are failing" };
-	if (ratio >= 0.05) return { status: "warning", title: "Some deliveries are failing" };
+	if (ratio >= 0.5) return { status: "danger", title: "Most events failed" };
+	if (failed >= 20) return { status: "danger", title: "Many events failed" };
+	if (ratio >= 0.05) return { status: "warning", title: "Some events failed" };
 
 	return null;
 }
 
-/** Where failed attempts are listed. */
-export const failedAttemptsHref = "/events?view=attempts&state=delivery_failed";
+/** The Events page on "Needs attention", over the same 24 hours the alert counts. */
+export const needsAttentionHref = "/events?tab=attention&range=24h";
 
-/** The problem-first alert: shown only when deliveries fail. */
+/** The problem-first alert: shown only when events fail. */
 export function DeliveryAlert({ overview, rulesHref, rulesLabel = "Set up failure alerts" }: { overview: OverviewSnapshot; rulesHref?: string; rulesLabel?: string }) {
 	const health = deliveryHealth(overview.totals);
 
@@ -95,7 +95,7 @@ export function DeliveryAlert({ overview, rulesHref, rulesLabel = "Set up failur
 
 	return (
 		<BentoGrid.Item span={12} className='lg:col-span-full'>
-			<ProblemAlert status={health.status} title={health.title} cause={`${formatNumber(overview.totals.failed ?? 0)} of ${pluralize(overview.totals.deliveries ?? 0, "outgoing attempt")} failed in the last 24 hours. A destination may be down or rejecting requests.`} action={{ label: "Review failed attempts", href: failedAttemptsHref }} secondary={rulesHref ? { label: rulesLabel, href: rulesHref } : undefined} />
+			<ProblemAlert status={health.status} title={health.title} cause={`${formatNumber(overview.totals.eventsNeedingAttention ?? 0)} of ${pluralize(overview.totals.events ?? 0, "event")} failed in the last 24 hours.`} action={{ label: "Review failed events", href: needsAttentionHref }} secondary={rulesHref ? { label: rulesLabel, href: rulesHref } : undefined} />
 		</BentoGrid.Item>
 	);
 }

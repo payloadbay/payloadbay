@@ -46,7 +46,7 @@ type TrafficHour = {
 	failed: number;
 };
 
-type Traffic = { series: TrafficHour[]; totals: Omit<TrafficHour, "hour"> };
+type Traffic = { series: TrafficHour[]; totals: Omit<TrafficHour, "hour"> & { events: number; eventsNeedingAttention: number } };
 
 const trafficKeys = ["ingress", "accepted", "rejected", "deliveries", "delivered", "failed"] as const;
 
@@ -57,6 +57,8 @@ const emptyTotals: Traffic["totals"] = {
 	deliveries: 0,
 	delivered: 0,
 	failed: 0,
+	events: 0,
+	eventsNeedingAttention: 0,
 };
 
 /** Adds the per-route 24-hour series into one project series, hour by hour. */
@@ -74,6 +76,11 @@ function combine(snapshots: Traffic[]): Traffic {
 	const series = [...hours.values()].sort((a, b) => a.hour.localeCompare(b.hour));
 	const totals = { ...emptyTotals };
 	for (const row of series) for (const key of trafficKeys) totals[key] += row[key];
+	// Event counts are 24-hour totals per route, not hourly series.
+	for (const snapshot of snapshots) {
+		totals.events += snapshot.totals?.events ?? 0;
+		totals.eventsNeedingAttention += snapshot.totals?.eventsNeedingAttention ?? 0;
+	}
 
 	return { series, totals };
 }
@@ -388,12 +395,13 @@ function ProjectAlert({ projectId, totals, routes, destinations, onDismiss }: Pr
 	const used = destinations.filter((destination) => routes.some((route) => route.forward_group_id === destination.id));
 	const broken = used.flatMap((destination) => destination.targets.filter(hasProblem).map((target) => ({ destination, target })));
 	const first = broken[0];
-	const failRatio = totals && totals.deliveries > 0 ? totals.failed / totals.deliveries : 0;
-	const failing = totals !== null && totals.failed > 0 && (failRatio >= 0.05 || totals.failed >= 20);
+	const failedEvents = totals?.eventsNeedingAttention ?? 0;
+	const failRatio = totals && totals.events > 0 ? failedEvents / totals.events : 0;
+	const failing = totals !== null && failedEvents > 0 && (failRatio >= 0.05 || failedEvents >= 20);
 
-	const eventsHref = "/projects/" + projectId + "/events?state=delivery_failed,failed_terminal";
+	const eventsHref = "/projects/" + projectId + "/events?tab=attention&range=24h";
 	const destinationsHref = "/projects/" + projectId + "/targets";
-	const cost = failing ? `${totals.failed} of ${pluralize(totals.deliveries, "delivery attempt")} failed in the last 24 hours.` : "";
+	const cost = failing ? `${failedEvents} of ${pluralize(totals.events, "event")} failed in the last 24 hours.` : "";
 
 	if (first) {
 		const { destination, target } = first;
@@ -407,7 +415,7 @@ function ProjectAlert({ projectId, totals, routes, destinations, onDismiss }: Pr
 				title={`Priority ${index} target is ${stateLabel(target)}`}
 				cause={[`${target.name} is ${stateLabel(target)}.`, consequence, cost].filter(Boolean).join(" ")}
 				action={target.kind === "runner" ? { label: "Reconnect Runner", href: destinationsHref + "?runner=" + target.id } : { label: "Open destinations", href: destinationsHref }}
-				secondary={failing ? { label: "View failed attempts", href: eventsHref } : undefined}
+				secondary={failing ? { label: "View failed events", href: eventsHref } : undefined}
 				onDismiss={onDismiss}
 			/>
 		);
@@ -415,7 +423,7 @@ function ProjectAlert({ projectId, totals, routes, destinations, onDismiss }: Pr
 
 	if (!failing) return null;
 
-	return <ProblemAlert status={failRatio >= 0.5 || totals.failed >= 20 ? "danger" : "warning"} title={failRatio >= 0.5 ? "Most delivery attempts are failing" : "Some delivery attempts are failing"} cause={cost} action={{ label: "View failed attempts", href: eventsHref }} secondary={{ label: "Open destinations", href: destinationsHref }} onDismiss={onDismiss} />;
+	return <ProblemAlert status={failRatio >= 0.5 || failedEvents >= 20 ? "danger" : "warning"} title={failRatio >= 0.5 ? "Most events failed" : failedEvents >= 20 ? "Many events failed" : "Some events failed"} cause={cost} action={{ label: "View failed events", href: eventsHref }} secondary={{ label: "Open destinations", href: destinationsHref }} onDismiss={onDismiss} />;
 }
 
 function stateLabel(target: Target) {
