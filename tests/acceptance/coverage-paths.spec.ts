@@ -278,7 +278,8 @@ test("event log selects, replays in bulk, loads older events and pauses live upd
 	await page.getByRole("button", { name: "Select all replayable", exact: true }).click();
 	await expect(page.getByRole("toolbar", { name: "Selection", exact: true })).toContainText("selected");
 	await page.getByRole("button", { name: "Clear", exact: true }).click();
-	await grid.getByRole("row").nth(1).getByRole("checkbox").press("Space");
+	// The checkbox input is visually hidden; a pointer click lands on its visible control.
+	await grid.getByRole("row").nth(1).getByRole("checkbox").locator('xpath=ancestor::*[@data-slot="checkbox"][1]').click();
 	await page.getByRole("button", { name: "Select all matching", exact: true }).click();
 	await page.getByRole("button", { name: /^Replay \d+ events?…/ }).click();
 	await expect(page.getByRole("dialog")).toBeVisible();
@@ -942,7 +943,8 @@ test("a replay recovers from a failed version list and a failed queue, and the p
 	await page.goto("/events");
 	const grid = page.getByRole("grid", { name: "Stored events", exact: true });
 	await expect(grid).toBeVisible();
-	await grid.getByRole("row").nth(1).getByRole("checkbox").press("Space");
+	// The checkbox input is visually hidden; a pointer click lands on its visible control.
+	await grid.getByRole("row").nth(1).getByRole("checkbox").locator('xpath=ancestor::*[@data-slot="checkbox"][1]').click();
 	await page.getByRole("button", { name: /^Replay \d+ events?…/ }).click();
 	const dialog = page.getByRole("dialog", { name: /^Replay \d+ events?$/ });
 	await failOnce(page, /\/api\/v1\/endpoints\/[^/]+\/publications$/);
