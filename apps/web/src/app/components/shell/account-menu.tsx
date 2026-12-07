@@ -2,11 +2,12 @@
 
 import { useRouter } from "next/navigation";
 import { Avatar, Dropdown, Header, Label, Separator } from "@heroui/react";
-import { IconBook, IconDots, IconLogout } from "@tabler/icons-react";
+import { IconBook, IconDots, IconKeyboard, IconLogout } from "@tabler/icons-react";
 import { notify } from "@lib/feedback";
 import { cn } from "@lib/cn";
 import type { MeProfile } from "@types";
 import { accountLinks, scopeIcons } from "./navigation-model";
+import { OPEN_SHORTCUTS_EVENT } from "./shortcut-help";
 
 export function initialsOf(name: string) {
 	return (
@@ -91,6 +92,10 @@ export function AccountMenu({ me, instanceAccess, collapsed }: { me: MeProfile; 
 						<Dropdown.Item id='api-docs' textValue='API documentation' href='/docs/api'>
 							<IconBook size={18} aria-hidden='true' />
 							<Label>API documentation</Label>
+						</Dropdown.Item>
+						<Dropdown.Item id='shortcuts' textValue='Keyboard shortcuts' onAction={() => document.dispatchEvent(new CustomEvent(OPEN_SHORTCUTS_EVENT))}>
+							<IconKeyboard size={18} aria-hidden='true' />
+							<Label>Keyboard shortcuts</Label>
 						</Dropdown.Item>
 					</Dropdown.Section>
 					<Separator />

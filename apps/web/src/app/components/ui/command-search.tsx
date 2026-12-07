@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { Button, Chip, Kbd, Modal, SearchField } from "@heroui/react";
 import { IconActivity, IconCornerDownLeft, IconSearch, IconWorldSearch } from "@tabler/icons-react";
 import { Autocomplete, Header, Menu, MenuItem, MenuSection } from "react-aria-components";
 import { useReducedMotion } from "motion/react";
+import { useIsMac, useModK, useNumberShortcut } from "./use-shortcuts";
 
 export type CommandItem = {
 	id: string;
@@ -136,19 +137,13 @@ export function CommandSearch({ open, onOpenChange, items, onAction, hideLaunche
 
 	const reduced = reduceMotion ?? Boolean(systemReduced);
 
-	useEffect(() => {
-		const handler = (event: KeyboardEvent) => {
-			if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
-				event.preventDefault();
-				setOpen(!open);
-				setQuery("");
-			}
-		};
+	const mac = useIsMac();
 
-		window.addEventListener("keydown", handler);
-
-		return () => window.removeEventListener("keydown", handler);
-	}, [setOpen, open]);
+	useModK((event) => {
+		event.preventDefault();
+		setOpen(!open);
+		setQuery("");
+	});
 
 	const needle = query.trim().toLowerCase();
 
@@ -160,6 +155,17 @@ export function CommandSearch({ open, onOpenChange, items, onAction, hideLaunche
 		setOpen(false);
 		setQuery("");
 	}
+
+	/** The rows in the order shown; Alt+1..9 (Ctrl+1..9 on macOS) picks one of the first nine. */
+	const visible = groups.flatMap((section) => section.rows.map((row) => row.item.id));
+
+	useNumberShortcut((position, event) => {
+		const id = visible[position - 1];
+		event.preventDefault();
+		if (!id) return;
+		onAction(id);
+		close();
+	}, open);
 
 	return (
 		<>
@@ -271,24 +277,35 @@ export function CommandSearch({ open, onOpenChange, items, onAction, hideLaunche
 											) : null}
 										</MenuSection>
 									) : null}
-									{groups.map((section) => (
+									{groups.map((section, sectionIndex) => (
 										<MenuSection key={section.id} id={section.id}>
 											<Header className='text-muted px-2 pt-2 pb-1 text-xs font-medium'>{section.label}</Header>
-											{section.rows.map(({ item, alias }) => (
-												<MenuItem key={section.id + item.id} id={item.id} textValue={item.label} className='group/item data-[focused]:bg-default flex min-h-10 cursor-pointer items-center gap-3 rounded-xl px-2 py-1.5 text-sm outline-none max-sm:min-h-13'>
-													<span aria-hidden='true' className='bg-default text-muted flex size-7 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4'>
-														{item.icon}
-													</span>
-													<span className='flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-2'>
-														<span className='min-w-0 truncate'>
-															<Highlight text={item.label} query={needle} />
+											{section.rows.map(({ item, alias }, rowIndex) => {
+												const position = groups.slice(0, sectionIndex).reduce((total, previous) => total + previous.rows.length, 0) + rowIndex + 1;
+
+												return (
+													<MenuItem key={section.id + item.id} id={item.id} textValue={item.label} className='group/item data-[focused]:bg-default flex min-h-10 cursor-pointer items-center gap-3 rounded-xl px-2 py-1.5 text-sm outline-none max-sm:min-h-13'>
+														<span aria-hidden='true' className='bg-default text-muted flex size-7 shrink-0 items-center justify-center rounded-lg [&_svg]:size-4'>
+															{item.icon}
 														</span>
-														{(alias || item.context) && <span className='text-muted min-w-0 truncate text-xs'>{alias ? "matches “" + alias + "”" : item.context}</span>}
-													</span>
-													{item.trailing && <span className='shrink-0'>{item.trailing}</span>}
-													<IconCornerDownLeft size={16} aria-hidden='true' className='text-muted hidden shrink-0 group-data-[focused]/item:block max-sm:group-data-[focused]/item:hidden' />
-												</MenuItem>
-											))}
+														<span className='flex min-w-0 flex-1 flex-col sm:flex-row sm:items-center sm:gap-2'>
+															<span className='min-w-0 truncate'>
+																<Highlight text={item.label} query={needle} />
+															</span>
+															{(alias || item.context) && <span className='text-muted min-w-0 truncate text-xs'>{alias ? "matches “" + alias + "”" : item.context}</span>}
+														</span>
+														{item.trailing && <span className='shrink-0'>{item.trailing}</span>}
+														{position <= 9 ? (
+															<Kbd aria-hidden='true' className='hidden shrink-0 group-hover/item:inline-flex group-data-[focused]/item:inline-flex max-sm:group-data-[focused]/item:hidden max-sm:group-hover/item:hidden'>
+																<Kbd.Abbr keyValue={mac ? "ctrl" : "alt"} />
+																<Kbd.Content>{position}</Kbd.Content>
+															</Kbd>
+														) : (
+															<IconCornerDownLeft size={16} aria-hidden='true' className='text-muted hidden shrink-0 group-data-[focused]/item:block max-sm:group-data-[focused]/item:hidden' />
+														)}
+													</MenuItem>
+												);
+											})}
 										</MenuSection>
 									))}
 								</Menu>

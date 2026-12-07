@@ -1,11 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Kbd, Popover, SearchField } from "@heroui/react";
 import { IconCheck, IconChevronRight, IconLayoutList } from "@tabler/icons-react";
 import { Autocomplete, Header, Menu, MenuItem, MenuSection, SelectableCollectionContext } from "react-aria-components";
 import { api } from "@lib/api-client";
 import { cn } from "@lib/cn";
+import { useIsMac, useNumberShortcut } from "@components/ui/use-shortcuts";
 import { scopeIcons, type DashboardData, type NavigationModel, type ScopeKind } from "./navigation-model";
 
 type SwitchLevel = "organization" | "workspace" | "project" | "route";
@@ -41,13 +42,19 @@ function matches(option: Option, query: string) {
 	return option.label.toLowerCase().includes(query) || Boolean(option.meta?.toLowerCase().includes(query));
 }
 
-function OptionRow({ option, onOpen }: { option: Option; onOpen: () => void }) {
+function OptionRow({ option, position, mac, onOpen }: { option: Option; position: number; mac: boolean; onOpen: () => void }) {
 	return (
-		<MenuItem id={option.id} href={option.href} textValue={option.label} onAction={onOpen} className='data-[focused]:bg-default flex h-9 min-h-9 cursor-pointer items-center gap-2.5 rounded-xl px-2.5 text-[13.5px] outline-none max-sm:h-11'>
+		<MenuItem id={option.id} href={option.href} textValue={option.label} onAction={onOpen} className='group/item data-[focused]:bg-default flex h-9 min-h-9 cursor-pointer items-center gap-2.5 rounded-xl px-2.5 text-[13.5px] outline-none max-sm:h-11'>
 			{option.kind === "list" ? <IconLayoutList size={16} aria-hidden='true' className='text-muted shrink-0' /> : <ScopeTile kind={option.kind} label={option.label} />}
 			<span className='min-w-0 flex-1 truncate'>{option.label}</span>
 			{option.meta && <span className={cn("text-muted min-w-0 shrink truncate text-xs", option.mono && "font-mono")}>{option.meta}</span>}
 			{option.current && <IconCheck size={16} aria-label='Current' className='text-accent shrink-0' />}
+			{position <= 9 && (
+				<Kbd aria-hidden='true' className='hidden shrink-0 group-hover/item:inline-flex group-data-[focused]/item:inline-flex max-sm:group-data-[focused]/item:hidden max-sm:group-hover/item:hidden'>
+					<Kbd.Abbr keyValue={mac ? "ctrl" : "alt"} />
+					<Kbd.Content>{position}</Kbd.Content>
+				</Kbd>
+			)}
 		</MenuItem>
 	);
 }
@@ -72,6 +79,10 @@ export function ScopeSwitcher({ level, data, model, recentProjectIds, label, tri
 	const [query, setQuery] = useState("");
 	const [focusedWorkspace, setFocusedWorkspace] = useState<string | null>(null);
 	const [routes, setRoutes] = useState<{ projectId: string; items: RouteOption[] } | null>(null);
+
+	const mac = useIsMac();
+
+	const results = useRef<HTMLDivElement>(null);
 
 	const organization = model.currentOrganization;
 	const project = model.currentProject;
@@ -247,6 +258,12 @@ export function ScopeSwitcher({ level, data, model, recentProjectIds, label, tri
 		setFocusedWorkspace(null);
 	};
 
+	// The Nth visible row is the Nth item in the results list; pressing it runs the row's own link and close.
+	useNumberShortcut((position, event) => {
+		event.preventDefault();
+		results.current?.querySelectorAll<HTMLElement>("[role='menuitem']")[position - 1]?.click();
+	}, open);
+
 	const placeholder = level === "organization" ? "Find an organization…" : level === "workspace" ? "Find a workspace…" : level === "route" ? "Find a route in " + (project?.name ?? "this project") + "…" : "Find a workspace or project…";
 
 	return (
@@ -299,13 +316,13 @@ export function ScopeSwitcher({ level, data, model, recentProjectIds, label, tri
 									</SelectableCollectionContext.Provider>
 								</div>
 							)}
-							<div className='p-2'>
+							<div ref={results} className='p-2'>
 								<Menu aria-label={label + " results"} className='flex flex-col gap-0.5 outline-none' renderEmptyState={() => <p className='text-muted m-0 p-3 text-sm'>{level === "route" && !routes ? "Loading routes…" : needle ? "No matching places." : "Nothing here yet."}</p>}>
-									{sections.map((section) => (
+									{sections.map((section, sectionIndex) => (
 										<MenuSection key={section.id} id={section.id}>
 											<Header className='text-muted truncate px-2.5 pt-2 pb-1.5 text-[11px] font-medium'>{section.label}</Header>
-											{section.options.map((option) => (
-												<OptionRow key={section.id + option.id} option={option} onOpen={close} />
+											{section.options.map((option, optionIndex) => (
+												<OptionRow key={section.id + option.id} option={option} position={sections.slice(0, sectionIndex).reduce((total, previous) => total + previous.options.length, 0) + optionIndex + 1} mac={mac} onOpen={close} />
 											))}
 										</MenuSection>
 									))}

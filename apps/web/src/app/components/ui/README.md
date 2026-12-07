@@ -123,6 +123,24 @@ const overlays = useNavigationSearch();
 />
 ```
 
+### Keyboard shortcuts
+
+All global key handling goes through one window `keydown` listener in
+`ui/use-shortcuts.ts`; components subscribe with its hooks instead of adding their own
+listener. Held keys and IME composition never reach a handler.
+
+| Hook                                   | Keys                                          | Rules                                                                                                                                               |
+| -------------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `useModK`                              | Ctrl/Cmd K                                    | One mounted component owns it (`CommandSearch`).                                                                                                    |
+| `useNumberShortcut(onNumber, enabled)` | Alt 1-9, Ctrl 1-9 on macOS                    | Only while an overlay is open; works inside its search field; matches the physical digit key.                                                       |
+| `useSingleKeyShortcut(keys, onKey)`    | `?`, `/`                                      | Never in inputs, textareas, selects, contenteditable or the code editor; never with Ctrl/Alt/Cmd or while a dialog or menu is open.                 |
+| `useSingleKeyShortcuts()`              | The account preference "Single-key shortcuts" | On by default, kept in `localStorage` (`payloadbay:single-key-shortcuts`), session-only when storage is unavailable. Off disables `?` and `/` only. |
+
+`CommandSearch` and the scope switcher number the visible rows after filtering; the
+first nine show a Kbd hint on hover or focus in place of the Enter hint. Cmd+1-9 is
+reserved by browsers for tab switching, so macOS uses Ctrl and other platforms Alt.
+The `?` help (`shell/shortcut-help.tsx`) also opens from the account menu.
+
 Keep permission filtering, Next.js navigation, the existing cancelable navigation
 event, and unsaved-change protection at the application boundary. The components
 must not invent access rights or silently bypass those checks. `onAction` reports

@@ -5,7 +5,7 @@ import { formatDate, pluralize } from "@lib/format";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useEffect, useCallback, type ReactNode } from "react";
-import { AlertDialog, Avatar, Button, Card, Chip, FieldError, Form, Input, Label, Modal, Skeleton, TextField } from "@heroui/react";
+import { AlertDialog, Avatar, Button, Card, Chip, FieldError, Form, Input, Label, Modal, Skeleton, Switch, TextField } from "@heroui/react";
 import { IconChevronRight, IconDevices, IconFingerprint, IconKey, IconLogin, IconLogout, IconMail, IconPlus } from "@tabler/icons-react";
 import { Page } from "@components/ui/page-header";
 import { ErrorState } from "@components/ui/page-state";
@@ -14,6 +14,7 @@ import { RowMenu } from "@components/ui/row-menu";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
 import { ProblemAlert } from "@components/ui/problem-alert";
 import { DialogFooter } from "@components/ui/dialog-form";
+import { useSingleKeyShortcuts } from "@components/ui/use-shortcuts";
 import { authClient } from "@lib/auth-client";
 import { api } from "@lib/api-client";
 import { oauthProviderNames, type OAuthProvider } from "@contracts/oauth";
@@ -31,12 +32,12 @@ function initialsOf(name: string) {
 }
 
 /** A settings topic: label column on the left, one card on the right; stacked on phones. */
-function SettingsGroup({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+function SettingsGroup({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
 	return (
 		<section className='grid min-w-0 items-start gap-3 lg:grid-cols-[minmax(0,14.5rem)_minmax(0,1fr)] lg:gap-6'>
 			<div className='min-w-0'>
 				<h2 className='text-[0.9375rem] font-semibold'>{title}</h2>
-				<p className='text-muted mt-0.5 text-[0.8125rem]'>{description}</p>
+				{description && <p className='text-muted mt-0.5 text-[0.8125rem]'>{description}</p>}
 			</div>
 			<Card className='min-w-0 p-0'>
 				<Card.Content className='divide-separator flex min-w-0 flex-col divide-y'>{children}</Card.Content>
@@ -101,6 +102,8 @@ export default function AccountPage() {
 	const [providerNeedsLogin, setProviderNeedsLogin] = useState(false);
 	const [connecting, setConnecting] = useState<string | null>(null);
 	const [disconnecting, setDisconnecting] = useState<{ id: string; label: string } | null>(null);
+
+	const [singleKey, setSingleKey] = useSingleKeyShortcuts();
 
 	const [activeKeyCount, setActiveKeyCount] = useState<number | null>(null);
 
@@ -343,6 +346,18 @@ export default function AccountPage() {
 				<FieldRow label='User ID'>
 					<CopyableValue value={me.user.id} label='User ID' tail={6} className='max-w-80' />
 				</FieldRow>
+			</SettingsGroup>
+
+			<SettingsGroup title='Preferences'>
+				<SettingsRow title='Single-key shortcuts'>
+					<Switch aria-label='Single-key shortcuts' isSelected={singleKey} onChange={setSingleKey}>
+						<Switch.Content>
+							<Switch.Control>
+								<Switch.Thumb />
+							</Switch.Control>
+						</Switch.Content>
+					</Switch>
+				</SettingsRow>
 			</SettingsGroup>
 
 			<SettingsGroup title='Sign-in methods' description='Ways you can sign in to Payload Bay.'>

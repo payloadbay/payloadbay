@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useRef, type ReactNode } from "react";
+import { useRef, type ReactNode } from "react";
 import { Badge, Button, Chip, CloseButton, Kbd, ListBox, Popover, SearchField, Select, Tabs } from "@heroui/react";
 import { IconAdjustmentsHorizontal } from "@tabler/icons-react";
 import { cn } from "@lib/cn";
 import { formatNumber } from "@lib/format";
+import { useSingleKeyShortcut, useSingleKeyShortcuts } from "./use-shortcuts";
 
 export type ActiveFilter = { id: string; label: string; onRemove: () => void };
 
@@ -27,20 +28,16 @@ type FilterBarProps = {
 export function FilterBar({ search, children, more, active = [], onClearAll, className }: FilterBarProps) {
 	const searchRef = useRef<HTMLInputElement>(null);
 
-	useEffect(() => {
-		if (!search) return;
+	const [singleKey] = useSingleKeyShortcuts();
 
-		function focusSearch(event: KeyboardEvent) {
-			const target = event.target as HTMLElement | null;
-			if (event.key !== "/" || event.metaKey || event.ctrlKey || target?.closest("input, textarea, [contenteditable='true']")) return;
+	useSingleKeyShortcut(
+		["/"],
+		(_key, event) => {
 			event.preventDefault();
 			searchRef.current?.focus();
-		}
-
-		window.addEventListener("keydown", focusSearch);
-
-		return () => window.removeEventListener("keydown", focusSearch);
-	}, [search]);
+		},
+		Boolean(search),
+	);
 
 	return (
 		<div className={cn("flex min-w-0 flex-col gap-2", className)}>
@@ -51,7 +48,7 @@ export function FilterBar({ search, children, more, active = [], onClearAll, cla
 							<SearchField.SearchIcon />
 							<SearchField.Input ref={searchRef} placeholder={search.placeholder} />
 							<SearchField.ClearButton />
-							{!search.value && <Kbd className='mr-2 hidden md:inline-flex'>/</Kbd>}
+							{!search.value && singleKey && <Kbd className='mr-2 hidden md:inline-flex'>/</Kbd>}
 						</SearchField.Group>
 					</SearchField>
 				)}

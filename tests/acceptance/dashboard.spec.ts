@@ -2753,3 +2753,109 @@ test("cancelling a pending project invitation removes its grant without adding a
 	await expect(page.getByRole("grid", { name: "Pending invitations", exact: true })).toHaveCount(0);
 	await expect(page.getByRole("main")).not.toContainText("cancelled-reviewer@example.test");
 });
+
+/** The workspace and three projects the number-shortcut tests pick between. */
+async function numberedProjects(page: Page) {
+	const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	const headers = commandHeaders();
+	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Numbered spaces", slug: "numbered-spaces" } })).json();
+	const projects = [];
+	for (const name of ["Quick alpha", "Quick beta", "Quick gamma"]) projects.push(await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name, slug: name.toLowerCase().replace(" ", "-") } })).json());
+
+	return projects as { id: string; name: string }[];
+}
+
+test("Alt or Ctrl plus a number opens that result in the search palette", async ({ page }) => {
+	const projects = await numberedProjects(page);
+	await page.goto("/account");
+	await expect(page.getByRole("heading", { name: "Account settings", exact: true })).toBeVisible();
+	await page.keyboard.press("ControlOrMeta+K");
+	const search = page.getByRole("dialog", { name: "Search pages and resources", exact: true });
+	await search.getByRole("searchbox", { name: "Search pages and resources", exact: true }).fill("Quick beta");
+	await expect(search.getByRole("menuitem").first()).toContainText("Quick beta");
+	const second = await search.getByRole("menuitem").nth(1).innerText();
+	expect(second).toContain("Quick beta");
+	const mac = await page.evaluate(() => /mac/i.test(navigator.platform));
+	await page.keyboard.press((mac ? "Control" : "Alt") + "+2");
+	await expect(search).toHaveCount(0);
+	await expect(page).toHaveURL(new RegExp("/projects/" + projects[1].id + "/"));
+});
+
+test("typing a digit in the search palette still types it", async ({ page }) => {
+	const projects = await numberedProjects(page);
+	await page.goto("/projects/" + projects[0].id);
+	await expect(page.getByRole("heading", { name: "Quick alpha", exact: true })).toBeVisible();
+	await page.keyboard.press("ControlOrMeta+K");
+	const search = page.getByRole("dialog", { name: "Search pages and resources", exact: true });
+	const field = search.getByRole("searchbox", { name: "Search pages and resources", exact: true });
+	await field.press("2");
+	await expect(field).toHaveValue("2");
+	await expect(search).toBeVisible();
+	await expect(page).toHaveURL(new RegExp("/projects/" + projects[0].id + "$"));
+});
+
+test("Alt or Ctrl plus a number picks that entry in the scope switcher", async ({ page }) => {
+	const projects = await numberedProjects(page);
+	const mac = await page.goto("/projects/" + projects[0].id).then(() => page.evaluate(() => /mac/i.test(navigator.platform)));
+	for (const position of [3, 1]) {
+		await page.getByRole("navigation", { name: "Breadcrumbs", exact: true }).getByRole("button", { name: "Switch project", exact: true }).click();
+		const results = page.getByRole("menu", { name: "Switch project results", exact: true });
+		const target = await results
+			.getByRole("menuitem")
+			.nth(position - 1)
+			.locator("span.flex-1")
+			.innerText();
+		await page.keyboard.press((mac ? "Control" : "Alt") + "+" + position);
+		await expect(page.getByRole("heading", { level: 1, name: target, exact: true })).toBeVisible();
+		await expect(results).toHaveCount(0);
+	}
+});
+
+test("the question mark opens the shortcut help and Escape closes it", async ({ page }) => {
+	const { ensureBrowserOwner } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	await page.goto("/account");
+	await expect(page.getByRole("heading", { name: "Account settings", exact: true })).toBeVisible();
+	await page.keyboard.press("?");
+	const help = page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
+	await expect(help).toBeVisible();
+	await expect(help.getByRole("grid", { name: "Keyboard shortcuts", exact: true })).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(help).toHaveCount(0);
+});
+
+test("the question mark types into a text field instead of opening the help", async ({ page }) => {
+	const { ensureBrowserOwner } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	await page.goto("/account");
+	const name = page.locator("main").getByRole("textbox").first();
+	await name.focus();
+	await page.keyboard.press("End");
+	await page.keyboard.press("?");
+	await expect(name).toHaveValue(/\?$/);
+	await expect(page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true })).toHaveCount(0);
+});
+
+test("with single-key shortcuts off the question mark does nothing and the account menu still opens the help", async ({ page }) => {
+	const { ensureBrowserOwner } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	await page.goto("/account");
+	const setting = page.getByRole("switch", { name: "Single-key shortcuts", exact: true });
+	await expect(setting).toBeChecked();
+	await setting.click({ force: true });
+	await expect(setting).not.toBeChecked();
+	expect(await page.evaluate(() => window.localStorage.getItem("payloadbay:single-key-shortcuts"))).toBe("false");
+	await page.locator("main").click({ position: { x: 1, y: 1 } });
+	await page.keyboard.press("?");
+	const help = page.getByRole("dialog", { name: "Keyboard shortcuts", exact: true });
+	await expect(help).toHaveCount(0);
+	await page.reload();
+	await expect(setting).not.toBeChecked();
+	await page.getByRole("button", { name: "Account menu", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Keyboard shortcuts", exact: true }).click();
+	await expect(help).toBeVisible();
+	await page.keyboard.press("Escape");
+	await page.keyboard.press("ControlOrMeta+K");
+	await expect(page.getByRole("dialog", { name: "Search pages and resources", exact: true })).toBeVisible();
+});

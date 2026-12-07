@@ -7,6 +7,7 @@ import { IconCopy, IconLogout } from "@tabler/icons-react";
 import { DashboardLayout } from "@components/ui/dashboard-layout";
 import { CommandSearch, type CommandItem } from "@components/ui/command-search";
 import { useNavigationSearch } from "@components/ui/use-navigation-search";
+import { useSingleKeyShortcut } from "@components/ui/use-shortcuts";
 import { api } from "@lib/api-client";
 import { notify } from "@lib/feedback";
 import { useDashboard } from "./dashboard-context";
@@ -15,6 +16,7 @@ import { ShellNavigation } from "./sidebar-nav";
 import { ScopeCaption } from "./shell-breadcrumbs";
 import { ShellHeader } from "./shell-header";
 import { useSignOut } from "./account-menu";
+import { OPEN_SHORTCUTS_EVENT, ShortcutHelp } from "./shortcut-help";
 
 const ORGANIZATION_KEY = "payloadbay:organization";
 const RECENT_PROJECTS_KEY = "payloadbay:recent-projects";
@@ -139,6 +141,8 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 
 	const [widened, setWidened] = useState(false);
 
+	const [helpOpen, setHelpOpen] = useState(false);
+
 	const signOut = useSignOut();
 
 	const rawRouteId = routeIdFromPath(pathname);
@@ -154,6 +158,19 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 
 		return () => document.removeEventListener("payloadbay:open-search", openSearch);
 	}, [setSearchOpen]);
+
+	useEffect(() => {
+		const openHelp = () => setHelpOpen(true);
+
+		document.addEventListener(OPEN_SHORTCUTS_EVENT, openHelp);
+
+		return () => document.removeEventListener(OPEN_SHORTCUTS_EVENT, openHelp);
+	}, []);
+
+	useSingleKeyShortcut(["?"], (_key, event) => {
+		event.preventDefault();
+		setHelpOpen(true);
+	});
 
 	const model = buildNavigationModel({
 		data: state,
@@ -315,6 +332,7 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 				eventSearch={eventSearch}
 				onAction={runCommand}
 			/>
+			<ShortcutHelp open={helpOpen} onOpenChange={setHelpOpen} />
 		</RouterProvider>
 	);
 }
