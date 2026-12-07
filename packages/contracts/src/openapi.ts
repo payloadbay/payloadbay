@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { apiRequestSchemas, versionedOperations } from "./api-request-schemas.ts";
 import { errorEnvelope } from "./api.ts";
-import { apiOperations } from "./api-operations.ts";
+import { apiOperations, internalOperations } from "./api-operations.ts";
 import { apiSummaries } from "./api-summaries.ts";
 import { configuredInstallationSettingsSchema, installationHealthSchema } from "./installation.ts";
 import { auditPageSchema } from "./audit.ts";
@@ -24,6 +24,7 @@ type Operation = {
 	}[];
 	requestBody?: unknown;
 	responses: Record<string, unknown>;
+	"x-internal"?: true;
 };
 
 const names: Record<string, string> = {
@@ -66,10 +67,16 @@ function parameterSchema(name: string, method: string) {
 	return z.uuid();
 }
 
-/** Public contract only: no installation credentials or tenant records. */
-export function openApiDocument() {
+/**
+ * Public contract only: no installation credentials or tenant records. Dashboard-only operations
+ * (`internalOperations`) are left out unless `includeInternal` is set, which the route-parity tests use; they are
+ * then marked `x-internal`.
+ */
+export function openApiDocument({ includeInternal = false }: { includeInternal?: boolean } = {}) {
 	const paths: Record<string, Record<string, Operation>> = {};
 	for (const [method, path] of apiOperations) {
+		const internal = internalOperations.has(`${method} ${path}`);
+		if (internal && !includeInternal) continue;
 		const resource = path.split("/")[3];
 		const label = names[resource];
 		const publicOperation = path === "/api/v1/bootstrap" || path === "/api/v1/invitations/token/{token}";
@@ -77,7 +84,7 @@ export function openApiDocument() {
 			operationId: method + path.replace(/[^a-zA-Z0-9]+(.)?/g, (_, next: string | undefined) => next?.toUpperCase() ?? ""),
 			summary: apiSummaries[`${method} ${path}`] ?? `${method.toUpperCase()} ${path.slice(7)}`,
 			tags: [label],
-			security: publicOperation ? [] : resource === "runner" ? [{ runnerToken: [] }] : [{ apiToken: [] }, { session: [] }],
+			security: publicOperation ? [] : resource === "runner" ? [{ runnerToken: [] }] : resource === "onboarding" ? [{ session: [] }] : [{ apiToken: [] }, { session: [] }],
 			parameters: [...path.matchAll(/\{([^}]+)\}/g)].map((match) => ({
 				in: "path",
 				name: match[1],
@@ -105,6 +112,7 @@ export function openApiDocument() {
 				});
 		}
 
+		if (internal) operation["x-internal"] = true;
 		const key = `${method} ${path}`;
 		const input = apiRequestSchemas[key];
 		if (input) operation.requestBody = { required: true, content: { "application/json": { schema: z.toJSONSchema(input, { target: "draft-2020-12", io: "input" }) } } };
@@ -144,7 +152,12 @@ export function openApiDocument() {
 
 	return {
 		openapi: "3.1.0",
-		info: { title: "Payload Bay API", version: "0.1.0", description: "Installation-local API. Tokens retain their scope and intersect the user's current permissions. Cookie-authenticated commands require the same-origin Origin and x-payloadbay-csrf: 1 headers. Webhook ingress uses the separately configured receiving URL; the published script decides its HTTP behavior. Identity/passkey routes are provided by Better Auth under /api/auth." },
+		info: {
+			title: "Payload Bay API",
+			version: "0.1.0",
+			description:
+				"Installation-local API. Tokens retain their scope and intersect the user's current permissions. Cookie-authenticated commands require the same-origin Origin and x-payloadbay-csrf: 1 headers. Webhook ingress uses the separately configured receiving URL; the published script decides its HTTP behavior. Identity/passkey routes are provided by Better Auth under /api/auth; they and the routes used only by the dashboard and the setup and sign-up flows are not part of this reference.",
+		},
 		servers: [{ url: "/" }],
 		components: {
 			securitySchemes: {

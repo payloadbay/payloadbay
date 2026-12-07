@@ -125,3 +125,10 @@ export const apiOperations = [
 	["get", "/api/v1/workspaces"],
 	["post", "/api/v1/workspaces"],
 ] as const;
+
+/**
+ * Operations that only the dashboard and the setup and sign-up flows call: the installation wizard, customer
+ * onboarding, opening and accepting an invitation link, preview rendering and the dashboard overview. They stay in
+ * the route-parity check but are left out of the published API reference, like the Better Auth routes.
+ */
+export const internalOperations: ReadonlySet<string> = new Set(["get /api/v1/bootstrap", "post /api/v1/bootstrap", "get /api/v1/onboarding", "post /api/v1/onboarding", "get /api/v1/invitations/token/{token}", "post /api/v1/invitations/accept", "post /api/v1/email-settings/preview", "post /api/v1/notification-channels/preview", "get /api/v1/overview"]);
