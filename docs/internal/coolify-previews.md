@@ -64,7 +64,7 @@ The intended app domain is `https://payloadbay-preview.preview.example.test:3000
 with the saved PR URL template. Both the base hostname and
 `42.payloadbay-preview.preview.example.test` resolved to the deployment host.
 Coolify must load the branch Compose definition before accepting the service domain
-mapping. PUBLIC_URL references the generated service URL for authentication links.
+mapping. PUBLIC_URL is taken from the generated `SERVICE_URL_PAYLOAD_BAY` (per-PR domain, with scheme) so the origin check accepts the preview.
 
 ## Verification and remaining work
 

@@ -4,7 +4,8 @@ x-runtime: &runtime
   # The preview reviewer is an instance owner who must see the seeded organizations.
   PAYLOADBAY_DEPLOYMENT_MODE: self-hosted
   DATABASE_URL: postgres://payloadbay:${POSTGRES_PASSWORD:?}@${SERVICE_NAME_POSTGRES:-postgres}:5432/payloadbay
-  PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+  # Coolify generates SERVICE_URL_PAYLOAD_BAY (with scheme) from the per-PR domain of this service.
+  PUBLIC_URL: ${SERVICE_URL_PAYLOAD_BAY:-http://localhost:3000}
   COOLIFY_URL: ${COOLIFY_URL:-}
   COOLIFY_RESOURCE_UUID: ${COOLIFY_RESOURCE_UUID:-}
   COOLIFY_CONTAINER_NAME: ${COOLIFY_CONTAINER_NAME:-}
