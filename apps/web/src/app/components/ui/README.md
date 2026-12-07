@@ -137,7 +137,7 @@ listener. Held keys and IME composition never reach a handler.
 | `useSingleKeyShortcuts()`              | The account preference "Single-key shortcuts" | On by default, kept in `localStorage` (`payloadbay:single-key-shortcuts`), session-only when storage is unavailable. Off disables `?` and `/` only. |
 
 `CommandSearch` and the scope switcher number the visible rows after filtering; the
-first nine show a Kbd hint on hover or focus in place of the Enter hint. Cmd+1-9 is
+first nine always show a Kbd hint; the hovered or focused row shows the Enter hint instead. Cmd+1-9 is
 reserved by browsers for tab switching, so macOS uses Ctrl and other platforms Alt.
 The `?` help (`shell/shortcut-help.tsx`) also opens from the account menu.
 

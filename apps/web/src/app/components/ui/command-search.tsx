@@ -296,12 +296,15 @@ export function CommandSearch({ open, onOpenChange, items, onAction, hideLaunche
 														</span>
 														{item.trailing && <span className='shrink-0'>{item.trailing}</span>}
 														{position <= 9 ? (
-															<Kbd aria-hidden='true' className='hidden shrink-0 group-hover/item:inline-flex group-data-[focused]/item:inline-flex max-sm:group-data-[focused]/item:hidden max-sm:group-hover/item:hidden'>
-																<Kbd.Abbr keyValue={mac ? "ctrl" : "alt"} />
-																<Kbd.Content>{position}</Kbd.Content>
-															</Kbd>
+															<>
+																<Kbd aria-hidden='true' data-testid='shortcut-hint' className='inline-flex shrink-0 group-hover/item:hidden group-data-[focused]/item:hidden max-sm:hidden'>
+																	<Kbd.Abbr keyValue={mac ? "ctrl" : "alt"} />
+																	<Kbd.Content>{position}</Kbd.Content>
+																</Kbd>
+																<IconCornerDownLeft size={16} aria-hidden='true' className='text-muted hidden shrink-0 group-hover/item:block group-data-[focused]/item:block max-sm:hidden' />
+															</>
 														) : (
-															<IconCornerDownLeft size={16} aria-hidden='true' className='text-muted hidden shrink-0 group-data-[focused]/item:block max-sm:group-data-[focused]/item:hidden' />
+															<IconCornerDownLeft size={16} aria-hidden='true' className='text-muted hidden shrink-0 group-hover/item:block group-data-[focused]/item:block max-sm:hidden' />
 														)}
 													</MenuItem>
 												);

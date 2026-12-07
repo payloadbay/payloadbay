@@ -2782,6 +2782,22 @@ test("Alt or Ctrl plus a number opens that result in the search palette", async 
 	await expect(page).toHaveURL(new RegExp("/projects/" + projects[1].id + "/"));
 });
 
+test("the number hints show on unfocused rows without hovering, in the palette and the scope switcher", async ({ page }) => {
+	const projects = await numberedProjects(page);
+	await page.goto("/projects/" + projects[0].id);
+	await expect(page.getByRole("heading", { name: "Quick alpha", exact: true })).toBeVisible();
+	await page.keyboard.press("ControlOrMeta+K");
+	const search = page.getByRole("dialog", { name: "Search pages and resources", exact: true });
+	await search.getByRole("searchbox", { name: "Search pages and resources", exact: true }).fill("Quick");
+	await expect(search.getByRole("menuitem").nth(2)).toBeVisible();
+	await expect(search.getByRole("menuitem").nth(1).getByTestId("shortcut-hint")).toBeVisible();
+	await expect(search.getByRole("menuitem").nth(1).getByTestId("shortcut-hint")).toContainText("2");
+	await page.keyboard.press("Escape");
+	await page.getByRole("navigation", { name: "Breadcrumbs", exact: true }).getByRole("button", { name: "Switch project", exact: true }).click();
+	const results = page.getByRole("menu", { name: "Switch project results", exact: true });
+	await expect(results.getByRole("menuitem").nth(2).getByTestId("shortcut-hint")).toBeVisible();
+});
+
 test("typing a digit in the search palette still types it", async ({ page }) => {
 	const projects = await numberedProjects(page);
 	await page.goto("/projects/" + projects[0].id);

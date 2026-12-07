@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Kbd, Popover, SearchField } from "@heroui/react";
-import { IconCheck, IconChevronRight, IconLayoutList } from "@tabler/icons-react";
+import { IconCheck, IconCornerDownLeft, IconChevronRight, IconLayoutList } from "@tabler/icons-react";
 import { Autocomplete, Header, Menu, MenuItem, MenuSection, SelectableCollectionContext } from "react-aria-components";
 import { api } from "@lib/api-client";
 import { cn } from "@lib/cn";
@@ -57,10 +57,13 @@ function OptionRow({ option, position, mac, onOpen }: OptionRowProps) {
 			{option.meta && <span className={cn("text-muted min-w-0 shrink truncate text-xs", option.mono && "font-mono")}>{option.meta}</span>}
 			{option.current && <IconCheck size={16} aria-label='Current' className='text-accent shrink-0' />}
 			{position <= 9 && (
-				<Kbd aria-hidden='true' className='hidden shrink-0 group-hover/item:inline-flex group-data-[focused]/item:inline-flex max-sm:group-data-[focused]/item:hidden max-sm:group-hover/item:hidden'>
-					<Kbd.Abbr keyValue={mac ? "ctrl" : "alt"} />
-					<Kbd.Content>{position}</Kbd.Content>
-				</Kbd>
+				<>
+					<Kbd aria-hidden='true' data-testid='shortcut-hint' className='inline-flex shrink-0 group-hover/item:hidden group-data-[focused]/item:hidden max-sm:hidden'>
+						<Kbd.Abbr keyValue={mac ? "ctrl" : "alt"} />
+						<Kbd.Content>{position}</Kbd.Content>
+					</Kbd>
+					<IconCornerDownLeft size={16} aria-hidden='true' className='text-muted hidden shrink-0 group-hover/item:block group-data-[focused]/item:block max-sm:hidden' />
+				</>
 			)}
 		</MenuItem>
 	);
