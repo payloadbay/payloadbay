@@ -5,6 +5,8 @@ import { ensureBrowserOwner, signInBrowser } from "../helpers/browser-auth.ts";
 import { clearLoginCooldown, resetBrowserData } from "../helpers/browser-data.ts";
 
 test.beforeEach(resetBrowserData);
+// Every test starts from a reset database, so Playwright may split the tests of this file across CI shards.
+test.describe.configure({ mode: "parallel" });
 
 test("UX41 organization creation preserves edits after a conflict and collection search follows the result", async ({ page }) => {
 	await ensureBrowserOwner(page);

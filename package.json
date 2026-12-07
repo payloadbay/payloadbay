@@ -15,6 +15,7 @@
 		"test:fixtures:down": "docker compose -f deploy/compose.dev.yml -p pab-test-keep down --volumes --remove-orphans --rmi local",
 		"test:clean": "bun scripts/tests/clean.ts",
 		"test:unit": "bun scripts/tests/run.ts unit",
+		"test:component": "bun scripts/tests/run.ts component",
 		"test:integration": "bun scripts/tests/run.ts node",
 		"test:executor": "bun scripts/tests/run.ts executor",
 		"test:browser": "bun scripts/tests/run.ts browser",
@@ -44,6 +45,7 @@
 		"packages/*"
 	],
 	"devDependencies": {
+		"@happy-dom/global-registrator": "21.0.4",
 		"@jridgewell/trace-mapping": "0.3.31",
 		"@playwright/test": "1.65.2",
 		"@types/bun": "1.4.5",
@@ -53,6 +55,8 @@
 		"@types/node": "22.20.7",
 		"@types/nodemailer": "8.0.2",
 		"@types/pg": "8.23.1",
+		"@types/react": "19.3.3",
+		"@types/react-dom": "19.3.0",
 		"c8": "12.0.0",
 		"esbuild": "0.28.2",
 		"eslint": "10.16.0",
@@ -64,6 +68,8 @@
 		"nodemailer": "10.6.3",
 		"pg": "8.23.1",
 		"prettier": "3.10.2",
+		"react": "19.3.1",
+		"react-dom": "19.3.1",
 		"tsx": "4.23.15",
 		"typescript": "6.0.3",
 		"v8-to-istanbul": "9.3.0",

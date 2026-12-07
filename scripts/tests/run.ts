@@ -95,6 +95,11 @@ if (!files.length) throw Error("Empty test selection");
 const grep = mode === "file" && args[0] === "--name" ? args[1] : undefined;
 if (mode === "file" && args.length && (!grep || args.length !== 2)) throw Error("Expected --name followed by test name");
 const runId = process.env.PAB_TEST_RUN_ID ?? randomUUID();
+// A browser job may run one slice of the browser specs (`PAB_TEST_SHARD=2/4`); Playwright splits the tests across the slices.
+const shardMatch = process.env.PAB_TEST_SHARD?.match(/^([1-9]\d*)\/([2-9]|[1-9]\d+)$/);
+if (process.env.PAB_TEST_SHARD && (!shardMatch || Number(shardMatch[1]) > Number(shardMatch[2]))) throw Error("PAB_TEST_SHARD must look like 2/4");
+const shard = shardMatch ? { index: Number(shardMatch[1]), total: Number(shardMatch[2]) } : undefined;
+if (shard && mode !== "browser") throw Error("PAB_TEST_SHARD applies to the browser lane only");
 // Child test processes inherit the run id, label their Docker resources with it and share one executor image.
 // This runner removes whatever the run still holds when it ends. It has no signal handler on purpose:
 // it blocks in spawnSync, so each test process handles SIGINT/SIGTERM itself and `bun run test:clean` sweeps the rest.
@@ -113,7 +118,7 @@ for (const lane of lanes) {
 	const env: NodeJS.ProcessEnv & { PAB_TEST_ARTIFACT_DIR: string } = {
 		...process.env,
 		TZ: "UTC",
-		TSX_TSCONFIG_PATH: resolve("tests/config/tsconfig.json"),
+		TSX_TSCONFIG_PATH: resolve(lane === "component" ? "tests/config/tsconfig.component.json" : "tests/config/tsconfig.json"),
 		PAB_TEST_ARTIFACT_DIR: `${reports}/${lane}`,
 	};
 	if (collectCoverage && ["browser", "node", "deployment"].includes(lane)) env.PAB_TEST_SOURCE_COVERAGE = "true";
@@ -153,7 +158,7 @@ for (const lane of lanes) {
 		}
 	} else if (lane === "browser") {
 		command = "node";
-		options = ["--import", "tsx", "scripts/tests/browser.ts", ...selected, ...(grep ? ["--grep", grep] : [])];
+		options = ["--import", "tsx", "scripts/tests/browser.ts", ...selected, ...(grep ? ["--grep", grep] : []), ...(shard ? [`--shard=${shard.index}/${shard.total}`] : [])];
 	} else {
 		command = "node";
 		options = ["--import", "tsx", "--test", lane === "performance" ? "--test-concurrency=1" : "--test-concurrency=2", ...(grep ? ["--test-name-pattern", grep] : []), ...selected];
@@ -196,6 +201,7 @@ for (const lane of lanes) {
 					complete: !grep && JSON.stringify([...selected].sort()) === JSON.stringify([...ownerFiles].sort()),
 					testCount: lanePassed,
 					testFiles: selected,
+					...(lane === "browser" && shard ? { shard } : {}),
 				},
 				null,
 				2,

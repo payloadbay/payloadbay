@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, writeFile, readFile, rm, access, mkdir } from "node:fs/promises";
 import { resolve, relative, dirname } from "node:path";
 import { build, transform } from "esbuild";
-import { evaluateCoverage, validateCoverageProvenance, runtimeCoverageSources, coveredRevision } from "../../scripts/tests/merge-coverage.ts";
+import { evaluateCoverage, validateCoverageProvenance, validateShards, runtimeCoverageSources, coveredRevision, type CoverageProvenance } from "../../scripts/tests/merge-coverage.ts";
 import { runNodeCoverage, mergeNodeCoverage, browserSourcePath, convertBrowserCoverage } from "../../scripts/tests/coverage.ts";
 
 async function coverageFixture(
@@ -815,4 +815,36 @@ test("browser counters survive unmapped generated closing braces without coverin
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}
+});
+
+const shardOwner = (shard?: { index: number; total: number }): CoverageProvenance => ({
+	owner: "browser",
+	sourceSha: "a".repeat(40),
+	sourceRoot: "/work",
+	dirty: false,
+	complete: true,
+	testCount: 5,
+	testFiles: ["tests/acceptance/a.spec.ts"],
+	...(shard ? { shard } : {}),
+});
+
+test("an unsharded coverage owner must report exactly once", () => {
+	assert.doesNotThrow(() => validateShards("browser", [shardOwner()]));
+	assert.throws(() => validateShards("browser", []), /Expected one complete coverage owner/);
+	assert.throws(() => validateShards("browser", [shardOwner(), shardOwner()]), /Expected one complete coverage owner/);
+});
+
+test("a sharded coverage owner is complete only when every shard reported once", () => {
+	const all = [1, 2, 3].map((index) => shardOwner({ index, total: 3 }));
+	assert.doesNotThrow(() => validateShards("browser", all));
+	assert.doesNotThrow(() => validateShards("browser", [all[2], all[0], all[1]]));
+	assert.throws(() => validateShards("browser", all.slice(0, 2)), /every shard of browser exactly once/);
+	assert.throws(() => validateShards("browser", [all[0], all[0], all[1]]), /every shard of browser exactly once/);
+});
+
+test("shards that disagree about the count, or mix sharded and whole runs, are rejected; ten shards still validate", () => {
+	assert.throws(() => validateShards("browser", [shardOwner({ index: 1, total: 2 }), shardOwner({ index: 2, total: 3 })]), /disagree about the shard count/);
+	assert.throws(() => validateShards("browser", [shardOwner({ index: 1, total: 2 }), shardOwner()]), /disagree about the shard count/);
+	const ten = Array.from({ length: 10 }, (_, position) => shardOwner({ index: position + 1, total: 10 }));
+	assert.doesNotThrow(() => validateShards("browser", ten));
 });

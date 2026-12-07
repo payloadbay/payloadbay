@@ -4,6 +4,8 @@ import { browserOrganization } from "../helpers/browser-auth.ts";
 import { resetBrowserData } from "../helpers/browser-data.ts";
 
 test.beforeEach(resetBrowserData);
+// Every test starts from a reset database, so Playwright may split the tests of this file across CI shards.
+test.describe.configure({ mode: "parallel" });
 
 test("U60 setup explains service errors and retry recovers", async ({ page }) => {
 	let unavailable = true;

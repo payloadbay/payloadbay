@@ -71,6 +71,7 @@ Use scoped owners for local changes, then affected/final owners when justified:
 
 ```sh
 bun run test:unit --collect-coverage
+bun run test:component --collect-coverage
 bun run test:integration --collect-coverage
 bun run test:executor --collect-coverage
 bun run test:browser --collect-coverage

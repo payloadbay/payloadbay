@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 
-export const testLanes = ["unit", "node", "executor", "browser", "performance", "deployment"] as const;
+export const testLanes = ["unit", "component", "node", "executor", "browser", "performance", "deployment"] as const;
 
 export function validateInventory(files: string[], owners: Record<string, string>) {
 	for (const file of files) if (!owners[file]) throw new Error(`Unowned test: ${file}`);
