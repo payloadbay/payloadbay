@@ -3,11 +3,10 @@
 import dynamic from "next/dynamic";
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Button, Card, Chip, Tabs } from "@heroui/react";
-import { IconDownload, IconExternalLink, IconKey } from "@tabler/icons-react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Button, Card, Chip, Tabs, Tooltip } from "@heroui/react";
+import { IconExternalLink, IconKey, IconRocket, IconX } from "@tabler/icons-react";
 import type { AnyApiReferenceConfiguration } from "@scalar/api-reference-react";
-import { BentoGrid } from "@components/ui/bento-grid";
 import { CodeBlock } from "@components/ui/content";
 import { LoadingState } from "@components/ui/page-state";
 import { PreviewNotice } from "@components/preview-notice";
@@ -114,11 +113,29 @@ const sampleResponse = `[\n\t{\n\t\t"id": "6f1c2d3e-…",\n\t\t"name": "Clipify"
 
 function StepNumber({ value }: { value: number }) {
 	return (
-		<span aria-hidden='true' className='bg-default text-foreground flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-semibold'>
+		<span aria-hidden='true' className='bg-accent-soft text-accent-soft-foreground flex size-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold'>
 			{value}
 		</span>
 	);
 }
+
+function Step({ value, title, children }: { value: number; title: string; children: ReactNode }) {
+	return (
+		<li className='flex min-w-0 gap-3'>
+			<StepNumber value={value} />
+			<div className='flex min-w-0 flex-1 flex-col gap-1.5 pt-0.5'>
+				<h3 className='font-medium'>{title}</h3>
+				{children}
+			</div>
+		</li>
+	);
+}
+
+const languages: { id: Language; label: string; highlight: "bash" | "javascript" | "python" }[] = [
+	{ id: "curl", label: "cURL", highlight: "bash" },
+	{ id: "javascript", label: "JavaScript", highlight: "javascript" },
+	{ id: "python", label: "Python", highlight: "python" },
+];
 
 function GettingStarted({ onHide }: { onHide: () => void }) {
 	const [language, setLanguage] = useState<Language>("curl");
@@ -130,89 +147,67 @@ function GettingStarted({ onHide }: { onHide: () => void }) {
 	);
 
 	const url = (origin || "https://payloadbay.example") + "/api/v1/projects";
+	const selected = languages.find((item) => item.id === language) ?? languages[0];
 
 	return (
-		<section aria-labelledby='api-getting-started' className='mx-auto flex w-full max-w-7xl min-w-0 flex-col gap-4 px-4 py-6'>
-			<div className='flex flex-wrap items-start justify-between gap-3'>
-				<div className='min-w-0 flex-[1_1_16rem]'>
-					<h1 id='api-getting-started' className='text-2xl font-semibold'>
-						Payload Bay API
-					</h1>
-					<p className='text-muted mt-1'>Manage projects, routes, events and secrets on this installation over HTTPS.</p>
-				</div>
-				<div className='flex flex-wrap items-center gap-2'>
-					<a href='/api/openapi.json' download='payloadbay-openapi.json' className='button button--secondary button--sm'>
-						<IconDownload size={16} aria-hidden='true' />
-						Download OpenAPI
-					</a>
-					<Button size='sm' variant='ghost' onPress={onHide}>
-						Hide getting started
-					</Button>
-				</div>
-			</div>
-
-			<BentoGrid>
-				<BentoGrid.Item span={4}>
-					<Card className='gap-3 p-4'>
-						<div className='flex items-center gap-2'>
-							<StepNumber value={1} />
-							<h3 className='font-semibold'>Create an API key</h3>
-						</div>
-						<p className='text-muted text-sm'>A personal key acts with your access. It&apos;s shown once, so save it when you create it.</p>
-						<div className='mt-auto flex flex-wrap gap-2'>
-							<Link href='/account/api-keys' className='button button--primary button--sm'>
-								<IconKey size={16} aria-hidden='true' />
-								New API key
-							</Link>
-						</div>
-					</Card>
-				</BentoGrid.Item>
-				<BentoGrid.Item span={4}>
-					<Card className='min-w-0 gap-3 p-4'>
-						<div className='flex items-center gap-2'>
-							<StepNumber value={2} />
-							<h3 className='font-semibold'>Send your first request</h3>
-						</div>
-						<Tabs selectedKey={language} onSelectionChange={(key) => setLanguage(String(key) as Language)} variant='secondary'>
-							<Tabs.ListContainer className='w-full'>
-								<Tabs.List aria-label='Request language' className='w-full'>
-									<Tabs.Tab id='curl' className='flex-1'>
-										cURL
-										<Tabs.Indicator />
-									</Tabs.Tab>
-									<Tabs.Tab id='javascript' className='flex-1'>
-										JavaScript
-										<Tabs.Indicator />
-									</Tabs.Tab>
-									<Tabs.Tab id='python' className='flex-1'>
-										Python
-										<Tabs.Indicator />
-									</Tabs.Tab>
-								</Tabs.List>
-							</Tabs.ListContainer>
-						</Tabs>
+		<section aria-labelledby='api-getting-started' className='mx-auto w-full max-w-7xl min-w-0 px-4 pt-6'>
+			<Card className='grid min-w-0 gap-0 overflow-hidden p-0 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]'>
+				<div className='flex min-w-0 flex-col gap-5 p-5'>
+					<div className='flex items-start justify-between gap-3'>
 						<div className='min-w-0'>
-							<CodeBlock code={firstRequest(language, url)} language={language === "curl" ? "bash" : language} title={language === "curl" ? "cURL" : language === "javascript" ? "JavaScript" : "Python"} />
+							<h2 id='api-getting-started' className='text-lg font-semibold'>
+								Get started
+							</h2>
+							<p className='text-muted text-sm'>Your first request in three steps.</p>
 						</div>
-						<p className='text-muted mt-auto text-xs'>Export your key as PAYLOADBAY_TOKEN first.</p>
-					</Card>
-				</BentoGrid.Item>
-				<BentoGrid.Item span={4}>
-					<Card className='min-w-0 gap-3 p-4'>
-						<div className='flex items-center gap-2'>
-							<StepNumber value={3} />
-							<h3 className='font-semibold'>Read the response</h3>
-							<Chip size='sm' variant='soft' color='success'>
-								200 OK
-							</Chip>
-						</div>
-						<p className='text-muted text-sm'>The projects your key can access.</p>
-						<div className='min-w-0'>
-							<CodeBlock code={sampleResponse} language='json' title='JSON' />
-						</div>
-					</Card>
-				</BentoGrid.Item>
-			</BentoGrid>
+						<Tooltip delay={300}>
+							<Button isIconOnly size='sm' variant='ghost' aria-label='Hide getting started' onPress={onHide}>
+								<IconX size={16} aria-hidden='true' />
+							</Button>
+							<Tooltip.Content>Hide getting started</Tooltip.Content>
+						</Tooltip>
+					</div>
+					<ol className='flex flex-col gap-5'>
+						<Step value={1} title='Create an API key'>
+							<p className='text-muted text-sm'>A personal key acts with your access. It&apos;s shown once, so save it right away.</p>
+							<div>
+								<Link href='/account/api-keys' className='button button--primary button--sm'>
+									<IconKey size={16} aria-hidden='true' />
+									New API key
+								</Link>
+							</div>
+						</Step>
+						<Step value={2} title='Keep it in your environment'>
+							<p className='text-muted text-sm'>
+								The examples read it from <code className='bg-surface-secondary rounded px-1 py-0.5 font-mono text-xs'>PAYLOADBAY_TOKEN</code>.
+							</p>
+						</Step>
+						<Step value={3} title='Send a request'>
+							<p className='text-muted text-sm'>Send it as a bearer token. This one lists the projects your key can access.</p>
+						</Step>
+					</ol>
+				</div>
+				<div className='border-border bg-background/40 flex min-w-0 flex-col gap-1 border-t p-5 lg:border-t-0 lg:border-l'>
+					<Tabs selectedKey={language} onSelectionChange={(key) => setLanguage(String(key) as Language)} variant='secondary'>
+						<Tabs.ListContainer>
+							<Tabs.List aria-label='Request language'>
+								{languages.map((item) => (
+									<Tabs.Tab key={item.id} id={item.id}>
+										{item.label}
+										<Tabs.Indicator />
+									</Tabs.Tab>
+								))}
+							</Tabs.List>
+						</Tabs.ListContainer>
+					</Tabs>
+					<div className='min-w-0'>
+						<CodeBlock code={firstRequest(language, url)} language={selected.highlight} title={`Request · ${selected.label}`} />
+					</div>
+					<div className='min-w-0'>
+						<CodeBlock code={sampleResponse} language='json' title='Response · 200 OK' />
+					</div>
+				</div>
+			</Card>
 		</section>
 	);
 }
@@ -264,8 +259,9 @@ export default function ApiDocumentationPage() {
 					</Chip>
 					<div className='ms-auto flex shrink-0 items-center gap-2'>
 						{hidden && (
-							<Button size='sm' variant='ghost' className='hidden sm:inline-flex' onPress={() => setGettingStartedHidden(false)}>
-								Get started
+							<Button size='sm' variant='ghost' aria-label='Get started' onPress={() => setGettingStartedHidden(false)}>
+								<IconRocket size={16} aria-hidden='true' />
+								<span className='hidden sm:inline'>Get started</span>
 							</Button>
 						)}
 						<Link href='/' className='button button--secondary button--sm'>

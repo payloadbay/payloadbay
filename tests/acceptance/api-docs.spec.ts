@@ -36,7 +36,7 @@ test("U156a API reference renders using installation-local assets and specificat
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 	await page.screenshot({ path: test.info().outputPath("api-reference-mobile.png"), animations: "disabled" });
 	await writeFile(test.info().outputPath("api-reference-controls.txt"), controls);
-	const longHeading = page.getByRole("heading", { name: /^GET \/organizations\/\{organizationId\}\/protection/ });
+	const longHeading = page.getByRole("heading", { name: "Get organization request protection", exact: true });
 	await longHeading.scrollIntoViewIfNeeded();
 	const headingBounds = await longHeading.boundingBox();
 	expect(headingBounds!.x).toBeGreaterThanOrEqual(0);
@@ -77,7 +77,7 @@ test("U156b Scalar sends real scoped Bearer requests and rejects the same token 
 		await page.goto("/docs/api");
 		await page.getByRole("textbox", { name: "Bearer Token", exact: true }).fill(credential.secret);
 		await page.getByRole("complementary", { name: "Sidebar for Payload Bay API" }).getByRole("link", { name: "Projects", exact: true }).click();
-		await page.getByRole("complementary", { name: "Sidebar for Payload Bay API" }).getByRole("link", { name: "GET /projects HTTP Method: GET", exact: true }).click();
+		await page.getByRole("complementary", { name: "Sidebar for Payload Bay API" }).getByRole("link", { name: "List projects HTTP Method: GET", exact: true }).click();
 		await page.getByRole("button", { name: "Test Request (get /api/v1/projects)", exact: true }).click();
 
 		const send = async () => {

@@ -2,6 +2,7 @@ import { z } from "zod";
 import { apiRequestSchemas, versionedOperations } from "./api-request-schemas.ts";
 import { errorEnvelope } from "./api.ts";
 import { apiOperations } from "./api-operations.ts";
+import { apiSummaries } from "./api-summaries.ts";
 import { configuredInstallationSettingsSchema, installationHealthSchema } from "./installation.ts";
 import { auditPageSchema } from "./audit.ts";
 import { jobAdministrationSchema } from "./jobs.ts";
@@ -74,7 +75,7 @@ export function openApiDocument() {
 		const publicOperation = path === "/api/v1/bootstrap" || path === "/api/v1/invitations/token/{token}";
 		const operation: Operation = {
 			operationId: method + path.replace(/[^a-zA-Z0-9]+(.)?/g, (_, next: string | undefined) => next?.toUpperCase() ?? ""),
-			summary: `${method.toUpperCase()} ${path.slice(7)}`,
+			summary: apiSummaries[`${method} ${path}`] ?? `${method.toUpperCase()} ${path.slice(7)}`,
 			tags: [label],
 			security: publicOperation ? [] : resource === "runner" ? [{ runnerToken: [] }] : [{ apiToken: [] }, { session: [] }],
 			parameters: [...path.matchAll(/\{([^}]+)\}/g)].map((match) => ({
