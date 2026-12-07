@@ -25,3 +25,46 @@ export function useFeedbackToast(error: string, success: string = "", titles: { 
 		return () => toast.close(id);
 	}, [success, successTitle]);
 }
+
+type ToastAction = { label: string; onPress: () => void };
+
+/**
+ * Action feedback, per the messages table in docs/contributing/ui-ux-rules.md:
+ * results the page doesn't show, reversible actions (Undo) and failures
+ * (Try again). Field errors stay under their field instead.
+ */
+export const notify = {
+	/** A finished action whose result isn't visible on screen. Pass `undo` when it can be reversed. */
+	done(title: string, options: { description?: string; undo?: () => void; action?: ToastAction } = {}) {
+		const action = options.undo ? { label: "Undo", onPress: options.undo } : options.action;
+
+		return toast.success(title, {
+			description: options.description,
+			timeout: action ? 8000 : 4000,
+			actionProps: action
+				? {
+						children: action.label,
+						onPress: action.onPress,
+						size: "sm",
+						variant: "secondary",
+					}
+				: undefined,
+		});
+	},
+
+	/** A failed action: what failed, and Try again when retrying can help. */
+	failed(title: string, options: { description?: string; retry?: () => void } = {}) {
+		return toast.danger(title, {
+			description: options.description,
+			timeout: 10000,
+			actionProps: options.retry
+				? {
+						children: "Try again",
+						onPress: options.retry,
+						size: "sm",
+						variant: "secondary",
+					}
+				: undefined,
+		});
+	},
+};

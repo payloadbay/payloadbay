@@ -28,7 +28,7 @@ export function PageHeader({ eyebrow, title, description, meta, actions, breadcr
 				{description && <p className='text-muted mt-2'>{description}</p>}
 				{meta && <div className='mt-3 flex flex-wrap items-center gap-2'>{meta}</div>}
 			</div>
-			{actions && <div className='flex flex-wrap items-center gap-2'>{actions}</div>}
+			{actions && <div className='flex max-w-full flex-wrap items-center gap-2 [&_[role=tab]]:whitespace-nowrap'>{actions}</div>}
 		</header>
 	);
 }

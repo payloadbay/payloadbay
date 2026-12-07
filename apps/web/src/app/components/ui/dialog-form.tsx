@@ -92,17 +92,25 @@ function CreateScopeContent({ scope, onClose, onCreate, parents, parentLabel = "
 	const [parent, setParent] = useState(defaultParentId ?? parents?.[0]?.id ?? "");
 	const [name, setName] = useState("");
 	const [slug, setSlug] = useState("");
+	const [editingSlug, setEditingSlug] = useState(false);
+	const [nameError, setNameError] = useState("");
 
 	const formId = "create-" + scope;
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
+		if (!name.trim()) {
+			setNameError(`Enter a name for the ${scope}.`);
+
+			return;
+		}
+
 		setBusy(true);
 		try {
 			await onCreate({ parentId: parents ? parent : fixedParentId, name, slug });
 			onClose();
 		} catch (cause) {
-			toast.danger(`${scope[0]!.toUpperCase()}${scope.slice(1)} could not be created`, { description: cause instanceof Error ? cause.message : undefined, timeout: 8000 });
+			toast.danger(`Couldn't create the ${scope}`, { description: cause instanceof Error ? cause.message : undefined, timeout: 10000 });
 		} finally {
 			setBusy(false);
 		}
@@ -117,7 +125,7 @@ function CreateScopeContent({ scope, onClose, onCreate, parents, parentLabel = "
 			<Modal.Body>
 				<Form id={formId} onSubmit={submit} className='flex flex-col gap-4'>
 					{parents && (
-						<Select variant='secondary' fullWidth id={formId + "-parent"} aria-label={parentAriaLabel} isRequired value={parent} onChange={(key) => setParent(String(key ?? ""))}>
+						<Select variant='secondary' fullWidth id={formId + "-parent"} aria-label={parentAriaLabel} value={parent} onChange={(key) => setParent(String(key ?? ""))}>
 							<Label htmlFor={formId + "-parent"}>{parentLabel}</Label>
 							<Select.Trigger>
 								<Select.Value />
@@ -136,24 +144,35 @@ function CreateScopeContent({ scope, onClose, onCreate, parents, parentLabel = "
 						</Select>
 					)}
 					<TextField
-						isRequired
 						autoFocus
 						value={name}
+						isInvalid={Boolean(nameError)}
 						onChange={(next) => {
 							setName(next);
-							setSlug(slugify(next));
+							setNameError("");
+							if (!editingSlug) setSlug(slugify(next));
 						}}
 						maxLength={100}
 					>
 						<Label>{nameLabel}</Label>
 						<Input variant='secondary' />
-						<FieldError />
+						<FieldError>{nameError}</FieldError>
 					</TextField>
-					<TextField isRequired value={slug} onChange={setSlug} pattern='[a-z0-9][a-z0-9-]*' maxLength={63}>
-						<Label>Slug</Label>
-						<Input variant='secondary' />
-						<FieldError />
-					</TextField>
+					{editingSlug ? (
+						<TextField value={slug} onChange={setSlug} pattern='[a-z0-9][a-z0-9-]*' maxLength={63}>
+							<Label>URL slug</Label>
+							<Input variant='secondary' className='font-mono' />
+							<FieldError>Use lowercase letters, numbers and hyphens.</FieldError>
+						</TextField>
+					) : (
+						<p className='text-muted flex min-w-0 items-center gap-1 text-xs'>
+							<span className='shrink-0'>URL slug:</span>
+							<span className='text-foreground min-w-0 truncate font-mono'>{slug || "—"}</span>
+							<Button size='sm' variant='ghost' className='h-6 shrink-0 px-2' onPress={() => setEditingSlug(true)}>
+								Edit
+							</Button>
+						</p>
+					)}
 				</Form>
 			</Modal.Body>
 			<DialogFooter form={formId} busy={busy} submitLabel={`Create ${scope}`} onCancel={onClose} />

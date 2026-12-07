@@ -47,6 +47,10 @@ export type TrafficSnapshot = {
 		rejected: number;
 		deliveries: number;
 		executions: number;
+		responded?: number;
+		errored?: number;
+		delivered?: number;
+		failed?: number;
 	}[];
 	recent: {
 		id: string;
