@@ -18,7 +18,7 @@ export type RowMenuItem = {
 };
 
 type RowMenuProps = {
-	/** Names the row: "Actions for Clipify". */
+	/** Names the row: "Actions for Acme". */
 	label: string;
 	items: RowMenuItem[];
 	size?: "sm" | "md";

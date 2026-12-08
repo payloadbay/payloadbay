@@ -127,7 +127,7 @@ export function ScriptDestinations({ projectId, destinations, canEdit, onChanged
 							: undefined
 					}
 					mobile={(row) => ({ title: row.name, detail: row.is_default ? "Default for scripts" : "Scripts that name it" })}
-					empty={<EmptyState bare title='No script destinations' description='Add one if your route scripts send events by name.' icon={<IconCode />} />}
+					empty={<EmptyState bare title='No script destinations' icon={<IconCode />} />}
 				/>
 			</Card.Content>
 			{editing && (

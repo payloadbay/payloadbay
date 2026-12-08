@@ -101,7 +101,7 @@ export default function WorkspacesPage() {
 							}
 						/>
 					) : (
-						<EmptyState title='No workspaces shared with you' description='Ask an organization admin to add you to a workspace.' icon={<IconStack2 aria-hidden='true' />} />
+						<EmptyState title='No workspaces shared with you' icon={<IconStack2 aria-hidden='true' />} />
 					)
 				}
 			/>

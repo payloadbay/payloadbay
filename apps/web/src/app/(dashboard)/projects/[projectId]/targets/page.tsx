@@ -96,14 +96,14 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 
 	if (loading)
 		return (
-			<Page title='Destinations' description='Where your routes send events. A destination tries its targets in priority order and retries until one accepts.'>
+			<Page title='Destinations'>
 				<ListSkeleton label='Loading destinations…' rows={3} />
 			</Page>
 		);
 	if (failure?.forbidden)
 		return (
 			<Page title='Destinations'>
-				<NoAccessState title="You can't view destinations" description='Ask a project admin for access to this project.' />
+				<NoAccessState title="You can't view destinations" />
 			</Page>
 		);
 	if (failure || !project) return <ErrorState size='page' title="Couldn't load destinations" description={failure?.message} onRetry={() => void load()} />;
@@ -208,7 +208,6 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 					<BentoGrid.Item>
 						<EmptyState
 							title='No destinations yet'
-							description='A destination holds the URLs or Runners that receive your events.'
 							icon={<IconTarget />}
 							action={
 								canEdit && (
@@ -430,7 +429,6 @@ function DestinationCard({ projectId, destination, routes, canEdit, onAddTarget,
 					<EmptyState
 						bare
 						title='No targets yet'
-						description='Add the URL or Runner that should receive events.'
 						icon={<IconTarget />}
 						action={
 							canEdit && (

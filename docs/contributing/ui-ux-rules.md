@@ -89,7 +89,7 @@ The single most common mistake was large message boxes pushed into the page, whi
 **Do**
 
 - Write one-line descriptions. Say what the user can do or what happened.
-- Use the resource's name instead of a generic word ("Clipify", not "this resource").
+- Use the resource's name instead of a generic word ("Acme", not "this resource").
 - Use the same name for a thing everywhere: page title, sidebar item, button and link. Use "New <thing>" for the button and the dialog title.
 - Mark optional fields as optional. Leave required fields unmarked.
 - Put technical detail in `docs/` and link to it where it helps.
@@ -158,7 +158,7 @@ The single most common mistake was large message boxes pushed into the page, whi
 - Save single settings (a switch, an inline role select) immediately, with a toast that offers Undo.
 - Present choices with consequences (HTTP vs Runner, failover vs send to all, replay version) as option cards with a one-line outcome. Default to the safest option.
 - Show a secret once, with Copy and an "I saved this key" confirmation.
-- Put destructive actions at the bottom of the ⋯ menu, in danger color. Open a confirm dialog that names the object and the consequence ("Deletes Creem (test) and its 1,301 events"). Ask to type the name only for an organization or project.
+- Put destructive actions at the bottom of the ⋯ menu, in danger color. Open a confirm dialog that names the object and the consequence ("Deletes Example project and its 1,301 events"). Ask to type the name only for an organization or project.
 - When a delete is blocked, say why and how to fix it.
 
 **Don't**

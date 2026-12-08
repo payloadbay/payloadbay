@@ -19,7 +19,9 @@ export type DashboardState = {
 	fail: (cause: unknown) => void;
 };
 
-const Context = createContext<DashboardState | null>(null);
+/** Exported so component tests can provide a dashboard without the shell. */
+export const DashboardContext = createContext<DashboardState | null>(null);
+const Context = DashboardContext;
 
 export function useDashboard() {
 	const state = useContext(Context);

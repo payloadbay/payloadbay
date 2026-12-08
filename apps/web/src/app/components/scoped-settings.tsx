@@ -27,7 +27,7 @@ const scopePaths: Record<Exclude<SettingsScopeType, "endpoint" | "instance">, st
 
 /** The scope's base URL; settings pages append their own segment ("/members"). */
 export function scopeHref(type: SettingsScopeType, id: string, projectId?: string) {
-	if (type === "instance") return "/admin";
+	if (type === "instance") return "/organizations";
 	if (type === "endpoint") return projectId ? `/projects/${projectId}/routes/${id}` : "#";
 
 	return scopePaths[type] + id;
@@ -56,7 +56,7 @@ export function useScopeLineage(type: SettingsScopeType, id: string, options: { 
 				type,
 				id,
 				name: "Payload Bay",
-				href: "/admin",
+				href: "/organizations",
 			},
 		];
 
