@@ -20,23 +20,6 @@ export const runnerCompletion = z
 	})
 	.strict();
 
-const runnerTargetKey = z.string().regex(/^[a-z0-9_-]{1,64}$/);
-
-/**
- * A claim body. `targets` names the keys this Runner serves; Core hands out only deliveries of bound targets with
- * those keys. A Runner that serves one target may send no body at all.
- */
-export const runnerClaim = z
-	.object({
-		targets: z
-			.array(runnerTargetKey)
-			.min(1)
-			.max(64)
-			.refine((keys) => new Set(keys).size === keys.length, "List each target key once"),
-	})
-	.partial()
-	.strict();
-
 /** Runner targets to bind to a project credential, by target ID. */
 export const runnerCredentialTargetsInput = z
 	.object({

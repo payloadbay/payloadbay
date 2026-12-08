@@ -2,7 +2,7 @@ import { ingressPolicyUpdate, protectionTestInput } from "./ingress-policy.ts";
 import { installationUpdateInput } from "./installation.ts";
 import { snoozeNotificationInput } from "./notifications.ts";
 import { z } from "zod";
-import { runnerClaim, runnerCompletion, runnerCredentialTargetsInput } from "./runner.ts";
+import { runnerCompletion, runnerCredentialTargetsInput } from "./runner.ts";
 import { resourceInput, tokenCreationInput, grantInput } from "./resources.ts";
 import { destinationInput } from "./destinations.ts";
 import { forwardEndpointInput, targetGroupInput, targetGroupUpdateInput, targetInput, targetUpdateInput } from "./forwarding.ts";
@@ -15,7 +15,6 @@ import { bootstrapInput, emailPreviewInput, draftInput, publicationInput, activa
 
 /** The same validators used by HTTP handlers; no copied documentation shapes. */
 export const apiRequestSchemas: Record<string, z.ZodType> = {
-	"post /api/v1/runner/claim": runnerClaim,
 	"post /api/v1/runner/deliveries/{deliveryId}/complete": runnerCompletion,
 	"post /api/v1/projects/{projectId}/runner-credentials": runnerCredentialTargetsInput,
 	"post /api/v1/runner-credentials/{credentialId}/targets": runnerCredentialTargetsInput,

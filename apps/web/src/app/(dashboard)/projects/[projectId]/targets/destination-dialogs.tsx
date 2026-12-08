@@ -18,8 +18,6 @@ import { describeAction, describeCondition, lowerFirst, type RoutingAction, type
 
 export const runnerGuideUrl = "https://github.com/payloadbay/payloadbay/blob/master/docs/runner/forwarding-target.md";
 
-const runnerKeyPattern = /^[a-z0-9_-]{1,64}$/;
-
 export function failureMessage(cause: unknown, fallback: string) {
 	return cause instanceof Error ? cause.message : fallback;
 }
@@ -188,10 +186,8 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 	const [checkEvery, setCheckEvery] = useState(target?.healthIntervalSeconds ?? 15);
 	const [healthTimeout, setHealthTimeout] = useState((target?.healthTimeoutMs ?? 5000) / 1000);
 	const [deliveryTimeout, setDeliveryTimeout] = useState((target?.deliveryTimeoutMs ?? 15000) / 1000);
-	const [runnerKey, setRunnerKey] = useState(target?.runner?.key ?? "");
 	const [errors, setErrors] = useState<{
 		name?: string;
-		runnerKey?: string;
 		deliveryUrl?: string;
 		healthUrl?: string;
 		deliveryHeaders?: string;
@@ -205,7 +201,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 	function validate() {
 		const next: typeof errors = {};
 		if (!name.trim()) next.name = "Enter a name.";
-		if (!http && runnerKey && !runnerKeyPattern.test(runnerKey)) next.runnerKey = "Use up to 64 lowercase letters, digits, - or _.";
+		if (!http && deliveryUrl && !isHttpUrl(deliveryUrl)) next.deliveryUrl = "Enter a URL that starts with http:// or https://.";
 
 		if (http) {
 			if (!isHttpUrl(deliveryUrl)) next.deliveryUrl = "Enter a URL that starts with http:// or https://.";
@@ -231,7 +227,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 		try {
 			const common = { name: name.trim(), enabled: target?.enabled ?? true };
 			let json: Record<string, unknown> = common;
-			if (!http && (runnerKey || target?.runner?.key)) json = { ...common, runnerKey: runnerKey || null };
+			if (!http && (deliveryUrl || target?.deliveryUrl)) json = { ...common, deliveryUrl: deliveryUrl || null };
 			if (http) {
 				const delivery = parseHeaderLines(deliveryHeaders).headers;
 				const health = parseHeaderLines(healthHeaders).headers;
@@ -267,8 +263,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 			onSaved(saved, token);
 		} catch (cause) {
 			if (cause instanceof ApiFailure && cause.code === "name_conflict") setErrors({ name: "A target with this name already exists in this destination." });
-			else if (cause instanceof ApiFailure && cause.code === "runner_key_conflict") setErrors({ runnerKey: "Another Runner target in this project uses this key." });
-			else if (cause instanceof ApiFailure && cause.code === "runner_key_required") setErrors({ runnerKey: "This target shares its Runner with other targets, so it needs a key." });
+			else if (cause instanceof ApiFailure && cause.code === "runner_url_required") setErrors({ deliveryUrl: "This target shares its Runner with other targets, so it needs a local URL." });
 			else notify.failed("Couldn't save the target", { description: failureMessage(cause, "Try again.") });
 		} finally {
 			setBusy(false);
@@ -316,17 +311,17 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 					</TextField>
 					{!http && (
 						<TextField
-							value={runnerKey}
-							isInvalid={Boolean(errors.runnerKey)}
+							value={deliveryUrl}
+							isInvalid={Boolean(errors.deliveryUrl)}
 							onChange={(next) => {
-								setRunnerKey(next.trim().toLowerCase());
-								setErrors((current) => ({ ...current, runnerKey: undefined }));
+								setDeliveryUrl(next.trim());
+								setErrors((current) => ({ ...current, deliveryUrl: undefined }));
 							}}
-							maxLength={64}
+							maxLength={2048}
 						>
-							<Label>Runner key (optional)</Label>
-							<Input variant='secondary' placeholder='stripe' />
-							{errors.runnerKey ? <FieldError>{errors.runnerKey}</FieldError> : <Description>Lets one Runner serve several targets, each to its own local route.</Description>}
+							<Label>Local URL</Label>
+							<Input variant='secondary' placeholder='http://localhost:3000/webhooks' />
+							{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>Where the Runner sends events, as seen from the machine it runs on. Leave it empty to use PAYLOADBAY_RUNNER_TARGET on that machine.</Description>}
 						</TextField>
 					)}
 					{http && (
@@ -437,9 +432,11 @@ function HeaderField({ label, saved, value, error, onChange, clear, onClear }: H
 
 // Runner connection
 
-/** The start commands from the Runner guide, with this installation's address filled in. */
-/** Start commands. With keys, one Runner serves each key from its own local route. */
-function RunnerCommands({ token, keys = [] }: { token?: string; keys?: string[] }) {
+/**
+ * Start commands. A target with a local URL tells the Runner where to send; only a target without one needs the
+ * Runner's own `PAYLOADBAY_RUNNER_TARGET`.
+ */
+function RunnerCommands({ token, localUrlSet = false }: { token?: string; localUrlSet?: boolean }) {
 	const [origin, setOrigin] = useState("https://payloadbay.example");
 
 	useEffect(() => {
@@ -447,8 +444,8 @@ function RunnerCommands({ token, keys = [] }: { token?: string; keys?: string[] 
 		setOrigin(window.location.origin);
 	}, []);
 
-	const routes = keys.length ? ["export PAYLOADBAY_RUNNER_BASE_URL=http://localhost:3000", ...keys.map((key) => `export PAYLOADBAY_RUNNER_TARGET_${key.toUpperCase()}=/webhooks/${key}`)] : ["export PAYLOADBAY_RUNNER_TARGET=http://localhost:3000/webhooks"];
-	const code = ["# point it at your local app", "export PAYLOADBAY_URL=" + origin, ...routes, "export PAYLOADBAY_RUNNER_TOKEN=" + (token ? "<token above>" : "<your Runner token>"), "node src/cli.mjs"].join("\n");
+	const routes = localUrlSet ? [] : ["# point it at your local app", "export PAYLOADBAY_RUNNER_TARGET=http://localhost:3000/webhooks"];
+	const code = [...routes, "export PAYLOADBAY_URL=" + origin, "export PAYLOADBAY_RUNNER_TOKEN=" + (token ? "<token above>" : "<your Runner token>"), "node src/cli.mjs"].join("\n");
 
 	return (
 		<div className='flex min-w-0 flex-col gap-2'>
@@ -508,7 +505,7 @@ type RunnerTokenDialogProps = {
 export function RunnerTokenDialog({ target, token, onClose }: RunnerTokenDialogProps) {
 	return (
 		<SecretRevealDialog isOpen title={`Connect ${target.name}`} label='Runner token' secret={token} onClose={onClose}>
-			<RunnerCommands token={token} keys={target.runner?.key ? [target.runner.key] : []} />
+			<RunnerCommands token={token} localUrlSet={Boolean(target.deliveryUrl)} />
 			<RunnerWaiting target={target} />
 		</SecretRevealDialog>
 	);
@@ -547,14 +544,14 @@ export function RunnerDialog({ target, sharedWith = [], onClose, onToken, onRevo
 					<span className='text-muted'>Status</span>
 					{hasCredential ? <StatusChip domain='runner' status={target.runner?.state} dot /> : <span>No token yet</span>}
 				</div>
-				{target.runner?.key && (
+				{target.deliveryUrl && (
 					<div className='flex flex-wrap items-center gap-2 text-sm'>
-						<span className='text-muted'>Runner key</span>
-						<code>{target.runner.key}</code>
+						<span className='text-muted'>Local URL</span>
+						<code className='wrap-anywhere'>{target.deliveryUrl}</code>
 					</div>
 				)}
 				<p className='text-muted text-sm'>{sharedWith.length ? `This target shares its Runner with ${sharedWith.map((item) => item.name).join(", ")}. A new token here gives it a Runner of its own; the others keep theirs.` : hasCredential ? "A new token disconnects the Runner that uses the current one." : "Create a token to connect a Runner to this target."}</p>
-				<RunnerCommands keys={sharedWith.length && target.runner?.key ? [target.runner.key, ...sharedWith.flatMap((item) => (item.runner?.key ? [item.runner.key] : []))] : []} />
+				<RunnerCommands localUrlSet={Boolean(target.deliveryUrl)} />
 				{hasCredential && (
 					<div>
 						<Button variant='danger-soft' size='sm' onPress={onRevoke}>
@@ -570,7 +567,7 @@ export function RunnerDialog({ target, sharedWith = [], onClose, onToken, onRevo
 
 // One Runner for several targets
 
-type RunnerCredential = { id: string; createdAt: string; targets: { id: string; name: string; runnerKey: string | null }[] };
+type RunnerCredential = { id: string; createdAt: string; targets: { id: string; name: string; deliveryUrl: string | null }[] };
 
 type SharedRunnerDialogProps = {
 	projectId: string;
@@ -582,7 +579,7 @@ type SharedRunnerDialogProps = {
 
 /**
  * Tokens that serve several Runner targets from one Runner: create one, add or remove targets without a new token,
- * or revoke it. Each target needs a Runner key so the Runner can route its events locally.
+ * or revoke it. Each target needs a local URL, which tells the Runner where to send its events.
  */
 export function SharedRunnerDialog({ projectId, targets, onClose, onChanged }: SharedRunnerDialogProps) {
 	const [credentials, setCredentials] = useState<RunnerCredential[] | null>(null);
@@ -590,7 +587,7 @@ export function SharedRunnerDialog({ projectId, targets, onClose, onChanged }: S
 	const [adding, setAdding] = useState<{ credentialId: string; ids: string[] } | null>(null);
 	const [revoking, setRevoking] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
-	const [created, setCreated] = useState<{ token: string; keys: string[] } | null>(null);
+	const [created, setCreated] = useState<string | null>(null);
 
 	const bound = new Set((credentials ?? []).flatMap((credential) => credential.targets.map((target) => target.id)));
 	const free = targets.filter((target) => !bound.has(target.id));
@@ -623,11 +620,10 @@ export function SharedRunnerDialog({ projectId, targets, onClose, onChanged }: S
 	}
 
 	async function create() {
-		const keys = targets.filter((target) => chosen.includes(target.id)).flatMap((target) => (target.runner?.key ? [target.runner.key] : []));
 		await run(async () => {
 			const result = await api<{ token: string }>("/projects/" + projectId + "/runner-credentials", { method: "POST", json: { targetIds: chosen } });
 			setChosen([]);
-			setCreated({ token: result.token, keys });
+			setCreated(result.token);
 		}, "Couldn't create the token");
 	}
 
@@ -637,13 +633,13 @@ export function SharedRunnerDialog({ projectId, targets, onClose, onChanged }: S
 				isOpen
 				title='Connect your Runner'
 				label='Runner token'
-				secret={created.token}
+				secret={created}
 				onClose={() => {
 					setCreated(null);
 					onClose();
 				}}
 			>
-				<RunnerCommands token={created.token} keys={created.keys} />
+				<RunnerCommands token={created} localUrlSet />
 			</SecretRevealDialog>
 		);
 
@@ -651,13 +647,13 @@ export function SharedRunnerDialog({ projectId, targets, onClose, onChanged }: S
 		<CheckboxGroup value={selected} onChange={onChange} isDisabled={busy}>
 			<Label>{label}</Label>
 			{free.map((target) => (
-				<Checkbox key={target.id} value={target.id} isDisabled={!target.runner?.key}>
+				<Checkbox key={target.id} value={target.id} isDisabled={!target.deliveryUrl}>
 					<Checkbox.Control>
 						<Checkbox.Indicator />
 					</Checkbox.Control>
 					<Checkbox.Content>
 						<Label>{target.name}</Label>
-						<Description>{target.runner?.key ? "Runner key " + target.runner.key : "Give this target a Runner key first."}</Description>
+						<Description className='wrap-anywhere'>{target.deliveryUrl ?? "Give this target a local URL first."}</Description>
 					</Checkbox.Content>
 				</Checkbox>
 			))}
@@ -677,7 +673,7 @@ export function SharedRunnerDialog({ projectId, targets, onClose, onChanged }: S
 								{credential.targets.map((target) => (
 									<li key={target.id} className='bg-surface-secondary flex items-center gap-1 rounded-lg px-2 py-1 text-sm'>
 										{target.name}
-										{target.runnerKey && <span className='text-muted'>· {target.runnerKey}</span>}
+										{target.deliveryUrl && <span className='text-muted wrap-anywhere'>· {target.deliveryUrl}</span>}
 										{credential.targets.length > 1 && (
 											<Button isIconOnly size='sm' variant='ghost' aria-label={"Remove " + target.name + " from this token"} isDisabled={busy} onPress={() => void run(() => api("/runner-credentials/" + credential.id + "/targets/" + target.id, { method: "DELETE" }), "Couldn't remove the target")}>
 												<IconX size={14} aria-hidden='true' />

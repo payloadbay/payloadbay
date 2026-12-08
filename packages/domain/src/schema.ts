@@ -326,7 +326,8 @@ export const targetGroup = domain.table(
 
 /**
  * One delivery destination of a target group. An HTTP target carries delivery and health URLs and is probed by the
- * prober. A Runner target has no URL: the Runner is the connection, and its health is derived from Runner polling.
+ * prober. A Runner target may carry a delivery URL, the local address its Runner sends to, and has no health URL: the
+ * Runner is the connection, and its health is derived from Runner polling.
  * Headers are encrypted with the instance key.
  */
 export const target = domain.table(
@@ -346,7 +347,6 @@ export const target = domain.table(
 		healthHeaders: bytes("health_headers"),
 		runnerSeenAt: time("runner_seen_at"),
 		runnerHoldUntil: time("runner_hold_until"),
-		runnerKey: text("runner_key"),
 		healthIntervalSeconds: integer("health_interval_seconds").notNull().default(15),
 		healthTimeoutMs: integer("health_timeout_ms").notNull().default(5000),
 		deliveryTimeoutMs: integer("delivery_timeout_ms").notNull().default(15000),
@@ -367,7 +367,6 @@ export const target = domain.table(
 			.where(sql`${t.enabled}`),
 		check("target_kind", sql`${t.kind} IN ('http','runner')`),
 		check("target_urls", sql`${t.kind}='runner' OR (${t.deliveryUrl} IS NOT NULL AND ${t.healthUrl} IS NOT NULL)`),
-		check("target_runner_key", sql`${t.runnerKey} IS NULL OR (${t.kind}='runner' AND ${t.runnerKey} ~ '^[a-z0-9_-]{1,64}$')`),
 		check("target_interval", sql`${t.healthIntervalSeconds} BETWEEN 2 AND 3600`),
 		check("target_health_timeout", sql`${t.healthTimeoutMs} BETWEEN 200 AND 30000`),
 		check("target_delivery_timeout", sql`${t.deliveryTimeoutMs} BETWEEN 1000 AND 60000`),

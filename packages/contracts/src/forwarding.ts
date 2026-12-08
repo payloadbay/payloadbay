@@ -57,28 +57,23 @@ export const httpTargetInput = z
 	.strict();
 
 /**
- * How a Runner tells its targets apart: the Runner maps each key to a local route from its own environment
- * (`PAYLOADBAY_RUNNER_TARGET_<KEY>`), so Core never stores or sends a local address. Unique within a project.
- */
-export const runnerKey = z.string().regex(/^[a-z0-9_-]{1,64}$/);
-
-/**
- * A private receiver reached through a Runner. It has no URL: the Runner holds the local address, and the target is
- * healthy while that Runner is connected. `healthIntervalSeconds` is how long the target is held out of rotation after
+ * A private receiver reached through a Runner. `deliveryUrl` is the local address the Runner sends to, as the Runner
+ * sees it (for example `http://app:3000/webhooks/stripe` inside a compose network); without one the Runner uses its own
+ * `PAYLOADBAY_RUNNER_TARGET`. There is no health URL: the target is healthy while its Runner is connected. `healthIntervalSeconds` is how long the target is held out of rotation after
  * a failed delivery.
  */
 export const runnerTargetInput = z
 	.object({
 		...targetCommon,
 		kind: z.literal("runner"),
-		runnerKey: runnerKey.nullable().optional(),
+		deliveryUrl: url.nullable().optional(),
 	})
 	.strict();
 
 export const targetInput = z.union([httpTargetInput, runnerTargetInput]);
 
-/** The kind of a target cannot change; a Runner target accepts only the fields it has. */
-export const targetUpdateInput = httpTargetInput.omit({ kind: true }).extend({ runnerKey: runnerKey.nullable() }).partial();
+/** The kind of a target cannot change; a Runner target accepts only the fields it has, and `null` clears its local URL. */
+export const targetUpdateInput = httpTargetInput.omit({ kind: true }).extend({ deliveryUrl: url.nullable() }).partial();
 
 export const forwardEndpointInput = z
 	.object({

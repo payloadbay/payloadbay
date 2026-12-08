@@ -25,8 +25,6 @@ export type Target = {
 	healthTimeoutMs: number;
 	deliveryTimeoutMs: number;
 	runner?: {
-		/** How a Runner serving several targets tells this one apart; null until set. */
-		key: string | null;
 		hasCredential: boolean;
 		/** The token's credential; targets sharing one Runner share it. */
 		credentialId: string | null;

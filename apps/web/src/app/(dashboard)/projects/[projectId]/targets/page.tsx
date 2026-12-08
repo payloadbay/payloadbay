@@ -672,7 +672,14 @@ function TargetIdentity({ target, receiving }: { target: Target; receiving: bool
 			<span className='text-muted flex min-w-0 items-center gap-1.5 text-xs'>
 				{target.kind === "runner" ? <IconPlugConnected size={14} aria-hidden='true' className='shrink-0' /> : <IconWorld size={14} aria-hidden='true' className='shrink-0' />}
 				{target.kind === "runner" ? (
-					<span className='truncate'>Runner · forwards to localhost on that machine</span>
+					target.deliveryUrl ? (
+						<>
+							<span className='shrink-0'>Runner ·</span>
+							<CopyableValue value={target.deliveryUrl} label='Local URL' tail={16} className='flex-1' />
+						</>
+					) : (
+						<span className='truncate'>Runner · forwards to localhost on that machine</span>
+					)
 				) : (
 					<>
 						<span className='shrink-0'>HTTP ·</span>

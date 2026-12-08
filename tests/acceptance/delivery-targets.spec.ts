@@ -363,7 +363,7 @@ test("DT08 the event inspector shows which rule matched and which targets were c
 	await expect(replay.getByRole("switch", { name: /Pick targets again with current routing rules/ })).not.toBeChecked();
 });
 
-test("DT09 Runner targets get keys and share one Runner token, with a start command per key", async ({ page }) => {
+test("DT09 Runner targets get a local URL in the dashboard and share one Runner token without target variables", async ({ page }) => {
 	const projectId = await seedProject(page);
 	const seeded = await seedGroup(page, projectId);
 	const headers = commandHeaders();
@@ -372,19 +372,26 @@ test("DT09 Runner targets get keys and share one Runner token, with a start comm
 		data: {
 			kind: "runner",
 			name: "Payments box",
-			runnerKey: "creem",
+			deliveryUrl: "http://app:3000/payment/creem",
 			position: 3,
 		},
 	});
 	expect(second.status()).toBe(200);
 	await page.goto("/projects/" + projectId + "/targets");
 
+	await page.getByRole("button", { name: "Share one Runner" }).click();
+	const before = page.getByRole("dialog", { name: "Share one Runner" });
+	await expect(before.getByText("Give this target a local URL first.")).toBeVisible();
+	await expect(before.getByRole("checkbox", { name: /Office laptop/ })).toBeDisabled();
+	await before.getByRole("button", { name: "Close", exact: true }).last().click();
+	await expect(before).toHaveCount(0);
+
 	await chooseAction(page, "Office laptop", /^Edit target/);
 	const edit = page.getByRole("dialog", { name: "Edit target" });
-	await edit.getByLabel("Runner key (optional)").fill("creem");
+	await edit.getByLabel("Local URL").fill("ftp://app/hook");
 	await edit.getByRole("button", { name: "Save target" }).click();
-	await expect(edit.getByText("Another Runner target in this project uses this key.")).toBeVisible();
-	await edit.getByLabel("Runner key (optional)").fill("stripe");
+	await expect(edit.getByText("Enter a URL that starts with http:// or https://.")).toBeVisible();
+	await edit.getByLabel("Local URL").fill("http://app:3000/payment/stripe");
 	await edit.getByRole("button", { name: "Save target" }).click();
 	await expect(edit).toHaveCount(0);
 
@@ -396,17 +403,18 @@ test("DT09 Runner targets get keys and share one Runner token, with a start comm
 	await expect(share.getByRole("checkbox", { name: /Payments box/ })).toBeChecked();
 	await share.getByRole("button", { name: "Create token" }).click();
 	const token = page.getByRole("dialog", { name: "Connect your Runner" });
-	await expect(token).toContainText("PAYLOADBAY_RUNNER_TARGET_STRIPE=/webhooks/stripe");
-	await expect(token).toContainText("PAYLOADBAY_RUNNER_TARGET_CREEM=/webhooks/creem");
+	await expect(token).toContainText("PAYLOADBAY_RUNNER_TOKEN");
+	await expect(token).not.toContainText("PAYLOADBAY_RUNNER_TARGET");
 	await token.getByRole("button", { name: "I saved this runner token", exact: true }).click();
 
 	const credentials = await (await page.request.get("/api/v1/projects/" + projectId + "/runner-credentials")).json();
 	expect(credentials.credentials).toHaveLength(1);
-	expect(credentials.credentials[0].targets.map((target: { runnerKey: string }) => target.runnerKey).sort()).toEqual(["creem", "stripe"]);
+	expect(credentials.credentials[0].targets.map((target: { deliveryUrl: string }) => target.deliveryUrl).sort()).toEqual(["http://app:3000/payment/creem", "http://app:3000/payment/stripe"]);
 
 	await chooseAction(page, "Office laptop", /^Connection steps/);
 	const steps = page.getByRole("dialog", { name: "Runner for Office laptop" });
 	await expect(steps).toContainText("shares its Runner with Payments box");
+	await expect(steps).toContainText("http://app:3000/payment/stripe");
 	await steps.getByRole("button", { name: "Disconnect this target" }).click();
 	await page.getByRole("alertdialog", { name: "Disconnect Office laptop from its Runner?" }).getByRole("button", { name: "Disconnect target" }).click();
 	await expect.poll(async () => (await (await page.request.get("/api/v1/projects/" + projectId + "/runner-credentials")).json()).credentials[0].targets.length).toBe(1);

@@ -191,12 +191,15 @@ authorization header), `position` (priority, lowest first), `healthIntervalSecon
 are encrypted at rest and never returned; responses only say whether headers
 exist. Changing a health check marks the target unhealthy until it passes again.
 
-A Runner target (`"kind": "runner"`) has no URLs and no health check to configure.
-It takes `name`, `position`, `enabled`, `deliveryHeaders`, `deliveryTimeoutMs` and
-`healthIntervalSeconds`, which for this kind is how long the target stays out of
+A Runner target (`"kind": "runner"`) has no health check to configure. It takes
+`name`, `position`, `enabled`, an optional `deliveryUrl` (its local URL, the address
+its Runner sends to as the Runner's host sees it; `null` removes it),
+`deliveryHeaders`, `deliveryTimeoutMs` and `healthIntervalSeconds`, which for this kind is how long the target stays out of
 rotation after a failed delivery. Its health is derived from whether its Runner is
 connected; every target in `GET` responses carries its `kind`, and a Runner target
-adds `runner.state`, `runner.lastSeenAt`, `runner.hasCredential`, `runner.credentialId` and `runner.key` (its Runner key, settable as `runnerKey`). See
+adds `runner.state`, `runner.lastSeenAt`, `runner.hasCredential` and
+`runner.credentialId`. Only the status of a Runner target's response is kept, never
+its body. See
 [Runner as a forwarding target](runner/forwarding-target.md).
 
 **Ingress.** The request body bytes and headers are stored in one transaction

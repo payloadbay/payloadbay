@@ -33,7 +33,7 @@ export type HttpTargetInput = CommonTargetInput & {
 	healthTimeoutMs?: number;
 };
 
-export type RunnerTargetInput = CommonTargetInput & { kind: "runner"; runnerKey?: string | null };
+export type RunnerTargetInput = CommonTargetInput & { kind: "runner"; deliveryUrl?: string | null };
 
 export type TargetInput = HttpTargetInput | RunnerTargetInput;
 
@@ -148,7 +148,6 @@ function targetView(row: Record<string, unknown>) {
 		...(runner
 			? {
 					runner: {
-						key: (row.runner_key as string | null) ?? null,
 						hasCredential: row.runner_credential_id !== null,
 						credentialId: (row.runner_credential_id as string | null) ?? null,
 						state: state as "never_connected" | "connected" | "disconnected" | "delivery_failed",
@@ -165,22 +164,6 @@ function targetView(row: Record<string, unknown>) {
 			changedAt: (row.health_changed_at as Date).toISOString(),
 		},
 	};
-}
-
-const runnerKeyPattern = /^[a-z0-9_-]{1,64}$/;
-
-/**
- * Check a Runner key and reserve it in the project. Keys are unique per project, so one credential's keys never
- * collide; a transaction-scoped advisory lock serializes concurrent writers of the same project.
- */
-async function reserveRunnerKey(db: PoolClient, projectId: string, key: string | null, targetId?: string) {
-	if (key === null) return null;
-	if (typeof key !== "string" || !runnerKeyPattern.test(key)) throw new AppError("invalid_input", 400, "A Runner key uses 1 to 64 lowercase letters, digits, - or _");
-	await db.query("SELECT pg_advisory_xact_lock(hashtextextended('runner_key:'||$1::text,0))", [projectId]);
-	const taken = await db.query("SELECT 1 FROM payloadbay.target t JOIN payloadbay.target_group g ON g.id=t.group_id WHERE g.project_id=$1 AND t.runner_key=$2 AND ($3::uuid IS NULL OR t.id<>$3)", [projectId, key, targetId ?? null]);
-	if (taken.rowCount) throw new AppError("runner_key_conflict", 409, "Another Runner target in this project already uses this key");
-
-	return key;
 }
 
 async function loadTarget(db: Pool | PoolClient, targetId: string) {
@@ -301,9 +284,9 @@ export async function addTarget(pool: Pool, actor: Actor, encryptionKey: string,
 	const kind = input.kind ?? "http";
 	if (kind !== "http" && kind !== "runner") throw new AppError("invalid_target", 400, "Provide a supported target kind");
 	const http = kind === "http" ? (input as HttpTargetInput) : undefined;
-	if (kind === "runner" && ["deliveryUrl", "healthUrl", "healthHeaders", "healthTimeoutMs"].some((field) => field in input)) throw new AppError("invalid_target", 400, "A Runner target has no URLs; the Runner chooses the local address");
-	if (kind === "http" && "runnerKey" in input) throw new AppError("invalid_target", 400, "Only a Runner target has a Runner key");
-	const deliveryUrl = http ? httpUrl(http.deliveryUrl, "delivery") : null;
+	if (kind === "runner" && ["healthUrl", "healthHeaders", "healthTimeoutMs"].some((field) => field in input)) throw new AppError("invalid_target", 400, "A Runner target has no health check; it is healthy while its Runner is connected");
+	const runnerUrl = kind === "runner" ? (input as RunnerTargetInput).deliveryUrl : undefined;
+	const deliveryUrl = http ? httpUrl(http.deliveryUrl, "delivery") : runnerUrl ? httpUrl(runnerUrl, "local") : null;
 	const healthUrl = http ? httpUrl(http.healthUrl, "health check") : null;
 	const delivery = headerMap(input.deliveryHeaders);
 	const health = headerMap(http?.healthHeaders);
@@ -316,12 +299,11 @@ export async function addTarget(pool: Pool, actor: Actor, encryptionKey: string,
 		await db.query("SELECT id FROM payloadbay.target_group WHERE id=$1 FOR UPDATE", [groupId]);
 		const position = input.position ?? ((await db.query("SELECT COALESCE(max(position),0)+1 AS next FROM payloadbay.target WHERE group_id=$1", [groupId])).rows[0].next as number);
 		if (!Number.isInteger(position) || position < 1 || position > 1000) throw new AppError("invalid_input", 400, "Position must be a whole number from 1 to 1000");
-		const runnerKey = kind === "runner" ? await reserveRunnerKey(db, group.project_id, (input as RunnerTargetInput).runnerKey ?? null) : null;
 		const row = (
 			await db.query(
-				`INSERT INTO payloadbay.target(group_id,name,kind,position,enabled,delivery_url,delivery_headers,health_url,health_headers,health_interval_seconds,health_timeout_ms,delivery_timeout_ms,runner_key)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING id`,
-				[groupId, input.name.trim(), kind, position, input.enabled ?? true, deliveryUrl, delivery && encryptPrivate(delivery, encryptionKey), healthUrl, health && encryptPrivate(health, encryptionKey), interval, healthTimeout, deliveryTimeout, runnerKey],
+				`INSERT INTO payloadbay.target(group_id,name,kind,position,enabled,delivery_url,delivery_headers,health_url,health_headers,health_interval_seconds,health_timeout_ms,delivery_timeout_ms)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+				[groupId, input.name.trim(), kind, position, input.enabled ?? true, deliveryUrl, delivery && encryptPrivate(delivery, encryptionKey), healthUrl, health && encryptPrivate(health, encryptionKey), interval, healthTimeout, deliveryTimeout],
 			)
 		).rows[0];
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target.created',$3)", [actor.userId, group.project_id, row.id]);
@@ -333,19 +315,18 @@ export async function addTarget(pool: Pool, actor: Actor, encryptionKey: string,
 	});
 }
 
-export async function updateTarget(pool: Pool, actor: Actor, encryptionKey: string, targetId: string, input: Partial<Omit<HttpTargetInput, "kind">> & { runnerKey?: string | null }) {
+export async function updateTarget(pool: Pool, actor: Actor, encryptionKey: string, targetId: string, input: Partial<Omit<HttpTargetInput, "kind" | "deliveryUrl">> & { deliveryUrl?: string | null }) {
 	return transaction(pool, async (db) => {
 		const current = (await db.query("SELECT * FROM payloadbay.target WHERE id=$1 FOR UPDATE", [targetId])).rows[0];
 		if (!current) throw new AppError("not_found", 404, "Target unavailable");
 		const group = await groupFor(db, actor, current.group_id, "destinations.configure");
 		const name = input.name === undefined ? current.name : input.name.trim();
 		if (!name || name.length > 100) throw new AppError("invalid_input", 400, "Provide a target name");
-		if (current.kind === "runner" && ["deliveryUrl", "healthUrl", "healthHeaders", "healthTimeoutMs"].some((field) => input[field as keyof typeof input] !== undefined)) throw new AppError("invalid_target", 400, "A Runner target has no URLs; the Runner chooses the local address");
-		if (current.kind === "http" && input.runnerKey !== undefined) throw new AppError("invalid_target", 400, "Only a Runner target has a Runner key");
-		const runnerKey = input.runnerKey === undefined || input.runnerKey === current.runner_key ? current.runner_key : await reserveRunnerKey(db, group.project_id, input.runnerKey, targetId);
-		// A shared credential tells its targets apart by key, so a key cannot be removed while the target shares one.
-		if (runnerKey === null && current.runner_key !== null && (await db.query("SELECT 1 FROM payloadbay.runner_credential_target b WHERE b.credential_id=(SELECT credential_id FROM payloadbay.runner_credential_target WHERE target_id=$1) HAVING count(*)>1", [targetId])).rowCount) throw new AppError("runner_key_required", 409, "This target shares a Runner credential with other targets, so it needs a Runner key");
-		const deliveryUrl = input.deliveryUrl === undefined ? current.delivery_url : httpUrl(input.deliveryUrl, "delivery");
+		if (current.kind === "runner" && ["healthUrl", "healthHeaders", "healthTimeoutMs"].some((field) => input[field as keyof typeof input] !== undefined)) throw new AppError("invalid_target", 400, "A Runner target has no health check; it is healthy while its Runner is connected");
+		if (current.kind === "http" && input.deliveryUrl === null) throw new AppError("invalid_target", 400, "Provide an HTTP or HTTPS delivery URL");
+		const deliveryUrl = input.deliveryUrl === undefined ? current.delivery_url : input.deliveryUrl === null ? null : httpUrl(input.deliveryUrl, current.kind === "runner" ? "local" : "delivery");
+		// A Runner shared by several targets learns each target's address from its URL, so a shared target keeps one.
+		if (current.kind === "runner" && deliveryUrl === null && current.delivery_url !== null && (await db.query("SELECT 1 FROM payloadbay.runner_credential_target b WHERE b.credential_id=(SELECT credential_id FROM payloadbay.runner_credential_target WHERE target_id=$1) HAVING count(*)>1", [targetId])).rowCount) throw new AppError("runner_url_required", 409, "This target shares a Runner with other targets, so it needs a local URL");
 		const healthUrl = input.healthUrl === undefined ? current.health_url : httpUrl(input.healthUrl, "health check");
 		// Supplying headers replaces them; an empty object removes them.
 		const deliveryHeaders = input.deliveryHeaders === undefined ? current.delivery_headers : ((headers) => headers && encryptPrivate(headers, encryptionKey))(headerMap(input.deliveryHeaders));
@@ -358,9 +339,9 @@ export async function updateTarget(pool: Pool, actor: Actor, encryptionKey: stri
 		// A changed health definition invalidates the stored result, so the target must prove itself again.
 		const changedHealth = current.kind === "http" && (healthUrl !== current.health_url || input.healthHeaders !== undefined);
 		await db.query(
-			`UPDATE payloadbay.target SET name=$2,position=$3,enabled=$4,delivery_url=$5,delivery_headers=$6,health_url=$7,health_headers=$8,health_interval_seconds=$9,health_timeout_ms=$10,delivery_timeout_ms=$11,runner_key=$13,
+			`UPDATE payloadbay.target SET name=$2,position=$3,enabled=$4,delivery_url=$5,delivery_headers=$6,health_url=$7,health_headers=$8,health_interval_seconds=$9,health_timeout_ms=$10,delivery_timeout_ms=$11,
  healthy=CASE WHEN $12 THEN false ELSE healthy END,next_check_at=CASE WHEN $12 THEN clock_timestamp() ELSE next_check_at END,version=version+1 WHERE id=$1`,
-			[targetId, name, position, input.enabled ?? current.enabled, deliveryUrl, deliveryHeaders, healthUrl, healthHeaders, interval, healthTimeout, deliveryTimeout, changedHealth, runnerKey],
+			[targetId, name, position, input.enabled ?? current.enabled, deliveryUrl, deliveryHeaders, healthUrl, healthHeaders, interval, healthTimeout, deliveryTimeout, changedHealth],
 		);
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target.updated',$3)", [actor.userId, group.project_id, targetId]);
 

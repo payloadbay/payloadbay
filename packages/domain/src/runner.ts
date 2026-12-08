@@ -49,7 +49,7 @@ export type RunnerScope = { destinationId: string; targetId?: undefined } | { ta
 /** A Runner that has not polled for this long is disconnected, and its Runner target is unhealthy. */
 export const runnerPresenceSeconds = 20;
 
-/** The most Runner targets one credential may be bound to, and the most keys one claim may name. */
+/** The most Runner targets one credential may be bound to. */
 export const runnerBindingLimit = 64;
 
 async function projectPermission(db: Pool | PoolClient, actor: Actor, projectId: string) {
@@ -84,14 +84,13 @@ async function bindableTargets(db: PoolClient, projectId: string, targetIds: str
 	const unique = [...new Set(targetIds)];
 	const rows = (
 		await db.query(
-			`SELECT t.id,t.kind,t.runner_key,g.project_id,b.credential_id FROM payloadbay.target t JOIN payloadbay.target_group g ON g.id=t.group_id
+			`SELECT t.id,t.kind,g.project_id,b.credential_id FROM payloadbay.target t JOIN payloadbay.target_group g ON g.id=t.group_id
  LEFT JOIN payloadbay.runner_credential_target b ON b.target_id=t.id WHERE t.id=ANY($1::uuid[]) ORDER BY t.id FOR UPDATE OF t`,
 			[unique],
 		)
 	).rows as {
 		id: string;
 		kind: string;
-		runner_key: string | null;
 		project_id: string;
 		credential_id: string | null;
 	}[];
@@ -103,11 +102,14 @@ async function bindableTargets(db: PoolClient, projectId: string, targetIds: str
 	return rows;
 }
 
-/** A credential that serves more than one target needs a key on each, so the Runner can tell its deliveries apart. */
-async function assertKeyed(db: PoolClient, credentialId: string) {
-	const rows = (await db.query("SELECT t.runner_key FROM payloadbay.runner_credential_target b JOIN payloadbay.target t ON t.id=b.target_id WHERE b.credential_id=$1", [credentialId])).rows;
+/**
+ * A credential that serves more than one target needs a local URL on each: the Runner learns where to send a
+ * delivery from its target, and only a Runner with one target may fall back to its own `PAYLOADBAY_RUNNER_TARGET`.
+ */
+async function assertAddressed(db: PoolClient, credentialId: string) {
+	const rows = (await db.query("SELECT t.delivery_url FROM payloadbay.runner_credential_target b JOIN payloadbay.target t ON t.id=b.target_id WHERE b.credential_id=$1", [credentialId])).rows;
 	if (rows.length > runnerBindingLimit) throw new AppError("invalid_input", 400, `A Runner credential can serve at most ${runnerBindingLimit} targets`);
-	if (rows.length > 1 && rows.some((row) => !row.runner_key)) throw new AppError("runner_key_required", 409, "Give every target a Runner key before one credential serves several targets");
+	if (rows.length > 1 && rows.some((row) => !row.delivery_url)) throw new AppError("runner_url_required", 409, "Give every target a local URL before one Runner serves several targets");
 }
 
 async function insertCredential(db: PoolClient, actor: Actor, projectId: string) {
@@ -134,7 +136,7 @@ async function audit(db: PoolClient, actor: Actor, projectId: string, operation:
 async function credentialView(db: Pool | PoolClient, credentialId: string) {
 	const row = (
 		await db.query(
-			`SELECT c.id,c.project_id,c.created_at,COALESCE(jsonb_agg(jsonb_build_object('id',t.id,'name',t.name,'runnerKey',t.runner_key) ORDER BY t.runner_key NULLS FIRST,t.name) FILTER (WHERE t.id IS NOT NULL),'[]') AS targets
+			`SELECT c.id,c.project_id,c.created_at,COALESCE(jsonb_agg(jsonb_build_object('id',t.id,'name',t.name,'deliveryUrl',t.delivery_url) ORDER BY t.name,t.id) FILTER (WHERE t.id IS NOT NULL),'[]') AS targets
  FROM payloadbay.runner_credential c LEFT JOIN payloadbay.runner_credential_target b ON b.credential_id=c.id LEFT JOIN payloadbay.target t ON t.id=b.target_id
  WHERE c.id=$1 GROUP BY c.id`,
 			[credentialId],
@@ -145,7 +147,7 @@ async function credentialView(db: Pool | PoolClient, credentialId: string) {
 		id: row.id as string,
 		projectId: row.project_id as string,
 		createdAt: (row.created_at as Date).toISOString(),
-		targets: row.targets as { id: string; name: string; runnerKey: string | null }[],
+		targets: row.targets as { id: string; name: string; deliveryUrl: string | null }[],
 	};
 }
 
@@ -161,7 +163,7 @@ export async function createProjectRunnerCredential(pool: Pool, actor: Actor, pr
 		await bindableTargets(db, projectId, targetIds);
 		const credential = await insertCredential(db, actor, projectId);
 		await bind(db, credential.id, projectId, targetIds);
-		await assertKeyed(db, credential.id);
+		await assertAddressed(db, credential.id);
 		await audit(db, actor, projectId, "runner.credential.created", credential.id);
 
 		return { ...(await credentialView(db, credential.id)), token: credential.token };
@@ -176,7 +178,7 @@ export async function listProjectRunnerCredentials(pool: Pool, actor: Actor, pro
 	return { credentials: await Promise.all(ids.map((row) => credentialView(pool, row.id))) };
 }
 
-/** Bind more targets to an active credential. The token stays the same; the Runner only needs the new keys. */
+/** Bind more targets to an active credential. The token stays the same and the Runner needs no change. */
 export async function addRunnerCredentialTargets(pool: Pool, actor: Actor, credentialId: string, targetIds: string[]) {
 	if (targetIds.length < 1 || new Set(targetIds).size > runnerBindingLimit) throw new AppError("invalid_input", 400, `Choose from 1 to ${runnerBindingLimit} Runner targets`);
 
@@ -184,7 +186,7 @@ export async function addRunnerCredentialTargets(pool: Pool, actor: Actor, crede
 		const credential = await lockCredential(db, actor, credentialId);
 		await bindableTargets(db, credential.project_id, targetIds, credential.id);
 		await bind(db, credential.id, credential.project_id, targetIds);
-		await assertKeyed(db, credential.id);
+		await assertAddressed(db, credential.id);
 		await audit(db, actor, credential.project_id, "runner.credential.updated", credential.id);
 
 		return credentialView(db, credential.id);
@@ -205,7 +207,7 @@ export async function removeRunnerCredentialTarget(pool: Pool, actor: Actor, cre
 	});
 }
 
-/** Revoke a project credential: every key it served stops at the next claim. */
+/** Revoke a project credential: every target it served stops at the next claim. */
 export async function revokeProjectRunnerCredential(pool: Pool, actor: Actor, credentialId: string) {
 	return transaction(pool, async (db) => {
 		const credential = await lockCredential(db, actor, credentialId);
@@ -259,7 +261,7 @@ export async function revokeTargetRunnerCredential(pool: Pool, actor: Actor, tar
 }
 
 /** What an authenticated Runner may reach: one destination, or the targets its credential is bound to. */
-type RunnerAccess = { destinationId: string; credentialId?: undefined } | { credentialId: string; targets: { id: string; key: string | null }[]; destinationId?: undefined };
+type RunnerAccess = { destinationId: string; credentialId?: undefined } | { credentialId: string; targetIds: string[]; destinationId?: undefined };
 
 async function authenticate(db: PoolClient, token: string): Promise<RunnerAccess> {
 	if (!/^pabr_[a-f0-9]{64}$/.test(token)) throw new AppError("unauthenticated", 401, "Runner authentication required");
@@ -274,27 +276,9 @@ async function authenticate(db: PoolClient, token: string): Promise<RunnerAccess
 	}
 
 	await projectPermission(db, actor, row.project_id);
-	const targets = (await db.query("SELECT t.id,t.runner_key AS key FROM payloadbay.runner_credential_target b JOIN payloadbay.target t ON t.id=b.target_id JOIN payloadbay.target_group g ON g.id=t.group_id WHERE b.credential_id=$1 AND g.project_id=$2 ORDER BY t.id", [row.id, row.project_id])).rows as { id: string; key: string | null }[];
+	const targets = (await db.query("SELECT t.id FROM payloadbay.runner_credential_target b JOIN payloadbay.target t ON t.id=b.target_id JOIN payloadbay.target_group g ON g.id=t.group_id WHERE b.credential_id=$1 AND g.project_id=$2 ORDER BY t.id", [row.id, row.project_id])).rows as { id: string }[];
 
-	return { credentialId: row.id, targets };
-}
-
-/**
- * The targets one claim serves. Without keys (a single-target Runner) the credential must serve exactly one target;
- * with keys, every key must be one the credential is bound to.
- */
-function claimedTargets(access: Extract<RunnerAccess, { credentialId: string }>, keys: string[] | undefined) {
-	if (!access.targets.length) throw new AppError("runner_no_targets", 403, "This Runner credential serves no targets");
-	if (!keys) {
-		if (access.targets.length !== 1) throw new AppError("runner_targets_required", 400, "This Runner credential serves several targets; name the target keys in the claim");
-
-		return access.targets;
-	}
-
-	const unbound = keys.filter((key) => !access.targets.some((target) => target.key === key));
-	if (unbound.length) throw new AppError("runner_target_not_bound", 403, "This Runner credential is not bound to target key " + unbound.join(", "));
-
-	return access.targets.filter((target) => target.key !== null && keys.includes(target.key));
+	return { credentialId: row.id, targetIds: targets.map((target) => target.id) };
 }
 
 /** Polling is the connection: every authenticated claim or acknowledgement refreshes presence of the targets it covers. */
@@ -303,35 +287,25 @@ async function recordPresence(db: PoolClient, targetIds: string[]) {
 }
 
 /**
- * Claim the next delivery for this Runner. `targets` names the keys this Runner serves (each with its own local
- * route); presence is refreshed only for those targets, so a key the Runner leaves out turns unhealthy. The envelope
- * names the key it is for, never a URL.
+ * Claim the next delivery for this Runner. A credential bound to targets refreshes the presence of all of them, and
+ * the envelope carries the target's local URL as it is set right now, so a changed URL applies to the next claim.
  */
-export async function claimRunnerDelivery(pool: Pool, token: string, encryptionKey: string, options: { targets?: string[] } = {}) {
+export async function claimRunnerDelivery(pool: Pool, token: string, encryptionKey: string) {
 	return transaction(pool, async (db) => {
 		const access = await authenticate(db, token);
-		let condition: string;
-		let parameter: string | string[];
-		let keys = new Map<string, string | null>();
-		if (!("targets" in access)) {
-			if (options.targets) throw new AppError("invalid_input", 400, "A destination Runner credential has no target keys");
-			condition = "q.destination_id=$1";
-			parameter = access.destinationId;
-		} else {
-			const targets = claimedTargets(access, options.targets);
-			await recordPresence(
-				db,
-				targets.map((target) => target.id),
-			);
-			keys = new Map(targets.map((target) => [target.id, target.key]));
+		let condition = "q.destination_id=$1";
+		let parameter: string | string[] = access.destinationId ?? "";
+		if (access.credentialId) {
+			if (!access.targetIds.length) throw new AppError("runner_no_targets", 403, "This Runner credential serves no targets");
+			await recordPresence(db, access.targetIds);
 			condition = "q.target_id=ANY($1::uuid[])";
-			parameter = targets.map((target) => target.id);
+			parameter = access.targetIds;
 		}
 
 		const row = (
 			await db.query(
-				`SELECT q.id,q.target_id,q.payload,LEAST(q.expires_at,x.lease_expiry) AS expires_at FROM payloadbay.runner_delivery q
- JOIN payloadbay.delivery_attempt a ON a.id=q.id JOIN payloadbay.execution x ON x.id=a.execution_id
+				`SELECT q.id,q.payload,t.delivery_url,LEAST(q.expires_at,x.lease_expiry) AS expires_at FROM payloadbay.runner_delivery q
+ JOIN payloadbay.delivery_attempt a ON a.id=q.id JOIN payloadbay.execution x ON x.id=a.execution_id LEFT JOIN payloadbay.target t ON t.id=q.target_id
  WHERE ${condition} AND q.lease_digest IS NULL AND q.payload IS NOT NULL AND q.expires_at>clock_timestamp()+interval '1 second'
  AND a.ended_at IS NULL AND x.state='running' AND x.dispatch_generation=a.generation AND x.lease_expiry>clock_timestamp()+interval '1 second'
  ORDER BY q.expires_at,q.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED`,
@@ -347,12 +321,11 @@ export async function claimRunnerDelivery(pool: Pool, token: string, encryptionK
 			bodyBase64: string;
 			idempotencyKey: string;
 		}>(row.payload, encryptionKey);
-		const key = row.target_id ? keys.get(row.target_id) : null;
 
 		return {
 			...payload,
 			id: row.id as string,
-			...(key ? { target: key } : {}),
+			...(row.delivery_url ? { url: row.delivery_url as string } : {}),
 			leaseToken,
 			leaseExpiresAt: new Date(row.expires_at).toISOString(),
 		};
@@ -367,21 +340,23 @@ export async function completeRunnerDelivery(pool: Pool, token: string, id: stri
 	return transaction(pool, async (db) => {
 		const access = await authenticate(db, token);
 		// A credential acknowledges only deliveries of targets it is bound to now; anything else looks like an expired lease.
-		const condition = "targets" in access ? "q.target_id=ANY($2::uuid[])" : "q.destination_id=$2";
-		const parameter = "targets" in access ? access.targets.map((target) => target.id) : access.destinationId;
+		const condition = access.credentialId ? "q.target_id=ANY($2::uuid[])" : "q.destination_id=$2";
+		const parameter = access.credentialId ? access.targetIds : access.destinationId;
+		// A Runner target's response is never kept, only its status, so a target URL cannot be used to read a private service.
+		const stored = access.credentialId && "status" in result ? { status: result.status, bodyBase64: "", contentType: "" } : result;
 		const row = (
 			await db.query(
 				`SELECT q.*,q.result=$3::jsonb AS same_result,q.expires_at>clock_timestamp() AND x.lease_expiry>clock_timestamp() AND x.state='running' AND x.dispatch_generation=a.generation AS live
  FROM payloadbay.runner_delivery q JOIN payloadbay.delivery_attempt a ON a.id=q.id JOIN payloadbay.execution x ON x.id=a.execution_id
  WHERE q.id=$1 AND ${condition} FOR UPDATE OF q`,
-				[id, parameter, JSON.stringify(result)],
+				[id, parameter, JSON.stringify(stored)],
 			)
 		).rows[0];
 		if (!row || !row.live || !row.payload || row.lease_digest !== digest(leaseToken)) throw new AppError("stale_delivery", 409, "Delivery lease is no longer active");
 		if (row.target_id) await recordPresence(db, [row.target_id]);
 		if (row.result) {
 			if (!row.same_result) throw new AppError("delivery_result_changed", 409, "Delivery result was already reported");
-		} else await db.query("UPDATE payloadbay.runner_delivery SET result=$2 WHERE id=$1", [id, JSON.stringify(result)]);
+		} else await db.query("UPDATE payloadbay.runner_delivery SET result=$2 WHERE id=$1", [id, JSON.stringify(stored)]);
 
 		return { recorded: true };
 	});

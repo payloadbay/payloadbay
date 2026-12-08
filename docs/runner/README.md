@@ -32,7 +32,9 @@ or in logs.
 | Variable | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `PAYLOADBAY_URL` | yes | | Core HTTPS origin, no path. Plain HTTP is accepted only on loopback. |
-| `PAYLOADBAY_RUNNER_TARGET` | yes, unless keyed routes are set | | The local HTTP(S) URL requests are sent to. The server can never change it. |
+| `PAYLOADBAY_RUNNER_TARGET` | for a destination, or a target without a local URL | | The local HTTP(S) URL used when a delivery brings none. |
+| `PAYLOADBAY_RUNNER_ALLOW` | no | | Comma separated origins a local URL from Core may use, for example `http://app:3000`. Unset: any origin except cloud metadata addresses. |
+| `PAYLOADBAY_RUNNER_CONCURRENCY` | no | 4 | Claim loops side by side (1 to 16), so a slow receiver does not hold up the other targets. |
 | `PAYLOADBAY_RUNNER_TOKEN` | yes | | The `pabr_...` credential from Core. |
 | `PAYLOADBAY_RUNNER_POLL_INTERVAL_MS` | no | 2000 | Pause between idle polls (250 to 10000). |
 | `PAYLOADBAY_RUNNER_TIMEOUT_MS` | no | 15000 | Longest wait for the local receiver (1000 to 60000), also bounded by the lease. |
@@ -46,23 +48,11 @@ export PAYLOADBAY_RUNNER_TOKEN=...   # from your secret store
 node src/cli.mjs
 ```
 
-### Several targets
-
-One agent can serve several [Runner targets](forwarding-target.md#one-runner-for-several-targets)
-with one token. Instead of `PAYLOADBAY_RUNNER_TARGET`, set one variable per Runner key:
-
-| Variable | Meaning |
-| --- | --- |
-| `PAYLOADBAY_RUNNER_TARGET_<KEY>` | The local route for the target whose Runner key is `<key>`: an absolute `http(s)` URL, or a path resolved against `PAYLOADBAY_RUNNER_BASE_URL`. `<KEY>` is the key in upper or lower case; a `-` stays a `-`, which shells cannot `export`, so prefer `_` in keys. |
-| `PAYLOADBAY_RUNNER_BASE_URL` | Base URL for keys given as a path. |
-| `PAYLOADBAY_RUNNER_HEALTH_<KEY>` | Optional local health URL (absolute, or a path against the base). While it does not answer `2xx`, the key is left out of claims, so its target turns unhealthy and failover applies. |
-
-Each key has its own claim loop, so a slow or failing route never delays the
-others. A key the credential is not bound to is retried at the backoff cap while
-the other keys keep delivering, and a delivery for a key without a route is refused
-as `local_delivery_failed`. `PAYLOADBAY_RUNNER_TARGET` without keys keeps working
-for a single-target credential; against a credential that serves several targets
-the agent stops with exit code 1.
+A [Runner target](forwarding-target.md) can carry its own **local URL**, set in the
+dashboard or as `deliveryUrl` in the API. Core sends it with each delivery, so one
+agent serves every target its token is bound to and a new route needs no change on
+the agent's host. `PAYLOADBAY_RUNNER_TARGET` is then only the fallback for a target
+without one.
 
 The agent fails at start-up for a malformed configuration and exits with code 1.
 Out-of-range values are rejected, not clamped. The poll interval and the backoff
@@ -93,18 +83,15 @@ or a healthy Runner would flap between connected and disconnected.
 The protocol is two bearer-authenticated JSON endpoints. Only the Runner token is
 accepted on them; sessions and ordinary API keys are not.
 
-`POST /api/v1/runner/claim` takes an optional body `{"targets": ["stripe", ...]}`
-naming the Runner keys this claim serves (1 to 64, each once). Without a body the
-credential must serve exactly one target, or a destination; a credential serving
-several targets answers `400 runner_targets_required`, and a key the credential is
-not bound to answers `403 runner_target_not_bound`. A credential whose targets were
-all removed answers `403 runner_no_targets`. It returns `204` when nothing is
-waiting for those targets, or `200` with one delivery:
+`POST /api/v1/runner/claim` takes no body. It returns `204` when nothing is
+waiting, or `200` with one delivery. A credential bound to Runner targets refreshes
+the presence of all of them with each claim; one whose targets were all removed
+answers `403 runner_no_targets`.
 
 | Field | Meaning |
 | --- | --- |
 | `id` | The delivery (attempt) identifier. |
-| `target` | The Runner key of the target this delivery is for, when the target has one. Never a URL. |
+| `url` | The target's local URL as set right now, when it has one. Absent for a destination and for a target without one. |
 | `leaseToken` | Secret proof of the lease, needed to acknowledge. |
 | `leaseExpiresAt` | When the lease ends. The agent refuses a delivery with under a second left. |
 | `method`, `headers`, `bodyBase64` | The request to replay. `GET` and `HEAD` carry no body. |
@@ -113,24 +100,32 @@ waiting for those targets, or `200` with one delivery:
 `POST /api/v1/runner/deliveries/{id}/complete` takes
 `{"leaseToken": "...", "result": ...}` where `result` is
 `{"status": 200, "bodyBase64": "...", "contentType": "..."}` (at most 64 KiB of
-response) or `{"networkError": "local_delivery_failed"}`, and returns `204`. A
+response; for a Runner target Core keeps only the status) or `{"networkError": "local_delivery_failed"}`, and returns `204`. A
 second identical report is accepted; a different one, or an expired, superseded,
 foreign or revoked lease, gets `409 stale_delivery` or `409
 delivery_result_changed` and cannot finalize anything.
 
-The agent sends the bytes to its fixed local URL, drops `host` and hop-by-hop
-headers, never follows redirects, and treats a larger response as a failed
-delivery.
+The agent sends the bytes to the local URL, drops `host` and hop-by-hop headers and
+never follows redirects. For a URL from Core it reports only the status; for
+`PAYLOADBAY_RUNNER_TARGET` it reports up to 64 KiB of the response and treats a
+larger one as a failed delivery.
 
 ## Security
 
 - Credentials are random, hashed at rest, scoped to one destination or to bound
-  Runner targets of one project, and revocable. A claim or acknowledgement only ever
-  reaches targets the credential is bound to at that moment. The creator's permissions and any parent API-key limits are checked
-  again on every use.
+  Runner targets of one project, and revocable. A claim or acknowledgement only
+  reaches targets the credential is bound to at that moment. The creator's
+  permissions and any parent API-key limits are checked again on every use.
 - Queued request bytes and headers are encrypted with the instance encryption key
   and cleared once the delivery ends or expires.
-- Core never supplies the local URL, so a compromised server envelope cannot make
-  the agent call another address.
+- Whoever may edit Runner targets (`destinations.configure`) chooses where the agent
+  sends, within what the agent's host can reach. The same permission can already
+  send events to any public address with an HTTP target. To keep this from reaching
+  internal services: the response body of a Runner target is never reported or
+  stored, only its status, so a target URL cannot be used to read a private
+  service; the agent refuses cloud metadata addresses (`169.254.0.0/16`,
+  `fe80::/10`, `fd00:ec2::254`, also when a name resolves to one); and
+  `PAYLOADBAY_RUNNER_ALLOW` limits the origins Core may name. Every target change
+  is recorded in the audit log as `target.updated`.
 - Delivery is at least once. If the receiver acted but the acknowledgement was lost,
   the event can arrive again; deduplicate on `x-payloadbay-delivery-id`.

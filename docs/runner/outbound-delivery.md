@@ -26,8 +26,9 @@ ngrok reverse proxy: provider challenges are answered by the Core ingress script
    transport. Existing publications deliberately keep their previous transport.
 4. Start the separately installed Runner with `PAYLOADBAY_URL` set to the Core
    HTTPS origin, `PAYLOADBAY_RUNNER_TARGET` set to the local receiver URL and
-   `PAYLOADBAY_RUNNER_TOKEN` set through local secret storage. The agent never
-   takes its local URL from a server delivery envelope.
+   `PAYLOADBAY_RUNNER_TOKEN` set through local secret storage. A destination's
+   deliveries carry no local URL, so the agent always uses
+   `PAYLOADBAY_RUNNER_TARGET` for them.
 5. DELETE `/api/v1/destinations/:id/runner` to revoke credentials. Rotation,
    creator membership removal, parent API-key expiry/revocation and organization
    passkey policy are rechecked on subsequent claims and acknowledgements.
