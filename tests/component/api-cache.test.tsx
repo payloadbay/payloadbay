@@ -6,7 +6,7 @@ import { cleanup, render, act } from "../helpers/component.ts";
 
 async function load(path: string) {
 	const original = globalThis.fetch;
-	globalThis.fetch = (async () => new Response(JSON.stringify({ path }), { status: 200, headers: { "content-type": "application/json" } })) as typeof fetch;
+	globalThis.fetch = (async () => new Response(JSON.stringify({ path }), { status: 200, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
 
 	function Probe() {
 		useApiResource(path);
