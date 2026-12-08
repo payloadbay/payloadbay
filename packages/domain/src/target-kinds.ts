@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { AppError } from "../../contracts/src/errors.ts";
 import { decryptPrivate } from "./private-crypto.ts";
 import type { Authority } from "./execution-lease.ts";
+import { isBlockedTarget, logBlockedTarget, targetFetch } from "./target-fetch.ts";
 import { runnerPresenceSeconds, sendThroughRunner } from "./runner.ts";
 
 /**
@@ -38,7 +39,12 @@ export type DeliveryRequest = {
  * What came back from a target, whichever way it travelled. A `status` means the target answered; a `networkError`
  * means the exchange did not complete (it can accompany a status when the response body broke off).
  */
-export type DeliveryOutcome = { status?: number; networkError?: string; response: Buffer };
+export type DeliveryOutcome = {
+	status?: number;
+	networkError?: string;
+	response: Buffer;
+	/** The address policy refused the target. Never stored; it only stops retries. */ blocked?: true;
+};
 
 export type TargetKind = {
 	/** Send the request. Failures to reach the target are an outcome, not an exception. */
@@ -74,11 +80,10 @@ const http: TargetKind = {
 		let status: number | undefined;
 		try {
 			const timeout = AbortSignal.timeout(target.delivery_timeout_ms);
-			const response = await fetch(target.delivery_url!, {
+			const response = await targetFetch(target.delivery_url!, {
 				method: request.method,
 				headers: request.headers,
 				body: request.body,
-				redirect: "manual",
 				signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout,
 			});
 			status = response.status;
@@ -89,8 +94,16 @@ const http: TargetKind = {
 					if (size > 1048576) break;
 					chunks.push(Buffer.from(chunk));
 				}
-		} catch {
-			return { status, networkError: request.signal?.aborted ? "delivery_aborted" : "delivery_network_error", response: Buffer.concat(chunks) };
+		} catch (failure) {
+			const blocked = isBlockedTarget(failure);
+			if (blocked) logBlockedTarget(target.delivery_url);
+
+			return {
+				status,
+				networkError: request.signal?.aborted ? "delivery_aborted" : "delivery_network_error",
+				response: Buffer.concat(chunks),
+				...(blocked ? { blocked: true as const } : {}),
+			};
 		}
 
 		return { status, response: Buffer.concat(chunks) };

@@ -120,8 +120,26 @@ unless organization onboarding was explicitly selected.
 Destinations are reached from the worker's network. A destination's `localhost`
 refers to the worker container, not the Docker host or another application. Use a
 reachable service DNS name, LAN address or host routing configured by the
-operator. Private destinations are supported; ingress data cannot choose a
-configured destination's URL and redirects remain disabled.
+operator. Ingress data cannot choose a configured destination's URL and redirects
+remain disabled.
+
+Destination and target URLs, including health checks, must not point at private-network
+addresses (RFC 1918, carrier-grade NAT, loopback, unique-local IPv6) unless
+`PAYLOADBAY_ALLOW_PRIVATE_TARGETS=true` is set. It is off by default in every
+deployment mode, so a URL such as `http://192.168.1.20/hook`, `http://localhost:3000`
+or `http://receiver:8080` is refused when saved and again when a request is sent.
+Link-local and cloud metadata addresses (for example `169.254.169.254`), multicast and
+reserved ranges are refused even with the setting on. Hostnames are resolved when a
+request is sent, every resolved address must pass, the connection uses the address that
+was checked, and proxy environment variables are not used for these requests. Web and
+worker must share the setting. A public address on your own infrastructure is still a
+valid target, so keep internal services off public addresses or behind authentication.
+To reach a private receiver without the setting, use the [Runner](runner/README.md).
+
+Upgrading from an earlier build: destinations and targets that point at private
+addresses stop delivering and show as unreachable. Set
+`PAYLOADBAY_ALLOW_PRIVATE_TARGETS=true` in the environment of web and worker if you
+rely on them, then recreate the stack.
 
 ## Updates and recovery
 
