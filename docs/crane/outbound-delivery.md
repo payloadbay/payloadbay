@@ -68,7 +68,7 @@ credential revocation. `tests/deployment/crane.test.ts` runs the real Next APIs
 and the protocol client. Set `PAB_CRANE_MODULE` to the absolute file URL of the
 separate agent module to run the same API acceptance against the actual agent.
 The CI deployment lane checks out the public agent at
-[`7f45835`](https://github.com/payloadbay/crane/commit/7f45835cf31e5a37256001c1351d80e1846fc26c)
+[`4402813`](https://github.com/payloadbay/crane/commit/4402813172c9f0f373aab2f8b3b219a5f252b7e3)
 and sets that module explicitly; it refuses to silently fall back to the inline
 client in CI. The checkout is ignored source, not a release artifact. Update the
 pin alongside protocol changes. Local Core checks still need no sibling checkout

@@ -140,7 +140,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: payloadbay/crane
-          ref: 7f45835cf31e5a37256001c1351d80e1846fc26c
+          ref: 4402813172c9f0f373aab2f8b3b219a5f252b7e3
           path: .crane-integration
           persist-credentials: false
 
