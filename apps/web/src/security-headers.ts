@@ -2,9 +2,9 @@
  * Browser security headers for the web app. Pure functions: the proxy supplies the request
  * environment, so everything here is testable without a server.
  *
- * Every response gets the enforced baseline (framing, MIME sniffing, referrer, powerful features,
- * opener isolation, HSTS on https). Page responses additionally get a full Content-Security-Policy
- * with a per-request script nonce.
+ * Every response gets the baseline (framing, MIME sniffing, referrer, powerful features, opener
+ * isolation, HSTS on https). Page responses carry the full Content-Security-Policy with a
+ * per-request script nonce instead of the baseline one: Next reads the nonce from that single header.
  */
 
 export type SecurityHeaderOptions = {
@@ -14,6 +14,8 @@ export type SecurityHeaderOptions = {
 	frameAncestors?: string;
 	/** Next's dev server needs eval for refresh and source maps. */
 	development?: boolean;
+	/** Set on page responses: the Content-Security-Policy is then the full page policy with this script nonce. */
+	nonce?: string;
 };
 
 const frameSources = /^(?:'none'|'self'|https?:\/\/(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::\d{1,5})?)$/i;
@@ -33,14 +35,14 @@ function baselinePolicy(ancestors: string[]) {
 	return [`frame-ancestors ${ancestors.join(" ")}`, "base-uri 'self'", "form-action 'self'", "object-src 'none'"];
 }
 
-export function securityHeaders({ publicUrl, frameAncestors }: Pick<SecurityHeaderOptions, "publicUrl" | "frameAncestors">): Record<string, string> {
+export function securityHeaders({ publicUrl, frameAncestors, development, nonce }: SecurityHeaderOptions): Record<string, string> {
 	const ancestors = resolveFrameAncestors(frameAncestors);
 	const headers: Record<string, string> = {
 		"X-Content-Type-Options": "nosniff",
 		"Referrer-Policy": "strict-origin-when-cross-origin",
 		"Permissions-Policy": permissionsPolicy,
 		"Cross-Origin-Opener-Policy": "same-origin",
-		"Content-Security-Policy": baselinePolicy(ancestors).join("; "),
+		"Content-Security-Policy": nonce ? pagePolicy(nonce, { frameAncestors, development }) : baselinePolicy(ancestors).join("; "),
 	};
 	if (ancestors.join(" ") === "'none'") headers["X-Frame-Options"] = "DENY";
 	else if (ancestors.join(" ") === "'self'") headers["X-Frame-Options"] = "SAMEORIGIN";
@@ -48,9 +50,6 @@ export function securityHeaders({ publicUrl, frameAncestors }: Pick<SecurityHead
 
 	return headers;
 }
-
-/** Whether the full page policy is enforced. Report-only until the browser lane shows no violations. */
-export const pagePolicyEnforced = false;
 
 export function pagePolicy(nonce: string, options: Pick<SecurityHeaderOptions, "frameAncestors" | "development">) {
 	return [
@@ -66,9 +65,6 @@ export function pagePolicy(nonce: string, options: Pick<SecurityHeaderOptions, "
 		...baselinePolicy(resolveFrameAncestors(options.frameAncestors)),
 	].join("; ");
 }
-
-/** The header carrying the page policy. */
-export const pagePolicyHeader = pagePolicyEnforced ? "Content-Security-Policy" : "Content-Security-Policy-Report-Only";
 
 export function newNonce() {
 	return btoa(crypto.randomUUID());

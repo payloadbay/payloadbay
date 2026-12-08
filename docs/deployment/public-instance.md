@@ -82,10 +82,9 @@ The web app sets these headers itself, so a reverse proxy does not need to.
   `form-action 'self'` and `object-src 'none'`.
 - **`Strict-Transport-Security`** (`max-age=31536000`) only when `PUBLIC_URL` is
   `https://`. It does not include subdomains and is not a preload entry.
-- **Pages** also get a full content security policy with a per-request script
-  nonce (`default-src 'self'`, same-origin connections, blob workers for the code
-  editor). It is sent as `Content-Security-Policy-Report-Only`, so it reports in
-  the browser console but does not block anything yet.
+- **Pages** carry a fuller `Content-Security-Policy` instead, with a per-request
+  script nonce: `default-src 'self'`, same-origin connections, blob workers for
+  the code editor, data and blob images, and the same framing and form rules.
 - **Ingress URLs** (`/ingress/...`) are not touched; they set their own headers.
 
 Embedding the instance in another site is off. To allow it on purpose, set

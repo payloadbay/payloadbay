@@ -4,8 +4,6 @@ import { ensureBrowserOwner } from "../helpers/browser-auth.ts";
 
 test.beforeEach(resetBrowserData);
 
-const policyHeader = (headers: Record<string, string>) => headers["content-security-policy"] ?? headers["content-security-policy-report-only"] ?? "";
-
 test("pages and API responses carry the security headers", async ({ page, baseURL }) => {
 	const response = await page.goto("/login");
 	const headers = response!.headers();
@@ -15,7 +13,7 @@ test("pages and API responses carry the security headers", async ({ page, baseUR
 	expect(headers["cross-origin-opener-policy"]).toBe("same-origin");
 	expect(headers["permissions-policy"]).toContain("camera=()");
 	expect(headers["content-security-policy"]).toContain("frame-ancestors 'none'");
-	expect(policyHeader(headers)).toMatch(/script-src [^;]*'nonce-[A-Za-z0-9+/=]+'/);
+	expect(headers["content-security-policy"]).toMatch(/script-src [^;]*'nonce-[A-Za-z0-9+/=]+'/);
 	if (baseURL?.startsWith("https://")) expect(headers["strict-transport-security"]).toContain("max-age=");
 	else expect(headers["strict-transport-security"]).toBeUndefined();
 

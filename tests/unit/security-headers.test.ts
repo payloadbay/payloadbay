@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { newNonce, pagePolicy, pagePolicyHeader, permissionsPolicy, resolveFrameAncestors, securityHeaders } from "../../apps/web/src/security-headers.ts";
+import { newNonce, pagePolicy, permissionsPolicy, resolveFrameAncestors, securityHeaders } from "../../apps/web/src/security-headers.ts";
 
 test("every response carries the enforced baseline and denies framing by default", () => {
 	const headers = securityHeaders({ publicUrl: "http://localhost:3000" });
@@ -45,5 +45,6 @@ test("the page policy is nonce based and allows the editor worker, data images a
 	for (const directive of ["default-src 'self'", "connect-src 'self'", "worker-src 'self' blob:", "img-src 'self' data: blob:", "frame-ancestors 'none'", "object-src 'none'"]) expect(policy).toContain(directive);
 	expect(pagePolicy(nonce, { development: true })).toContain("'unsafe-eval'");
 	expect(pagePolicy(nonce, { frameAncestors: "'self'" })).toContain("frame-ancestors 'self'");
-	expect(pagePolicyHeader).toMatch(/^Content-Security-Policy/);
+	const page = securityHeaders({ publicUrl: "http://localhost", nonce });
+	expect(page["Content-Security-Policy"]).toBe(policy);
 });

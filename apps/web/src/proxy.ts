@@ -3,7 +3,7 @@ import { getSessionCookie } from "better-auth/cookies";
 import { readServerConfig } from "@domain/config";
 import { resolveBaseUrl } from "@domain/base-url";
 import { database } from "@domain/db";
-import { newNonce, pagePolicy, pagePolicyHeader, securityHeaders } from "./security-headers";
+import { newNonce, securityHeaders } from "./security-headers";
 
 /**
  * First-install routing. Until the instance has an owner, every page leads to /setup:
@@ -60,12 +60,17 @@ export async function proxy(request: NextRequest) {
 	const configured = redirects(pathname) ? await isConfigured() : undefined;
 	const target = redirectTarget(request, configured);
 	// The page policy goes on the request too, so Next stamps its own inline scripts with the nonce.
-	const policy = isApi(pathname) || target ? undefined : pagePolicy(newNonce(), { frameAncestors, development });
+	const headers = securityHeaders({
+		publicUrl: resolveBaseUrl(process.env).href,
+		frameAncestors,
+		development,
+		nonce: isApi(pathname) || target ? undefined : newNonce(),
+	});
+	// The policy goes on the request too, so Next stamps its own inline scripts with the nonce.
 	const forwarded = new Headers(request.headers);
-	if (policy) forwarded.set(pagePolicyHeader, policy);
+	if (!isApi(pathname) && !target) forwarded.set("Content-Security-Policy", headers["Content-Security-Policy"]);
 	const response = target ? NextResponse.redirect(new URL(target, request.url)) : NextResponse.next({ request: { headers: forwarded } });
-	for (const [name, value] of Object.entries(securityHeaders({ publicUrl: resolveBaseUrl(process.env).href, frameAncestors }))) response.headers.set(name, value);
-	if (policy) response.headers.set(pagePolicyHeader, policy);
+	for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
 
 	return response;
 }
