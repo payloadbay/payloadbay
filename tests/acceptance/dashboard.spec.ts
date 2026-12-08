@@ -2730,7 +2730,7 @@ test("instance shared-code pages are absent without weakening customer inheritan
 	await expect(page.getByRole("navigation", { name: "Instance navigation", exact: true })).toBeVisible();
 	await expect(page.getByRole("link", { name: "Shared code", exact: true })).toHaveCount(0);
 	await page.goto("/code/instance/" + me.instanceId);
-	await expect(page.getByRole("heading", { name: "This page could not be found.", exact: true })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Page not found", exact: true })).toBeVisible();
 });
 
 test("cancelling a pending project invitation removes its grant without adding a member", async ({ page }) => {

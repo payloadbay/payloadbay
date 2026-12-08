@@ -142,7 +142,7 @@ export default function WorkspacePage({ params }: { params: Promise<{ workspaceI
 			}
 		>
 			<BentoGrid>
-				{scoped && overview && error && <StaleAlert updatedAt={updatedAt} onReconnect={() => void load()} />}
+				{scoped && overview && error && <StaleAlert updatedAt={updatedAt} liveStatus={liveStatus} onReconnect={() => void load()} />}
 				{scoped && overview && <DeliveryAlert overview={overview} rulesHref={canRules ? `/workspaces/${workspaceId}/notifications` : undefined} rulesLabel='Add notification rule' />}
 				{scoped &&
 					(overview ? (
