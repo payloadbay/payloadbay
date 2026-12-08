@@ -17,7 +17,7 @@ export const apiOperations = [
 	["get", "/api/v1/destinations/{destinationId}"],
 	["delete", "/api/v1/destinations/{destinationId}"],
 	["put", "/api/v1/destinations/{destinationId}"],
-	["post", "/api/v1/crane/claim"],
+	["get", "/api/v1/crane/connect"],
 	["post", "/api/v1/crane/deliveries/{deliveryId}/complete"],
 	["post", "/api/v1/destinations/{destinationId}/crane"],
 	["delete", "/api/v1/destinations/{destinationId}/crane"],

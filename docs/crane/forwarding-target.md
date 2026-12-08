@@ -13,7 +13,7 @@ Crane itself is unreleased.
 In the dashboard, open **Delivery targets** in the project, add a target to a group
 and choose "Application on a private computer". The token is shown once with a copy
 button; use the key button on the target to replace or revoke it later. The target
-shows Connected while its Crane polls. The API steps are:
+shows Connected while its Crane is connected. The API steps are:
 
 1. Create a target group and a forwarding route as usual.
 2. Add a target with `"kind": "crane"`:
@@ -31,35 +31,28 @@ shows Connected while its Crane polls. The API steps are:
    rotates it and revokes the previous token; `DELETE` revokes it. The caller needs
    `destinations.configure` and `payload.read`, and those permissions of the
    credential's creator, including any API-key restriction, are checked again on
-   every claim and acknowledgement.
+   every heartbeat and acknowledgement.
 4. Start the Crane with the token, the Core origin and the local target URL. See
    the [Crane guide](README.md).
 
 ## Health
 
-A Crane target is healthy while its Crane is connected. Polling is the
-connection: every authenticated claim (including the idle ones that return `204`)
-and every acknowledgement counts. The target is healthy when
+A Crane target is healthy while its Crane is connected. The open tunnel is the connection: opening it, every heartbeat on it and every acknowledgement counts. The target is healthy when
 
-- its Crane polled within the last 20 seconds, or holds a delivery lease that has
-  not yet been acknowledged or expired, and
+- its Crane was seen within the last 15 seconds, or holds a delivery lease that has not yet been acknowledged or expired, and
 - it is not on hold after a failed delivery (see below).
 
-It is unhealthy before the first poll, after the Crane stops, and during a hold.
-The HTTP prober never touches a Crane target, and no health URL exists to probe.
+It is unhealthy before the first connection, after the Crane stops, and during a hold. The HTTP prober never touches a Crane target, and no health URL exists to probe.
 `GET` responses show the current state without waiting for any background job:
 
-| `crane.state` | Meaning |
-| --- | --- |
-| `never_connected` | No Crane has used the credential yet. |
-| `connected` | Healthy. |
-| `disconnected` | The Crane has not polled within 20 seconds. |
+| `crane.state`     | Meaning                                                                                                                           |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `never_connected` | No Crane has used the credential yet.                                                                                             |
+| `connected`       | Healthy.                                                                                                                          |
+| `disconnected`    | The Crane has not been seen within 15 seconds.                                                                                    |
 | `delivery_failed` | The Crane is connected but the last delivery failed; the target is held out of rotation for `healthIntervalSeconds` (default 15). |
 
-`health.healthy`, `health.lastCheckedAt` (the last poll), `health.lastError` and
-`health.consecutiveFailures` are filled for both kinds, so a client can render all
-targets the same way. The agent defaults to a 2-second poll interval and rejects
-anything above 10 seconds, so it always stays inside the 20-second window.
+`health.healthy`, `health.lastCheckedAt` (the last heartbeat), `health.lastError` and `health.consecutiveFailures` are filled for both kinds, so a client can render all targets the same way. Core sends a heartbeat every 5 seconds, so a connected Crane always stays inside the 15-second window.
 
 ## Delivery
 
@@ -70,33 +63,30 @@ target is used. When no target is healthy the event waits in the queue without
 spending its attempt limit, and is delivered once a Crane (or an HTTP target)
 becomes healthy, within the group's `maxWaitSeconds`.
 
-For a Crane target the stored request is encrypted with the instance encryption
-key, queued, and delivered on the Crane's next claim. The headers and the bytes
+For a Crane target the stored request is encrypted with the instance encryption key, queued, and pushed down the Crane's tunnel at once. The headers and the bytes
 of the body are the same as for an HTTP target: the provider's headers and
 signature unchanged, hop-by-hop headers dropped, plus `x-payloadbay-event-id`,
 `x-payloadbay-attempt` and the delivery identity header. The Crane sends the
 request to its fixed local URL, never following redirects, and reports back at
 most 64 KiB of the response.
 
-**Lease.** A claim takes a lease on one delivery. The lease expires with the
-target's `deliveryTimeoutMs` (default 15 seconds, at least 1 second must remain
-for a claim). A Crane acknowledges with the lease token; an acknowledgement that
+**Lease.** Pushing a delivery takes a lease on it. The lease expires with the target's `deliveryTimeoutMs` (default 15 seconds, at least 1 second must remain for a push). A Crane acknowledges with the lease token; an acknowledgement that
 is late, replayed, for another target or after revocation is rejected with
 `stale_delivery` and changes nothing.
 
 **Outcome.** The Crane's report is classified exactly like an HTTP response:
 
-| Outcome | Result |
-| --- | --- |
-| `2xx` | The event succeeds. A held target rejoins rotation. |
-| `3xx`, `408`, `425`, `429`, `5xx` | The target is held out of rotation and the next healthy target is tried. |
-| Other `4xx` | The application refused the event: it fails as `target_rejected_<status>` and no other target is tried. |
-| The Crane could not reach its local receiver (`crane_local_delivery_failed`) | As a failed delivery: held, next target. |
-| No Crane took the delivery before the timeout (`crane_unclaimed`) | As a failed delivery. |
-| The Crane took the lease and never reported, for example it was killed or lost its network (`crane_lease_expired`) | As a failed delivery. The expired lease cannot be used again. |
+| Outcome                                                                                                            | Result                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- |
+| `2xx`                                                                                                              | The event succeeds. A held target rejoins rotation.                                                     |
+| `3xx`, `408`, `425`, `429`, `5xx`                                                                                  | The target is held out of rotation and the next healthy target is tried.                                |
+| Other `4xx`                                                                                                        | The application refused the event: it fails as `target_rejected_<status>` and no other target is tried. |
+| The Crane could not reach its local receiver (`crane_local_delivery_failed`)                                       | As a failed delivery: held, next target.                                                                |
+| No Crane took the delivery before the timeout (`crane_unclaimed`)                                                  | As a failed delivery.                                                                                   |
+| The Crane took the lease and never reported, for example it was killed or lost its network (`crane_lease_expired`) | As a failed delivery. The expired lease cannot be used again.                                           |
 
 A failed delivery holds the target for its `healthIntervalSeconds`, even if the
-Crane keeps polling, so a Crane whose local receiver is down does not receive
+Crane stays connected, so a Crane whose local receiver is down does not receive
 every event only to fail it. The hold ends by itself and after any successful
 delivery.
 

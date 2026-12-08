@@ -17,7 +17,7 @@ export const apiSummaries: Record<string, string> = {
 	"get /api/v1/destinations/{destinationId}": "Get a destination",
 	"delete /api/v1/destinations/{destinationId}": "Delete a destination",
 	"put /api/v1/destinations/{destinationId}": "Update a destination",
-	"post /api/v1/crane/claim": "Claim the next delivery",
+	"get /api/v1/crane/connect": "Open the Crane tunnel",
 	"post /api/v1/crane/deliveries/{deliveryId}/complete": "Complete a delivery",
 	"post /api/v1/destinations/{destinationId}/crane": "Connect a Crane to a destination",
 	"delete /api/v1/destinations/{destinationId}/crane": "Disconnect a destination's Crane",

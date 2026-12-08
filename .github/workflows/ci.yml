@@ -140,13 +140,22 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: payloadbay/crane
-          ref: 4402813172c9f0f373aab2f8b3b219a5f252b7e3
+          ref: 4095afb0093deae20cb055558f5f42851a948a91
           path: .crane-integration
           persist-credentials: false
 
-      - name: Select the real Crane for HTTP acceptance
+      - name: Set up Go for the pinned Crane
         if: matrix.lane == 'deployment'
-        run: printf 'PAB_CRANE_MODULE=file://%s/.crane-integration/src/agent.mjs\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: .crane-integration/go.mod
+          cache: false
+
+      - name: Build the real Crane for HTTP acceptance
+        if: matrix.lane == 'deployment'
+        run: |
+          go -C .crane-integration build -trimpath -o "$RUNNER_TEMP/crane" ./cmd/crane
+          printf 'PAB_CRANE_BINARY=%s/crane\n' "$RUNNER_TEMP" >> "$GITHUB_ENV"
 
       - name: Set up production Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
