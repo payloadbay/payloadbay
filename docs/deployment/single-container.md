@@ -17,7 +17,7 @@ Read the limits below before using it.
 | Forwarding to health-checked targets, failover, queueing, replay | Yes, see [forwarding](../api.md) |
 | Attempt inspection and manual replay | Yes |
 | Scripted ingress and processing (sandboxed executor) | No. The executor is not part of this image |
-| Outbound runner and fan-out | Not available yet |
+| Outbound crane and fan-out | Not available yet |
 
 Scripted endpoints need the full [operator installation](README.md), which adds
 the executor. Forwarding endpoints do not use it. Because no executor runs here,

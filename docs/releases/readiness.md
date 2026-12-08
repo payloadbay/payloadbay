@@ -190,6 +190,6 @@ publication and multi-platform certification are not claimed by this workflow.
 The maintainer approved a deeper security audit, additional recovery drills, a
 repeatable published-candidate acceptance runner and provider examples. The new
 [acceptance runner](acceptance.md) and [integration examples](../integrations/examples.md)
-do not certify unpublished images. The outbound-only private receiver Runner is
+do not certify unpublished images. The outbound-only private receiver Crane is
 tracked separately in [#18](https://github.com/payloadbay/payloadbay/issues/18);
 its protocol prototype is not a shipped Core feature or a first-alpha promise.

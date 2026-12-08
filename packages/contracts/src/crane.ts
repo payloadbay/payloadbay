@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-export const runnerCompletion = z
+export const craneCompletion = z
 	.object({
 		leaseToken: z.string().regex(/^[a-f0-9]{64}$/),
 		result: z.union([

@@ -63,7 +63,7 @@ export const routingCondition = z.discriminatedUnion("source", [
 
 const targetId = z.uuid();
 
-const kind = z.enum(["runner", "http"]);
+const kind = z.enum(["crane", "http"]);
 
 /** What to do with an event that matched. */
 export const routingAction = z.discriminatedUnion("type", [

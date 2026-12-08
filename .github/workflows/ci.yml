@@ -135,18 +135,18 @@ jobs:
           ref: ${{ needs.policy.outputs.ref }}
           persist-credentials: false
 
-      - name: Check out the pinned public Runner for transport integration
+      - name: Check out the pinned public Crane for transport integration
         if: matrix.lane == 'deployment'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: payloadbay/runner
-          ref: 94ccb9bf2f648264d9655210ef2184b72eda7859
-          path: .runner-integration
+          repository: payloadbay/crane
+          ref: 4402813172c9f0f373aab2f8b3b219a5f252b7e3
+          path: .crane-integration
           persist-credentials: false
 
-      - name: Select the real Runner for HTTP acceptance
+      - name: Select the real Crane for HTTP acceptance
         if: matrix.lane == 'deployment'
-        run: printf 'PAB_RUNNER_MODULE=file://%s/.runner-integration/src/agent.mjs\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
+        run: printf 'PAB_CRANE_MODULE=file://%s/.crane-integration/src/agent.mjs\n' "$GITHUB_WORKSPACE" >> "$GITHUB_ENV"
 
       - name: Set up production Node
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

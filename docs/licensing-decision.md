@@ -7,7 +7,7 @@ published code.
 
 ## Current state
 
-- Payload Bay, the website and the Runner are licensed `AGPL-3.0-only` with the
+- Payload Bay, the website and Crane are licensed `AGPL-3.0-only` with the
   unmodified license text.
 - Independent applications that only exchange webhooks with Payload Bay are not
   covered by the license (see the README license section).
@@ -31,12 +31,12 @@ published code.
 - Pro: strong copyleft that covers network use (section 13); OSI-approved; no
   work needed; consistent across repositories.
 - Con: some companies ban AGPL internally, which can limit adoption; embedding
-  the Runner or SDK in proprietary software is not possible.
+  Crane or the SDK in proprietary software is not possible.
 - Effort: none.
 
 ### B. AGPL for the server, permissive license for client-side pieces
 
-Apply MIT or Apache-2.0 to the Runner, `script-sdk`, `contracts` and the website;
+Apply MIT or Apache-2.0 to Crane, `script-sdk`, `contracts` and the website;
 keep AGPL for the server, worker and executor.
 
 - Pro: users can embed the agent and SDKs in proprietary code; the hosted-clone
@@ -110,7 +110,7 @@ Offer the same code under a paid license for organizations that cannot use AGPL.
 ## Recommendation
 
 Keep AGPL-3.0-only for the server for now (option A), and evaluate option B for
-the Runner, `script-sdk` and `contracts` before the first release, since those
+Crane, `script-sdk` and `contracts` before the first release, since those
 are the pieces users are most likely to want to embed. In parallel, adopt DCO
 sign-off and publish a short trademark policy. Defer option C and any CLA until
 there is a concrete commercial plan, because adding a CLA after external
@@ -119,10 +119,10 @@ accepts leaving the open-source positioning.
 
 ## Decision
 
-- Payload Bay, the website and the Runner stay under `AGPL-3.0-only` (option A).
+- Payload Bay, the website and Crane stay under `AGPL-3.0-only` (option A).
 - Payment and commercial licensing come later. There is no commercial license,
   paid tier, license server or payment flow today, and no CLA. Option C and any
   CLA are revisited when there is a concrete commercial plan, before external
   contributions need relicensing rights.
-- The option B evaluation for the Runner, `script-sdk` and `contracts`, DCO
+- The option B evaluation for Crane, `script-sdk` and `contracts`, DCO
   sign-off and a trademark policy remain open follow-ups.

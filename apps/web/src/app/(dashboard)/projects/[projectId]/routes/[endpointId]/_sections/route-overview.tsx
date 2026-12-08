@@ -40,11 +40,11 @@ type RecentExecution = TrafficSnapshot["recent"][number];
 type GroupTarget = {
 	id: string;
 	name: string;
-	kind: "http" | "runner";
+	kind: "http" | "crane";
 	position: number;
 	enabled: boolean;
 	deliveryUrl: string | null;
-	runner?: { state: string; lastSeenAt: string | null };
+	crane?: { state: string; lastSeenAt: string | null };
 	health: { healthy: boolean; lastCheckedAt: string | null };
 };
 
@@ -71,7 +71,7 @@ const refreshKinds = ["event.recorded", "event.accepted", "events.pruned", "exec
 
 function targetState(target: GroupTarget) {
 	if (!target.enabled) return { domain: "target" as const, status: "disabled" };
-	if (target.runner) return { domain: "runner" as const, status: target.runner.state };
+	if (target.crane) return { domain: "crane" as const, status: target.crane.state };
 
 	return { domain: "target" as const, status: target.health.lastCheckedAt ? (target.health.healthy ? "healthy" : "unhealthy") : "unknown" };
 }
@@ -499,14 +499,14 @@ function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: 
 													<StatusChip domain={state.domain} status={state.status} />
 												</div>
 												<span className='text-muted flex min-w-0 items-center gap-1 text-xs'>
-													{target.kind === "runner" ? "Runner" : "HTTP"}
-													{target.runner?.lastSeenAt && (
+													{target.kind === "crane" ? "Crane" : "HTTP"}
+													{target.crane?.lastSeenAt && (
 														<>
 															{" · last seen "}
-															<RelativeTime value={target.runner.lastSeenAt} />
+															<RelativeTime value={target.crane.lastSeenAt} />
 														</>
 													)}
-													{!target.runner && target.health.lastCheckedAt && (
+													{!target.crane && target.health.lastCheckedAt && (
 														<>
 															{" · last check "}
 															<RelativeTime value={target.health.lastCheckedAt} />
@@ -520,7 +520,7 @@ function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: 
 								})}
 							</ol>
 						)}
-						{targets.some((target) => target.kind === "runner") && <p className='text-muted mt-auto text-xs'>Runner targets receive events only while the runner app is connected.</p>}
+						{targets.some((target) => target.kind === "crane") && <p className='text-muted mt-auto text-xs'>Crane targets receive events only while the crane app is connected.</p>}
 					</>
 				) : (
 					<>

@@ -53,8 +53,8 @@ export const jobStatus = {
 	expired: entry("Expired", "warning"),
 } satisfies Record<string, StatusEntry>;
 
-/** A Runner target's connection. */
-export const runnerStatus = {
+/** A Crane target's connection. */
+export const craneStatus = {
 	never_connected: entry("Not connected yet", "default"),
 	connected: entry("Connected", "success"),
 	disconnected: entry("Disconnected", "danger"),
@@ -122,7 +122,7 @@ export const statusDictionary = {
 	event: eventStatus,
 	run: runStatus,
 	job: jobStatus,
-	runner: runnerStatus,
+	crane: craneStatus,
 	target: targetHealth,
 	service: serviceStatus,
 	live: liveStatus,

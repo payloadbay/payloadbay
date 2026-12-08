@@ -591,8 +591,8 @@ test("targets reorder with retry, leave rotation with undo and open a connection
 				})
 			).status(),
 		).toBe(200);
-	const runner = await page.request.post("/api/v1/target-groups/" + group.id + "/targets", { headers, data: { kind: "runner", name: "Office laptop", position: 3 } });
-	expect(runner.status()).toBe(200);
+	const crane = await page.request.post("/api/v1/target-groups/" + group.id + "/targets", { headers, data: { kind: "crane", name: "Office laptop", position: 3 } });
+	expect(crane.status()).toBe(200);
 	await page.goto("/projects/" + seed.project.id + "/targets");
 
 	const act = async (subject: string, item: RegExp) => {
@@ -621,7 +621,7 @@ test("targets reorder with retry, leave rotation with undo and open a connection
 	await expect(page.getByText("Backup app is back in rotation")).toBeVisible();
 	await closeToasts(page);
 	await act("Office laptop", /^Connection steps/);
-	await page.getByRole("dialog", { name: "Runner for Office laptop" }).getByRole("button", { name: "Close", exact: true }).first().click();
+	await page.getByRole("dialog", { name: "Crane for Office laptop" }).getByRole("button", { name: "Close", exact: true }).first().click();
 });
 
 test("an event opens from its link and offers copy, download, stages, attempts and replay", async ({ page }) => {

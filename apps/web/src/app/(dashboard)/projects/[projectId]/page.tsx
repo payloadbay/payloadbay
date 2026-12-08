@@ -245,7 +245,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 									lockedReason: canEditDestinations ? undefined : "Ask a project admin to add a destination.",
 									actions: [
 										{ label: "Add HTTP endpoint", href: destinationsHref + "?new=destination&kind=http", icon: <IconWorld size={16} aria-hidden='true' /> },
-										{ label: "Connect a Runner", href: destinationsHref + "?new=destination&kind=runner", icon: <IconDeviceLaptop size={16} aria-hidden='true' /> },
+										{ label: "Connect a Crane", href: destinationsHref + "?new=destination&kind=crane", icon: <IconDeviceLaptop size={16} aria-hidden='true' /> },
 									],
 								},
 								{
@@ -409,7 +409,7 @@ function ProjectAlert({ projectId, totals, routes, destinations, onDismiss }: Pr
 				status={receiving || destination.mode === "broadcast" ? (failing ? "danger" : "warning") : "danger"}
 				title={`Priority ${index} target is ${stateLabel(target)}`}
 				cause={[`${target.name} is ${stateLabel(target)}.`, consequence, cost].filter(Boolean).join(" ")}
-				action={target.kind === "runner" ? { label: "Reconnect Runner", href: destinationsHref + "?runner=" + target.id } : { label: "Open destinations", href: destinationsHref }}
+				action={target.kind === "crane" ? { label: "Reconnect Crane", href: destinationsHref + "?crane=" + target.id } : { label: "Open destinations", href: destinationsHref }}
 				secondary={failing ? { label: "View failed events", href: eventsHref } : undefined}
 				onDismiss={onDismiss}
 			/>

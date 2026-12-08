@@ -27,8 +27,8 @@ storing, routing, delivering, retrying, replaying, and inspecting events.
 
 External providers send to a stable endpoint. Payload Bay verifies and stores
 the original request, creates durable deliveries, and makes attempts, failures,
-and recovery visible before an event reaches an HTTP target or private
-application runner.
+and recovery visible before an event reaches an HTTP target or a private
+application through Crane.
 
 ## Why Payload Bay
 
@@ -38,14 +38,14 @@ they notify. Payload Bay is being built as the controlled layer in between.
 It receives an event at a stable endpoint, verifies the original request,
 stores it durably, routes it to the right destination, and makes delivery
 outcomes visible. Applications can then receive events through HTTP targets or
-outbound runners without exposing every destination directly to providers.
+Crane without exposing every destination directly to providers.
 
 ## Product direction
 
 - **Receive** webhooks through stable canonical URLs and custom aliases.
 - **Verify** provider signatures against the unchanged request body.
 - **Persist** events and receipts before acknowledging the provider.
-- **Route** events to HTTP targets or outbound application runners.
+- **Route** events to HTTP targets or to private applications through Crane.
 - **Deliver** asynchronously with honest at-least-once semantics.
 - **Retry and replay** failed or previously received events.
 - **Inspect** payloads, deliveries, attempts, responses, and incidents.
@@ -70,7 +70,7 @@ self-hosted product that people can use because it is good software, not because
 a limited free tier happens to fit their current quota.
 
 A self-hosted project should not become less useful because it receives more
-events, adds another source, connects another runner, or reaches an arbitrary
+events, adds another source, connects another Crane, or reaches an arbitrary
 product limit. Hobby projects, independent developers, small teams, and small
 businesses should be able to use the core platform without paying to remove
 constraints deliberately placed in their way.
@@ -83,8 +83,8 @@ Payload Bay has an implemented, unreleased foundation, reviewed in [PR #13](http
 The dashboard and API support organization/workspace/project setup, passwordless
 sign-in, editable ingress/processing, helpers, middleware, secrets, publication,
 queued HTTP delivery, retries/replay, live inspection and opt-in notifications.
-Self-hosted usage is locally measured without default commercial quotas. Pull
-runners, payments and enterprise activation remain later work.
+Self-hosted usage is locally measured without default commercial quotas. A released
+Crane, payments and enterprise activation remain later work.
 
 This is not a published operator release. Coordinated release images, clean
 operator installation, upgrade and backup/restore gates remain open. See
@@ -151,7 +151,7 @@ deploy/                    Self-hosting and deployment material
 scripts/                   Product build and release tooling
 ```
 
-The future pulling Runner remains a separate repository and release boundary;
+Crane, the future pulling agent, remains a separate repository and release boundary;
 this version does not ship that product or claim tested server compatibility.
 
 ## Related resources
@@ -161,7 +161,7 @@ this version does not ship that product or claim tested server compatibility.
 - [Brand guide](https://github.com/payloadbay/brand/blob/master/BRAND.md)
 - [Organization standards](https://github.com/payloadbay/.github)
 
-Public documentation, website, and Runner repositories will be linked here when
+Public documentation, website, and Crane repositories will be linked here when
 they are activated.
 
 ## License

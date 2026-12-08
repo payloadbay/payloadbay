@@ -27,7 +27,7 @@ const targets = [
 	{
 		id: ids[2],
 		name: "laptop",
-		kind: "runner" as const,
+		kind: "crane" as const,
 		position: 3,
 		enabled: true,
 		healthy: false,

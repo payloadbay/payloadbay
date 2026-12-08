@@ -1,15 +1,15 @@
 import { protectedRoute } from "@api/protected";
 import { uuid } from "@api/parameters";
-import { createTargetRunnerCredential, revokeTargetRunnerCredential } from "@domain/runner";
+import { createTargetCraneCredential, revokeTargetCraneCredential } from "@domain/crane";
 
 export const runtime = "nodejs";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request, { params }: { params: Promise<{ targetId: string }> }) {
-	return protectedRoute(request, async ({ pool }, actor) => createTargetRunnerCredential(pool, actor, uuid((await params).targetId)));
+	return protectedRoute(request, async ({ pool }, actor) => createTargetCraneCredential(pool, actor, uuid((await params).targetId)));
 }
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ targetId: string }> }) {
-	return protectedRoute(request, async ({ pool }, actor) => revokeTargetRunnerCredential(pool, actor, uuid((await params).targetId)));
+	return protectedRoute(request, async ({ pool }, actor) => revokeTargetCraneCredential(pool, actor, uuid((await params).targetId)));
 }
