@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { recordEndpointUsage } from "./usage.ts";
 import { transaction } from "./db.ts";
 import { sendThroughCrane } from "./crane.ts";
+import { isBlockedTarget, logBlockedTarget, targetFetch } from "./target-fetch.ts";
 import { assertAuthority, type Authority } from "./execution-lease.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import type { DestinationTarget, SendInput, SendResult } from "../../script-sdk/src/lifecycle.ts";
@@ -141,11 +142,10 @@ export async function managedSend(pool: Pool, authority: Authority, target: Dest
 				chunks.push(Buffer.from(reported.bodyBase64, "base64"));
 			}
 		} else {
-			const response = await fetch(prepared.url!, {
-				method: prepared.method,
+			const response = await targetFetch(prepared.url!, {
+				method: prepared.method!,
 				headers: prepared.headers,
 				body: ["GET", "HEAD"].includes(prepared.method!) ? undefined : body,
-				redirect: "manual",
 				signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs ?? 10000)]) : AbortSignal.timeout(options.timeoutMs ?? 10000),
 			});
 			status = response.status;
@@ -157,7 +157,8 @@ export async function managedSend(pool: Pool, authority: Authority, target: Dest
 					chunks.push(Buffer.from(chunk));
 				}
 		}
-	} catch {
+	} catch (failure) {
+		if (isBlockedTarget(failure)) logBlockedTarget(prepared.url);
 		networkError = "delivery_network_error";
 	}
 

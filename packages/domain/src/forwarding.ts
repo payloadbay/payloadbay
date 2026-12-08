@@ -8,6 +8,7 @@ import { decryptPrivate, encryptPrivate } from "./private-crypto.ts";
 import { healthSql, craneStateSql, storedDeliveryHeaders, targetKinds, type TargetRecord } from "./target-kinds.ts";
 import { assertAuthority, type Authority } from "./execution-lease.ts";
 import { appendChange } from "./changes.ts";
+import { assertTargetUrl, isBlockedTarget, logBlockedTarget, targetFetch } from "./target-fetch.ts";
 import { actionProblem, actionTargets, routingAction, routingRules, type RoutingAction, type RoutingRule } from "../../contracts/src/routing.ts";
 import { resolveRandom, type RoutingDecision } from "./routing.ts";
 
@@ -46,6 +47,8 @@ function httpUrl(value: string, label: string) {
 	}
 
 	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new AppError("invalid_target", 400, `Provide an HTTP or HTTPS ${label} URL without embedded credentials`);
+
+	assertTargetUrl(url, label);
 
 	return url.toString();
 }
@@ -501,7 +504,12 @@ async function deliverOnce(pool: Pool, options: ForwardOptions, context: Forward
 	});
 	if (options.signal?.aborted) throw new DOMException("Aborted", "AbortError");
 
-	return { outcome, status, networkError };
+	return {
+		outcome,
+		status,
+		networkError,
+		blocked: delivered.blocked === true,
+	};
 }
 
 /**
@@ -601,7 +609,7 @@ async function broadcastEvent(pool: Pool, options: ForwardOptions, context: Forw
 	const settled = await Promise.allSettled(
 		ready.map(async (target) => {
 			const attempt = target.attempts + 1;
-			const { outcome, status, networkError } = await deliverOnce(pool, options, context, target, attempt);
+			const { outcome, status, networkError, blocked } = await deliverOnce(pool, options, context, target, attempt);
 			const kind = targetKinds[target.kind];
 			const error = networkError ?? (outcome === "delivered" ? null : "http_" + status);
 			if (outcome === "delivered") {
@@ -618,6 +626,13 @@ async function broadcastEvent(pool: Pool, options: ForwardOptions, context: Forw
 			}
 
 			await kind.failed(pool, target, status, error!);
+			if (blocked) {
+				// The address policy refuses this target, so retrying cannot help: fail it for good under a plain reason.
+				await pool.query("UPDATE payloadbay.execution_target SET state='failed',attempts=$3,last_status=NULL,last_error=$4,final_reason='target_unavailable',updated_at=clock_timestamp() WHERE execution_id=$1 AND target_id=$2", [id, target.id, attempt, error]);
+
+				return;
+			}
+
 			const exhausted = attempt >= context.max_attempts;
 			await pool.query(
 				`UPDATE payloadbay.execution_target SET state=CASE WHEN $6 THEN 'failed' ELSE 'retry_wait' END,attempts=$3,last_status=$4,last_error=$5,final_reason=CASE WHEN $6 THEN 'attempts_exhausted' END,
@@ -670,16 +685,16 @@ export async function probeDueTargets(pool: Pool, encryptionKey: string, options
 			try {
 				const headers = target.health_headers ? decryptPrivate<Record<string, string>>(target.health_headers, encryptionKey) : {};
 				const timeout = AbortSignal.timeout(target.health_timeout_ms);
-				const response = await fetch(target.health_url, {
+				const response = await targetFetch(target.health_url, {
 					method: "GET",
 					headers,
-					redirect: "manual",
 					signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
 				});
 				status = response.status;
 				await response.body?.cancel().catch(() => {});
 				if (status < 200 || status >= 300) error = "http_" + status;
-			} catch {
+			} catch (failure) {
+				if (isBlockedTarget(failure)) logBlockedTarget(target.health_url);
 				error = "unreachable";
 			}
 

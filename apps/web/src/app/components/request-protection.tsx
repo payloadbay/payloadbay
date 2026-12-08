@@ -15,7 +15,8 @@ import { DialogFooter } from "@components/ui/dialog-form";
 import { useTableReorder } from "@components/ui/use-table-reorder";
 import { ConditionBuilder, RuleNumber, RuleSelect } from "@components/request-condition-builder";
 import { InheritedHeading, ScopeIcon, ScopeName, scopeNouns, useScopeLineage, type SettingsScopeType } from "@components/scoped-settings";
-import { api } from "@lib/api-client";
+import { api, ApiFailure } from "@lib/api-client";
+import { revertPolicyChange } from "@lib/revert-policy";
 import { useApiResource } from "@lib/use-api-resource";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { notify } from "@lib/feedback";
@@ -148,7 +149,11 @@ export function RequestProtection({ scope, projectId }: RequestProtectionProps) 
 			return true;
 		} catch (cause) {
 			if (savedRef.current) setSaved(savedRef.current);
-			notify.failed("Couldn't save request protection", { description: message(cause, "Try again."), retry: () => void store(next) });
+			if (cause instanceof ApiFailure && cause.code === "version_conflict") {
+				// Someone else saved first: show their version and don't resend this stale one.
+				void resource.refresh();
+				notify.failed("Couldn't save request protection", { description: message(cause, "Review the latest version and try again.") });
+			} else notify.failed("Couldn't save request protection", { description: message(cause, "Try again."), retry: () => void store(next) });
 
 			return false;
 		} finally {
@@ -156,15 +161,18 @@ export function RequestProtection({ scope, projectId }: RequestProtectionProps) 
 		}
 	}
 
-	/** A change with a toast; Undo puts the previous policy back. */
+	/** A change with a toast; Undo reverts only this change, on top of whatever was saved since. */
 	async function commit(next: IngressPolicy, done: string) {
 		const previous = savedRef.current?.policy;
 		if (!(await store(next)) || !previous) return;
 		notify.done(done, {
-			undo: () =>
-				void store(previous).then((ok) => {
+			undo: () => {
+				const latest = savedRef.current?.policy;
+				if (!latest) return;
+				void store(revertPolicyChange(latest, previous, next)).then((ok) => {
 					if (ok) notify.done("Change undone");
-				}),
+				});
+			},
 		});
 	}
 

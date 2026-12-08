@@ -120,6 +120,8 @@ for (const lane of lanes) {
 	const env: NodeJS.ProcessEnv & { PAB_TEST_ARTIFACT_DIR: string } = {
 		...process.env,
 		TZ: "UTC",
+		// Test receivers listen on loopback.
+		PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "true",
 		TSX_TSCONFIG_PATH: resolve(lane === "component" ? "tests/config/tsconfig.component.json" : "tests/config/tsconfig.json"),
 		PAB_TEST_ARTIFACT_DIR: `${reports}/${lane}`,
 	};

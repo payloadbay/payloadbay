@@ -299,6 +299,30 @@ test("BC03 a failing target retries on its own while targets that succeeded are 
 	await flaky.close();
 });
 
+test("BC04b a target the address policy refuses fails at once under a plain reason and is never retried", async () => {
+	const blocked = await application();
+	await fixture(async ({ pool, db, config, groupId, endpoint }) => {
+		await http(pool, groupId, "blocked", blocked, 1);
+		await probeDueTargets(pool, key);
+		await receive(pool, endpoint.ingressKey, Buffer.from("blocked"));
+		const previous = globalThis.process.env.PAYLOADBAY_ALLOW_PRIVATE_TARGETS;
+		globalThis.process.env.PAYLOADBAY_ALLOW_PRIVATE_TARGETS = "false";
+		try {
+			const execution = await process(pool, config);
+			assert.equal(execution.state, "failed_terminal");
+			assert.equal(execution.final_result.reason, "delivery_failed");
+			assert.deepEqual(await states(db), { blocked: ["failed", 1, "target_unavailable"] });
+			assert.equal((await db.query("SELECT last_error FROM payloadbay.execution_target")).rows[0].last_error, "delivery_network_error", "the stored error does not say why");
+			assert.equal((await db.query("SELECT network_error FROM payloadbay.delivery_attempt")).rows[0].network_error, "delivery_network_error");
+			assert.equal(blocked.state.received.length, 0);
+		} finally {
+			if (previous === undefined) delete globalThis.process.env.PAYLOADBAY_ALLOW_PRIVATE_TARGETS;
+			else globalThis.process.env.PAYLOADBAY_ALLOW_PRIVATE_TARGETS = previous;
+		}
+	}, "broadcast");
+	await blocked.close();
+});
+
 test("BC04 a target that exhausts its attempts fails alone and the event is partial; a refusing target fails at once", async () => {
 	const good = await application();
 	const down = await application(500);

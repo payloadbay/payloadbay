@@ -100,6 +100,7 @@ export default function OnboardingPage() {
 
 	function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
+		if (creating) return;
 		const nameProblem = name.trim() ? "" : "Enter a name for your organization.";
 		const slugProblem = nameProblem || slugPattern.test(slug) ? "" : "Use lowercase letters, numbers and dashes.";
 		setNameError(nameProblem);
