@@ -33,6 +33,20 @@ export function clearApiCache(prefix?: string) {
 	for (const key of [...cache.keys()]) if (!prefix || key.startsWith(prefix)) cache.delete(key);
 }
 
+let sessionUser: string | null = null;
+
+/** Records whose data the cache holds. A different account than before forgets everything cached for the previous one. */
+export function bindApiCacheToUser(userId: string) {
+	if (sessionUser !== null && sessionUser !== userId) clearApiCache();
+	sessionUser = userId;
+}
+
+/** Forget the cache and the remembered account, for sign-out. */
+export function resetApiCache() {
+	clearApiCache();
+	sessionUser = null;
+}
+
 export type ApiResource<T> = {
 	/** The data: fresh, or from earlier in this visit while `isRefreshing`. */
 	data: T | undefined;
