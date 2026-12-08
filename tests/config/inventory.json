@@ -78,6 +78,7 @@
 		"tests/unit/test-feedback.test.ts": "unit",
 		"tests/unit/shell-layout.test.ts": "unit",
 		"tests/unit/shortcuts.test.ts": "unit",
+		"tests/unit/bounded.test.ts": "unit",
 		"tests/unit/duration.test.ts": "unit",
 		"tests/unit/docker-resources.test.ts": "unit",
 		"tests/acceptance/delivery-targets.spec.ts": "browser",
