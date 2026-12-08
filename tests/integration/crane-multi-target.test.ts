@@ -153,6 +153,18 @@ const targetsOf = async (pool: Pool, projectId: string) => (await listTargetGrou
 
 const local = (name: string) => "http://app:3000/webhooks/" + name;
 
+/** Wait until the open stream's heartbeat has marked the target present, which happens within one heartbeat. */
+async function untilPresent(pool: Pool, targetId: string) {
+	for (let attempt = 0; attempt < 40; attempt += 1) {
+		const { rows } = await pool.query<{ seen: boolean }>("SELECT runner_seen_at IS NOT NULL AS seen FROM payloadbay.target WHERE id=$1", [targetId]);
+
+		if (rows[0]?.seen) return;
+		await new Promise((resolve) => setTimeout(resolve, 250));
+	}
+
+	assert.fail("the target was not marked present within two heartbeats");
+}
+
 const byName = async (pool: Pool, projectId: string) => Object.fromEntries((await targetsOf(pool, projectId)).map((target) => [target.name, target]));
 
 test("MT01 one token delivers to three Crane targets in different groups, each to the local URL set on its target", async () => {
@@ -435,7 +447,8 @@ test("MT11 a binding added or removed while the tunnel is open applies from the 
 		const crane = await connectCrane(pool, credential.token, { [local("stripe")]: { status: 200 }, [local("creem")]: { status: 200 } });
 
 		await addCraneCredentialTargets(pool, owner, credential.id, [creem.target.id]);
-		// The open stream picks the new target up at its next heartbeat, together with anything already waiting for it.
+		// The open stream picks the new target up at its next heartbeat and marks it present.
+		await untilPresent(pool, creem.target.id);
 		await receive(pool, creem.endpoint.ingressKey);
 		assert.equal((await process(pool, config, creem.endpoint.id)).state, "succeeded");
 		assert.deepEqual(
