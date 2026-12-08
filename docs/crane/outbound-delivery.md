@@ -2,7 +2,7 @@
 
 Core issue [#18](https://github.com/payloadbay/payloadbay/issues/18) tracks this
 separate product. This branch adds the Core transport; the agent is maintained
-in [payloadbay/runner](https://github.com/payloadbay/runner). Neither is a published release yet.
+in [payloadbay/crane](https://github.com/payloadbay/crane). Neither is a published release yet.
 
 This page covers a Crane used by a configured destination. For the agent
 settings and protocol see the [Crane guide](README.md); to use a Crane as a
@@ -68,7 +68,7 @@ credential revocation. `tests/deployment/crane.test.ts` runs the real Next APIs
 and the protocol client. Set `PAB_CRANE_MODULE` to the absolute file URL of the
 separate agent module to run the same API acceptance against the actual agent.
 The CI deployment lane checks out the public agent at
-[`3fda732`](https://github.com/payloadbay/runner/commit/3fda7322cf9386c352fa57176bb33d910d679b64)
+[`b2e33c0`](https://github.com/payloadbay/crane/commit/b2e33c0299400699f78cc6fa41204238b23056c2)
 and sets that module explicitly; it refuses to silently fall back to the inline
 client in CI. The checkout is ignored source, not a release artifact. Update the
 pin alongside protocol changes. Local Core checks still need no sibling checkout

@@ -139,8 +139,8 @@ jobs:
         if: matrix.lane == 'deployment'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: payloadbay/runner
-          ref: 3fda7322cf9386c352fa57176bb33d910d679b64
+          repository: payloadbay/crane
+          ref: b2e33c0299400699f78cc6fa41204238b23056c2
           path: .crane-integration
           persist-credentials: false
 

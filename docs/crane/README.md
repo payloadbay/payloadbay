@@ -8,7 +8,7 @@ webhook delivery, not a general reverse proxy: nothing from the internet can rea
 your application except the requests Payload Bay has accepted and queued.
 
 Both the Core transport and the agent are unreleased development software. The
-agent lives in [payloadbay/runner](https://github.com/payloadbay/runner).
+agent lives in [payloadbay/crane](https://github.com/payloadbay/crane).
 
 ## Two ways to use it
 
