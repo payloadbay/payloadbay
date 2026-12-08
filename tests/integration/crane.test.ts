@@ -8,7 +8,8 @@ import { permissions } from "../../packages/contracts/src/permissions.ts";
 import { createDestination } from "../../packages/domain/src/destinations.ts";
 import { claimExecution, recoverExpired } from "../../packages/domain/src/execution-lease.ts";
 import { createCraneCredential, revokeCraneCredential, claimCraneDelivery, completeCraneDelivery } from "../../packages/domain/src/crane.ts";
-import { managedSend } from "../../packages/domain/src/delivery.ts";
+import type { Authority } from "../../packages/domain/src/execution-lease.ts";
+import { managedSend, recoverDeliveries, runDelivery } from "../../packages/domain/src/delivery.ts";
 import { craneCompletion } from "../../packages/contracts/src/crane.ts";
 
 const encryptionKey = "synthetic-crane-fixture-encryption-key";
@@ -75,6 +76,13 @@ async function fixture(
 	});
 }
 
+/** Accept a send and start its delivery, as the broker and the delivery job would. */
+async function start(pool: ReturnType<typeof database>, authority: Authority, input: Parameters<typeof managedSend>[3], timeoutMs: number) {
+	const accepted = await managedSend(pool, authority, "default", input, { encryptionKey });
+
+	return runDelivery(pool, accepted.deliveryId, { encryptionKey, timeoutMs });
+}
+
 async function pending(pool: ReturnType<typeof database>, token: string) {
 	for (let i = 0; i < 100; i++) {
 		const value = await claimCraneDelivery(pool, token, encryptionKey);
@@ -89,7 +97,7 @@ test("Crane sends exact bytes to a private receiver through an encrypted durable
 	await fixture(async ({ pool, authority, token, httpUrl }) => {
 		assert.equal(await claimCraneDelivery(pool, token, encryptionKey), null);
 		const source = Buffer.from([0, 255, 42, 10]);
-		const sending = managedSend(pool, authority, "default", { operationId: "private-send", body: source, headers: { "x-synthetic-secret": "must-not-be-plaintext" } }, { encryptionKey, timeoutMs: 5000 });
+		const sending = start(pool, authority, { operationId: "private-send", body: source, headers: { "x-synthetic-secret": "must-not-be-plaintext" } }, 5000);
 		const envelope = await pending(pool, token);
 		const stored = (await pool.query("SELECT payload FROM payloadbay.runner_delivery WHERE id=$1", [envelope.id])).rows[0].payload as Buffer;
 		assert.equal(stored.includes(Buffer.from("must-not-be-plaintext")), false);
@@ -97,8 +105,8 @@ test("Crane sends exact bytes to a private receiver through an encrypted durable
 		const response = await fetch(httpUrl + "/delivery", { method: String(envelope.method), headers: envelope.headers as Record<string, string>, body: Buffer.from(String(envelope.bodyBase64), "base64") });
 		await completeCraneDelivery(pool, token, String(envelope.id), envelope.leaseToken, { status: response.status, bodyBase64: Buffer.from(await response.arrayBuffer()).toString("base64"), contentType: response.headers.get("content-type") ?? "" });
 		const result = await sending;
-		assert.equal(result.ok, true);
-		assert.equal(result.status, 200);
+		assert.equal(result?.state, "succeeded");
+		assert.equal(result?.status, 200);
 		assert.deepEqual((await (await fetch(httpUrl + "/receipts")).json())[0].body, source.toString("base64"));
 		assert.equal((await pool.query("SELECT payload FROM payloadbay.runner_delivery WHERE id=$1", [envelope.id])).rows[0].payload, null);
 		assert.equal((await pool.query("SELECT status_code FROM payloadbay.delivery_attempt WHERE id=$1", [envelope.id])).rows[0].status_code, 200);
@@ -110,13 +118,13 @@ for (const method of ["GET", "HEAD"] as const) {
 	test(`Crane ${method} preserves bodyless requests and rejects non-empty bodies`, async () => {
 		await fixture(async ({ pool, authority, token, httpUrl }) => {
 			await assert.rejects(managedSend(pool, authority, "default", { operationId: "invalid-body-" + method, method, body: "must-not-be-sent" }, { encryptionKey }), { code: "invalid_body" });
-			const sending = managedSend(pool, authority, "default", { operationId: "bodyless-" + method, method, body: "" }, { encryptionKey, timeoutMs: 5000 });
+			const sending = start(pool, authority, { operationId: "bodyless-" + method, method, body: "" }, 5000);
 			const envelope = await pending(pool, token);
 			assert.equal(envelope.method, method);
 			assert.equal(envelope.bodyBase64, "");
 			const response = await fetch(httpUrl + "/delivery", { method, headers: envelope.headers });
 			await completeCraneDelivery(pool, token, envelope.id, envelope.leaseToken, { status: response.status, bodyBase64: Buffer.from(await response.arrayBuffer()).toString("base64"), contentType: response.headers.get("content-type") ?? "" });
-			assert.equal((await sending).ok, true);
+			assert.equal((await sending)?.state, "succeeded");
 			const receipts = await (await fetch(httpUrl + "/receipts")).json();
 			assert.equal(receipts[0].method, method);
 			assert.equal(receipts[0].body, "");
@@ -142,26 +150,28 @@ test("Crane revocation, creator removal and tenant boundaries deny further paylo
 	});
 });
 
-test("Crane timeout retains a failed attempt and stale acknowledgements cannot complete a replacement generation", async () => {
+test("Crane timeout retains a failed attempt and stale acknowledgements cannot complete a replaced delivery", async () => {
 	await fixture(async ({ pool, authority, token }) => {
-		const sending = managedSend(pool, authority, "default", { operationId: "offline", body: "request" }, { encryptionKey, timeoutMs: 1500 });
+		const accepted = await managedSend(pool, authority, "default", { operationId: "offline", body: "request" }, { encryptionKey });
+		const sending = runDelivery(pool, accepted.deliveryId, { encryptionKey, timeoutMs: 1500 });
 		const envelope = await pending(pool, token);
 		const firstKey = envelope.idempotencyKey;
 		await assert.rejects(completeCraneDelivery(pool, token, String(envelope.id), "0".repeat(64), { networkError: "local_delivery_failed" }), { code: "stale_delivery" });
 		const first = await sending;
-		assert.equal(first.ok, false);
-		assert.equal(first.networkError, "delivery_network_error");
+		assert.equal(first?.state, "retry_wait", "an unanswered Crane delivery is retried");
+		assert.equal((await pool.query("SELECT network_error FROM payloadbay.delivery_attempt WHERE id=$1", [envelope.id])).rows[0].network_error, "delivery_network_error");
 		await pool.query("UPDATE payloadbay.runner_delivery SET payload=$2,result=$3,expires_at=clock_timestamp()-interval '1 second' WHERE id=$1", [envelope.id, Buffer.from("synthetic-orphaned-ciphertext"), JSON.stringify({ networkError: "local_delivery_failed" })]);
 		assert.deepEqual(await recoverExpired(pool), []);
 		assert.deepEqual((await pool.query("SELECT payload,result FROM payloadbay.runner_delivery WHERE id=$1", [envelope.id])).rows[0], { payload: null, result: null });
 		await assert.rejects(completeCraneDelivery(pool, token, String(envelope.id), envelope.leaseToken, { networkError: "local_delivery_failed" }), { code: "stale_delivery" });
-		const retry = managedSend(pool, authority, "default", { operationId: "offline", body: "request" }, { encryptionKey, timeoutMs: 1500 });
+		await pool.query("UPDATE payloadbay.managed_operation SET due_at=clock_timestamp() WHERE delivery_id=$1", [accepted.deliveryId]);
+		const retry = runDelivery(pool, accepted.deliveryId, { encryptionKey, timeoutMs: 1500 });
 		const next = await pending(pool, token);
-		assert.equal(next.idempotencyKey, firstKey);
-		await pool.query("UPDATE payloadbay.execution SET lease_expiry=clock_timestamp() WHERE id=$1", [authority.executionId]);
-		assert.deepEqual(await recoverExpired(pool), [authority.executionId]);
+		assert.equal(next.idempotencyKey, firstKey, "every attempt of one send carries the same idempotency key");
+		await pool.query("UPDATE payloadbay.managed_operation SET lease_expiry=clock_timestamp()-interval '1 second' WHERE delivery_id=$1", [accepted.deliveryId]);
+		assert.equal(await recoverDeliveries(pool), 1);
 		await assert.rejects(completeCraneDelivery(pool, token, String(next.id), next.leaseToken, { status: 204, bodyBase64: "", contentType: "" }), { code: "stale_delivery" });
-		await assert.rejects(retry, { code: "stale_execution" });
+		assert.equal(await retry, null, "the replaced delivery's result is not recorded by the stale sender");
 	});
 });
 

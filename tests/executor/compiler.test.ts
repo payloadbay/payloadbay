@@ -186,7 +186,7 @@ test("U297 dry executor simulates managed delivery without network", async () =>
 			{ executorUrl: executor.url, executorToken: "fixture-executor-token-32-characters" },
 			{
 				stage: "processing",
-				bundle: 'export default async function(ctx){const result=await ctx.destinations.send("default",{operationId:"main",body:"fixture"});if(!result.ok||result.attemptId!=="dry-run:main")return ctx.fail({reason:"simulation unavailable"});return ctx.complete();}',
+				bundle: 'export default async function(ctx){const result=await ctx.destinations.send("default",{operationId:"main",body:"fixture"});if(!result.accepted||result.deliveryId!=="dry-run:main")return ctx.fail({reason:"simulation unavailable"});return ctx.complete();}',
 				input: {},
 				dryRun: true,
 			},
@@ -326,7 +326,7 @@ test("RX02 publication rejects reserved bindings, invalid lifecycle exports and 
 test("default send uses the managed broker with a stable operation identity", async () => {
 	const { compile } = await import("../../apps/executor/src/compiler.ts");
 	const { execute } = await import("../../apps/executor/src/supervisor.ts");
-	const compiled = await compile({ stage: "processing", body: 'const sent = await ctx.destinations.send({body:"payload"}); const extra = await ctx.destinations.send({body:"other",operationId:"extra"}); return sent.ok && extra.ok ? ctx.complete() : ctx.fail({reason:"delivery failed"});' });
+	const compiled = await compile({ stage: "processing", body: 'const sent = await ctx.destinations.send({body:"payload"}); const extra = await ctx.destinations.send({body:"other",operationId:"extra"}); return sent.accepted && extra.accepted ? ctx.complete() : ctx.fail({reason:"delivery failed"});' });
 	const calls: unknown[] = [];
 	const result = await execute({
 		stage: "processing",
@@ -335,7 +335,7 @@ test("default send uses the managed broker with a stable operation identity", as
 		broker: async (target, input) => {
 			calls.push({ target, input });
 
-			return { ok: true, attemptId: "fixture" };
+			return { accepted: true, deliveryId: "fixture" };
 		},
 	});
 	assert.equal((result.decision as { kind: string }).kind, "complete");
@@ -357,7 +357,7 @@ test("destination HTTP method helpers use configured targets and the same broker
 		broker: async (target, input) => {
 			calls.push({ target, input });
 
-			return { ok: true, attemptId: "fixture" };
+			return { accepted: true, deliveryId: "fixture" };
 		},
 	});
 	assert.equal(calls.length, 8);

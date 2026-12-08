@@ -14,13 +14,14 @@ import { processingDecision } from "../../../../packages/contracts/src/lifecycle
 import { startHeartbeat } from "../recovery.ts";
 import type { ExecuteOptions, ExecutionResult } from "../../../executor/src/supervisor.ts";
 
-export function processEventTask(pool: Pool, config: ServerConfig, run?: (options: ExecuteOptions) => Promise<ExecutionResult>) {
+/** Run one execution. The forwarding lane passes `forwarding` so its executions skip the processing concurrency cap. */
+export function processEventTask(pool: Pool, config: ServerConfig, run?: (options: ExecuteOptions) => Promise<ExecutionResult>, lane: "processing" | "forwarding" = "processing") {
 	return async (payload: unknown) => {
 		const input = reference.parse(payload);
 		const found = (await pool.query("SELECT endpoint_id FROM payloadbay.execution WHERE id=$1", [input.executionId])).rows[0];
 		if (!found || found.endpoint_id !== input.endpointId) return;
 		const owner = "event-" + randomUUID();
-		const execution = await claimExecution(pool, input.executionId, input.generation, owner);
+		const execution = await claimExecution(pool, input.executionId, input.generation, owner, { capped: lane === "processing" });
 		if (!execution) return;
 		const authority = {
 			executionId: execution.id,
@@ -36,7 +37,7 @@ export function processEventTask(pool: Pool, config: ServerConfig, run?: (option
 			if (forwarding) {
 				const outcome = await forwardEvent(pool, { encryptionKey: config.encryptionKey, authority, signal: abort.signal });
 				if (outcome.kind === "defer") await deferExecution(pool, authority, outcome.delayMs);
-				else await finishExecution(pool, authority, outcome.kind === "complete" ? { kind: "complete" } : { kind: "fail", reason: outcome.reason }, { maxAttempts: execution.max_attempts });
+				else await finishExecution(pool, authority, outcome.kind === "complete" ? { kind: "complete" } : { kind: "fail", reason: outcome.reason }, { maxAttempts: execution.max_attempts, deliveries: false });
 
 				return;
 			}
@@ -62,7 +63,7 @@ export function processEventTask(pool: Pool, config: ServerConfig, run?: (option
 					attempt: execution.attempt_number,
 					secrets,
 				},
-				broker: (target, value) => managedSend(pool, authority, target as Parameters<typeof managedSend>[2], value as Parameters<typeof managedSend>[3], { timeoutMs: config.httpTimeoutMs, signal: abort.signal, encryptionKey: config.encryptionKey }),
+				broker: (target, value) => managedSend(pool, authority, target as Parameters<typeof managedSend>[2], value as Parameters<typeof managedSend>[3], { encryptionKey: config.encryptionKey }),
 			};
 			const result = await executePipeline({
 				...options,

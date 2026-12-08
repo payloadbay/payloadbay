@@ -5,7 +5,6 @@ import { requirePermission } from "./membership.ts";
 import type { Actor } from "./authorization.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import { encryptPrivate, decryptPrivate } from "./private-crypto.ts";
-import { assertAuthority, type Authority } from "./execution-lease.ts";
 import { craneCompletion } from "../../contracts/src/crane.ts";
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -104,6 +103,14 @@ async function recordPresence(db: PoolClient, scope: CraneScope) {
 	if (scope.targetId) await db.query("UPDATE payloadbay.target SET runner_seen_at=clock_timestamp() WHERE id=$1", [scope.targetId]);
 }
 
+/**
+ * Who owns a queued Crane request: a scripted delivery (it has a claim deadline) on its own lease, or a forwarding
+ * execution on the execution's lease. The request is live while its owner is; `ownerExpiry` is NULL (never live) once the owner moved on.
+ */
+const ownerJoin = `JOIN payloadbay.delivery_attempt a ON a.id=q.id JOIN payloadbay.execution x ON x.id=a.execution_id
+ LEFT JOIN payloadbay.managed_operation o ON o.execution_id=a.execution_id AND o.operation_id=a.operation_id`;
+const ownerExpiry = `(CASE WHEN o.claim_deadline_at IS NOT NULL THEN CASE WHEN o.state='sending' THEN o.lease_expiry END WHEN x.state='running' AND x.dispatch_generation=a.generation THEN x.lease_expiry END)`;
+
 const scopeCondition = (scope: CraneScope, parameter: number) => (scope.targetId ? `q.target_id=$${parameter}` : `q.destination_id=$${parameter}`);
 
 export async function claimCraneDelivery(pool: Pool, token: string, encryptionKey: string) {
@@ -112,10 +119,10 @@ export async function claimCraneDelivery(pool: Pool, token: string, encryptionKe
 		await recordPresence(db, scope);
 		const row = (
 			await db.query(
-				`SELECT q.id,q.payload,LEAST(q.expires_at,x.lease_expiry) AS expires_at FROM payloadbay.runner_delivery q
- JOIN payloadbay.delivery_attempt a ON a.id=q.id JOIN payloadbay.execution x ON x.id=a.execution_id
+				`SELECT q.id,q.payload,LEAST(q.expires_at,${ownerExpiry}) AS expires_at FROM payloadbay.runner_delivery q
+ ${ownerJoin}
  WHERE ${scopeCondition(scope, 1)} AND q.lease_digest IS NULL AND q.payload IS NOT NULL AND q.expires_at>clock_timestamp()+interval '1 second'
- AND a.ended_at IS NULL AND x.state='running' AND x.dispatch_generation=a.generation AND x.lease_expiry>clock_timestamp()+interval '1 second'
+ AND a.ended_at IS NULL AND ${ownerExpiry}>clock_timestamp()+interval '1 second'
  ORDER BY q.expires_at,q.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED`,
 				[scope.targetId ?? scope.destinationId],
 			)
@@ -149,8 +156,8 @@ export async function completeCraneDelivery(pool: Pool, token: string, id: strin
 		await recordPresence(db, scope);
 		const row = (
 			await db.query(
-				`SELECT q.*,q.result=$3::jsonb AS same_result,q.expires_at>clock_timestamp() AND x.lease_expiry>clock_timestamp() AND x.state='running' AND x.dispatch_generation=a.generation AS live
- FROM payloadbay.runner_delivery q JOIN payloadbay.delivery_attempt a ON a.id=q.id JOIN payloadbay.execution x ON x.id=a.execution_id
+				`SELECT q.*,q.result=$3::jsonb AS same_result,q.expires_at>clock_timestamp() AND ${ownerExpiry}>clock_timestamp() AS live
+ FROM payloadbay.runner_delivery q ${ownerJoin}
  WHERE q.id=$1 AND ${scopeCondition(scope, 2)} FOR UPDATE OF q`,
 				[id, scope.targetId ?? scope.destinationId, JSON.stringify(result)],
 			)
@@ -171,15 +178,16 @@ export async function completeCraneDelivery(pool: Pool, token: string, id: strin
  */
 export async function sendThroughCrane(
 	pool: Pool,
-	authority: Authority,
 	input: {
 		attemptId: string;
 		scope: CraneScope;
-		operationId: string;
 		method: string;
 		headers: Record<string, string>;
 		body: Buffer;
-		idempotencyKey?: string;
+		/** One stable key for every attempt of the same logical send, so the receiver can recognize a redelivery. */
+		idempotencyKey: string;
+		/** Proves inside the queuing transaction that the caller still owns the send (an execution or a delivery lease). */
+		fence: (db: PoolClient) => Promise<unknown>;
 	},
 	options: { encryptionKey?: string; timeoutMs?: number; signal?: AbortSignal },
 ) {
@@ -190,13 +198,13 @@ export async function sendThroughCrane(
 			method: input.method,
 			headers: input.headers,
 			bodyBase64: input.body.toString("base64"),
-			idempotencyKey: input.idempotencyKey ?? digest(authority.executionId + ":" + input.operationId),
+			idempotencyKey: input.idempotencyKey,
 		},
 		options.encryptionKey,
 	);
 	const timeout = Math.min(options.timeoutMs ?? 10000, 60000);
 	await transaction(pool, async (db) => {
-		await assertAuthority(db, authority, true);
+		await input.fence(db);
 		await db.query("INSERT INTO payloadbay.runner_delivery(id,destination_id,target_id,payload,expires_at) VALUES($1,$2,$3,$4,clock_timestamp()+$5*interval '1 millisecond')", [input.attemptId, input.scope.destinationId ?? null, input.scope.targetId ?? null, payload, timeout]);
 	});
 	const deadline = performance.now() + timeout;

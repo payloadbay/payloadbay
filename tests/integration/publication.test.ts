@@ -322,35 +322,27 @@ test("U259 secret selector only returns authorized metadata", async () => {
 	});
 });
 
-test("U263 default processing template retries unsuccessful managed send", async () => {
+test("U263 default processing template queues one managed send and completes", async () => {
 	const { deliveryTemplate } = await import("../../packages/script-sdk/src/templates/delivery.ts");
 	const { compile } = await import("../../apps/executor/src/compiler.ts");
 	const { execute } = await import("../../apps/executor/src/supervisor.ts");
 	const compiled = await compile({ stage: "processing", body: deliveryTemplate.body });
 	let sends = 0;
-	const input = { event: { body: new Uint8Array([42]), contentType: "application/octet-stream" } };
-	const failure = await execute({
+	const result = await execute({
 		stage: "processing",
 		bundle: compiled.bundle,
-		input,
+		input: { event: { body: new Uint8Array([42]), contentType: "application/octet-stream" } },
 		broker: async () => {
 			sends++;
 
-			return { ok: false, status: 503, attemptId: "failed" };
+			return { accepted: true, deliveryId: "queued" };
 		},
 	});
-	assert.deepEqual(failure.decision, { kind: "retry", reason: "Destination delivery did not succeed" }, "default processing must request retry on failed send");
+	assert.deepEqual(result.decision, { kind: "complete" }, "the script ends once the send is accepted; delivery retries happen outside it");
 	assert.equal(sends, 1);
-	const success = await execute({
-		stage: "processing",
-		bundle: compiled.bundle,
-		input,
-		broker: async () => ({ ok: true, status: 200, attemptId: "success" }),
-	});
-	assert.deepEqual(success.decision, { kind: "complete" });
 });
 
-test("U267 new route processing retries failed default delivery", async () => {
+test("U267 new route processing queues the default delivery", async () => {
 	const { createEndpoint, getDraft } = await import("../../packages/domain/src/endpoints.ts");
 	const { compile } = await import("../../apps/executor/src/compiler.ts");
 	const { execute } = await import("../../apps/executor/src/supervisor.ts");
@@ -358,13 +350,19 @@ test("U267 new route processing retries failed default delivery", async () => {
 		const route = await createEndpoint(pool, { userId: "fixture-owner" }, { projectId: scope.project, name: "Delivery route", slug: "delivery-route" });
 		const draft = await getDraft(pool, { userId: "fixture-owner" }, route.id, "processing");
 		const compiled = await compile({ stage: "processing", body: draft.body });
+		const targets: unknown[] = [];
 		const result = await execute({
 			stage: "processing",
 			bundle: compiled.bundle,
 			input: { event: { body: new Uint8Array([42]), contentType: "application/octet-stream" } },
-			broker: async () => ({ ok: false, status: 503, attemptId: "fixture-failure" }),
+			broker: async (target) => {
+				targets.push(target);
+
+				return { accepted: true, deliveryId: "fixture" };
+			},
 		});
-		assert.deepEqual(result.decision, { kind: "retry", reason: "Destination delivery did not succeed" }, "new routes must not mark failed delivery complete");
+		assert.deepEqual(targets, ["default"], "new routes send to the default destination");
+		assert.deepEqual(result.decision, { kind: "complete" });
 	});
 });
 
@@ -466,7 +464,7 @@ test("U76 synthetic draft test performs no external effects", async () => {
 			pool,
 			{ userId: "fixture-owner" },
 			scope.endpoint,
-			{ stage: "processing", body: 'const sent=await ctx.destinations.send("default",{operationId:"fixture",body:"synthetic"});try{await fetch("http://127.0.0.1:1/unreachable");return ctx.fail({reason:"Unexpected fetch"});}catch{}ctx.log.info("fixture",{value:ctx.secrets.VALUE});return sent.ok?ctx.complete():ctx.fail({reason:"simulation failed"});', fixture: { body: "fixture", secrets: { VALUE: "synthetic-secret" } } },
+			{ stage: "processing", body: 'const sent=await ctx.destinations.send("default",{operationId:"fixture",body:"synthetic"});try{await fetch("http://127.0.0.1:1/unreachable");return ctx.fail({reason:"Unexpected fetch"});}catch{}ctx.log.info("fixture",{value:ctx.secrets.VALUE});return sent.accepted?ctx.complete():ctx.fail({reason:"simulation failed"});', fixture: { body: "fixture", secrets: { VALUE: "synthetic-secret" } } },
 			{ compile, run: execute },
 		);
 		assert.equal(result.mode, "dry");

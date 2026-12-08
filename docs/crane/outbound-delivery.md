@@ -42,14 +42,14 @@ end-user connection wizard until that interface has been designed and tested.
 It returns 204 when idle, or an encrypted-at-rest delivery decoded for that
 credential with `id`, `idempotencyKey`, `method`, `headers`, `bodyBase64`,
 `leaseToken` and `leaseExpiresAt`. A delivery attempt is claimed once; an offline
-agent causes the existing managed send to time out and the processing script can
-retry. The normal delivery-attempt history records the outcome.
+agent lets the attempt time out, and the delivery is retried like any other failed
+attempt. The normal delivery-attempt history records the outcome.
 
 `POST /api/v1/crane/deliveries/:id/complete` accepts the lease and a bounded HTTP
 response or `local_delivery_failed`. Expired, wrong-destination, revoked and
-superseded-generation acknowledgements cannot finalize an execution. Request
+superseded-generation acknowledgements cannot finalize a delivery. Request
 payloads are encrypted with the instance encryption key and cleared after the
-managed send finishes. Trusted recovery also clears expired request/response
+attempt finishes. Trusted recovery also clears expired request/response
 envelopes in bounded batches if the worker died before its cleanup ran. Never
 replace that key as a recovery shortcut.
 

@@ -6,6 +6,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { randomUUID } from "node:crypto";
 import { authFixture, identity, fixtureConfig } from "../helpers/auth-fixtures.ts";
 import { fixtureEnvironment } from "../helpers/fixture-environment.ts";
 import { executorFixture } from "../helpers/executor-fixture.ts";
@@ -119,6 +120,9 @@ test("the real worker drains script and mail jobs, handles SIGINT and bounds a l
 					"durable script and mail completion",
 				);
 				assert.equal((await (await fetch(f.mailUrl + "/api/v1/messages")).json()).total, 1);
+				// The forwarding and delivery lanes accept their jobs and leave a job for an unknown execution or delivery alone.
+				const strays = (await f.db.query("SELECT payloadbay.enqueue('forward_event',$1::json,clock_timestamp(),NULL,0::smallint) AS forward, payloadbay.enqueue('deliver',$2::json,clock_timestamp(),NULL,0::smallint) AS deliver", [JSON.stringify({ executionId: randomUUID(), generation: 1, endpointId: randomUUID() }), JSON.stringify({ deliveryId: randomUUID() })])).rows[0];
+				await until(normal.child, async () => (await f.db.query("SELECT count(*)::int AS left FROM graphile_worker.jobs WHERE id = ANY($1::bigint[])", [[strays.forward, strays.deliver]])).rows[0].left === 0, "forwarding and delivery lanes drained");
 				normal.child.kill("SIGINT");
 				assert.equal((await stopped(normal.exited))[0], 0);
 				const began = (await f.db.query("SELECT clock_timestamp() AS started")).rows[0].started;

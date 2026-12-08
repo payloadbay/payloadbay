@@ -161,7 +161,7 @@ export function eventStatus(event: Pick<EventSummary, "ingressOutcome" | "state"
 	return event.deliveryState;
 }
 
-const inProgressStates = new Set(["queued", "running", "pending", "accept"]);
+const inProgressStates = new Set(["queued", "running", "delivering", "pending", "accept"]);
 
 export function isInProgress(status: string) {
 	return inProgressStates.has(status);

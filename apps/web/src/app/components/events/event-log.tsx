@@ -34,7 +34,7 @@ const pageSize = 100;
 /** Status filters grouped by the stage they belong to; values are the API's history states. */
 const statusGroups: { label: string; states: string[]; domain: "event" | "run" }[] = [
 	{ label: "Ingress", states: ["accept", "reject", "respondOnly", "error"], domain: "event" },
-	{ label: "Processing", states: ["queued", "running", "retry_wait", "succeeded", "failed_terminal"], domain: "run" },
+	{ label: "Processing", states: ["queued", "running", "delivering", "retry_wait", "succeeded", "failed_terminal"], domain: "run" },
 	{ label: "Delivery", states: ["delivered", "delivery_failed"], domain: "event" },
 ];
 

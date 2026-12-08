@@ -6,7 +6,7 @@ import { permissions } from "../../packages/contracts/src/permissions.ts";
 import { createDestination } from "../../packages/domain/src/destinations.ts";
 import { createToken } from "../../packages/domain/src/tokens.ts";
 import { claimExecution } from "../../packages/domain/src/execution-lease.ts";
-import { managedSend } from "../../packages/domain/src/delivery.ts";
+import { managedSend, runDelivery } from "../../packages/domain/src/delivery.ts";
 
 async function protocolClient(server: string, target: string, token: string) {
 	const authorization = "Bearer " + token;
@@ -70,18 +70,22 @@ test("Crane real Next APIs deliver private bytes, reject ambient authority and r
 		const eventId = await seedEvent(f.db, { endpoint: scope.endpoint, publication });
 		const executionId = (await f.db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id) VALUES($1,$2,$3) RETURNING id", [eventId, scope.endpoint, publication])).rows[0].id;
 		await claimExecution(f.pool, executionId, 1, "crane-http-worker");
-		const sending = managedSend(
-			f.pool,
-			{
-				executionId,
-				endpointId: scope.endpoint,
-				generation: 1,
-				owner: "crane-http-worker",
-			},
-			"default",
-			{ operationId: "private-api-send", body: Buffer.from([0, 255, 42]) },
-			{ encryptionKey: "fixture-encryption-key-32-characters", timeoutMs: 10000 },
-		);
+		const authority = {
+			executionId,
+			endpointId: scope.endpoint,
+			generation: 1,
+			owner: "crane-http-worker",
+		};
+		const encryptionKey = "fixture-encryption-key-32-characters";
+
+		/** Accept a send and run its delivery, as the broker and the delivery job do. */
+		async function start(input: Parameters<typeof managedSend>[3]) {
+			const accepted = await managedSend(f.pool, authority, "default", input, { encryptionKey });
+
+			return runDelivery(f.pool, accepted.deliveryId, { encryptionKey, timeoutMs: 10000 });
+		}
+
+		const sending = start({ operationId: "private-api-send", body: Buffer.from([0, 255, 42]) });
 		const external = process.env.PAB_CRANE_MODULE ? await import(process.env.PAB_CRANE_MODULE) : null;
 
 		async function deliverPending() {
@@ -95,23 +99,12 @@ test("Crane real Next APIs deliver private bytes, reject ambient authority and r
 		}
 
 		await deliverPending();
-		assert.equal((await sending).ok, true);
+		assert.equal((await sending)?.state, "succeeded");
 		assert.equal((await (await fetch(f.httpUrl + "/receipts")).json())[0].body, Buffer.from([0, 255, 42]).toString("base64"));
 		for (const method of ["GET", "HEAD"] as const) {
-			const sendingMethod = managedSend(
-				f.pool,
-				{
-					executionId,
-					endpointId: scope.endpoint,
-					generation: 1,
-					owner: "crane-http-worker",
-				},
-				"default",
-				{ operationId: "private-api-" + method, method, body: "" },
-				{ encryptionKey: "fixture-encryption-key-32-characters", timeoutMs: 10000 },
-			);
+			const sendingMethod = start({ operationId: "private-api-" + method, method, body: "" });
 			await deliverPending();
-			assert.equal((await sendingMethod).ok, true);
+			assert.equal((await sendingMethod)?.state, "succeeded");
 			const receipt = (await (await fetch(f.httpUrl + "/receipts")).json()).at(-1);
 			assert.equal(receipt.method, method);
 			assert.equal(receipt.body, "");

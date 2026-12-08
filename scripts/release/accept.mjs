@@ -168,7 +168,7 @@ export async function accept(candidateDirectory, { validateOnly = false } = {}) 
 		const endpoint = await (await request(`/api/v1/projects/${projectResource.id}/endpoints`, { name: "Acceptance", slug: "acceptance" })).json();
 		const stages = {
 			ingress: 'export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.accept({event:{body:ctx.request.body,contentType:ctx.request.contentType},response:{status:202,body:"Accepted"}}); }',
-			processing: 'export default async function(ctx: ProcessingContext): Promise<ProcessingDecision> { const result=await ctx.destinations.send({body:ctx.event.body,headers:{"content-type":ctx.event.contentType}});return result.ok?ctx.complete():ctx.retry({reason:"Acceptance receiver unavailable",delayMs:1000}); }',
+			processing: 'export default async function(ctx: ProcessingContext): Promise<ProcessingDecision> { await ctx.destinations.send({body:ctx.event.body,headers:{"content-type":ctx.event.contentType}});return ctx.complete(); }',
 		};
 		for (const [stage, body] of Object.entries(stages)) await request(`/api/v1/endpoints/${endpoint.id}/drafts/${stage}`, { body }, "PATCH", { "if-match": '"1"' });
 		await request(`/api/v1/endpoints/${endpoint.id}/publications`, { expectedVersion: 1, draftVersions: { ingress: 2, processing: 2 } });

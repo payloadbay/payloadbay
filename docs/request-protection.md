@@ -96,16 +96,16 @@ HTTP transport.
 
 ```ts
 // Uses the configured default destination and its configured method.
-const response = await ctx.destinations.send({ body: ctx.event.body });
+const delivery = await ctx.destinations.send({ body: ctx.event.body });
 
 // Explicit method, still using the default destination.
 const health = await ctx.destinations.get();
 
 // A second configured destination, with a stable identity for this operation.
 await ctx.destinations.post("Team webhook", {
-    operationId: "team-notification",
-    body: JSON.stringify({ text: "Received a purchase" }),
-    headers: { "content-type": "application/json" },
+	operationId: "team-notification",
+	body: JSON.stringify({ text: "Received a purchase" }),
+	headers: { "content-type": "application/json" },
 });
 ```
 
@@ -113,6 +113,23 @@ The client exposes get, post, put, patch, delete, head and options. Send also
 accepts an explicit method. GET and HEAD cannot have request bodies. Omitting an
 operation ID derives a stable ID from the destination and method. Give separate
 operations their own stable IDs; reusing an ID with changed input is rejected.
+
+A send is accepted, not delivered. `send()` stores the request (encrypted with the
+instance key) and returns at once with `{ accepted: true, deliveryId }`, so the
+script never waits for the receiver. Payload Bay then delivers it in parallel with
+other deliveries, within the destination's concurrency setting:
+
+- a `2xx` response delivers it;
+- `3xx`, `408`, `425`, `429`, `5xx` and network errors are retried after one
+  second, doubling up to a minute, until the route's attempt limit;
+- any other `4xx` fails it at once.
+
+When the script returns `ctx.complete()`, its execution shows as delivering until
+every accepted send settled. It then completes if all were delivered, or fails as
+`partial_delivery` (some delivered) or `delivery_failed` (none delivered). A script
+that runs again, for example after `ctx.retry()`, gets the same delivery back for
+the same operation ID (`reused: true`) instead of sending twice. Delivery stays
+at-least-once: a receiver may see a request again after a crash.
 Successful operations are reused on retry. At-least-once delivery still requires
 receiver-side deduplication when a network failure leaves remote receipt unknown.
 

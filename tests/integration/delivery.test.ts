@@ -5,7 +5,7 @@ import { prepareDevelopmentDatabase as migrate } from "../../packages/domain/src
 import { database } from "../../packages/domain/src/db.ts";
 import { seedScope, seedEvent } from "../helpers/domain-fixtures.ts";
 import { claimExecution, type Authority } from "../../packages/domain/src/execution-lease.ts";
-import { managedSend } from "../../packages/domain/src/delivery.ts";
+import { managedSend, recoverDeliveries, runDelivery } from "../../packages/domain/src/delivery.ts";
 import type { Pool, PoolClient } from "pg";
 
 type DeliveryFixtureData = {
@@ -14,6 +14,27 @@ type DeliveryFixtureData = {
 	authority: Authority;
 	httpUrl: string;
 };
+
+const encryptionKey = "fixture-delivery-encryption-key-0123456789";
+
+/** Accept a send the way the broker does. */
+const send = (pool: Pool, authority: Authority, target: string, input: Parameters<typeof managedSend>[3]) => managedSend(pool, authority, target, input, { encryptionKey });
+
+/** Run a delivery now, as its job would once due. */
+async function deliver(pool: Pool, deliveryId: string) {
+	await pool.query("UPDATE payloadbay.managed_operation SET due_at=clock_timestamp() WHERE delivery_id=$1", [deliveryId]);
+
+	return runDelivery(pool, deliveryId, { encryptionKey, timeoutMs: 2000 });
+}
+
+/** Accept a send and deliver it at once. */
+async function sendNow(pool: Pool, authority: Authority, target: string, input: Parameters<typeof managedSend>[3]) {
+	const accepted = await send(pool, authority, target, input);
+	const run = await deliver(pool, accepted.deliveryId);
+	assert.ok(run, "a due delivery must run");
+
+	return { ...accepted, ...run };
+}
 
 async function deliveryFixture(run: (f: DeliveryFixtureData) => Promise<void>, options: { url?: string; concurrency?: number } = {}) {
 	await withFixtures(async (f) => {
@@ -60,8 +81,8 @@ async function deliveryFixture(run: (f: DeliveryFixtureData) => Promise<void>, o
 test("U96 managed configured destination returns real HTTP success", async () => {
 	await deliveryFixture(async ({ pool, db, authority, httpUrl }) => {
 		const bytes = new Uint8Array([0, 255, 42]);
-		const result = await managedSend(pool, authority, "primary", { operationId: "primary-send", body: bytes });
-		assert.equal(result.ok, true, "managed result must reflect actual HTTP success");
+		const result = await sendNow(pool, authority, "primary", { operationId: "primary-send", body: bytes });
+		assert.equal(result.state, "succeeded", "the delivery must reflect actual HTTP success");
 		assert.equal(result.status, 200);
 		const receipts = await (await fetch(httpUrl + "/receipts")).json();
 		assert.equal(receipts.length, 1);
@@ -69,6 +90,7 @@ test("U96 managed configured destination returns real HTTP success", async () =>
 		const operation = (await db.query("SELECT * FROM payloadbay.managed_operation")).rows[0];
 		assert.equal(operation.state, "succeeded");
 		assert.equal(operation.successful_attempt_id, result.attemptId);
+		assert.equal(operation.payload, null, "a settled delivery keeps no request");
 		const attempt = (await db.query("SELECT * FROM payloadbay.delivery_attempt")).rows[0];
 		assert.equal(attempt.status_code, 200);
 		assert.ok(attempt.ended_at);
@@ -93,14 +115,14 @@ test("U96b an allowlisted loopback receiver is delivered to while other private 
 	await deliveryFixture(async ({ pool, db, authority, httpUrl }) => {
 		const port = new URL(httpUrl).port;
 		await withTargetEnv({ PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "false", PAYLOADBAY_ALLOWED_TARGET_HOSTS: `127.0.0.1:${Number(port) + 1}` }, async () => {
-			const refused = await managedSend(pool, authority, "primary", { operationId: "unlisted-port", body: "x" });
-			assert.equal(refused.ok, false);
-			assert.equal(refused.networkError, "delivery_network_error");
+			const refused = await sendNow(pool, authority, "primary", { operationId: "unlisted-port", body: "x" });
+			assert.equal(refused.state, "failed", "a refused address cannot succeed on retry");
+			assert.equal((await db.query("SELECT final_reason FROM payloadbay.managed_operation WHERE delivery_id=$1", [refused.deliveryId])).rows[0].final_reason, "target_unavailable");
 			assert.equal((await (await fetch(httpUrl + "/receipts")).json()).length, 0);
 		});
 		await withTargetEnv({ PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "false", PAYLOADBAY_ALLOWED_TARGET_HOSTS: `localhost, 127.0.0.1:${port}` }, async () => {
-			const delivered = await managedSend(pool, authority, "primary", { operationId: "listed", body: "y" });
-			assert.equal(delivered.ok, true);
+			const delivered = await sendNow(pool, authority, "primary", { operationId: "listed", body: "y" });
+			assert.equal(delivered.state, "succeeded");
 			assert.equal(delivered.status, 200);
 			assert.equal((await (await fetch(httpUrl + "/receipts")).json()).length, 1);
 			assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt WHERE status_code=200")).rows[0].n, 1);
@@ -109,31 +131,45 @@ test("U96b an allowlisted loopback receiver is delivered to while other private 
 	await deliveryFixture(
 		async ({ pool, authority }) => {
 			await withTargetEnv({ PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "false", PAYLOADBAY_ALLOWED_TARGET_HOSTS: "127.0.0.1" }, async () => {
-				const refused = await managedSend(pool, authority, "primary", { operationId: "other-private", body: "z" });
-				assert.equal(refused.ok, false);
-				assert.equal(refused.networkError, "delivery_network_error");
+				const refused = await sendNow(pool, authority, "primary", { operationId: "other-private", body: "z" });
+				assert.equal(refused.state, "failed");
 			});
 		},
 		{ url: "http://10.255.255.1:81/delivery" },
 	);
 });
 
+test("send accepts at once and queues the delivery without contacting the receiver", async () => {
+	await deliveryFixture(async ({ pool, db, authority, httpUrl }) => {
+		const accepted = await send(pool, authority, "primary", { operationId: "queued-send", body: "secret-bearing body" });
+		assert.equal(accepted.accepted, true);
+		assert.equal((await (await fetch(httpUrl + "/receipts")).json()).length, 0, "send must not wait for the receiver");
+		const operation = (await db.query("SELECT state,delivery_id,payload FROM payloadbay.managed_operation")).rows[0];
+		assert.equal(operation.state, "queued");
+		assert.equal(operation.delivery_id, accepted.deliveryId);
+		assert.ok(!operation.payload.toString("latin1").includes("secret-bearing"), "the stored request is encrypted");
+		assert.equal((await db.query("SELECT count(*)::int AS n FROM graphile_worker.jobs WHERE task_identifier='deliver'")).rows[0].n, 1);
+	});
+});
+
 test("U99 operation ID cannot change its request content", async () => {
 	await deliveryFixture(async ({ pool, authority, httpUrl }) => {
-		await managedSend(pool, authority, "primary", { operationId: "stable", body: "first" });
-		await assert.rejects(managedSend(pool, authority, "primary", { operationId: "stable", body: "changed" }), { code: "operation_input_changed" });
+		const first = await send(pool, authority, "primary", { operationId: "stable", body: "first" });
+		await assert.rejects(send(pool, authority, "primary", { operationId: "stable", body: "changed" }), { code: "operation_input_changed" });
+		await deliver(pool, first.deliveryId);
 		assert.equal((await (await fetch(httpUrl + "/receipts")).json()).length, 1);
 	});
 });
 
-test("U100 fresh recovery generation reuses committed HTTP success", async () => {
+test("U100 fresh recovery generation reuses the accepted delivery", async () => {
 	await deliveryFixture(async ({ pool, db, authority, httpUrl }) => {
 		const input = { operationId: "stable", body: "fixture" };
-		const first = await managedSend(pool, authority, "primary", input);
+		const first = await sendNow(pool, authority, "primary", input);
 		await db.query("UPDATE payloadbay.execution SET dispatch_generation=2,lease_owner='recovered-worker',attempt_number=2,lease_expiry=clock_timestamp()+interval '30 seconds' WHERE id=$1", [authority.executionId]);
-		const second = await managedSend(pool, { ...authority, generation: 2, owner: "recovered-worker" }, "primary", input);
-		assert.equal(second.reused, true, "recovery must reuse committed success");
-		assert.equal(second.attemptId, first.attemptId);
+		const second = await send(pool, { ...authority, generation: 2, owner: "recovered-worker" }, "primary", input);
+		assert.equal(second.reused, true, "recovery must reuse the accepted delivery");
+		assert.equal(second.deliveryId, first.deliveryId);
+		assert.equal(await deliver(pool, second.deliveryId), null, "a delivered send is not sent again");
 		assert.equal((await (await fetch(httpUrl + "/receipts")).json()).length, 1);
 		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt")).rows[0].n, 1);
 	});
@@ -146,7 +182,7 @@ test("U251 HTTP broker requires current signed execution authority", async () =>
 	const { createRequire } = await import("node:module");
 	const { once } = createRequire(import.meta.url)("node:events") as { once: (target: unknown, event: string) => Promise<unknown> };
 	await deliveryFixture(async ({ pool, authority, httpUrl }) => {
-		const config = { brokerSecret: "fixture-broker-key", httpTimeoutMs: 1000 };
+		const config = { brokerSecret: "fixture-broker-key", httpTimeoutMs: 1000, encryptionKey };
 		const server = createBroker(pool, config as Parameters<typeof createBroker>[1]);
 		server.listen(0, "127.0.0.1");
 		await once(server, "listening");
@@ -162,7 +198,9 @@ test("U251 HTTP broker requires current signed execution authority", async () =>
 			const token = mintBrokerToken(config.brokerSecret, authority, Date.now() + 10000);
 			const response = await fetch(url, { method: "POST", headers: { authorization: "Bearer " + token }, body: JSON.stringify(packWire({ target: "primary", input: { operationId: "broker-send", body } })) });
 			assert.equal(response.status, 200, "valid live broker capability must send");
-			assert.equal((unpackWire(await response.json()) as { ok: boolean }).ok, true);
+			const accepted = unpackWire(await response.json()) as { accepted: boolean; deliveryId: string };
+			assert.equal(accepted.accepted, true);
+			await deliver(pool, accepted.deliveryId);
 			const oversized = await fetch(url, { method: "POST", headers: { authorization: "Bearer " + token }, body: "x".repeat(1572865) });
 			assert.equal(oversized.status, 413);
 			const malformed = await fetch(url, { method: "POST", headers: { authorization: "Bearer " + token }, body: "not JSON" });
@@ -221,8 +259,8 @@ test("U255 pinned explicit default wins over legacy default name", async () => {
 		};
 		const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,destination_snapshot,dependency_digest,created_by) SELECT endpoint_id,ingress_revision_id,processing_revision_id,$1,'fixture','fixture-owner' FROM payloadbay.publication WHERE id=(SELECT publication_id FROM payloadbay.execution WHERE id=$2) RETURNING id", [JSON.stringify(snapshot), authority.executionId])).rows[0].id;
 		await db.query("UPDATE payloadbay.execution SET publication_id=$1 WHERE id=$2", [publication, authority.executionId]);
-		const result = await managedSend(pool, authority, "default", { operationId: "default-send", body: "fixture" });
-		assert.equal(result.ok, true);
+		const result = await sendNow(pool, authority, "default", { operationId: "default-send", body: "fixture" });
+		assert.equal(result.state, "succeeded");
 		const receipts = await (await fetch(httpUrl + "/receipts")).json();
 		assert.equal(receipts[0].path, "/selected", "published default must determine routing");
 	});
@@ -250,62 +288,83 @@ test("U256 stale destination editor cannot overwrite saved target", async () => 
 	});
 });
 
-test("U97 non-success HTTP response remains a failed recorded attempt", async () => {
+test("U97 non-success HTTP response is a recorded attempt that is retried until the attempt limit", async () => {
 	await deliveryFixture(async ({ pool, db, authority }) => {
-		const result = await managedSend(pool, authority, "unavailable", { operationId: "outage", body: "fixture" });
-		assert.equal(result.ok, false, "non-2xx must be a failed send");
+		const result = await sendNow(pool, authority, "unavailable", { operationId: "outage", body: "fixture" });
+		assert.equal(result.state, "retry_wait", "a 503 must be retried");
 		assert.equal(result.status, 503);
-		assert.equal((await db.query("SELECT state FROM payloadbay.managed_operation")).rows[0].state, "failed");
-		assert.equal((await db.query("SELECT status_code FROM payloadbay.delivery_attempt")).rows[0].status_code, 503);
+		const waiting = (await db.query("SELECT state,due_at>clock_timestamp() AS later FROM payloadbay.managed_operation")).rows[0];
+		assert.deepEqual(waiting, { state: "retry_wait", later: true });
+		await db.query("UPDATE payloadbay.managed_operation SET max_attempts=2");
+		assert.equal((await deliver(pool, result.deliveryId))?.state, "failed");
+		const operation = (await db.query("SELECT state,final_reason,payload FROM payloadbay.managed_operation")).rows[0];
+		assert.deepEqual(operation, { state: "failed", final_reason: "attempts_exhausted", payload: null });
+		assert.deepEqual((await db.query("SELECT status_code FROM payloadbay.delivery_attempt ORDER BY started_at")).rows, [{ status_code: 503 }, { status_code: 503 }]);
 	});
 });
 
 test("U103 managed destination redirect is recorded without following it", async () => {
 	await deliveryFixture(async ({ pool, authority, httpUrl }) => {
-		const result = await managedSend(pool, authority, "redirect", { operationId: "redirect", body: "fixture" });
+		const result = await sendNow(pool, authority, "redirect", { operationId: "redirect", body: "fixture" });
 		assert.equal(result.status, 302, "managed redirects must not be followed");
-		assert.equal(result.ok, false);
+		assert.equal(result.state, "retry_wait");
 		const receipts = await (await fetch(httpUrl + "/receipts")).json();
 		assert.equal(receipts.length, 1);
 		assert.equal(receipts[0].path, "/redirect");
 	});
 });
 
-test("U101 retrying failed operation creates another retained attempt", async () => {
+test("U101 retrying a failed delivery creates another retained attempt", async () => {
 	await deliveryFixture(async ({ pool, db, authority }) => {
-		const target = "unavailable";
-		const input = { operationId: "retryable", body: "fixture" };
-		const first = await managedSend(pool, authority, target, input);
+		const first = await sendNow(pool, authority, "unavailable", { operationId: "retryable", body: "fixture" });
 		const before = (await db.query("SELECT row_to_json(a) AS row FROM payloadbay.delivery_attempt a WHERE id=$1", [first.attemptId])).rows[0].row;
-		const second = await managedSend(pool, authority, target, input);
-		assert.equal(second.ok, false);
-		assert.notEqual(second.attemptId, first.attemptId, "failed operation needs a new attempt");
+		const second = await deliver(pool, first.deliveryId);
+		assert.equal(second?.state, "retry_wait");
+		assert.notEqual(second?.attemptId, first.attemptId, "a retry needs a new attempt");
 		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt")).rows[0].n, 2);
 		assert.deepEqual((await db.query("SELECT row_to_json(a) AS row FROM payloadbay.delivery_attempt a WHERE id=$1", [first.attemptId])).rows[0].row, before);
 	});
 });
 
-test("A10 optional destination failure does not override authored success policy", async () => {
+test("A10 a completed script waits for its deliveries, and a failed one leaves the event partially delivered", async () => {
 	const { compile } = await import("../../apps/executor/src/compiler.ts");
 	const { execute } = await import("../../apps/executor/src/supervisor.ts");
 	const { finishExecution } = await import("../../packages/domain/src/execution-lease.ts");
 	await deliveryFixture(async ({ pool, db, authority }) => {
-		const script = await compile({ stage: "processing", body: `const required=await ctx.destinations.send("primary",{operationId:"app",body:ctx.event.body});await ctx.destinations.send("unavailable",{operationId:"optional-discord",body:"purchase notification"});return required.ok?ctx.complete():ctx.retry({reason:"app unavailable"});` });
+		const script = await compile({ stage: "processing", body: `const app=await ctx.destinations.send("primary",{operationId:"app",body:ctx.event.body});await ctx.destinations.send("unavailable",{operationId:"optional-discord",body:"purchase notification"});return app.accepted?ctx.complete():ctx.fail({reason:"not accepted"});` });
 		const result = await execute({
 			stage: "processing",
 			bundle: script.bundle,
 			input: { event: { body: new Uint8Array([42]) } },
-			broker: (target, input) => managedSend(pool, authority, target as Parameters<typeof managedSend>[2], input as Parameters<typeof managedSend>[3]),
+			broker: (target, input) => send(pool, authority, target as string, input as Parameters<typeof managedSend>[3]),
 		});
 		assert.deepEqual(result.decision, { kind: "complete" });
 		await finishExecution(pool, authority, result.decision as { kind: "complete" });
-		assert.equal((await db.query("SELECT state FROM payloadbay.execution")).rows[0].state, "succeeded", "optional failure must not override user policy");
+		assert.equal((await db.query("SELECT state FROM payloadbay.execution")).rows[0].state, "delivering", "the script ends before the receivers answer");
+		await db.query("UPDATE payloadbay.managed_operation SET max_attempts=1 WHERE operation_id='optional-discord'");
+		for (const row of (await db.query("SELECT delivery_id FROM payloadbay.managed_operation ORDER BY operation_id")).rows) await deliver(pool, row.delivery_id);
 		const operations = (await db.query("SELECT operation_id,state FROM payloadbay.managed_operation ORDER BY operation_id")).rows;
 		assert.deepEqual(operations, [
 			{ operation_id: "app", state: "succeeded" },
 			{ operation_id: "optional-discord", state: "failed" },
 		]);
+		const execution = (await db.query("SELECT state,final_result FROM payloadbay.execution")).rows[0];
+		assert.deepEqual(execution, { state: "failed_terminal", final_result: { kind: "fail", reason: "partial_delivery" } });
 		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt")).rows[0].n, 2);
+	});
+});
+
+test("an execution whose deliveries all succeed completes when the last one settles", async () => {
+	const { finishExecution } = await import("../../packages/domain/src/execution-lease.ts");
+	await deliveryFixture(async ({ pool, db, authority }) => {
+		const first = await send(pool, authority, "primary", { operationId: "one", body: "a" });
+		const second = await send(pool, authority, "primary", { operationId: "two", body: "b" });
+		await deliver(pool, first.deliveryId);
+		await finishExecution(pool, authority, { kind: "complete" });
+		assert.equal((await db.query("SELECT state FROM payloadbay.execution")).rows[0].state, "delivering");
+		await deliver(pool, second.deliveryId);
+		assert.equal((await db.query("SELECT state FROM payloadbay.execution")).rows[0].state, "succeeded");
+		assert.equal((await db.query("SELECT quantity::text FROM payloadbay.usage_counter WHERE metric='execution.succeeded'")).rows[0].quantity, "1");
 	});
 });
 
@@ -315,11 +374,11 @@ test("U117 inspection distinguishes delivery attempt failure from handler comple
 	await deliveryFixture(async ({ pool, db, authority }) => {
 		const scope = (await db.query("SELECT e.event_id,ep.project_id FROM payloadbay.execution e JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id WHERE e.id=$1", [authority.executionId])).rows[0];
 		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','project',$1,'custom',ARRAY['metadata.read'])", [scope.project_id]);
-		await managedSend(pool, authority, "unavailable", { operationId: "optional", body: "private event" });
+		await sendNow(pool, authority, "unavailable", { operationId: "optional", body: "private event" });
 		await finishExecution(pool, authority, { kind: "complete" });
 		const detail = await eventDetails(pool, { userId: "fixture-owner" }, scope.event_id);
 		assert.equal(detail.executions.length, 1, "inspection must include handler history");
-		assert.equal(detail.executions[0].state, "succeeded");
+		assert.equal(detail.executions[0].state, "delivering", "a retried delivery keeps the execution open");
 		assert.equal(detail.processingAttempts.length, 1);
 		assert.equal(detail.processingAttempts[0].state, "succeeded");
 		assert.equal(detail.processingAttempts[0].result, null, "processing results require payload permission");
@@ -415,10 +474,10 @@ test("bulk replay freezes selected events, supports a chosen version and rolls b
 	});
 });
 
-test("FT08e a cached managed send does not count another HTTP attempt", async () => {
+test("FT08e a reused managed send does not count another HTTP attempt", async () => {
 	await deliveryFixture(async ({ pool, db, authority, httpUrl }) => {
-		await managedSend(pool, authority, "primary", { operationId: "metered-send", body: "fixture-body" });
-		const cached = await managedSend(pool, authority, "primary", { operationId: "metered-send", body: "fixture-body" });
+		await sendNow(pool, authority, "primary", { operationId: "metered-send", body: "fixture-body" });
+		const cached = await send(pool, authority, "primary", { operationId: "metered-send", body: "fixture-body" });
 		assert.equal(cached.reused, true);
 		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt")).rows[0].n, 1);
 		assert.equal((await (await fetch(httpUrl + "/receipts")).json()).length, 1);
@@ -458,18 +517,22 @@ test("FT10d managed destinations reserve capacity before HTTP and release it on 
 				const execution = (await db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id) SELECT event_id,endpoint_id,publication_id FROM payloadbay.execution WHERE id=$1 RETURNING id", [authority.executionId])).rows[0].id;
 				await claimExecution(pool, execution, 1, "second-worker");
 				const secondAuthority = { ...authority, executionId: execution, owner: "second-worker" };
-				const first = managedSend(pool, authority, "primary", { operationId: "first", body: "synthetic" });
+				const firstSend = await send(pool, authority, "primary", { operationId: "first", body: "synthetic" });
+				const secondSend = await send(pool, secondAuthority, "primary", { operationId: "second", body: "synthetic" });
+				const first = deliver(pool, firstSend.deliveryId);
 				try {
 					await received;
-					await assert.rejects(managedSend(pool, secondAuthority, "primary", { operationId: "second", body: "synthetic" }), { code: "destination_capacity" });
+					assert.equal(await deliver(pool, secondSend.deliveryId), null, "a full destination leaves the delivery queued");
 					assert.equal(requests, 1);
+					const waiting = (await db.query("SELECT state,due_at>clock_timestamp() AS later FROM payloadbay.managed_operation WHERE delivery_id=$1", [secondSend.deliveryId])).rows[0];
+					assert.deepEqual(waiting, { state: "queued", later: true });
 					assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt")).rows[0].n, 1);
 				} finally {
 					release();
 					await first;
 				}
 
-				assert.equal((await managedSend(pool, secondAuthority, "primary", { operationId: "second", body: "synthetic" })).ok, true);
+				assert.equal((await deliver(pool, secondSend.deliveryId))?.state, "succeeded");
 				assert.equal(requests, 2);
 				assert.equal((await db.query("SELECT quantity::text FROM payloadbay.usage_counter WHERE metric='delivery.attempt.started'")).rows[0].quantity, "2");
 			},
@@ -481,28 +544,26 @@ test("FT10d managed destinations reserve capacity before HTTP and release it on 
 	}
 });
 
-test("FT10e expired delivery authority releases destination capacity without stale-worker effects", async () => {
+test("FT10e an expired delivery lease releases destination capacity and is retried by recovery", async () => {
 	await deliveryFixture(
 		async ({ pool, db, authority, httpUrl }) => {
-			const { recoverExpired } = await import("../../packages/domain/src/execution-lease.ts");
-			await managedSend(pool, authority, "primary", { operationId: "crash-window", body: "synthetic" });
+			const accepted = await send(pool, authority, "primary", { operationId: "crash-window", body: "synthetic" });
+			const stored = (await db.query("SELECT payload FROM payloadbay.managed_operation WHERE delivery_id=$1", [accepted.deliveryId])).rows[0].payload;
+			const crashed = { ...accepted, ...(await deliver(pool, accepted.deliveryId))! };
 			// Recreate a process death after HTTP but before its result transaction committed.
-			await db.query("UPDATE payloadbay.delivery_attempt SET ended_at=NULL,status_code=NULL,response_digest=NULL,response_body=NULL,duration_ms=NULL WHERE execution_id=$1", [authority.executionId]);
-			await db.query("UPDATE payloadbay.managed_operation SET state='sending',result=NULL,successful_attempt_id=NULL WHERE execution_id=$1", [authority.executionId]);
-			const second = (await db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id) SELECT event_id,endpoint_id,publication_id FROM payloadbay.execution WHERE id=$1 RETURNING id", [authority.executionId])).rows[0].id;
-			await claimExecution(pool, second, 1, "second-worker");
-			const next = { ...authority, executionId: second, owner: "second-worker" };
-			await assert.rejects(managedSend(pool, next, "primary", { operationId: "second", body: "synthetic" }), { code: "destination_capacity" });
-			await db.query("UPDATE payloadbay.execution SET lease_expiry=clock_timestamp()-interval '1 second' WHERE id=$1", [authority.executionId]);
-			assert.equal((await managedSend(pool, next, "primary", { operationId: "second", body: "synthetic" })).ok, true);
-			await assert.rejects(managedSend(pool, authority, "primary", { operationId: "crash-window", body: "synthetic" }), { code: "stale_execution" });
-			assert.deepEqual(await recoverExpired(pool), [authority.executionId]);
-			const recovered = await claimExecution(pool, authority.executionId, 2, "replacement-worker");
-			assert.ok(recovered);
-			assert.equal((await managedSend(pool, { ...authority, generation: 2, owner: "replacement-worker" }, "primary", { operationId: "crash-window", body: "synthetic" })).ok, true);
+			await db.query("UPDATE payloadbay.delivery_attempt SET ended_at=NULL,status_code=NULL,response_digest=NULL,response_body=NULL,duration_ms=NULL WHERE id=$1", [crashed.attemptId]);
+			await db.query("UPDATE payloadbay.managed_operation SET state='sending',result=NULL,successful_attempt_id=NULL,lease_owner='dead-worker',lease_expiry=clock_timestamp()+interval '1 minute',payload=$2 WHERE delivery_id=$1", [crashed.deliveryId, stored]);
+			const next = await send(pool, authority, "primary", { operationId: "second", body: "synthetic" });
+			assert.equal(await deliver(pool, next.deliveryId), null, "a live lease holds the only slot");
+			await db.query("UPDATE payloadbay.managed_operation SET lease_expiry=clock_timestamp()-interval '1 second' WHERE delivery_id=$1", [crashed.deliveryId]);
+			assert.equal((await deliver(pool, next.deliveryId))?.state, "succeeded", "an expired lease frees its slot");
+			assert.equal(await recoverDeliveries(pool), 1);
+			const recovered = (await db.query("SELECT state,attempts FROM payloadbay.managed_operation WHERE delivery_id=$1", [crashed.deliveryId])).rows[0];
+			assert.deepEqual(recovered, { state: "retry_wait", attempts: 1 });
+			assert.equal((await db.query("SELECT network_error FROM payloadbay.delivery_attempt WHERE id=$1", [crashed.attemptId])).rows[0].network_error, "delivery_interrupted");
+			assert.equal((await deliver(pool, crashed.deliveryId))?.state, "succeeded");
 			assert.equal((await (await fetch(httpUrl + "/receipts")).json()).length, 3, "uncertain HTTP can be repeated under at-least-once delivery");
 			assert.equal((await db.query("SELECT quantity::text FROM payloadbay.usage_counter WHERE metric='delivery.attempt.started'")).rows[0].quantity, "3");
-			assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt WHERE ended_at IS NULL")).rows[0].n, 1, "old attempt history is retained, not deleted to free a slot");
 		},
 		{ concurrency: 1 },
 	);
@@ -571,14 +632,14 @@ test("processing retries keep distinct inspection records and fenced completions
 test("configured destinations support tracked bodyless methods and reject arbitrary targets", async () => {
 	await deliveryFixture(async ({ pool, db, authority }) => {
 		for (const method of ["GET", "HEAD", "OPTIONS"] as const) {
-			const result = await managedSend(pool, authority, "primary", { operationId: method, body: "", method });
-			assert.equal(result.ok, true);
+			const result = await sendNow(pool, authority, "primary", { operationId: method, body: "", method });
+			assert.equal(result.state, "succeeded");
 		}
 
 		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt")).rows[0].n, 3);
-		await assert.rejects(managedSend(pool, authority, "primary", { operationId: "bad-get", body: "not empty", method: "GET" }), { code: "invalid_body" });
-		await assert.rejects(managedSend(pool, authority, "https://unconfigured.example", { operationId: "not-configured", body: "" }), { code: "destination_unavailable" });
-		await assert.rejects(managedSend(pool, authority, { url: "https://unconfigured.example" } as never, { operationId: "raw-url", body: "" }), { code: "invalid_target" });
+		await assert.rejects(send(pool, authority, "primary", { operationId: "bad-get", body: "not empty", method: "GET" }), { code: "invalid_body" });
+		await assert.rejects(send(pool, authority, "https://unconfigured.example", { operationId: "not-configured", body: "" }), { code: "destination_unavailable" });
+		await assert.rejects(send(pool, authority, { url: "https://unconfigured.example" } as never, { operationId: "raw-url", body: "" }), { code: "invalid_target" });
 	});
 });
 

@@ -16,6 +16,7 @@ const entry = (label: string, color: StatusColor, description?: string): StatusE
 export const eventStatus = {
 	queued: entry("Queued", "default"),
 	running: entry("Processing", "accent"),
+	delivering: entry("Delivering", "accent"),
 	pending: entry("Delivering", "accent"),
 	retry_wait: entry("Retry scheduled", "warning"),
 	retry_wait_target: entry("Retry scheduled", "warning"),
@@ -36,6 +37,7 @@ export const eventStatus = {
 export const runStatus = {
 	queued: entry("Queued", "default"),
 	running: entry("Processing", "accent"),
+	delivering: entry("Delivering", "accent"),
 	retry_wait: entry("Retry scheduled", "warning"),
 	succeeded: entry("Completed", "success"),
 	delivered: entry("Delivered", "success"),

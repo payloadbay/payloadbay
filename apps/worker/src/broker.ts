@@ -8,10 +8,6 @@ import type { DestinationTarget, SendInput } from "../../../packages/script-sdk/
 
 export function createBroker(pool: Pool, config: ServerConfig, resolveConfig: () => Promise<ServerConfig> = async () => config) {
 	return createServer(async (request, response) => {
-		const abort = new AbortController();
-		response.on("close", () => {
-			if (!response.writableFinished) abort.abort();
-		});
 		try {
 			if (request.url === "/health" && request.method === "GET") {
 				await pool.query("SELECT 1");
@@ -44,7 +40,7 @@ export function createBroker(pool: Pool, config: ServerConfig, resolveConfig: ()
 
 			const input = unpackWire(JSON.parse(Buffer.concat(chunks).toString("utf8"))) as { target: DestinationTarget; input: SendInput };
 			const currentConfig = await resolveConfig();
-			const result = await managedSend(pool, authority, input.target, input.input, { timeoutMs: currentConfig.httpTimeoutMs, signal: abort.signal, encryptionKey: currentConfig.encryptionKey });
+			const result = await managedSend(pool, authority, input.target, input.input, { encryptionKey: currentConfig.encryptionKey });
 			response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(packWire(result)));
 		} catch {
 			if (!response.writableEnded) response.writeHead(403, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: "broker_request_rejected" } }));

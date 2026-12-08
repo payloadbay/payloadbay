@@ -287,6 +287,8 @@ test("RT09 reserved platform capacity stays available while maintenance is block
 		try {
 			for (const lane of workerLanes(pool, {
 				process_event: async () => {},
+				forward_event: async () => {},
+				deliver: async () => {},
 				platform_job: async (payload) => {
 					if ((payload as { maintenance?: boolean }).maintenance) {
 						started();
