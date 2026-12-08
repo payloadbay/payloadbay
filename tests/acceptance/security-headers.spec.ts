@@ -1,4 +1,5 @@
 import { test, expect } from "../helpers/browser-test.ts";
+import type { Page } from "@playwright/test";
 import { resetBrowserData } from "../helpers/browser-data.ts";
 import { ensureBrowserOwner } from "../helpers/browser-auth.ts";
 
@@ -42,4 +43,40 @@ test("the main pages load without content security policy violations", async ({ 
 	}
 
 	expect(violations).toEqual([]);
+});
+
+const pixel = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+
+async function recordViolations(page: Page) {
+	const violations: string[] = [];
+	await page.exposeFunction("reportViolation", (text: string) => violations.push(text));
+	await page.addInitScript(() => {
+		document.addEventListener("securitypolicyviolation", (event) => void (window as unknown as { reportViolation: (text: string) => void }).reportViolation(`${event.violatedDirective} ${event.blockedURI}`));
+	});
+
+	return violations;
+}
+
+test("the email preview shows a remote image and other pages still block remote images", async ({ page }) => {
+	const violations = await recordViolations(page);
+	await page.route("https://images.example.test/**", (route) => route.fulfill({ contentType: "image/png", body: pixel }));
+	await page.route("**/api/v1/notification-channels/preview", (route) => route.fulfill({ json: { decision: { kind: "email" }, logs: [], email: { html: "<p>Hello</p><img id='logo' alt='logo' src='https://images.example.test/logo.png'>", text: "Hello" } } }));
+	await ensureBrowserOwner(page);
+	const channels = (await (await page.request.get("/api/v1/notification-channels")).json()) as { id: string; builtin: boolean; kind: string }[];
+	const builtin = channels.find((channel) => channel.builtin && channel.kind === "email");
+	expect(builtin).toBeDefined();
+	await page.goto("/admin/notification-channels/" + builtin!.id);
+	const frame = page.frameLocator("iframe[title='Notification email preview']");
+	await expect(frame.locator("#logo")).toBeVisible();
+	await expect.poll(() => frame.locator("#logo").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(0);
+	expect(violations).toEqual([]);
+
+	await page.goto("/account");
+	await page.evaluate(() => {
+		const image = document.createElement("img");
+		image.src = "https://images.example.test/other.png";
+		document.body.append(image);
+	});
+	await expect.poll(() => violations.length).toBeGreaterThan(0);
+	expect(violations[0]).toContain("img-src");
 });

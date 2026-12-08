@@ -85,6 +85,9 @@ The web app sets these headers itself, so a reverse proxy does not need to.
 - **Pages** carry a fuller `Content-Security-Policy` instead, with a per-request
   script nonce: `default-src 'self'`, same-origin connections, blob workers for
   the code editor, data and blob images, and the same framing and form rules.
+- **Email preview.** Pages under `/admin/notification-channels` also allow `https:`
+  images, so a previewed notification email can show its remote images. Every
+  other page allows only same-origin, `data:` and `blob:` images.
 - **Ingress URLs** (`/ingress/...`) are not touched; they set their own headers.
 
 Embedding the instance in another site is off. To allow it on purpose, set

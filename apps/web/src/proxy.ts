@@ -3,7 +3,7 @@ import { getSessionCookie } from "better-auth/cookies";
 import { readServerConfig } from "@domain/config";
 import { resolveBaseUrl } from "@domain/base-url";
 import { database } from "@domain/db";
-import { newNonce, securityHeaders } from "./security-headers";
+import { newNonce, securityHeaders, showsEmailPreview } from "./security-headers";
 
 /**
  * First-install routing. Until the instance has an owner, every page leads to /setup:
@@ -64,6 +64,7 @@ export async function proxy(request: NextRequest) {
 		publicUrl: resolveBaseUrl(process.env).href,
 		frameAncestors,
 		development,
+		remoteImages: showsEmailPreview(pathname),
 		nonce: isApi(pathname) || target ? undefined : newNonce(),
 	});
 	// The policy goes on the request too, so Next stamps its own inline scripts with the nonce.

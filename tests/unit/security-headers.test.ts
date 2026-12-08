@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { newNonce, pagePolicy, permissionsPolicy, resolveFrameAncestors, securityHeaders } from "../../apps/web/src/security-headers.ts";
+import { newNonce, pagePolicy, showsEmailPreview, permissionsPolicy, resolveFrameAncestors, securityHeaders } from "../../apps/web/src/security-headers.ts";
 
 test("every response carries the enforced baseline and denies framing by default", () => {
 	const headers = securityHeaders({ publicUrl: "http://localhost:3000" });
@@ -47,4 +47,15 @@ test("the page policy is nonce based and allows the editor worker, data images a
 	expect(pagePolicy(nonce, { frameAncestors: "'self'" })).toContain("frame-ancestors 'self'");
 	const page = securityHeaders({ publicUrl: "http://localhost", nonce });
 	expect(page["Content-Security-Policy"]).toBe(policy);
+});
+
+test("remote images are allowed only on the email preview pages", () => {
+	const nonce = newNonce();
+	expect(pagePolicy(nonce, {})).toContain("img-src 'self' data: blob:;");
+	expect(pagePolicy(nonce, { remoteImages: true })).toContain("img-src 'self' data: blob: https:;");
+	expect(securityHeaders({ publicUrl: "http://localhost", nonce, remoteImages: true })["Content-Security-Policy"]).toContain("blob: https:;");
+	expect(showsEmailPreview("/admin/notification-channels")).toBe(true);
+	expect(showsEmailPreview("/admin/notification-channels/abc")).toBe(true);
+	expect(showsEmailPreview("/admin/notification-channelsx")).toBe(false);
+	expect(showsEmailPreview("/account")).toBe(false);
 });
