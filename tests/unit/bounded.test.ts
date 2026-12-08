@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import { laneLimits, runBounded } from "../../scripts/tests/bounded.ts";
 
-const node = (script: string, limits: { totalMs?: number; idleMs?: number } = {}) => runBounded("node", ["-e", script], { env: process.env, label: "node lane", totalMs: limits.totalMs ?? 30_000, idleMs: limits.idleMs ?? 30_000 });
+const node = (script: string, limits: { totalMs?: number; idleMs?: number } = {}) =>
+	runBounded("node", ["-e", script], {
+		env: process.env,
+		label: "node lane",
+		totalMs: limits.totalMs ?? 30_000,
+		idleMs: limits.idleMs ?? 30_000,
+	});
 
 test("a command that finishes reports its status and output", async () => {
 	const result = await node("console.log('hello'); console.error('warn'); process.exit(3)");
