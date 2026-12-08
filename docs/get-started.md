@@ -78,5 +78,5 @@ For all settings, upgrades and backups, see [Single-container deployment](deploy
 - Verify signatures from providers such as Stripe or Twitch with the [integration examples](integrations/examples.md).
 - Decide who can do what with [permissions](permissions.md).
 - Reject unwanted requests with [request protection](request-protection.md).
-- Reach an application on a private network with the [Runner](runner/README.md).
+- Reach an application on a private network with the [Crane](crane/README.md).
 - Automate everything through the [API](api.md).

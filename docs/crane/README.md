@@ -1,6 +1,6 @@
-# Runner
+# Crane
 
-The Runner delivers webhooks to an application that is not reachable from the
+Crane delivers webhooks to an application that is not reachable from the
 internet, such as one on a laptop or a private network. Payload Bay stays the
 public receiving endpoint; a small agent next to your application connects
 outbound, claims queued requests and replays them to a local URL. This is durable
@@ -16,12 +16,12 @@ agent lives in [payloadbay/runner](https://github.com/payloadbay/runner).
 | --- | --- | --- |
 | Used by | A route with a processing script that sends to a configured destination | A forwarding route's target group |
 | Selection | The script decides | The first healthy target by priority |
-| Health | None; an offline Runner makes the send time out and the script retries | Derived from Runner connectivity; an offline Runner is skipped and events queue when no target is healthy |
-| Guide | [Outbound private receiver Runner](outbound-delivery.md) | [Runner as a forwarding target](forwarding-target.md) |
+| Health | None; an offline Crane makes the send time out and the script retries | Derived from Crane connectivity; an offline Crane is skipped and events queue when no target is healthy |
+| Guide | [Outbound private receiver Crane](outbound-delivery.md) | [Crane as a forwarding target](forwarding-target.md) |
 
 Both use the same agent, the same two endpoints and the same token format; the
 agent cannot tell them apart. A credential is scoped to exactly one destination or
-one Runner target.
+one Crane target.
 
 ## Run the agent
 
@@ -32,50 +32,50 @@ or in logs.
 | Variable | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `PAYLOADBAY_URL` | yes | | Core HTTPS origin, no path. Plain HTTP is accepted only on loopback. |
-| `PAYLOADBAY_RUNNER_TARGET` | yes | | The local HTTP(S) URL requests are sent to. The server can never change it. |
-| `PAYLOADBAY_RUNNER_TOKEN` | yes | | The `pabr_...` credential from Core. |
-| `PAYLOADBAY_RUNNER_POLL_INTERVAL_MS` | no | 2000 | Pause between idle polls (250 to 10000). |
-| `PAYLOADBAY_RUNNER_TIMEOUT_MS` | no | 15000 | Longest wait for the local receiver (1000 to 60000), also bounded by the lease. |
-| `PAYLOADBAY_RUNNER_MAX_BACKOFF_MS` | no | 10000 | Cap on the reconnect backoff (1000 to 10000). |
-| `PAYLOADBAY_RUNNER_GRACE_MS` | no | 10000 | How long a delivery in flight may finish after a stop signal (0 to 120000). |
+| `PAYLOADBAY_CRANE_TARGET` | yes | | The local HTTP(S) URL requests are sent to. The server can never change it. |
+| `PAYLOADBAY_CRANE_TOKEN` | yes | | The `pabc_...` credential from Core. |
+| `PAYLOADBAY_CRANE_POLL_INTERVAL_MS` | no | 2000 | Pause between idle polls (250 to 10000). |
+| `PAYLOADBAY_CRANE_TIMEOUT_MS` | no | 15000 | Longest wait for the local receiver (1000 to 60000), also bounded by the lease. |
+| `PAYLOADBAY_CRANE_MAX_BACKOFF_MS` | no | 10000 | Cap on the reconnect backoff (1000 to 10000). |
+| `PAYLOADBAY_CRANE_GRACE_MS` | no | 10000 | How long a delivery in flight may finish after a stop signal (0 to 120000). |
 
 ```sh
 export PAYLOADBAY_URL=https://payloadbay.example.test
-export PAYLOADBAY_RUNNER_TARGET=http://localhost:3000/webhooks
-export PAYLOADBAY_RUNNER_TOKEN=...   # from your secret store
+export PAYLOADBAY_CRANE_TARGET=http://localhost:3000/webhooks
+export PAYLOADBAY_CRANE_TOKEN=...   # from your secret store
 node src/cli.mjs
 ```
 
 The agent fails at start-up for a malformed configuration and exits with code 1.
 Out-of-range values are rejected, not clamped. The poll interval and the backoff
-cap stop at 10000 ms because Core calls a Runner disconnected after 20 seconds
+cap stop at 10000 ms because Core calls a Crane disconnected after 20 seconds
 without a poll (the presence window): the longest pause must stay well inside it,
-or a healthy Runner would flap between connected and disconnected.
+or a healthy Crane would flap between connected and disconnected.
 
 ## Connection behavior
 
-- **Polling is the connection.** The agent calls `POST /api/v1/runner/claim` in a
-  loop. An idle poll returns `204` and tells Core the Runner is alive. After a
+- **Polling is the connection.** The agent calls `POST /api/v1/crane/claim` in a
+  loop. An idle poll returns `204` and tells Core the Crane is alive. After a
   delivery the agent polls again at once, so a backlog drains without the idle
   pause.
 - **Reconnect.** A failed poll or acknowledgement is retried with exponential
-  backoff and full jitter, capped by `PAYLOADBAY_RUNNER_MAX_BACKOFF_MS`; the delay
-  resets after any success. During an outage a Runner target becomes unhealthy
+  backoff and full jitter, capped by `PAYLOADBAY_CRANE_MAX_BACKOFF_MS`; the delay
+  resets after any success. During an outage a Crane target becomes unhealthy
   after the presence window and events use the next target or queue.
 - **Rejected credential.** `401` or `403` (revoked, rotated, or the creator lost
   access) is permanent: the agent stops with exit code 1 instead of retrying.
 - **Graceful shutdown.** `SIGINT` or `SIGTERM` stops claiming new work, lets the
-  delivery in flight finish and report within `PAYLOADBAY_RUNNER_GRACE_MS`, then
+  delivery in flight finish and report within `PAYLOADBAY_CRANE_GRACE_MS`, then
   exits 0. A delivery still running after the grace period is cancelled and never
   reported as a success; its lease expires and Core fails over or redelivers. A
   second signal exits immediately with code 130.
 
 ## Protocol
 
-The protocol is two bearer-authenticated JSON endpoints. Only the Runner token is
+The protocol is two bearer-authenticated JSON endpoints. Only the Crane token is
 accepted on them; sessions and ordinary API keys are not.
 
-`POST /api/v1/runner/claim` returns `204` when nothing is waiting, or `200` with
+`POST /api/v1/crane/claim` returns `204` when nothing is waiting, or `200` with
 one delivery:
 
 | Field | Meaning |
@@ -86,7 +86,7 @@ one delivery:
 | `method`, `headers`, `bodyBase64` | The request to replay. `GET` and `HEAD` carry no body. |
 | `idempotencyKey` | A stable 64-character hexadecimal key, sent to the receiver as `x-payloadbay-delivery-id`. |
 
-`POST /api/v1/runner/deliveries/{id}/complete` takes
+`POST /api/v1/crane/deliveries/{id}/complete` takes
 `{"leaseToken": "...", "result": ...}` where `result` is
 `{"status": 200, "bodyBase64": "...", "contentType": "..."}` (at most 64 KiB of
 response) or `{"networkError": "local_delivery_failed"}`, and returns `204`. A

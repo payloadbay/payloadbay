@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import { createHash, randomUUID } from "node:crypto";
 import { recordEndpointUsage } from "./usage.ts";
 import { transaction } from "./db.ts";
-import { sendThroughRunner } from "./runner.ts";
+import { sendThroughCrane } from "./crane.ts";
 import { assertAuthority, type Authority } from "./execution-lease.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import type { DestinationTarget, SendInput, SendResult } from "../../script-sdk/src/lifecycle.ts";
@@ -54,7 +54,7 @@ export async function managedSend(pool: Pool, authority: Authority, target: Dest
 				url: string;
 				method?: string;
 				headers?: Record<string, string>;
-				transport?: "runner";
+				transport?: "crane";
 			};
 		}[];
 		const destination = target === "default" ? (entries.find((d) => d.isDefault) ?? entries.find((d) => d.name === "default")) : entries.find((d) => d.id === target || d.name === target);
@@ -121,8 +121,8 @@ export async function managedSend(pool: Pool, authority: Authority, target: Dest
 	let networkError: string | undefined;
 	const chunks: Buffer[] = [];
 	try {
-		if (prepared.transport === "runner") {
-			const reported = await sendThroughRunner(
+		if (prepared.transport === "crane") {
+			const reported = await sendThroughCrane(
 				pool,
 				authority,
 				{

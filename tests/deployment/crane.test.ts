@@ -10,7 +10,7 @@ import { managedSend } from "../../packages/domain/src/delivery.ts";
 
 async function protocolClient(server: string, target: string, token: string) {
 	const authorization = "Bearer " + token;
-	const claim = await fetch(server + "/api/v1/runner/claim", { method: "POST", headers: { authorization } });
+	const claim = await fetch(server + "/api/v1/crane/claim", { method: "POST", headers: { authorization } });
 	if (claim.status === 204) return { state: "idle" };
 	assert.equal(claim.status, 200);
 	const envelope = await claim.json();
@@ -21,14 +21,14 @@ async function protocolClient(server: string, target: string, token: string) {
 		redirect: "manual",
 	});
 	const result = { status: local.status, bodyBase64: Buffer.from(await local.arrayBuffer()).toString("base64"), contentType: local.headers.get("content-type") ?? "" };
-	const completion = await fetch(server + "/api/v1/runner/deliveries/" + envelope.id + "/complete", { method: "POST", headers: { authorization, "content-type": "application/json" }, body: JSON.stringify({ leaseToken: envelope.leaseToken, result }) });
+	const completion = await fetch(server + "/api/v1/crane/deliveries/" + envelope.id + "/complete", { method: "POST", headers: { authorization, "content-type": "application/json" }, body: JSON.stringify({ leaseToken: envelope.leaseToken, result }) });
 	assert.equal(completion.status, 204);
 
 	return { state: "reported" };
 }
 
-test("Runner real Next APIs deliver private bytes, reject ambient authority and revoke derived credentials", async () => {
-	if (process.env.CI === "true") assert.ok(process.env.PAB_RUNNER_MODULE, "CI must exercise the pinned standalone Runner, not the inline protocol client");
+test("Crane real Next APIs deliver private bytes, reject ambient authority and revoke derived credentials", async () => {
+	if (process.env.CI === "true") assert.ok(process.env.PAB_CRANE_MODULE, "CI must exercise the pinned standalone Crane, not the inline protocol client");
 	await nextFixture(async (f) => {
 		const scope = await seedScope(f.db);
 		await f.db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
@@ -38,24 +38,24 @@ test("Runner real Next APIs deliver private bytes, reject ambient authority and 
 			{ userId: "fixture-owner" },
 			{
 				scope: { type: "project", id: scope.project },
-				name: "Runner setup",
+				name: "Crane setup",
 				permissions: ["destinations.configure", "payload.read"],
 				expiresAt: new Date(Date.now() + 60000),
 			},
 		);
-		const destination = await createDestination(f.pool, { userId: "fixture-owner" }, { projectId: scope.project, name: "Private receiver", url: "http://runner.invalid" });
-		const setupPath = f.url + "/api/v1/destinations/" + destination.id + "/runner";
+		const destination = await createDestination(f.pool, { userId: "fixture-owner" }, { projectId: scope.project, name: "Private receiver", url: "http://crane.invalid" });
+		const setupPath = f.url + "/api/v1/destinations/" + destination.id + "/crane";
 		const configured = await fetch(setupPath, { method: "POST", headers: { authorization: "Bearer " + key.secret } });
 		assert.equal(configured.status, 200);
 		assert.equal(configured.headers.get("cache-control"), "no-store");
 		const credential = await configured.json();
-		for (const authorization of ["", "Bearer " + key.secret, "Bearer pabr_" + "0".repeat(64)]) {
-			assert.equal((await fetch(f.url + "/api/v1/runner/claim", { method: "POST", headers: { authorization } })).status, 401);
+		for (const authorization of ["", "Bearer " + key.secret, "Bearer pabc_" + "0".repeat(64)]) {
+			assert.equal((await fetch(f.url + "/api/v1/crane/claim", { method: "POST", headers: { authorization } })).status, 401);
 		}
 
 		const http = (await f.db.query("SELECT http_config FROM payloadbay.destination WHERE id=$1", [destination.id])).rows[0].http_config;
 		const publication = (
-			await f.db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,destination_snapshot,dependency_digest,created_by) SELECT endpoint_id,ingress_revision_id,processing_revision_id,$1,'runner-http','fixture-owner' FROM payloadbay.publication WHERE id=$2 RETURNING id", [
+			await f.db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,destination_snapshot,dependency_digest,created_by) SELECT endpoint_id,ingress_revision_id,processing_revision_id,$1,'crane-http','fixture-owner' FROM payloadbay.publication WHERE id=$2 RETURNING id", [
 				JSON.stringify({
 					private: {
 						id: destination.id,
@@ -69,29 +69,29 @@ test("Runner real Next APIs deliver private bytes, reject ambient authority and 
 		).rows[0].id;
 		const eventId = await seedEvent(f.db, { endpoint: scope.endpoint, publication });
 		const executionId = (await f.db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id) VALUES($1,$2,$3) RETURNING id", [eventId, scope.endpoint, publication])).rows[0].id;
-		await claimExecution(f.pool, executionId, 1, "runner-http-worker");
+		await claimExecution(f.pool, executionId, 1, "crane-http-worker");
 		const sending = managedSend(
 			f.pool,
 			{
 				executionId,
 				endpointId: scope.endpoint,
 				generation: 1,
-				owner: "runner-http-worker",
+				owner: "crane-http-worker",
 			},
 			"default",
 			{ operationId: "private-api-send", body: Buffer.from([0, 255, 42]) },
 			{ encryptionKey: "fixture-encryption-key-32-characters", timeoutMs: 10000 },
 		);
-		const external = process.env.PAB_RUNNER_MODULE ? await import(process.env.PAB_RUNNER_MODULE) : null;
+		const external = process.env.PAB_CRANE_MODULE ? await import(process.env.PAB_CRANE_MODULE) : null;
 
 		async function deliverPending() {
 			for (let i = 0; i < 100; i++) {
-				const outcome = external ? await external.runOnce(external.configuration({ PAYLOADBAY_URL: f.url, PAYLOADBAY_RUNNER_TARGET: f.httpUrl + "/delivery", PAYLOADBAY_RUNNER_TOKEN: credential.token })) : await protocolClient(f.url, f.httpUrl + "/delivery", credential.token);
+				const outcome = external ? await external.runOnce(external.configuration({ PAYLOADBAY_URL: f.url, PAYLOADBAY_CRANE_TARGET: f.httpUrl + "/delivery", PAYLOADBAY_CRANE_TOKEN: credential.token })) : await protocolClient(f.url, f.httpUrl + "/delivery", credential.token);
 				if (outcome.state === "reported") return;
 				await new Promise((resolve) => setTimeout(resolve, 20));
 			}
 
-			assert.fail("Runner did not report the pending delivery");
+			assert.fail("Crane did not report the pending delivery");
 		}
 
 		await deliverPending();
@@ -104,7 +104,7 @@ test("Runner real Next APIs deliver private bytes, reject ambient authority and 
 					executionId,
 					endpointId: scope.endpoint,
 					generation: 1,
-					owner: "runner-http-worker",
+					owner: "crane-http-worker",
 				},
 				"default",
 				{ operationId: "private-api-" + method, method, body: "" },
@@ -118,9 +118,9 @@ test("Runner real Next APIs deliver private bytes, reject ambient authority and 
 		}
 
 		const headers = { authorization: "Bearer " + credential.token, "content-type": "application/json" };
-		assert.equal((await fetch(f.url + "/api/v1/runner/deliveries/" + crypto.randomUUID() + "/complete", { method: "POST", headers, body: JSON.stringify({ leaseToken: "a".repeat(64), result: { networkError: "local_delivery_failed" } }) })).status, 409);
+		assert.equal((await fetch(f.url + "/api/v1/crane/deliveries/" + crypto.randomUUID() + "/complete", { method: "POST", headers, body: JSON.stringify({ leaseToken: "a".repeat(64), result: { networkError: "local_delivery_failed" } }) })).status, 409);
 		await f.db.query("UPDATE payloadbay.api_token SET revoked_at=clock_timestamp() WHERE id=$1", [key.id]);
-		assert.equal((await fetch(f.url + "/api/v1/runner/claim", { method: "POST", headers })).status, 401, "revoking the setup API key also revokes its derived Runner authority");
+		assert.equal((await fetch(f.url + "/api/v1/crane/claim", { method: "POST", headers })).status, 401, "revoking the setup API key also revokes its derived Crane authority");
 		const deleted = await fetch(setupPath, { method: "DELETE", headers: { authorization: "Bearer " + key.secret } });
 		assert.equal(deleted.status, 401);
 		const ownerKey = await createToken(
@@ -128,7 +128,7 @@ test("Runner real Next APIs deliver private bytes, reject ambient authority and 
 			{ userId: "fixture-owner" },
 			{
 				scope: { type: "project", id: scope.project },
-				name: "Revoke Runner",
+				name: "Revoke Crane",
 				permissions: ["destinations.configure", "payload.read"],
 				expiresAt: new Date(Date.now() + 60000),
 			},
@@ -137,7 +137,7 @@ test("Runner real Next APIs deliver private bytes, reject ambient authority and 
 	});
 });
 
-test("Runner target real Next APIs issue a target credential, show connectivity as health and revoke it", async () => {
+test("Crane target real Next APIs issue a target credential, show connectivity as health and revoke it", async () => {
 	await nextFixture(async (f) => {
 		const scope = await seedScope(f.db);
 		await f.db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
@@ -147,7 +147,7 @@ test("Runner target real Next APIs issue a target credential, show connectivity 
 			{ userId: "fixture-owner" },
 			{
 				scope: { type: "project", id: scope.project },
-				name: "Runner target setup",
+				name: "Crane target setup",
 				permissions: ["destinations.configure", "payload.read", "metadata.read"],
 				expiresAt: new Date(Date.now() + 60000),
 			},
@@ -155,25 +155,25 @@ test("Runner target real Next APIs issue a target credential, show connectivity 
 		const authorization = "Bearer " + key.secret;
 		const json = { authorization, "content-type": "application/json" };
 		const group = await (await fetch(f.url + "/api/v1/projects/" + scope.project + "/target-groups", { method: "POST", headers: json, body: JSON.stringify({ name: "private-apps" }) })).json();
-		const created = await fetch(f.url + "/api/v1/target-groups/" + group.id + "/targets", { method: "POST", headers: json, body: JSON.stringify({ kind: "runner", name: "laptop" }) });
+		const created = await fetch(f.url + "/api/v1/target-groups/" + group.id + "/targets", { method: "POST", headers: json, body: JSON.stringify({ kind: "crane", name: "laptop" }) });
 		assert.equal(created.status, 200);
 		const target = await created.json();
-		assert.equal(target.kind, "runner");
-		assert.equal(target.runner.state, "never_connected");
-		assert.equal((await fetch(f.url + "/api/v1/target-groups/" + group.id + "/targets", { method: "POST", headers: json, body: JSON.stringify({ kind: "runner", name: "bad", deliveryUrl: "http://127.0.0.1/hook" }) })).status, 400);
+		assert.equal(target.kind, "crane");
+		assert.equal(target.crane.state, "never_connected");
+		assert.equal((await fetch(f.url + "/api/v1/target-groups/" + group.id + "/targets", { method: "POST", headers: json, body: JSON.stringify({ kind: "crane", name: "bad", deliveryUrl: "http://127.0.0.1/hook" }) })).status, 400);
 
-		const setup = f.url + "/api/v1/targets/" + target.id + "/runner";
+		const setup = f.url + "/api/v1/targets/" + target.id + "/crane";
 		const issued = await fetch(setup, { method: "POST", headers: { authorization } });
 		assert.equal(issued.status, 200);
 		assert.equal(issued.headers.get("cache-control"), "no-store");
 		const credential = await issued.json();
-		const runner = { authorization: "Bearer " + credential.token };
-		assert.equal((await fetch(f.url + "/api/v1/runner/claim", { method: "POST", headers: runner })).status, 204, "an idle poll is the heartbeat");
+		const crane = { authorization: "Bearer " + credential.token };
+		assert.equal((await fetch(f.url + "/api/v1/crane/claim", { method: "POST", headers: crane })).status, 204, "an idle poll is the heartbeat");
 		const listed = await (await fetch(f.url + "/api/v1/target-groups/" + group.id, { headers: { authorization } })).json();
 		assert.equal(listed.targets[0].health.healthy, true);
-		assert.equal(listed.targets[0].runner.state, "connected");
+		assert.equal(listed.targets[0].crane.state, "connected");
 
 		assert.equal((await fetch(setup, { method: "DELETE", headers: { authorization } })).status, 200);
-		assert.equal((await fetch(f.url + "/api/v1/runner/claim", { method: "POST", headers: runner })).status, 401);
+		assert.equal((await fetch(f.url + "/api/v1/crane/claim", { method: "POST", headers: crane })).status, 401);
 	});
 });

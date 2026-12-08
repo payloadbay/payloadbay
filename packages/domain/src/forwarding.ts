@@ -5,7 +5,7 @@ import { requirePermission } from "./membership.ts";
 import type { Actor } from "./authorization.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import { decryptPrivate, encryptPrivate } from "./private-crypto.ts";
-import { healthSql, runnerStateSql, storedDeliveryHeaders, targetKinds, type TargetRecord } from "./target-kinds.ts";
+import { healthSql, craneStateSql, storedDeliveryHeaders, targetKinds, type TargetRecord } from "./target-kinds.ts";
 import { assertAuthority, type Authority } from "./execution-lease.ts";
 import { appendChange } from "./changes.ts";
 import { actionProblem, actionTargets, routingAction, routingRules, type RoutingAction, type RoutingRule } from "../../contracts/src/routing.ts";
@@ -33,9 +33,9 @@ export type HttpTargetInput = CommonTargetInput & {
 	healthTimeoutMs?: number;
 };
 
-export type RunnerTargetInput = CommonTargetInput & { kind: "runner" };
+export type CraneTargetInput = CommonTargetInput & { kind: "crane" };
 
-export type TargetInput = HttpTargetInput | RunnerTargetInput;
+export type TargetInput = HttpTargetInput | CraneTargetInput;
 
 function httpUrl(value: string, label: string) {
 	let url: URL;
@@ -123,19 +123,19 @@ function bounded(value: number | undefined, fallback: number, min: number, max: 
 	return next;
 }
 
-/** Columns for a target as clients see it: the stored row plus health as it is right now, which for a Runner target is derived. */
-const targetColumns = `t.*,${healthSql("t")} AS effective_healthy,${runnerStateSql("t")} AS runner_state,
+/** Columns for a target as clients see it: the stored row plus health as it is right now, which for a Crane target is derived. */
+const targetColumns = `t.*,${healthSql("t")} AS effective_healthy,${craneStateSql("t")} AS crane_state,
  EXISTS(SELECT 1 FROM payloadbay.runner_credential c WHERE c.target_id=t.id AND c.revoked_at IS NULL) AS has_runner_credential`;
 
 function targetView(row: Record<string, unknown>) {
-	const runner = row.kind === "runner";
-	const state = row.runner_state as string | null;
+	const crane = row.kind === "crane";
+	const state = row.crane_state as string | null;
 
 	return {
 		id: row.id as string,
 		groupId: row.group_id as string,
 		name: row.name as string,
-		kind: row.kind as "http" | "runner",
+		kind: row.kind as "http" | "crane",
 		position: row.position as number,
 		enabled: row.enabled as boolean,
 		deliveryUrl: (row.delivery_url as string | null) ?? null,
@@ -145,12 +145,12 @@ function targetView(row: Record<string, unknown>) {
 		healthIntervalSeconds: row.health_interval_seconds as number,
 		healthTimeoutMs: row.health_timeout_ms as number,
 		deliveryTimeoutMs: row.delivery_timeout_ms as number,
-		...(runner ? { runner: { hasCredential: row.has_runner_credential as boolean, state: state as "never_connected" | "connected" | "disconnected" | "delivery_failed", lastSeenAt: (row.runner_seen_at as Date | null)?.toISOString() ?? null } } : {}),
+		...(crane ? { crane: { hasCredential: row.has_runner_credential as boolean, state: state as "never_connected" | "connected" | "disconnected" | "delivery_failed", lastSeenAt: (row.runner_seen_at as Date | null)?.toISOString() ?? null } } : {}),
 		health: {
 			healthy: row.effective_healthy as boolean,
-			lastCheckedAt: ((runner ? row.runner_seen_at : row.last_checked_at) as Date | null)?.toISOString() ?? null,
+			lastCheckedAt: ((crane ? row.runner_seen_at : row.last_checked_at) as Date | null)?.toISOString() ?? null,
 			lastStatus: (row.last_status as number | null) ?? null,
-			lastError: runner ? (row.effective_healthy ? null : ((row.last_error as string | null) ?? "runner_" + state)) : ((row.last_error as string | null) ?? null),
+			lastError: crane ? (row.effective_healthy ? null : ((row.last_error as string | null) ?? "crane_" + state)) : ((row.last_error as string | null) ?? null),
 			consecutiveFailures: row.consecutive_failures as number,
 			changedAt: (row.health_changed_at as Date).toISOString(),
 		},
@@ -273,9 +273,9 @@ export async function deleteTargetGroup(pool: Pool, actor: Actor, groupId: strin
 export async function addTarget(pool: Pool, actor: Actor, encryptionKey: string, groupId: string, input: TargetInput) {
 	if (!input.name.trim() || input.name.length > 100) throw new AppError("invalid_input", 400, "Provide a target name");
 	const kind = input.kind ?? "http";
-	if (kind !== "http" && kind !== "runner") throw new AppError("invalid_target", 400, "Provide a supported target kind");
+	if (kind !== "http" && kind !== "crane") throw new AppError("invalid_target", 400, "Provide a supported target kind");
 	const http = kind === "http" ? (input as HttpTargetInput) : undefined;
-	if (kind === "runner" && ["deliveryUrl", "healthUrl", "healthHeaders", "healthTimeoutMs"].some((field) => field in input)) throw new AppError("invalid_target", 400, "A Runner target has no URLs; the Runner chooses the local address");
+	if (kind === "crane" && ["deliveryUrl", "healthUrl", "healthHeaders", "healthTimeoutMs"].some((field) => field in input)) throw new AppError("invalid_target", 400, "A Crane target has no URLs; the Crane chooses the local address");
 	const deliveryUrl = http ? httpUrl(http.deliveryUrl, "delivery") : null;
 	const healthUrl = http ? httpUrl(http.healthUrl, "health check") : null;
 	const delivery = headerMap(input.deliveryHeaders);
@@ -312,7 +312,7 @@ export async function updateTarget(pool: Pool, actor: Actor, encryptionKey: stri
 		const group = await groupFor(db, actor, current.group_id, "destinations.configure");
 		const name = input.name === undefined ? current.name : input.name.trim();
 		if (!name || name.length > 100) throw new AppError("invalid_input", 400, "Provide a target name");
-		if (current.kind === "runner" && ["deliveryUrl", "healthUrl", "healthHeaders", "healthTimeoutMs"].some((field) => input[field as keyof typeof input] !== undefined)) throw new AppError("invalid_target", 400, "A Runner target has no URLs; the Runner chooses the local address");
+		if (current.kind === "crane" && ["deliveryUrl", "healthUrl", "healthHeaders", "healthTimeoutMs"].some((field) => input[field as keyof typeof input] !== undefined)) throw new AppError("invalid_target", 400, "A Crane target has no URLs; the Crane chooses the local address");
 		const deliveryUrl = input.deliveryUrl === undefined ? current.delivery_url : httpUrl(input.deliveryUrl, "delivery");
 		const healthUrl = input.healthUrl === undefined ? current.health_url : httpUrl(input.healthUrl, "health check");
 		// Supplying headers replaces them; an empty object removes them.
@@ -536,9 +536,9 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 	if (context.expired) return { kind: "fail", reason: "delivery_time_limit" };
 	const restricted = decision?.targets?.map((target) => target.id) ?? null;
 	if (restricted && !(await pool.query("SELECT 1 FROM payloadbay.target WHERE group_id=$1 AND id=ANY($2::uuid[]) LIMIT 1", [context.group_id, restricted])).rowCount) return { kind: "fail", reason: "target_removed" };
-	// Health is read per target by kind: a probe result for HTTP, Runner connectivity for a Runner.
+	// Health is read per target by kind: a probe result for HTTP, Crane connectivity for a Crane.
 	const targets = (await pool.query(`SELECT t.id,t.name,t.kind,t.position,t.delivery_url,t.delivery_headers,t.delivery_timeout_ms,t.health_interval_seconds,${healthSql("t")} AS healthy FROM payloadbay.target t WHERE t.group_id=$1 AND t.enabled AND ($2::uuid[] IS NULL OR t.id=ANY($2::uuid[])) ORDER BY t.position,t.id`, [context.group_id, restricted])).rows as (TargetRecord & { position: number })[];
-	// "Prefer a connected Runner" (or HTTP) is a stable reordering: the preferred kind first, position within each kind.
+	// "Prefer a connected Crane" (or HTTP) is a stable reordering: the preferred kind first, position within each kind.
 	if (decision?.preferKind) targets.sort((a, b) => Number(b.kind === decision.preferKind) - Number(a.kind === decision.preferKind) || a.position - b.position);
 
 	for (const target of targets.filter((t) => t.healthy)) {
