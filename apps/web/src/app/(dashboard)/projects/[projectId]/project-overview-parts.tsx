@@ -3,7 +3,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
 import { Button, Card, FieldError, Form, Input, Label, ListBox, Modal, ProgressBar, Select, TextField, Tooltip } from "@heroui/react";
-import { IconArrowRight, IconCheck } from "@tabler/icons-react";
+import { IconCheck } from "@tabler/icons-react";
 import { DialogFooter, slugify } from "@components/ui/dialog-form";
 import { strategyLabels, type Destination } from "@components/destinations-shared";
 import { api, ApiFailure } from "@lib/api-client";
@@ -64,7 +64,6 @@ export function NewRouteDialog({ projectId, destinations, onClose, onCreated }: 
 						<Modal.CloseTrigger />
 						<Modal.Header>
 							<Modal.Heading>New route</Modal.Heading>
-							<p className='text-muted text-sm'>A public URL for your webhook provider.</p>
 						</Modal.Header>
 						<Modal.Body>
 							<Form id='new-route' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
@@ -80,7 +79,7 @@ export function NewRouteDialog({ projectId, destinations, onClose, onCreated }: 
 									}}
 								>
 									<Label>Name</Label>
-									<Input variant='secondary' placeholder='Stripe payments' />
+									<Input variant='secondary' placeholder='Payments' />
 									<FieldError>{errors.name}</FieldError>
 								</TextField>
 								{editingSlug ? (
@@ -152,7 +151,6 @@ type SetupAction = {
 
 type SetupStep = {
 	title: string;
-	description: string;
 	done: boolean;
 	/** Why the step can't start yet. Shown as the tooltip of its disabled button. */
 	lockedReason?: string;
@@ -200,7 +198,6 @@ export function SetupChecklist({ steps }: SetupChecklistProps) {
 										<span className='sr-only'>{step.done ? "Done: " : `Step ${index + 1}: `}</span>
 										{step.title}
 									</p>
-									<p className='text-muted text-sm'>{step.description}</p>
 									{active && step.actions.length > 0 && (
 										<div className='mt-3 flex flex-wrap gap-2'>
 											{step.actions.map((action, actionIndex) => (
@@ -249,56 +246,5 @@ function SetupActionButton({ action, variant }: SetupActionButtonProps) {
 			{action.icon}
 			{action.label}
 		</Button>
-	);
-}
-
-type FlowStage = {
-	title: string;
-	detail: string;
-};
-
-const flowStages: FlowStage[] = [
-	{ title: "Provider", detail: "Stripe, Creem, GitHub…" },
-	{ title: "Route", detail: "Public URL, checks the signature, runs your scripts" },
-	{ title: "Destination", detail: "Picks a target and retries until delivered" },
-];
-
-const flowTargets: FlowStage[] = [
-	{ title: "HTTP target", detail: "A URL" },
-	{ title: "Runner target", detail: "Your localhost" },
-];
-
-function FlowNode({ stage }: { stage: FlowStage }) {
-	return (
-		<div className='bg-surface-secondary flex min-w-0 flex-col rounded-xl px-3 py-2'>
-			<span className='font-medium'>{stage.title}</span>
-			<span className='text-muted text-sm'>{stage.detail}</span>
-		</div>
-	);
-}
-
-/** Teaches the nouns used everywhere else, once, on a new project. */
-export function HowEventsFlow() {
-	return (
-		<Card className='h-full gap-4 p-4 sm:p-5'>
-			<Card.Header>
-				<Card.Title className='text-lg'>How events flow</Card.Title>
-			</Card.Header>
-			<Card.Content>
-				<ol className='flex flex-col gap-2'>
-					{flowStages.map((stage) => (
-						<li key={stage.title} className='flex min-w-0 flex-col gap-2'>
-							<FlowNode stage={stage} />
-							<IconArrowRight size={16} aria-hidden='true' className='text-muted mx-auto rotate-90' />
-						</li>
-					))}
-					<li className='grid min-w-0 grid-cols-2 gap-2'>
-						{flowTargets.map((stage) => (
-							<FlowNode key={stage.title} stage={stage} />
-						))}
-					</li>
-				</ol>
-			</Card.Content>
-		</Card>
 	);
 }

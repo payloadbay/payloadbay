@@ -4,7 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Card, Skeleton } from "@heroui/react";
-import { IconActivity, IconArrowDown, IconFolderPlus, IconPlugConnected, IconPlus, IconUsers } from "@tabler/icons-react";
+import { IconActivity, IconFolderPlus, IconPlugConnected, IconPlus, IconUsers } from "@tabler/icons-react";
 
 import { api } from "@lib/api-client";
 import { pluralize } from "@lib/format";
@@ -18,18 +18,7 @@ import { StatusChip } from "@components/ui/status-chip";
 import { TrafficChart, TrafficHistogram } from "@components/traffic-chart";
 import { DeliveryAlert, IconTile, KpiSkeletons, LinkList, ProjectList, RecentExecutions, RecentExecutionsSkeleton, StaleAlert, TrafficKpis, WidgetCard, useOverviewSnapshot } from "@components/overview-widgets";
 
-const checklist = [
-	{ title: "Create a project", detail: "Projects hold routes and the destinations they deliver to." },
-	{ title: "Add a route", detail: "Each route gets its own ingress URL to point a provider at." },
-	{ title: "Add a destination", detail: "Accepted requests are delivered here, with automatic retries." },
-	{ title: "Send a test request", detail: "It shows up on this page within a second, with its delivery result." },
-];
-
-const journey = [
-	{ title: "Incoming request", detail: "Hits a route. Accepted, rejected, or answered directly." },
-	{ title: "Execution", detail: "One processing run. Replays create more." },
-	{ title: "Outgoing attempts", detail: "Delivered or failed. Failures retry on a schedule." },
-];
+const checklist = [{ title: "Create a project" }, { title: "Add a route" }, { title: "Add a destination" }, { title: "Send a test request" }];
 
 export default function DashboardPage() {
 	const { me, organizations, projects, workspaces, reload } = useDashboard();
@@ -67,7 +56,7 @@ export default function DashboardPage() {
 
 	if (!projects.length)
 		return (
-			<Page title='Overview' description='Welcome to Payload Bay. Nothing has been relayed yet.'>
+			<Page title='Overview'>
 				<FirstRun canCreate={canCreate} onCreate={() => setCreating(true)} admin={{ channels: me.permissions.includes("settings.manage"), members: me.permissions.includes("members.manage") }} />
 				{createDialog}
 			</Page>
@@ -179,7 +168,7 @@ function ChartSkeleton() {
 
 /** New instance: the real next steps instead of empty charts. */
 function FirstRun({ canCreate, onCreate, admin }: { canCreate: boolean; onCreate: () => void; admin: { channels: boolean; members: boolean } }) {
-	if (!canCreate) return <EmptyState title='No projects shared with you' description='Ask an organization admin to add you to a project.' icon={<IconFolderPlus aria-hidden='true' />} />;
+	if (!canCreate) return <EmptyState title='No projects shared with you' icon={<IconFolderPlus aria-hidden='true' />} />;
 
 	return (
 		<BentoGrid>
@@ -187,7 +176,6 @@ function FirstRun({ canCreate, onCreate, admin }: { canCreate: boolean; onCreate
 				<Card className='gap-5 p-6'>
 					<Card.Header>
 						<Card.Title className='text-lg font-semibold'>Relay your first webhook</Card.Title>
-						<Card.Description>Four steps from an empty instance to live traffic on this page.</Card.Description>
 					</Card.Header>
 					<Card.Content>
 						<ol className='divide-separator flex flex-col divide-y'>
@@ -198,7 +186,6 @@ function FirstRun({ canCreate, onCreate, admin }: { canCreate: boolean; onCreate
 									</span>
 									<span className='flex min-w-0 flex-1 flex-col'>
 										<span className={index === 0 ? "font-medium" : "text-muted font-medium"}>{step.title}</span>
-										<span className='text-muted text-sm'>{step.detail}</span>
 									</span>
 									{index === 0 && (
 										<Button size='sm' onPress={onCreate} className='shrink-0'>
@@ -214,24 +201,6 @@ function FirstRun({ canCreate, onCreate, admin }: { canCreate: boolean; onCreate
 			</BentoGrid.Item>
 			<BentoGrid.Item span={4}>
 				<div className='flex flex-col gap-4'>
-					<Card className='gap-3'>
-						<Card.Header>
-							<Card.Title>How a request travels</Card.Title>
-						</Card.Header>
-						<Card.Content>
-							<ol className='flex flex-col gap-1'>
-								{journey.map((stage, index) => (
-									<li key={stage.title} className='flex min-w-0 flex-col items-stretch gap-1'>
-										{index > 0 && <IconArrowDown size={16} aria-hidden='true' className='text-muted self-center' />}
-										<span className='bg-surface-secondary flex min-w-0 flex-col rounded-2xl px-3 py-2.5'>
-											<span className='text-sm font-medium'>{stage.title}</span>
-											<span className='text-muted text-xs'>{stage.detail}</span>
-										</span>
-									</li>
-								))}
-							</ol>
-						</Card.Content>
-					</Card>
 					{(admin.channels || admin.members) && (
 						<Card className='gap-3'>
 							<Card.Header>
@@ -248,7 +217,6 @@ function FirstRun({ canCreate, onCreate, admin }: { canCreate: boolean; onCreate
 														href: "/admin/notification-channels",
 														leading: <IconTile icon={<IconPlugConnected size={16} />} />,
 														title: "Notification modules",
-														detail: "Get told when deliveries fail",
 													},
 												]
 											: []),
@@ -259,7 +227,6 @@ function FirstRun({ canCreate, onCreate, admin }: { canCreate: boolean; onCreate
 														href: "/admin/members",
 														leading: <IconTile icon={<IconUsers size={16} />} />,
 														title: "Instance members",
-														detail: "Invite your team",
 													},
 												]
 											: []),

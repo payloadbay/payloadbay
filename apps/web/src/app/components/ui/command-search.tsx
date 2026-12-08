@@ -11,7 +11,7 @@ export type CommandItem = {
 	id: string;
 	label: string;
 	icon?: ReactNode;
-	/** Muted context after the name, for example "Route · Clipify" or "Page · Clipify". */
+	/** Muted context after the name, for example "Route · Acme" or "Page · Acme". */
 	context?: string;
 	/** Other words that find this item ("create", "add" for New …). A matched alias is shown. */
 	keywords?: string[];

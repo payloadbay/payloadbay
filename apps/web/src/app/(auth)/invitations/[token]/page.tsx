@@ -167,7 +167,7 @@ export default function InvitationPage({ params }: { params: Promise<{ token: st
 	if (load.state === "not-found")
 		return (
 			<>
-				<AuthHeader icon={<IconLink size={24} aria-hidden='true' />} title='This invitation can’t be used' description='It may have expired, been cancelled or already been accepted. Ask for a new one, or open the full link from the email.' />
+				<AuthHeader icon={<IconLink size={24} aria-hidden='true' />} title='This invitation can’t be used' />
 				<Card.Content>
 					<Link href='/login' className={buttonVariants({ variant: "secondary", fullWidth: true })}>
 						Go to sign in

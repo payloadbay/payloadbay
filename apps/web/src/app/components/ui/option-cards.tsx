@@ -7,8 +7,8 @@ import { cn } from "@lib/cn";
 export type OptionCard = {
 	id: string;
 	title: string;
-	/** The outcome in one line: "Delivers to the next target when one fails." */
-	description: string;
+	/** A short label for the outcome, when the title alone is not enough. */
+	description?: string;
 	icon?: ReactNode;
 	/** A chip such as "Recommended" or "Original". */
 	badge?: ReactNode;
@@ -42,7 +42,7 @@ export function OptionCards({ label, options, value, onChange, columns = 2, clas
 								<Label className='truncate'>{option.title}</Label>
 								{option.badge}
 							</span>
-							<span className='text-muted text-xs'>{option.description}</span>
+							{option.description && <span className='text-muted text-xs'>{option.description}</span>}
 						</Radio.Content>
 					</Radio>
 				))}

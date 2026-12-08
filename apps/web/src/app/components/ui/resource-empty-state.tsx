@@ -5,7 +5,7 @@ import { EmptyState } from "@heroui/react";
 
 export interface ResourceEmptyStateProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
 	title: ReactNode;
-	description: ReactNode;
+	description?: ReactNode;
 	icon?: ReactNode;
 	action?: ReactNode;
 }
@@ -19,7 +19,7 @@ export function ResourceEmptyState({ title, description, icon, action, className
 				</span>
 			)}
 			<h3 className='text-base font-semibold text-foreground'>{title}</h3>
-			<p className='text-sm text-muted'>{description}</p>
+			{description && <p className='text-sm text-muted'>{description}</p>}
 			{action}
 		</EmptyState>
 	);

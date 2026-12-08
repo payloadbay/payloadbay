@@ -23,7 +23,7 @@ import { formatPercent, pluralize } from "@lib/format";
 import { resolveStatus } from "@lib/status";
 import { cn } from "@lib/cn";
 import type { ProjectSummary } from "@types";
-import { HowEventsFlow, NewRouteDialog, SetupChecklist } from "./project-overview-parts";
+import { NewRouteDialog, SetupChecklist } from "./project-overview-parts";
 
 type Route = {
 	id: string;
@@ -206,13 +206,13 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 	async function copyCurl(url: string) {
 		try {
 			await navigator.clipboard.writeText(`curl -X POST '${url}' -H 'content-type: application/json' -d '{"test":true}'`);
-			notify.done("cURL command copied", { description: "Run it in a terminal to send a test event." });
+			notify.done("cURL command copied");
 		} catch {
 			notify.failed("Couldn't copy the command", { description: "Open the route and copy its receiving URL instead." });
 		}
 	}
 
-	const description = setup ? "Receive webhooks at a public URL and pass them on to your app, even when it runs on localhost." : [pluralize(routes.length, "route"), pluralize(destinations.length + scriptDestinationCount, "destination"), pluralize(targetCount, "target")].join(" · ");
+	const description = setup ? undefined : [pluralize(routes.length, "route"), pluralize(destinations.length + scriptDestinationCount, "destination"), pluralize(targetCount, "target")].join(" · ");
 
 	return (
 		<Page
@@ -235,12 +235,11 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 
 			{setup ? (
 				<BentoGrid>
-					<BentoGrid.Item span={8}>
+					<BentoGrid.Item span={12}>
 						<SetupChecklist
 							steps={[
 								{
 									title: "Add a destination",
-									description: "Where Payload Bay sends your events: a URL it can reach, or a Runner that forwards to localhost on your machine.",
 									done: hasDestination,
 									lockedReason: canEditDestinations ? undefined : "Ask a project admin to add a destination.",
 									actions: [
@@ -250,23 +249,18 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 								},
 								{
 									title: "Create a route",
-									description: "You get a public URL to paste into Stripe, Creem or any other provider. The route forwards to your destination.",
 									done: routes.length > 0,
 									lockedReason: !hasDestination && routes.length === 0 ? "Add a destination first, so the route has somewhere to send events." : canEditRoutes ? undefined : "Ask a project admin to create a route.",
 									actions: [{ label: "Create route", onPress: () => setCreatingRoute(true) }],
 								},
 								{
 									title: "Send a test event",
-									description: "Use the curl command on the route page, or trigger a test webhook from your provider. It shows up here as soon as it arrives.",
 									done: totals.ingress > 0,
 									lockedReason: routes.length === 0 ? "Create a route first." : undefined,
 									actions: firstIngressUrl ? [{ label: "Copy curl", icon: <IconTerminal2 size={16} aria-hidden='true' />, onPress: () => void copyCurl(firstIngressUrl) }] : firstRoute ? [{ label: "Open " + firstRoute.name, href: "/projects/" + projectId + "/routes/" + firstRoute.id }] : [{ label: "Copy curl" }],
 								},
 							]}
 						/>
-					</BentoGrid.Item>
-					<BentoGrid.Item span={4}>
-						<HowEventsFlow />
 					</BentoGrid.Item>
 				</BentoGrid>
 			) : (
@@ -305,7 +299,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 							meta: <StatusChip domain='publication' status={publicationOf(route)} />,
 							detail: <ForwardsTo route={route} destinations={destinations} compact />,
 						})}
-						empty={<EmptyState title='No routes yet' description='Create a route for your webhook provider.' icon={<IconRoute />} />}
+						empty={<EmptyState title='No routes yet' icon={<IconRoute />} />}
 					/>
 				</PageSection>
 			)}

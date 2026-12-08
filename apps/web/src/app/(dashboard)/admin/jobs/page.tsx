@@ -90,7 +90,7 @@ export default function JobsPage() {
 	if (!authorized)
 		return (
 			<Page title='Jobs and queues'>
-				<NoAccessState title='Job administration is restricted' description='Ask an instance owner for job access. Project access does not include instance administration.' />
+				<NoAccessState title='Job administration is restricted' />
 			</Page>
 		);
 
@@ -221,7 +221,7 @@ export default function JobsPage() {
 									meta: pluralize(lane.dueCount, "due delivery", "due deliveries"),
 									detail: `Oldest ${duration(lane.oldestQueuedSeconds)} · overdue ${duration(lane.oldestDueSeconds)}`,
 								})}
-								empty={<EmptyState bare icon={<IconCircleCheck aria-hidden='true' className='text-success' />} title='No deliveries are due' description='Lanes appear here when deliveries are waiting.' />}
+								empty={<EmptyState bare icon={<IconCircleCheck aria-hidden='true' className='text-success' />} title='No deliveries are due' />}
 							/>
 						</PanelCard>
 					</BentoGrid.Item>
@@ -271,7 +271,7 @@ export default function JobsPage() {
 									leading: <StatusChip domain='job' status={job.state} dot />,
 									detail: `${formatNumber(job.attemptNumber)} / ${formatNumber(job.maxAttempts)} attempts`,
 								})}
-								empty={<EmptyState bare icon={<IconInbox aria-hidden='true' />} title='No platform jobs yet' description='Background jobs appear here when they run.' />}
+								empty={<EmptyState bare icon={<IconInbox aria-hidden='true' />} title='No platform jobs yet' />}
 							/>
 						</PanelCard>
 					</BentoGrid.Item>

@@ -353,7 +353,7 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 						}}
 					>
 						<Label>Test name</Label>
-						<Input variant='secondary' placeholder='e.g. Twitch challenge' />
+						<Input variant='secondary' placeholder='e.g. Challenge request' />
 						<p className='text-danger min-h-4 text-xs'>{nameError}</p>
 					</TextField>
 					<Select

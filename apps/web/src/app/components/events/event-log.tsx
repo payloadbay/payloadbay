@@ -146,7 +146,7 @@ function DeliveryCell({ event }: { event: EventSummary }) {
 
 export function EventLog({ projectId, endpointId, embedded = false }: EventLogProps) {
 	const { subscribe, status: liveStatus } = useLiveSubscription();
-	const { organizations, projects, workspaces } = useDashboard();
+	const { projects, workspaces } = useDashboard();
 	const { filters, update, hrefFor } = useEventFilters();
 
 	const [page, setPage] = useState<EventPage>({ items: [], nextCursor: null });
@@ -498,9 +498,6 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 
 	// ----- States
 
-	const scopeOwner = projectId ? projects.find((project) => project.id === projectId)?.name : organizations.length === 1 ? organizations[0].name : undefined;
-	const scopeName = endpointId ? "this route" : scopeOwner ? `a route in ${scopeOwner}` : "your routes";
-
 	const liveChip = (
 		<span className='flex items-center gap-2'>
 			<RefreshHint isRefreshing={firstPage.isRefreshing} />
@@ -578,7 +575,6 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 
 	const header = {
 		title: embedded ? "Route events" : "Events",
-		description: `Every request to ${scopeName}, newest first.`,
 		actions: liveChip,
 	};
 
@@ -593,7 +589,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 		if (failure.status === 403)
 			return (
 				<Page {...header}>
-					<NoAccessState title="You can't view these events" description='Ask a project admin for access to its events.' />
+					<NoAccessState title="You can't view these events" />
 				</Page>
 			);
 

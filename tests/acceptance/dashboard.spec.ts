@@ -35,8 +35,8 @@ test("U60 setup explains service errors and retry recovers", async ({ page }) =>
 	await page.goto("/setup");
 	await expect(page.getByRole("heading", { name: "Setup can’t start yet", exact: true })).toBeVisible();
 	await expect(page.getByText("Check the server configuration", { exact: true })).toBeVisible();
-	await expect(page.getByText("Database: The connection address is set and the database is running.", { exact: true })).toBeVisible();
-	await expect(page.getByText("Email: The mail server address, port and sender are set.", { exact: true })).toBeVisible();
+	await expect(page.getByText("Database", { exact: true })).toBeVisible();
+	await expect(page.getByText("Email", { exact: true })).toBeVisible();
 	unavailable = false;
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Set up Payload Bay", exact: true })).toBeVisible();
@@ -63,7 +63,7 @@ test("U60b setup walks secret, owner and email one step at a time and returns to
 	await page.getByLabel("Email address").fill("browser@example.test");
 	await page.getByRole("button", { name: "Send verification code", exact: true }).click();
 	await expect(page.getByLabel("Setup secret", { exact: true })).toBeVisible();
-	await expect(page.getByText("This doesn't match the secret on this server.")).toBeVisible();
+	await expect(page.getByText("This doesn't match the setup secret.")).toBeVisible();
 	await expect(page.getByRole("alertdialog")).toHaveCount(0);
 });
 

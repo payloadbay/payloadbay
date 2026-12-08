@@ -223,7 +223,7 @@ export default function NotificationPreferencesPage() {
 	const manageable = [...manageableWorkspaces, ...manageableProjects];
 
 	return (
-		<Page title='Notification settings' description='Choose where each failure rule reaches you.'>
+		<Page title='Notification settings'>
 			{loading ? (
 				<TableSkeleton label='Loading preferences…' columns={4} />
 			) : loadError && preferences.length === 0 ? (

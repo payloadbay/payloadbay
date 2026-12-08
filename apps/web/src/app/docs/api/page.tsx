@@ -109,7 +109,7 @@ function firstRequest(language: Language, url: string) {
 	return `curl ${url} \\\n  -H "Authorization: Bearer $PAYLOADBAY_TOKEN"`;
 }
 
-const sampleResponse = `[\n\t{\n\t\t"id": "6f1c2d3e-…",\n\t\t"name": "Clipify",\n\t\t"slug": "clipify"\n\t}\n]`;
+const sampleResponse = `[\n\t{\n\t\t"id": "6f1c2d3e-…",\n\t\t"name": "Acme",\n\t\t"slug": "acme"\n\t}\n]`;
 
 function StepNumber({ value }: { value: number }) {
 	return (

@@ -196,7 +196,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 			setHistory(publications);
 			setCurrent(active);
 			const published = publications.find((publication) => publication.id === result.id);
-			notify.done(published ? `Published v${published.version_number}` : "Published", { description: "New events use this version. Events already received keep theirs." });
+			notify.done(published ? `Published v${published.version_number}` : "Published");
 		} catch (cause) {
 			failed("Couldn't publish", cause);
 		} finally {
@@ -212,7 +212,6 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 			const result = await api<{ paused: boolean; version: number }>("/endpoints/" + endpointId + (latest.paused ? "/resume" : "/pause"), { method: "POST", version: latest.version, json: {} });
 			setRouteState((previous) => (previous ? { ...previous, ...result } : previous));
 			notify.done(result.paused ? "Delivery paused" : "Delivery resumed", {
-				description: result.paused ? "Requests are still received and delivered once you resume." : "Waiting events are delivered again.",
 				undo: () => void toggleDelivery(),
 			});
 		} catch (cause) {
@@ -226,7 +225,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 
 	if (!route) {
 		if (loadError?.status === 404) return <NotFoundState title='Route not found' backHref={"/projects/" + projectId} backLabel='Back to project' />;
-		if (loadError?.status === 403) return <NoAccessState title="You don't have access to this route" description='Ask a project owner or admin to add you to this project.' />;
+		if (loadError?.status === 403) return <NoAccessState title="You don't have access to this route" />;
 
 		return <ErrorState size='page' title="Couldn't load this route" description={loadError?.message} onRetry={() => void reload()} />;
 	}
