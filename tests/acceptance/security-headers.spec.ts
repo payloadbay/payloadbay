@@ -26,12 +26,12 @@ test("pages and API responses carry the security headers", async ({ page, baseUR
 
 test("the main pages load without content security policy violations", async ({ page }) => {
 	const violations: string[] = [];
-	await page.exposeFunction("reportViolation", (text: string) => violations.push(text));
+	await page.exposeFunction("reportViolation", (text: string) => violations.push(page.url() + " " + text));
 	await page.addInitScript(() => {
 		document.addEventListener("securitypolicyviolation", (event) => void (window as unknown as { reportViolation: (text: string) => void }).reportViolation(`${event.violatedDirective} ${event.blockedURI} ${event.sourceFile}:${event.lineNumber}`));
 	});
 	page.on("console", (message) => {
-		if (/content security policy/i.test(message.text())) violations.push(message.text());
+		if (/content security policy/i.test(message.text())) violations.push(page.url() + " " + message.text());
 	});
 	await page.goto("/login");
 	await expect(page.getByRole("heading").first()).toBeVisible();
