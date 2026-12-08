@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHash, createHmac } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { closeServer } from "../helpers/http-server.ts";
 import type { Pool, PoolClient } from "pg";
 import { authFixture, fixtureConfig } from "../helpers/auth-fixtures.ts";
 import { seedScope } from "../helpers/domain-fixtures.ts";
@@ -35,7 +36,7 @@ async function application(behaviour: { delivery?: number } = {}) {
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
 
-	return { state, base, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+	return { state, base, close: () => closeServer(server) };
 }
 
 /** The Crane endpoints exactly as the Next routes expose them, over a real HTTP listener. */
@@ -63,7 +64,7 @@ async function core(pool: Pool) {
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 
-	return { url: "http://127.0.0.1:" + (server.address() as AddressInfo).port, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+	return { url: "http://127.0.0.1:" + (server.address() as AddressInfo).port, close: () => closeServer(server) };
 }
 
 type Behaviour = "deliver" | "drop-mid-lease" | "receiver-down";
@@ -100,7 +101,7 @@ function connectCrane(coreUrl: string, token: string, local: string, behaviour: 
 	const outcomes: Awaited<ReturnType<typeof poll>>[] = [];
 	const loop = (async () => {
 		while (!stopped) {
-			const outcome = await poll(coreUrl, token, local, behaviour);
+			const outcome = await poll(coreUrl, token, local, behaviour).catch(() => ({ state: "idle" }) as Awaited<ReturnType<typeof poll>>);
 			if (outcome.state !== "idle") outcomes.push(outcome);
 			await new Promise((resolve) => setTimeout(resolve, 50));
 		}

@@ -5,7 +5,20 @@ import { executorImageTag, labelArgs, processCleanup, removeRunResources, resolv
 
 const run = resolveRun();
 
-const dockerCli = (args: string[]) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+/** Run docker; a call that outlives its limit fails naming the command instead of hanging the lane. */
+function dockerCli(args: string[], timeout = 60_000) {
+	try {
+		return execFileSync("docker", args, {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "pipe"],
+			timeout,
+			killSignal: "SIGKILL",
+		}).trim();
+	} catch (error) {
+		if ((error as { code?: string }).code === "ETIMEDOUT") throw Error(`Executor fixture step "docker ${args[0]}" did not finish within ${timeout / 1000} s`);
+		throw error;
+	}
+}
 
 const images = new Map<string, string>();
 const running = new Set<string>();
@@ -29,7 +42,7 @@ export function executorImage(dockerfile = "deploy/Dockerfile.executor") {
 		present = false;
 	}
 
-	if (!present) dockerCli(["build", "--target", "runner", "-f", dockerfile, ...labelArgs(run.id), "-t", tag, "."]);
+	if (!present) dockerCli(["build", "--target", "runner", "-f", dockerfile, ...labelArgs(run.id), "-t", tag, "."], 480_000);
 	images.set(dockerfile, tag);
 
 	return tag;
@@ -96,7 +109,7 @@ export async function executorFixture(
 		let ready = false;
 		for (let i = 0; i < 200; i++) {
 			try {
-				if ((await fetch(url + "/health")).status === 200) {
+				if ((await fetch(url + "/health", { signal: AbortSignal.timeout(2000) })).status === 200) {
 					ready = true;
 					break;
 				}

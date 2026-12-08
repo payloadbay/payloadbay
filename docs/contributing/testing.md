@@ -9,7 +9,7 @@ Every test file is registered in `tests/config/inventory.json` with one owning l
 | `node`        | `bun run test:integration` | Domain, API and worker behaviour against real fixtures   |
 | `executor`    | `bun run test:executor`    | The script executor and its isolation                    |
 | `browser`     | `bun run test:browser`     | End-to-end flows in Chromium against the built app       |
-| `deployment`  | `bun run test:deployment`  | Images, installation and the Crane transport            |
+| `deployment`  | `bun run test:deployment`  | Images, installation and the Crane transport             |
 | `performance` | `bun run test:performance` | Delivery latency, without coverage instrumentation       |
 
 Pass `--collect-coverage` to collect source-mapped coverage. CI merges the coverage of all lanes and requires at least 80% of lines and functions in every source file.
@@ -38,6 +38,14 @@ test("a step is current", async () => {
 ```
 
 Wrap interactions in `await act(async () => ...)`. A component that imports `next/navigation` or another Next module needs that module replaced in the test before the component is imported.
+
+## A stuck run fails fast
+
+`bun run test:*` never waits silently for the CI job limit. Node-test lanes print `[test] start <file> :: <test>` and `[test] pass/FAIL <file> :: <test>` lines, so a quiet run shows which file and test it is in. The runner stops a lane that prints nothing for 3 minutes (10 for the browser, executor and deployment lanes) or runs longer than 25 minutes (40 for those lanes), and names the tests that had started but not finished; "No test had started" means the stall is in setup. Override with `PAB_TEST_IDLE_TIMEOUT_MS` and `PAB_TEST_LANE_TIMEOUT_MS` on a slow machine. A single test is also cut off after 150 seconds in the node lane.
+
+Fixture steps carry their own limits and fail naming the step: starting the Postgres, mail and HTTP fixtures (150 s), building the executor image (8 min), and other Docker calls (60 s).
+
+Test servers that a polling client talks to must be closed with `closeServer` from `tests/helpers/http-server.ts`. A plain `server.close()` waits for keep-alive connections, and a client that polls every few milliseconds keeps one busy forever.
 
 ## Shards
 

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { closeServer } from "../helpers/http-server.ts";
 import type { Pool, PoolClient } from "pg";
 import { authFixture, fixtureConfig } from "../helpers/auth-fixtures.ts";
 import { seedScope } from "../helpers/domain-fixtures.ts";
@@ -36,7 +37,7 @@ async function application(delivery = 200) {
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
 
-	const close = () => new Promise<void>((resolve) => server.close(() => resolve()));
+	const close = () => closeServer(server);
 
 	receivers.push(close);
 
@@ -75,7 +76,7 @@ async function core(pool: Pool) {
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 
-	return { url: "http://127.0.0.1:" + (server.address() as AddressInfo).port, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+	return { url: "http://127.0.0.1:" + (server.address() as AddressInfo).port, close: () => closeServer(server) };
 }
 
 /** A Crane that keeps polling and delivers to its local receiver, like the agent's loop. */
@@ -83,19 +84,22 @@ function connectCrane(coreUrl: string, token: string, local: string) {
 	let stopped = false;
 	const loop = (async () => {
 		while (!stopped) {
-			const authorization = "Bearer " + token;
-			const claim = await fetch(coreUrl + "/api/v1/crane/claim", { method: "POST", headers: { authorization } });
-			if (claim.status === 200) {
-				const envelope = await claim.json();
-				const response = await fetch(local, {
-					method: envelope.method,
-					headers: envelope.headers,
-					body: Buffer.from(envelope.bodyBase64, "base64"),
-					redirect: "manual",
-				});
-				const result = { status: response.status, bodyBase64: Buffer.from(await response.arrayBuffer()).toString("base64"), contentType: response.headers.get("content-type") ?? "" };
-				await fetch(coreUrl + "/api/v1/crane/deliveries/" + envelope.id + "/complete", { method: "POST", headers: { authorization, "content-type": "application/json" }, body: JSON.stringify({ leaseToken: envelope.leaseToken, result }) });
-			}
+			// The core server may already be closed while the loop winds down.
+			try {
+				const authorization = "Bearer " + token;
+				const claim = await fetch(coreUrl + "/api/v1/crane/claim", { method: "POST", headers: { authorization } });
+				if (claim.status === 200) {
+					const envelope = await claim.json();
+					const response = await fetch(local, {
+						method: envelope.method,
+						headers: envelope.headers,
+						body: Buffer.from(envelope.bodyBase64, "base64"),
+						redirect: "manual",
+					});
+					const result = { status: response.status, bodyBase64: Buffer.from(await response.arrayBuffer()).toString("base64"), contentType: response.headers.get("content-type") ?? "" };
+					await fetch(coreUrl + "/api/v1/crane/deliveries/" + envelope.id + "/complete", { method: "POST", headers: { authorization, "content-type": "application/json" }, body: JSON.stringify({ leaseToken: envelope.leaseToken, result }) });
+				}
+			} catch {}
 
 			await new Promise((resolve) => setTimeout(resolve, 50));
 		}
