@@ -60,3 +60,50 @@ test("new route dialog asks for a name and a destination and closes from its foo
 	await act(async () => cancel.click());
 	assert.equal(closed, 1);
 });
+
+/** happy-dom does not drive React's input tracking, so call the field's own change handler. */
+async function type(input: HTMLInputElement, value: string) {
+	const key = Object.keys(input).find((candidate) => candidate.startsWith("__reactProps"));
+	const props = (key ? (input as unknown as Record<string, { onChange?: (event: unknown) => void }>)[key] : undefined) ?? {};
+	assert.ok(props.onChange);
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+		props.onChange?.({ target: input, currentTarget: input });
+	});
+}
+
+test("new route dialog derives the URL name, accepts an edited one and creates the route", async () => {
+	const original = globalThis.fetch;
+	const requests: string[] = [];
+	globalThis.fetch = (async (url: string) => {
+		requests.push(String(url));
+
+		return new Response(JSON.stringify({ id: "route-1" }), { status: 200, headers: { "content-type": "application/json" } });
+	}) as unknown as typeof fetch;
+	try {
+		const created: string[] = [];
+		await render(<NewRouteDialog projectId='project-1' destinations={[]} onClose={() => undefined} onCreated={(id) => created.push(id)} />);
+		const dialog = document.querySelector("[role='dialog']");
+		assert.ok(dialog);
+		const name = dialog.querySelector<HTMLInputElement>("input");
+		assert.ok(name);
+		await type(name, "Payment Events");
+		assert.match(dialog.textContent ?? "", /payment-events/);
+		const edit = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Edit");
+		assert.ok(edit);
+		await act(async () => edit.click());
+		const slug = [...dialog.querySelectorAll<HTMLInputElement>("input")].find((input) => input.value === "payment-events");
+		assert.ok(slug);
+		await type(slug, "Bad Slug");
+		const create = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Create route");
+		assert.ok(create);
+		await act(async () => create.click());
+		assert.match(dialog.textContent ?? "", /Use lowercase letters/);
+		await type(slug, "payments");
+		await act(async () => create.click());
+		assert.deepEqual(created, ["route-1"]);
+		assert.ok(requests.some((url) => url.endsWith("/projects/project-1/endpoints")));
+	} finally {
+		globalThis.fetch = original;
+	}
+});
