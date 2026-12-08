@@ -905,6 +905,55 @@ test("U302 repeated saves retain a clear saved state without redundant toasts", 
 	await expect(page.getByRole("alertdialog")).toHaveCount(0);
 });
 
+test("a draft save conflict keeps edits and the next save uses the latest version", async ({ page }) => {
+	const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	const headers = commandHeaders();
+	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Conflict workspace", slug: "conflict-workspace" } })).json();
+	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Conflict project", slug: "conflict-project" } })).json();
+	const route = await (await page.request.post("/api/v1/projects/" + project.id + "/endpoints", { headers, data: { name: "Conflict route", slug: "conflict-route" } })).json();
+	let conflicts = 1;
+	await page.route("**/api/v1/endpoints/" + route.id + "/drafts/ingress", async (request) => {
+		if (request.request().method() === "PATCH" && conflicts-- > 0) await request.fulfill({ status: 409, json: { error: { code: "version_conflict", message: "Synthetic concurrent edit", correlationId: "fixture" } } });
+		else await request.continue();
+	});
+	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=code");
+	const code = page.getByRole("textbox", { name: "Ingress code", exact: true });
+	await code.focus();
+	await page.keyboard.press("ControlOrMeta+A");
+	await page.keyboard.insertText('export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:200,body:"kept edit"}); }');
+	await page.getByRole("button", { name: "Save draft", exact: true }).click();
+	const toast = page.getByRole("alertdialog", { name: "Couldn't save the draft", exact: true });
+	await expect(toast).toContainText("Synthetic concurrent edit");
+	await expect(toast.getByRole("button", { name: "Try again", exact: true })).toHaveCount(0);
+	await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
+	await closeToasts(page);
+	await page.getByRole("button", { name: "Save draft", exact: true }).click();
+	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
+	const saved = await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/ingress")).json();
+	expect(saved.body).toContain("kept edit");
+});
+
+test("publishing reports success when the history refresh fails afterwards", async ({ page }) => {
+	const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	const headers = commandHeaders();
+	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Publish workspace", slug: "publish-workspace" } })).json();
+	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Publish project", slug: "publish-project" } })).json();
+	const route = await (await page.request.post("/api/v1/projects/" + project.id + "/endpoints", { headers, data: { name: "Publish route", slug: "publish-route" } })).json();
+	let failHistory = false;
+	await page.route("**/api/v1/endpoints/" + route.id + "/publications", async (request) => {
+		if (request.request().method() === "GET" && failHistory) await request.fulfill({ status: 500, json: { error: { code: "unavailable", message: "Synthetic history outage", correlationId: "fixture" } } });
+		else await request.continue();
+	});
+	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=code");
+	await page.getByRole("link", { name: "Review and publish", exact: true }).click();
+	failHistory = true;
+	await page.getByRole("button", { name: "Publish v1", exact: true }).click();
+	await expect(page.getByRole("alertdialog", { name: /^Published/ })).toBeVisible({ timeout: 20000 });
+	await expect(page.getByRole("alertdialog", { name: "Couldn't publish", exact: true })).toHaveCount(0);
+});
+
 test("U131 inherited middleware shows provenance and copies a local override", async ({ page }) => {
 	const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
 	await ensureBrowserOwner(page);
