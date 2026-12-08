@@ -40,6 +40,10 @@ type Loaded = {
 	} | null;
 };
 
+function isConflict(cause: unknown) {
+	return cause instanceof ApiFailure && cause.code === "version_conflict";
+}
+
 function message(cause: unknown, fallback: string) {
 	return cause instanceof Error ? cause.message : fallback;
 }
@@ -52,7 +56,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 
 	const [route, setRouteState] = useState<Route | null>(null);
 	const [projectName, setProjectName] = useState<string | null>(null);
-	const [drafts, setDraftsState] = useState<Drafts | null>(null);
+	const [drafts, setDraftsValue] = useState<Drafts | null>(null);
 	const [savedDrafts, setSavedDrafts] = useState<Drafts | null>(null);
 	const [savedSource, setSavedSource] = useState<Drafts | null>(null);
 	const [history, setHistory] = useState<Publication[]>([]);
@@ -65,6 +69,14 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 	const [request, setRequest] = useState<SampleRequest>(defaultSampleRequest);
 
 	const routeRef = useRef<Route | null>(null);
+	const draftsRef = useRef<Drafts | null>(null);
+
+	/** Every draft change goes through here so the ref always holds what the editor shows. */
+	const setDraftsState = useCallback((update: Drafts | null | ((previous: Drafts | null) => Drafts | null)) => {
+		const next = typeof update === "function" ? update(draftsRef.current) : update;
+		draftsRef.current = next;
+		setDraftsValue(next);
+	}, []);
 
 	useEffect(() => {
 		routeRef.current = route;
@@ -99,17 +111,20 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		};
 	}, [endpointId, projectId]);
 
-	const receive = useCallback((data: Loaded) => {
-		setRouteState(data.route);
-		setProjectName(data.projectName);
-		setDraftsState(data.code?.display ?? null);
-		setSavedDrafts(data.code?.display ?? null);
-		setSavedSource(data.code?.source ?? null);
-		setHistory(data.code?.history ?? []);
-		setCurrent(data.code?.current ?? null);
-		setLoadError(null);
-		setLoading(false);
-	}, []);
+	const receive = useCallback(
+		(data: Loaded) => {
+			setRouteState(data.route);
+			setProjectName(data.projectName);
+			setDraftsState(data.code?.display ?? null);
+			setSavedDrafts(data.code?.display ?? null);
+			setSavedSource(data.code?.source ?? null);
+			setHistory(data.code?.history ?? []);
+			setCurrent(data.code?.current ?? null);
+			setLoadError(null);
+			setLoading(false);
+		},
+		[setDraftsState],
+	);
 
 	const loadFailed = useCallback((cause: unknown) => {
 		setLoadError({ message: message(cause, "Route unavailable"), status: cause instanceof ApiFailure ? cause.status : undefined });
@@ -143,7 +158,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 
 	const changes = useMemo(() => (savedSource && route && !route.forwardGroupId ? draftChanges(savedSource, current) : null), [savedSource, current, route]);
 
-	const setDrafts = useCallback((update: (previous: Drafts) => Drafts) => setDraftsState((previous) => (previous ? update(previous) : previous)), []);
+	const setDrafts = useCallback((update: (previous: Drafts) => Drafts) => setDraftsState((previous) => (previous ? update(previous) : previous)), [setDraftsState]);
 
 	const setRoute = useCallback((update: (previous: Route) => Route) => setRouteState((previous) => (previous ? update(previous) : previous)), []);
 
@@ -159,15 +174,41 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		let saved: Drafts = { ...drafts };
 
 		for (const slot of slots) {
-			const formatted = await formatScript(drafts[slot].body, slot === "ingress" ? undefined : slot, drafts[slot].shared_bindings);
-			const value = await api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot, { method: "PATCH", version: drafts[slot].version, json: { body: formatted, sharedBindings: drafts[slot].shared_bindings, secretBindings: drafts[slot].secret_bindings } });
+			const sent = draftsRef.current?.[slot] ?? drafts[slot];
+			const formatted = await formatScript(sent.body, slot === "ingress" ? undefined : slot, sent.shared_bindings);
+			const value = await api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot, { method: "PATCH", version: sent.version, json: { body: formatted, sharedBindings: sent.shared_bindings, secretBindings: sent.secret_bindings } });
 			saved = { ...saved, [slot]: value };
-			setDraftsState((previous) => (previous ? { ...previous, [slot]: value } : previous));
+			// Keystrokes typed while the save was in flight stay; only the stored version moves on.
+			setDraftsState((previous) => {
+				if (!previous) return previous;
+				const live = previous[slot];
+				const edited = live.body !== sent.body || JSON.stringify(live.shared_bindings) !== JSON.stringify(sent.shared_bindings) || JSON.stringify(live.secret_bindings) !== JSON.stringify(sent.secret_bindings);
+
+				return { ...previous, [slot]: edited ? { ...live, version: value.version } : value };
+			});
 			setSavedDrafts((previous) => (previous ? { ...previous, [slot]: value } : previous));
 			setSavedSource((previous) => (previous ? { ...previous, [slot]: value } : previous));
 		}
 
 		return saved;
+	}
+
+	/** After a version conflict: take the latest stored versions but keep what the editor shows, so the next save is the user's choice. */
+	async function rebase() {
+		try {
+			const latest = await Promise.all(stages.map((slot) => api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot)));
+			stages.forEach((slot, index) => {
+				const version = latest[index].version;
+
+				const move = (previous: Drafts | null) => (previous ? { ...previous, [slot]: { ...previous[slot], version } } : previous);
+
+				setDraftsState(move);
+				setSavedDrafts(move);
+				setSavedSource(move);
+			});
+		} catch {
+			// The failure toast already tells the user to reload.
+		}
 	}
 
 	async function save(allStages = false, stage: Stage = "ingress") {
@@ -177,7 +218,10 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		try {
 			await saveStages(allStages ? stages : [stage]);
 		} catch (cause) {
-			failed("Couldn't save the draft", cause, () => void save(allStages, stage));
+			if (isConflict(cause)) {
+				await rebase();
+				failed("Couldn't save the draft", cause);
+			} else failed("Couldn't save the draft", cause, () => void save(allStages, stage));
 		} finally {
 			setBusy(false);
 		}
@@ -192,12 +236,19 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 			if (!saved) return;
 			const result = await api<{ id: string; version: number }>("/endpoints/" + endpointId + "/publications", { method: "POST", json: { expectedVersion: route.version, draftVersions: { ingress: saved.ingress.version, processing: saved.processing.version } } });
 			setRouteState((previous) => (previous ? { ...previous, version: result.version, activePublicationId: result.id } : previous));
-			const [publications, active] = await Promise.all([api<Publication[]>("/endpoints/" + endpointId + "/publications"), api<PublishedSource>("/endpoints/" + endpointId + "/publications?id=" + result.id).catch(() => null)]);
-			setHistory(publications);
-			setCurrent(active);
-			const published = publications.find((publication) => publication.id === result.id);
+			let published: Publication | undefined;
+			try {
+				const [publications, active] = await Promise.all([api<Publication[]>("/endpoints/" + endpointId + "/publications"), api<PublishedSource>("/endpoints/" + endpointId + "/publications?id=" + result.id).catch(() => null)]);
+				setHistory(publications);
+				setCurrent(active);
+				published = publications.find((publication) => publication.id === result.id);
+			} catch {
+				// The publication is live; the history refreshes on the next load.
+			}
+
 			notify.done(published ? `Published v${published.version_number}` : "Published", { description: "New events use this version. Events already received keep theirs." });
 		} catch (cause) {
+			if (isConflict(cause)) await rebase();
 			failed("Couldn't publish", cause);
 		} finally {
 			setBusy(false);
