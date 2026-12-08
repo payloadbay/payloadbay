@@ -18,12 +18,12 @@ test("loading and skeleton states announce one labelled status and hide the plac
 	assert.equal(container.querySelectorAll("[aria-hidden='true']").length >= 2, true);
 });
 
-test("error state explains the failure once and retries through the button", async () => {
+test("error state shows the title and retries and retries through the button", async () => {
 	let retries = 0;
 	const { container } = await render(<ErrorState title='Could not load events' onRetry={() => retries++} retryLabel='Try again' />);
 	const alert = container.querySelector("[role='alert']");
 	assert.match(alert?.textContent ?? "", /Could not load events/);
-	assert.match(alert?.textContent ?? "", /Check your connection and try again/);
+	assert.equal(alert?.querySelectorAll("p").length, 0);
 	const button = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === "Try again");
 	assert.ok(button);
 	await act(async () => button.click());

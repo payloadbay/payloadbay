@@ -12,6 +12,7 @@
 		"tests/component/setup-steps.test.tsx": "component",
 		"tests/component/page-state.test.tsx": "component",
 		"tests/component/project-overview-parts.test.tsx": "component",
+		"tests/component/error-pages.test.tsx": "component",
 		"tests/component/shortcut-guards.test.tsx": "component",
 		"tests/component/api-cache.test.tsx": "component",
 		"tests/unit/executor-isolation.test.ts": "unit",
