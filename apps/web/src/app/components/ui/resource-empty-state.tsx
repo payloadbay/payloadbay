@@ -1,16 +1,24 @@
 "use client";
 
-import type { HTMLAttributes, ReactNode } from "react";
+import { useEffect, useRef, type HTMLAttributes, type ReactNode } from "react";
 import { EmptyState } from "@heroui/react";
 
 export interface ResourceEmptyStateProps extends Omit<HTMLAttributes<HTMLDivElement>, "title"> {
 	title: ReactNode;
-	description: ReactNode;
+	description?: ReactNode;
+	/** Move focus to the title on mount, for full-page states a screen reader should announce. */
+	focusTitle?: boolean;
 	icon?: ReactNode;
 	action?: ReactNode;
 }
 
-export function ResourceEmptyState({ title, description, icon, action, className = "", ...props }: ResourceEmptyStateProps) {
+export function ResourceEmptyState({ title, description, focusTitle = false, icon, action, className = "", ...props }: ResourceEmptyStateProps) {
+	const heading = useRef<HTMLHeadingElement>(null);
+
+	useEffect(() => {
+		if (focusTitle) heading.current?.focus();
+	}, [focusTitle]);
+
 	return (
 		<EmptyState {...props} className={`flex flex-col items-center gap-3 px-4 py-8 text-center ${className}`}>
 			{icon && (
@@ -18,8 +26,10 @@ export function ResourceEmptyState({ title, description, icon, action, className
 					{icon}
 				</span>
 			)}
-			<h3 className='text-base font-semibold text-foreground'>{title}</h3>
-			<p className='text-sm text-muted'>{description}</p>
+			<h3 ref={heading} tabIndex={focusTitle ? -1 : undefined} className='text-base font-semibold text-foreground outline-none'>
+				{title}
+			</h3>
+			{description != null && <p className='text-sm text-muted'>{description}</p>}
 			{action}
 		</EmptyState>
 	);
