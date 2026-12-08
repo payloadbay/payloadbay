@@ -20,6 +20,7 @@ import { api } from "@lib/api-client";
 import { oauthProviderNames, type OAuthProvider } from "@contracts/oauth";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { notify } from "@lib/feedback";
+import { resetApiCache } from "@lib/use-api-resource";
 
 type Passkey = { id: string; name?: string | null; createdAt?: Date | string | null };
 
@@ -197,6 +198,7 @@ export default function AccountPage() {
 			if (providerNeedsLogin) {
 				const signedOut = await authClient.signOut();
 				if (signedOut.error) throw Error(signedOut.error.message ?? "Could not restart sign-in");
+				resetApiCache();
 				router.push("/login?returnTo=/account");
 
 				return;
@@ -281,6 +283,7 @@ export default function AccountPage() {
 			const result = signingOut === "others" ? await authClient.revokeOtherSessions() : await authClient.revokeSessions();
 			if (result.error) throw Error();
 			if (signingOut === "everywhere") {
+				resetApiCache();
 				router.replace("/login");
 				router.refresh();
 

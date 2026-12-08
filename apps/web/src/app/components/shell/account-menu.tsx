@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import { Avatar, Dropdown, Header, Label, Separator } from "@heroui/react";
 import { IconBook, IconDots, IconKeyboard, IconLogout } from "@tabler/icons-react";
 import { notify } from "@lib/feedback";
+import { resetApiCache } from "@lib/use-api-resource";
 import { cn } from "@lib/cn";
 import type { MeProfile } from "@types";
 import { accountLinks, scopeIcons } from "./navigation-model";
@@ -29,6 +30,7 @@ export function useSignOut() {
 		try {
 			const result = await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
 			if (!result.ok) throw Error("Sign-out failed");
+			resetApiCache();
 			router.replace("/login");
 			router.refresh();
 		} catch {

@@ -17,6 +17,7 @@ import { ErrorState, ListSkeleton, LoadingState, NotFoundState } from "@componen
 import { RelativeTime } from "@components/ui/relative-time";
 import { RowMenu } from "@components/ui/row-menu";
 import { StatusChip } from "@components/ui/status-chip";
+import { useSingleKeyShortcut } from "@components/ui/use-shortcuts";
 import { BodyViewer } from "@components/events/body-viewer";
 import { EventReplayDialog } from "@components/events/event-replay";
 import { attemptOutcome, attemptResult, attentionStage, curlCommand, decode, ingressSummary, outgoingSummary, primaryExecutions, processingSummary, stageLabels, stages, type Attempt, type AttemptDetail, type EventDetailData, type EventPayload, type Publication, type Stage, type StageSummary } from "@components/events/event-model";
@@ -149,18 +150,10 @@ export function EventDetail({ eventId, stage, onStageChange, backHref, position,
 	}, [endpointId]);
 
 	// J / K step through the filtered list, like the log.
-	useEffect(() => {
-		function step(event: KeyboardEvent) {
-			const target = event.target as HTMLElement | null;
-			if (event.metaKey || event.ctrlKey || event.altKey || target?.closest("input, textarea, select, [contenteditable='true'], [role='dialog']")) return;
-			if (event.key === "j" && position?.olderHref) router.push(position.olderHref, { scroll: false });
-			if (event.key === "k" && position?.newerHref) router.push(position.newerHref, { scroll: false });
-		}
-
-		window.addEventListener("keydown", step);
-
-		return () => window.removeEventListener("keydown", step);
-	}, [position, router]);
+	useSingleKeyShortcut(["j", "k"], (key) => {
+		if (key === "j" && position?.olderHref) router.push(position.olderHref, { scroll: false });
+		if (key === "k" && position?.newerHref) router.push(position.newerHref, { scroll: false });
+	});
 
 	const versionOf = useMemo(() => {
 		const map = new Map(publications.map((publication) => [publication.id, `v${publication.version_number}`]));

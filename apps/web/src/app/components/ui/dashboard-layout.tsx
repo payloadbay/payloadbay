@@ -5,6 +5,7 @@ import { Button, Drawer } from "@heroui/react";
 import { IconMenu2 } from "@tabler/icons-react";
 import { useReducedMotion } from "motion/react";
 import { cn } from "@lib/cn";
+import { useModB } from "./use-shortcuts";
 
 export type DashboardLayoutProps = {
 	fullscreen?: boolean;
@@ -34,19 +35,11 @@ export function DashboardLayout({ navigation, children, brand, header, navigatio
 
 	const reduced = reduceMotion ?? Boolean(systemReduced);
 
-	useEffect(() => {
-		const onKey = (event: KeyboardEvent) => {
-			if ((event.ctrlKey || event.metaKey) && event.key === "b") {
-				event.preventDefault();
-				if (window.matchMedia("(min-width: 768px)").matches) setCollapsed((value) => !value);
-				else setOpen(!open);
-			}
-		};
-
-		window.addEventListener("keydown", onKey);
-
-		return () => window.removeEventListener("keydown", onKey);
-	}, [setOpen, open]);
+	useModB((event) => {
+		event.preventDefault();
+		if (window.matchMedia("(min-width: 768px)").matches) setCollapsed((value) => !value);
+		else setOpen(!open);
+	});
 
 	useEffect(() => {
 		const media = window.matchMedia("(max-width: 767.98px)");

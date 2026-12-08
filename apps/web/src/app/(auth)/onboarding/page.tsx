@@ -6,6 +6,7 @@ import { Button, Card, FieldError, Form, Input, Label, Spinner, TextField, Descr
 import { api, ApiFailure } from "@lib/api-client";
 import { authClient } from "@lib/auth-client";
 import { notify } from "@lib/feedback";
+import { resetApiCache } from "@lib/use-api-resource";
 import { ErrorState } from "@components/ui/page-state";
 import { slugify } from "@components/ui/dialog-form";
 import { AuthCardSkeleton, AuthHeader } from "@components/auth-card";
@@ -112,6 +113,7 @@ export default function OnboardingPage() {
 	async function signOut() {
 		setSigningOut(true);
 		await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => {});
+		resetApiCache();
 		router.replace("/login");
 		router.refresh();
 	}
