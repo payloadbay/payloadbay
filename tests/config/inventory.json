@@ -14,6 +14,7 @@
 		"tests/component/shortcut-guards.test.tsx": "component",
 		"tests/component/api-cache.test.tsx": "component",
 		"tests/unit/executor-isolation.test.ts": "unit",
+		"tests/unit/target-fetch.test.ts": "unit",
 		"tests/integration/fixtures.test.ts": "node",
 		"tests/executor/feasibility.test.ts": "executor",
 		"tests/acceptance/bootstrap.spec.ts": "browser",
