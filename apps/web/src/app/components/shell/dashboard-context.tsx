@@ -6,6 +6,7 @@ import { LoadingState, ErrorState } from "@components/ui/page-state";
 import { LiveSubscription } from "@components/live-subscription";
 import { useFeedbackToast } from "@lib/feedback";
 import { api, ApiFailure } from "@lib/api-client";
+import { bindApiCacheToUser } from "@lib/use-api-resource";
 import type { MeProfile, OrganizationSummary, WorkspaceSummary, ProjectSummary } from "@types";
 
 export type DashboardState = {
@@ -32,6 +33,8 @@ export function useDashboard() {
 
 async function fetchData() {
 	const [me, organizations, workspaces, projects] = await Promise.all([api<MeProfile>("/me"), api<OrganizationSummary[]>("/organizations"), api<WorkspaceSummary[]>("/workspaces"), api<ProjectSummary[]>("/projects")]);
+
+	bindApiCacheToUser(me.user.id);
 
 	return {
 		me,
