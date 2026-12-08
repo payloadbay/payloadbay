@@ -210,7 +210,7 @@ test("U249 script SDK helpers preserve bytes and invoke managed destination", as
 	const bytes = new Uint8Array([0, 255, 42]);
 	const accepted = await execute({ stage: "ingress", bundle: ingress.bundle, input: { request: { body: bytes } } });
 	assert.deepEqual(accepted.decision, { kind: "accept", event: { body: bytes, contentType: "application/octet-stream", metadata: { literal: ["b", "not-base64"] } }, response: { status: 202, body: "stored" } });
-	const processing = await compile({ stage: "processing", body: 'const result=await ctx.destinations.send("default",{operationId:"primary",body:ctx.event.body});return result.ok?ctx.complete():ctx.retry({reason:"delivery failed"});' });
+	const processing = await compile({ stage: "processing", body: 'const result=await ctx.destinations.send("default",{operationId:"primary",body:ctx.event.body});return result.accepted?ctx.complete():ctx.retry({reason:"delivery failed"});' });
 	const sent: unknown[] = [];
 	const result = await execute({
 		stage: "processing",
@@ -219,7 +219,7 @@ test("U249 script SDK helpers preserve bytes and invoke managed destination", as
 		broker: async (target, input) => {
 			sent.push({ target, input });
 
-			return { ok: true, status: 204, attemptId: "fixture" };
+			return { accepted: true, deliveryId: "fixture" };
 		},
 	});
 	assert.deepEqual(result.decision, { kind: "complete" });
@@ -228,7 +228,7 @@ test("U249 script SDK helpers preserve bytes and invoke managed destination", as
 
 test("U252 tracked destination bridge preserves a large binary request body", async () => {
 	await withFixtures(async (f) => {
-		const script = await compile({ stage: "processing", body: 'const bytes=new Uint8Array(140000);bytes.fill(255);bytes[0]=0;const reply=await ctx.destinations.post({body:bytes});return reply.ok?ctx.complete():ctx.fail({reason:"HTTP failed"});' });
+		const script = await compile({ stage: "processing", body: 'const bytes=new Uint8Array(140000);bytes.fill(255);bytes[0]=0;const reply=await ctx.destinations.post({body:bytes});return reply.accepted?ctx.complete():ctx.fail({reason:"HTTP failed"});' });
 		const result = await execute({
 			stage: "processing",
 			bundle: script.bundle,
@@ -239,7 +239,7 @@ test("U252 tracked destination bridge preserves a large binary request body", as
 				assert.equal(request.method, "POST");
 				const response = await fetch(f.httpUrl + "/delivery", { method: request.method, body: Buffer.from(request.body) });
 
-				return { ok: response.ok, status: response.status, attemptId: "fixture" };
+				return { accepted: response.ok, deliveryId: "fixture" };
 			},
 		});
 		assert.deepEqual(result.decision, { kind: "complete" });

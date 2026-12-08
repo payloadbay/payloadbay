@@ -62,7 +62,7 @@ test("PF01 real HTTP ingress and critical delivery meet fixture latency targets 
 				await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
 				const config = { executorUrl: executor.url, executorToken: "fixture-executor-token-32-characters" };
 				const ingress = await compileSource(config, { stage: "ingress", body: 'return ctx.accept({event:{body:ctx.request.body,contentType:ctx.request.contentType},response:{status:202,body:"stored"}});' });
-				const processing = await compileSource(config, { stage: "processing", body: 'const result=await ctx.destinations.send("primary",{operationId:"primary",body:ctx.event.body});return result.ok?ctx.complete():ctx.retry({reason:"receiver unavailable"});' });
+				const processing = await compileSource(config, { stage: "processing", body: 'const result=await ctx.destinations.send("primary",{operationId:"primary",body:ctx.event.body});return result.accepted?ctx.complete():ctx.retry({reason:"receiver unavailable"});' });
 				const bulkProcessing = await compileSource(config, { stage: "processing", body: "await new Promise(resolve=>setTimeout(resolve,100));return ctx.complete();" });
 
 				const revision = async (value: typeof ingress) => (await db.query("INSERT INTO payloadbay.stage_revision(stage,body,body_digest,sdk_version,bundle,bundle_digest,source_map) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id", [value.stage, value.body, value.bodyDigest, value.sdkVersion, value.bundle, value.bundleDigest, JSON.stringify(value.sourceMap)])).rows[0].id;

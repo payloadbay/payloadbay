@@ -2,7 +2,7 @@ import type { Pool } from "pg";
 import { createHash } from "node:crypto";
 import { AppError } from "../../contracts/src/errors.ts";
 import { decryptPrivate } from "./private-crypto.ts";
-import type { Authority } from "./execution-lease.ts";
+import { assertAuthority, type Authority } from "./execution-lease.ts";
 import { isBlockedTarget, logBlockedTarget, targetFetch } from "./target-fetch.ts";
 import { cranePresenceSeconds, sendThroughCrane } from "./crane.ts";
 
@@ -126,11 +126,10 @@ const crane: TargetKind = {
 		try {
 			const reported = await sendThroughCrane(
 				pool,
-				request.authority,
 				{
 					attemptId: request.attemptId,
 					scope: { targetId: target.id },
-					operationId: request.operationId,
+					fence: (db) => assertAuthority(db, request.authority, true),
 					method: request.method,
 					headers: Object.fromEntries(request.headers),
 					body: request.body,

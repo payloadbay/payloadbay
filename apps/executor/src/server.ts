@@ -99,12 +99,7 @@ const server = createServer(async (request, response) => {
 						const operation = input as { operationId?: unknown };
 						if (typeof operation?.operationId !== "string" || !operation.operationId || operation.operationId.length > 128) throw new ExecutionError("invalid_operation");
 
-						return {
-							ok: true,
-							status: 204,
-							response: "",
-							attemptId: "dry-run:" + operation.operationId,
-						};
+						return { accepted: true, deliveryId: "dry-run:" + operation.operationId };
 					}
 				: process.env.PAYLOADBAY_BROKER_URL && payload.brokerToken
 					? async (target: unknown, input: unknown) => {

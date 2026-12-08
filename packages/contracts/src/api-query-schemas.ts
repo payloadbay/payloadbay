@@ -5,7 +5,7 @@ import { middlewareScope } from "./code.ts";
 import { usageWindowInput } from "./usage.ts";
 
 const scopeQuery = z.object({ scopeType: scopeSchema.shape.type, scopeId: scopeSchema.shape.id });
-const states = z.array(z.enum(["queued", "running", "retry_wait", "succeeded", "failed_terminal", "reject", "respondOnly", "error", "accept", "delivered", "delivery_failed"])).optional();
+const states = z.array(z.enum(["queued", "running", "delivering", "retry_wait", "succeeded", "failed_terminal", "reject", "respondOnly", "error", "accept", "delivered", "delivery_failed"])).optional();
 const selection = z.object({
 	projectId: z.uuid().optional(),
 	workspaceId: z.uuid().optional(),

@@ -123,6 +123,11 @@ reachable service DNS name, LAN address or host routing configured by the
 operator. Ingress data cannot choose a configured destination's URL and redirects
 remain disabled.
 
+The worker delivers outgoing requests and forwarding routes in a lane of its own, apart
+from script processing. `PAYLOADBAY_DELIVERY_CONCURRENCY` (1 to 128, default 16) sets how
+many it sends in parallel per worker process; each destination's own concurrency setting
+still applies. Raise it when receivers are slow and many events arrive at once.
+
 Destination and target URLs, including health checks, must not point at private-network
 addresses (RFC 1918, carrier-grade NAT, loopback, unique-local IPv6) unless
 `PAYLOADBAY_ALLOW_PRIVATE_TARGETS=true` is set. It is off by default in every

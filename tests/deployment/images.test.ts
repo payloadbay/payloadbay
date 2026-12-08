@@ -89,7 +89,7 @@ test("U253 restricted worker image delivers accepted bytes through isolated exec
 			await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
 			const config = { executorUrl: executor.url, executorToken: "fixture-executor-token-32-characters" };
 			const ingress = await compileSource(config, { stage: "ingress", body: 'return ctx.accept({event:{body:ctx.request.body,contentType:ctx.request.contentType},response:{status:202,body:"stored"}});' });
-			const processing = await compileSource(config, { stage: "processing", body: 'const delivery=await ctx.destinations.send("primary",{operationId:"primary",body:ctx.event.body});return delivery.ok?ctx.complete():ctx.retry({reason:"delivery failed"});' });
+			const processing = await compileSource(config, { stage: "processing", body: 'const delivery=await ctx.destinations.send("primary",{operationId:"primary",body:ctx.event.body});return delivery.accepted?ctx.complete():ctx.retry({reason:"delivery failed"});' });
 
 			const revision = async (value: typeof ingress) => (await db.query("INSERT INTO payloadbay.stage_revision(stage,body,body_digest,sdk_version,bundle,bundle_digest,source_map) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id", [value.stage, value.body, value.bodyDigest, value.sdkVersion, value.bundle, value.bundleDigest, JSON.stringify(value.sourceMap)])).rows[0].id;
 

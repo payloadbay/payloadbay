@@ -133,12 +133,8 @@ export async function testDraftDry(pool: Pool, actor: Actor, endpointId: string,
 			const operation = input as { operationId?: unknown };
 			if (typeof operation?.operationId !== "string" || !operation.operationId) throw Error("invalid_operation");
 
-			return {
-				ok: true,
-				status: 204,
-				response: "",
-				attemptId: "dry-run:" + operation.operationId,
-			};
+			// A test run accepts the send without queuing it, as a real run would accept it before delivering.
+			return { accepted: true, deliveryId: "dry-run:" + operation.operationId };
 		},
 	});
 	const outcome = result.decision as { kind: string; response?: { status: number; body?: string | Uint8Array } };

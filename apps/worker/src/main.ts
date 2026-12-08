@@ -1,20 +1,22 @@
 import { resolveInstallationConfiguration } from "@payloadbay/domain/installation-configuration";
 import { startWorkerHealth } from "./health.ts";
 import { probeExecutor } from "@payloadbay/domain/installation";
-import { workerLanes } from "./runner-lanes.ts";
+import { deliveryConcurrency, workerLanes } from "./runner-lanes.ts";
 import { startNotificationProducer } from "./notifications.ts";
 import { run, type Runner } from "graphile-worker";
 import { readServerConfig } from "../../../packages/domain/src/config.ts";
 import { database } from "../../../packages/domain/src/db.ts";
 import { platformJobTask } from "./tasks/platform-job.ts";
 import { processEventTask } from "./tasks/process-event.ts";
+import { deliverTask } from "./tasks/deliver.ts";
 import { startRecovery } from "./recovery.ts";
 import { createBroker } from "./broker.ts";
 import { startRetentionProducer } from "./retention.ts";
 import { startTargetProber } from "./targets.ts";
 
 const config = readServerConfig(process.env);
-const pool = database(config.databaseUrl);
+// Each lane keeps a listening connection, and the delivery lane runs many short transactions in parallel.
+const pool = database(config.databaseUrl, { max: deliveryConcurrency() + 14 });
 const runners: Runner[] = [];
 let recovery: ReturnType<typeof startRecovery> | undefined;
 
@@ -54,9 +56,18 @@ try {
 
 	const event = async (input: unknown) => processEventTask(pool, await currentConfig())(input);
 
+	const forward = async (input: unknown) => processEventTask(pool, await currentConfig(), undefined, "forwarding")(input);
+
+	const deliver = async (input: unknown) => deliverTask(pool, await currentConfig())(input);
+
 	const platform = async (input: unknown) => platformJobTask(pool, await currentConfig())(input);
 	// Independent reserved pools prevent bulk work from consuming the critical delivery/mail slots.
-	for (const lane of workerLanes(pool, { process_event: event, platform_job: platform })) {
+	for (const lane of workerLanes(pool, {
+		process_event: event,
+		forward_event: forward,
+		deliver,
+		platform_job: platform,
+	})) {
 		const runner = await run({
 			pgPool: pool,
 			noHandleSignals: true,

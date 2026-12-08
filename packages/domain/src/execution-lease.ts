@@ -15,7 +15,9 @@ export async function scheduleDispatch(
 	priority: number,
 ) {
 	const key = `execution:${execution.id}:${execution.dispatch_generation}`;
-	const job = (await client.query("SELECT payloadbay.enqueue('process_event',$1::json,$2,$3,$4::smallint) AS id", [JSON.stringify({ executionId: execution.id, generation: execution.dispatch_generation, endpointId: execution.endpoint_id }), execution.due_at, key, priority])).rows[0].id;
+	// Forwarding runs no script, so it gets the wide delivery lane instead of a processing slot.
+	const forwards = Boolean((await client.query("SELECT forward_group_id FROM payloadbay.endpoint WHERE id=$1", [execution.endpoint_id])).rows[0]?.forward_group_id);
+	const job = (await client.query("SELECT payloadbay.enqueue($5,$1::json,$2,$3,$4::smallint) AS id", [JSON.stringify({ executionId: execution.id, generation: execution.dispatch_generation, endpointId: execution.endpoint_id }), execution.due_at, key, priority, forwards ? "forward_event" : "process_event"])).rows[0].id;
 	await client.query(`INSERT INTO payloadbay.dispatch(execution_id,endpoint_id,generation,graphile_job_id,job_key,claim_deadline_at) VALUES($1,$2,$3,$4,$5,GREATEST($6::timestamptz,clock_timestamp())+interval '30 seconds')`, [execution.id, execution.endpoint_id, execution.dispatch_generation, job, key, execution.due_at]);
 }
 
@@ -31,7 +33,8 @@ export async function recoverExpired(pool: Pool) {
 			await client.query("UPDATE payloadbay.processing_attempt SET state='interrupted',ended_at=clock_timestamp() WHERE execution_id=$1 AND ended_at IS NULL", [candidate.id]);
 			if (candidate.attempt_number >= candidate.max_attempts) {
 				await client.query("UPDATE payloadbay.execution SET state='failed_terminal',dispatch_generation=dispatch_generation+1,lease_owner=NULL,lease_expiry=NULL,final_result=$2::jsonb WHERE id=$1", [candidate.id, JSON.stringify({ kind: "fail", reason: "processing_attempts_exhausted" })]);
-				await client.query("UPDATE payloadbay.managed_operation SET state='uncertain' WHERE execution_id=$1 AND state='sending'", [candidate.id]);
+				// A forwarding send interrupted with its execution has no lease of its own; scripted deliveries carry on.
+				await client.query("UPDATE payloadbay.managed_operation SET state='uncertain' WHERE execution_id=$1 AND state='sending' AND lease_expiry IS NULL", [candidate.id]);
 				await recordEndpointUsage(client, candidate.endpoint_id, "execution.failed", candidate.id);
 				changes.push({ id: candidate.id, projectId: candidate.project_id });
 				recovered.push(candidate.id);
@@ -44,6 +47,10 @@ export async function recoverExpired(pool: Pool) {
 			recovered.push(fresh.id);
 			changes.push({ id: fresh.id, projectId: candidate.project_id });
 		}
+
+		// An execution whose last delivery settled while nobody finished it (a crash between the two) is finished here.
+		const waiting = await client.query("SELECT x.id FROM payloadbay.execution x WHERE x.state='delivering' AND NOT EXISTS(SELECT 1 FROM payloadbay.managed_operation o WHERE o.execution_id=x.id AND o.state IN ('queued','sending','retry_wait')) ORDER BY x.id LIMIT 100 FOR UPDATE SKIP LOCKED");
+		for (const row of waiting.rows) if (await settleExecution(client, row.id)) recovered.push(row.id);
 
 		for (const change of changes) await appendChange(client, { scope: { type: "project", id: change.projectId }, kind: "execution.changed", resourceId: change.id });
 
@@ -73,21 +80,56 @@ export async function assertAuthority(client: PoolClient, authority: Authority, 
 	return result.rows[0];
 }
 
-export async function finishExecution(pool: Pool, authority: Authority, result: { kind: "complete" | "retry" | "fail"; reason?: string; delayMs?: number }, options: { maxAttempts?: number } = {}) {
+/**
+ * Where an execution's scripted deliveries stand: `open` while any is queued, in flight or waiting for a retry,
+ * otherwise the outcome they decide. An execution without scripted deliveries is `delivered`.
+ */
+export async function deliveryVerdict(client: PoolClient, executionId: string): Promise<"open" | "delivered" | "partial_delivery" | "delivery_failed"> {
+	const counts = (await client.query("SELECT count(*) FILTER(WHERE state IN ('queued','sending','retry_wait'))::int AS open,count(*) FILTER(WHERE state='succeeded')::int AS delivered,count(*) FILTER(WHERE state='failed')::int AS failed FROM payloadbay.managed_operation WHERE execution_id=$1", [executionId])).rows[0];
+	if (counts.open) return "open";
+	if (!counts.failed) return "delivered";
+
+	return counts.delivered ? "partial_delivery" : "delivery_failed";
+}
+
+/**
+ * Finish an execution that waits in `delivering` once its last delivery settled. Callers hold no execution lease, so
+ * the row lock serializes this with `finishExecution` and with other deliveries of the same execution.
+ */
+export async function settleExecution(client: PoolClient, executionId: string) {
+	const execution = (await client.query("SELECT x.*,e.project_id FROM payloadbay.execution x JOIN payloadbay.endpoint e ON e.id=x.endpoint_id WHERE x.id=$1 FOR UPDATE OF x", [executionId])).rows[0];
+	if (!execution || execution.state !== "delivering") return false;
+	const verdict = await deliveryVerdict(client, executionId);
+	if (verdict === "open") return false;
+	const state = verdict === "delivered" ? "succeeded" : "failed_terminal";
+	const result = verdict === "delivered" ? { kind: "complete" } : { kind: "fail", reason: verdict };
+	await client.query("UPDATE payloadbay.execution SET state=$2,final_result=$3::jsonb WHERE id=$1", [executionId, state, JSON.stringify(result)]);
+	await recordEndpointUsage(client, execution.endpoint_id, state === "succeeded" ? "execution.succeeded" : "execution.failed", executionId);
+	await appendChange(client, { scope: { type: "project", id: execution.project_id }, kind: "execution.changed", resourceId: executionId });
+
+	return true;
+}
+
+export async function finishExecution(pool: Pool, authority: Authority, decision: { kind: "complete" | "retry" | "fail"; reason?: string; delayMs?: number }, options: { maxAttempts?: number; deliveries?: boolean } = {}) {
 	return transaction(pool, async (client) => {
 		const execution = await assertAuthority(client, authority, true);
+		// A completed script hands over to its deliveries: the execution waits without a lease until they settle.
+		// Forwarding records its per-target sends as operations too, but decides its own outcome, so it opts out.
+		const verdict = decision.kind === "complete" && options.deliveries !== false ? await deliveryVerdict(client, execution.id) : "delivered";
+		const result = verdict === "partial_delivery" || verdict === "delivery_failed" ? { kind: "fail" as const, reason: verdict } : decision;
 		const retry = result.kind === "retry" && execution.attempt_number < (options.maxAttempts ?? 5);
-		const state = result.kind === "complete" ? "succeeded" : retry ? "retry_wait" : "failed_terminal";
-		const delay = result.delayMs ?? Math.min(60000, 1000 * 2 ** Math.max(0, execution.attempt_number - 1));
+		const state = verdict === "open" ? "delivering" : result.kind === "complete" ? "succeeded" : retry ? "retry_wait" : "failed_terminal";
+		const attemptState = state === "delivering" ? "succeeded" : state;
+		const delay = ("delayMs" in result ? result.delayMs : undefined) ?? Math.min(60000, 1000 * 2 ** Math.max(0, execution.attempt_number - 1));
 		if (!Number.isInteger(delay) || delay < 0 || delay > 3600000) throw Error("Invalid retry delay");
 		const updated = (await client.query(`UPDATE payloadbay.execution SET state=$2,final_result=$3::jsonb,lease_owner=NULL,lease_expiry=NULL,dispatch_generation=dispatch_generation+$4,due_at=CASE WHEN $4=1 THEN clock_timestamp()+$5::int*interval '1 millisecond' ELSE due_at END WHERE id=$1 RETURNING *`, [execution.id, state, JSON.stringify(result), retry ? 1 : 0, delay])).rows[0];
-		await client.query("UPDATE payloadbay.processing_attempt SET state=$3,result=$4::jsonb,ended_at=clock_timestamp() WHERE execution_id=$1 AND attempt_number=$2 AND generation=$5 AND ended_at IS NULL", [execution.id, execution.attempt_number, state, JSON.stringify(result), authority.generation]);
+		await client.query("UPDATE payloadbay.processing_attempt SET state=$3,result=$4::jsonb,ended_at=clock_timestamp() WHERE execution_id=$1 AND attempt_number=$2 AND generation=$5 AND ended_at IS NULL", [execution.id, execution.attempt_number, attemptState, JSON.stringify(result), authority.generation]);
 		if (retry) {
 			const endpoint = (await client.query("SELECT priority FROM payloadbay.endpoint WHERE id=$1", [execution.endpoint_id])).rows[0];
 			await scheduleDispatch(client, updated, endpoint.priority);
 		}
 
-		if (!retry) await recordEndpointUsage(client, execution.endpoint_id, state === "succeeded" ? "execution.succeeded" : "execution.failed", execution.id);
+		if (!retry && state !== "delivering") await recordEndpointUsage(client, execution.endpoint_id, state === "succeeded" ? "execution.succeeded" : "execution.failed", execution.id);
 		const scope = (await client.query("SELECT project_id FROM payloadbay.endpoint WHERE id=$1", [execution.endpoint_id])).rows[0];
 		await appendChange(client, { scope: { type: "project", id: scope.project_id }, kind: "execution.changed", resourceId: execution.id });
 
@@ -114,7 +156,8 @@ export async function deferExecution(pool: Pool, authority: Authority, delayMs: 
 	});
 }
 
-export async function claimExecution(pool: Pool, executionId: string, generation: number, owner: string) {
+/** Claim a due execution. Forwarding runs no script, so it skips the organization's processing concurrency (`capped: false`). */
+export async function claimExecution(pool: Pool, executionId: string, generation: number, owner: string, options: { capped?: boolean } = {}) {
 	return transaction(pool, async (db) => {
 		const scope = (await db.query("SELECT w.organization_id,p.id AS project_id FROM payloadbay.execution x JOIN payloadbay.endpoint e ON e.id=x.endpoint_id JOIN payloadbay.project p ON p.id=e.project_id JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE x.id=$1", [executionId])).rows[0];
 		if (!scope) return null;
@@ -124,7 +167,7 @@ export async function claimExecution(pool: Pool, executionId: string, generation
 		if (!candidate) return null;
 		const policy = await resolveOrganizationPolicy(db, scope.organization_id);
 		const occupied = (await db.query("SELECT count(*)::int AS n FROM payloadbay.execution x JOIN payloadbay.endpoint e ON e.id=x.endpoint_id JOIN payloadbay.project p ON p.id=e.project_id JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE w.organization_id=$1 AND x.state='running' AND x.lease_expiry>clock_timestamp()", [scope.organization_id])).rows[0].n;
-		if (occupied >= policy.processingConcurrency) {
+		if (options.capped !== false && occupied >= policy.processingConcurrency) {
 			const deferred = (await db.query("UPDATE payloadbay.execution SET dispatch_generation=dispatch_generation+1,due_at=clock_timestamp()+interval '1 second' WHERE id=$1 RETURNING *", [executionId])).rows[0];
 			await scheduleDispatch(db, deferred, candidate.priority);
 

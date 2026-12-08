@@ -1,6 +1,7 @@
 import { recoverPlatformJobs } from "../../../packages/domain/src/platform-recovery.ts";
 import type { Pool } from "pg";
 import { recoverExpired, heartbeat, type Authority } from "../../../packages/domain/src/execution-lease.ts";
+import { recoverDeliveries } from "../../../packages/domain/src/delivery.ts";
 import type { ChildProcess } from "node:child_process";
 
 export async function unlockObservedChild(utils: { forceUnlockWorkers(ids: string[]): Promise<void> }, child: Pick<ChildProcess, "exitCode" | "signalCode">, workerIds: string[]): Promise<boolean> {
@@ -15,7 +16,7 @@ export function startRecovery(pool: Pool) {
 	let active: Promise<unknown> | undefined;
 	const timer = setInterval(() => {
 		if (!active)
-			active = Promise.all([recoverExpired(pool), recoverPlatformJobs(pool)])
+			active = Promise.all([recoverExpired(pool), recoverDeliveries(pool), recoverPlatformJobs(pool)])
 				.catch(() => console.error("Worker recovery database unavailable"))
 				.finally(() => {
 					active = undefined;

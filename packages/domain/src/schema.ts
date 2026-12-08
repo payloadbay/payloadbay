@@ -608,7 +608,7 @@ export const execution = domain.table(
 		foreignKey({ name: "execution_publication_endpoint", columns: [t.publicationId, t.endpointId], foreignColumns: [publication.id as AnyPgColumn, publication.endpointId as AnyPgColumn] }),
 		unique("execution_id_endpoint").on(t.id, t.endpointId),
 		check("execution_role", sql`${t.role} IN ('primary','copy')`),
-		check("execution_state", sql`${t.state} IN ('queued','running','succeeded','retry_wait','failed_terminal')`),
+		check("execution_state", sql`${t.state} IN ('queued','running','delivering','succeeded','retry_wait','failed_terminal')`),
 		check("execution_generation", sql`${t.dispatchGeneration}>0`),
 		check("execution_max_attempts", sql`${t.maxAttempts} BETWEEN 1 AND 20`),
 		index("execution_recovery").on(t.state, t.dueAt, t.leaseExpiry),
@@ -645,6 +645,12 @@ export const dispatch = domain.table(
 	(t) => [primaryKey({ columns: [t.executionId, t.generation] }), foreignKey({ name: "dispatch_execution_endpoint", columns: [t.executionId, t.endpointId], foreignColumns: [execution.id as AnyPgColumn, execution.endpointId as AnyPgColumn] }), unique("dispatch_job_key").on(t.jobKey), check("dispatch_generation", sql`${t.generation}>0`)],
 );
 
+/**
+ * One logical send of an execution. A processing script's `send()` stores it as a queued delivery and returns at once;
+ * the delivery runs on its own lease (`lease_owner`, `lease_expiry`) and retries on its own schedule (`due_at`), so
+ * the script never waits for the receiver. `payload` holds the encrypted request until the delivery settles.
+ * Forwarding records its per-target sends here too, in `sending` without a lease, under the execution's own lease.
+ */
 export const managedOperation = domain.table(
 	"managed_operation",
 	{
@@ -652,14 +658,37 @@ export const managedOperation = domain.table(
 			.notNull()
 			.references((): AnyPgColumn => execution.id),
 		operationId: text("operation_id").notNull(),
+		deliveryId: uuid("delivery_id").notNull().defaultRandom(),
 		inputDigest: text("input_digest").notNull(),
 		destinationSnapshot: jsonb("destination_snapshot").notNull(),
 		state: text("state").notNull().default("ready"),
 		generation: integer("generation").notNull(),
 		successfulAttemptId: uuid("successful_attempt_id").references((): AnyPgColumn => deliveryAttempt.id),
 		result: jsonb("result"),
+		payload: bytes("payload"),
+		capacityKey: text("capacity_key"),
+		attempts: integer("attempts").notNull().default(0),
+		maxAttempts: integer("max_attempts").notNull().default(5),
+		dueAt: time("due_at").notNull().defaultNow(),
+		claimDeadlineAt: time("claim_deadline_at"),
+		leaseOwner: text("lease_owner"),
+		leaseExpiry: time("lease_expiry"),
+		finalReason: text("final_reason"),
+		createdAt: time("created_at").notNull().defaultNow(),
+		updatedAt: time("updated_at").notNull().defaultNow(),
 	},
-	(t) => [primaryKey({ columns: [t.executionId, t.operationId] }), check("managed_operation_state", sql`${t.state} IN ('ready','sending','succeeded','failed','uncertain')`)],
+	(t) => [
+		primaryKey({ columns: [t.executionId, t.operationId] }),
+		unique("managed_operation_delivery").on(t.deliveryId),
+		check("managed_operation_state", sql`${t.state} IN ('ready','queued','sending','retry_wait','succeeded','failed','uncertain')`),
+		check("managed_operation_attempts", sql`${t.maxAttempts} BETWEEN 1 AND 20`),
+		index("managed_operation_open")
+			.on(t.state, t.dueAt)
+			.where(sql`${t.state} IN ('queued','sending','retry_wait')`),
+		index("managed_operation_capacity")
+			.on(t.capacityKey)
+			.where(sql`${t.state}='sending'`),
+	],
 );
 
 export const deliveryAttempt = domain.table(

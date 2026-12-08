@@ -16,7 +16,7 @@ export async function nextOrganizationFlags(pool: Pool, lane: "critical" | "bulk
  SELECT 1 FROM payloadbay.execution x JOIN payloadbay.endpoint e ON e.id=x.endpoint_id
  JOIN payloadbay.project p ON p.id=e.project_id JOIN payloadbay.workspace w ON w.id=p.workspace_id
  JOIN payloadbay.dispatch d ON d.execution_id=x.id AND d.generation=x.dispatch_generation
- JOIN graphile_worker.jobs j ON j.id=d.graphile_job_id
+ JOIN graphile_worker.jobs j ON j.id=d.graphile_job_id AND j.task_identifier='process_event'
  WHERE w.organization_id=turn.organization_id AND NOT e.paused AND x.state IN ('queued','retry_wait')
  AND x.attempt_number<x.max_attempts AND x.due_at<=clock_timestamp() AND j.run_at<=clock_timestamp()
  AND j.locked_at IS NULL AND j.attempts<j.max_attempts
