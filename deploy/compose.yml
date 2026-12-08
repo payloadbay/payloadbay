@@ -11,6 +11,8 @@ x-runtime: &runtime
   PAYLOADBAY_EXECUTOR_RUNTIME: ${PAYLOADBAY_EXECUTOR_RUNTIME:-runc}
   # Operator stack defaults to self-hosted (the instance owner manages every organization). Set hosted for a multi-customer service.
   PAYLOADBAY_DEPLOYMENT_MODE: ${PAYLOADBAY_DEPLOYMENT_MODE:-self-hosted}
+  # Destinations and targets on private-network addresses are refused unless this is true. Link-local and metadata addresses are always refused.
+  PAYLOADBAY_ALLOW_PRIVATE_TARGETS: ${PAYLOADBAY_ALLOW_PRIVATE_TARGETS:-}
   SMTP_HOST: ${SMTP_HOST:?}
   SMTP_PORT: ${SMTP_PORT:-587}
   SMTP_SECURE: ${SMTP_SECURE:-false}

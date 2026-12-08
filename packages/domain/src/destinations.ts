@@ -4,6 +4,7 @@ import { requirePermission, scopeAncestry } from "./membership.ts";
 import type { Actor } from "./authorization.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import { secretForUse } from "./secrets.ts";
+import { assertTargetUrl } from "./target-fetch.ts";
 
 export type DestinationInput = {
 	projectId: string;
@@ -25,6 +26,7 @@ function configuration(input: DestinationInput) {
 	}
 
 	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new AppError("invalid_target", 400, "Provide an HTTP or HTTPS URL without embedded credentials");
+	assertTargetUrl(url, "destination");
 	const method = input.method ?? "POST";
 	if (!["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].includes(method)) throw new AppError("invalid_method", 400, "Choose a supported HTTP method");
 	if (!input.name.trim() || input.name.length > 100) throw new AppError("invalid_input", 400, "Provide a destination name");
