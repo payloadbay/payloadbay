@@ -40,8 +40,8 @@ test("the page policy is nonce based and allows the editor worker, data images a
 	const nonce = newNonce();
 	expect(newNonce()).not.toBe(nonce);
 	const policy = pagePolicy(nonce, {});
-	expect(policy).toContain(`script-src 'self' 'nonce-${nonce}' 'strict-dynamic';`);
-	expect(policy).not.toContain("unsafe-eval");
+	expect(policy).toContain(`script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval';`);
+	expect(policy).not.toContain("'unsafe-eval'");
 	for (const directive of ["default-src 'self'", "connect-src 'self'", "worker-src 'self' blob:", "img-src 'self' data: blob:", "frame-ancestors 'none'", "object-src 'none'"]) expect(policy).toContain(directive);
 	expect(pagePolicy(nonce, { development: true })).toContain("'unsafe-eval'");
 	expect(pagePolicy(nonce, { frameAncestors: "'self'" })).toContain("frame-ancestors 'self'");

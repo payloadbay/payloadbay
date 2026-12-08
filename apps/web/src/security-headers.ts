@@ -54,7 +54,7 @@ export function securityHeaders({ publicUrl, frameAncestors, development, nonce 
 export function pagePolicy(nonce: string, options: Pick<SecurityHeaderOptions, "frameAncestors" | "development">) {
 	return [
 		"default-src 'self'",
-		`script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${options.development ? " 'unsafe-eval'" : ""}`,
+		`script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'${options.development ? " 'unsafe-eval'" : ""}`,
 		// Component libraries and the code editor set inline styles at runtime.
 		"style-src 'self' 'unsafe-inline'",
 		"img-src 'self' data: blob:",
