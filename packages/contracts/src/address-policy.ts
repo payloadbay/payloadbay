@@ -120,34 +120,136 @@ export function notificationUnsafeAddress(address: string) {
 	return alwaysBlockedAddress(address) || loopbackAddress(address) || mappedIPv4(address) !== null;
 }
 
+/** One `PAYLOADBAY_ALLOWED_TARGET_HOSTS` entry: an exact host name, or an address or network, with an optional port. */
+export type AllowedTargetHost =
+	| { kind: "name"; name: string; port: number | null }
+	| {
+			kind: "net";
+			list: BlockList;
+			family: "ipv4" | "ipv6";
+			port: number | null;
+	  };
+
+/** What a deployment allows for delivery targets beyond the public internet. */
+export type TargetPolicy = { allowPrivate: boolean; allowed: readonly AllowedTargetHost[] };
+
+const nameShape = /^[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?(\.[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?)*$/;
+
+function parsePort(text: string, entry: string) {
+	if (!/^\d{1,5}$/.test(text) || Number(text) < 1 || Number(text) > 65535) throw Error(`"${entry}" has an invalid port`);
+
+	return Number(text);
+}
+
+function parseNetwork(text: string, port: number | null, entry: string): AllowedTargetHost {
+	const [address, prefixText, ...extra] = text.split("/");
+	const family = isIP(address);
+	if (!family || extra.length || address.includes("%")) throw Error(`"${entry}" is not a valid address or network`);
+	const list = new BlockList();
+	const type = family === 4 ? "ipv4" : "ipv6";
+	if (prefixText === undefined) list.addAddress(address, type);
+	else {
+		const prefix = /^\d{1,3}$/.test(prefixText) ? Number(prefixText) : NaN;
+		if (!(prefix >= 0 && prefix <= (family === 4 ? 32 : 128))) throw Error(`"${entry}" has an invalid network prefix`);
+		list.addSubnet(address, prefix, type);
+	}
+
+	return {
+		kind: "net",
+		list,
+		family: type,
+		port,
+	};
+}
+
 /**
- * Target transport rule. Public addresses are always allowed; private-network addresses (RFC 1918, CGNAT, loopback, unique-local,
- * and IPv4-mapped forms of those) only when `allowPrivate` is set; the always-blocked set never is.
+ * Parses a comma-separated allowlist of delivery target hosts. Each entry is an exact host name (`app`, `billing.internal`), an IP
+ * address or a CIDR network (`192.168.1.0/24`, `[fd00::/8]`), with an optional `:port` (IPv6 in brackets when a port follows).
+ * No port means any port. Anything else throws an error whose message names the entry, so a typo is never silently ignored.
  */
-export function targetAddressAllowed(address: string, allowPrivate: boolean) {
+export function parseAllowedTargetHosts(value: string | undefined): AllowedTargetHost[] {
+	const entries: AllowedTargetHost[] = [];
+	for (const raw of (value ?? "").split(",")) {
+		const entry = raw.trim();
+		if (!entry) continue;
+		const bracket = /^\[([^\]]+)\](?::(.*))?$/.exec(entry);
+		if (bracket) {
+			entries.push(parseNetwork(bracket[1], bracket[2] === undefined ? null : parsePort(bracket[2], entry), entry));
+			continue;
+		}
+
+		const colons = entry.split(":").length - 1;
+		if (colons > 1) {
+			entries.push(parseNetwork(entry, null, entry));
+			continue;
+		}
+
+		const [hostPart, portText] = colons ? [entry.slice(0, entry.indexOf(":")), entry.slice(entry.indexOf(":") + 1)] : [entry, undefined];
+		const port = portText === undefined ? null : parsePort(portText, entry);
+		const host = hostPart.toLowerCase().replace(/\.$/, "");
+		if (isIP(host) === 4 || host.includes("/")) entries.push(parseNetwork(host, port, entry));
+		else if (host && nameShape.test(host) && !/^(0x[0-9a-f]*|\d+)(\.(0x[0-9a-f]*|\d+))*$/.test(host) && !alwaysBlockedNames.has(host)) entries.push({ kind: "name", name: host, port });
+		else throw Error(`"${entry}" is not a valid host name, address or network`);
+	}
+
+	return entries;
+}
+
+const policyOf = (policy: boolean | TargetPolicy): TargetPolicy => (typeof policy === "boolean" ? { allowPrivate: policy, allowed: [] } : policy);
+
+const portMatches = (entry: AllowedTargetHost, port: number | null) => entry.port === null || entry.port === port;
+
+function listedAddress(policy: TargetPolicy, address: string, port: number | null) {
+	const family = isIP(address) === 4 ? "ipv4" : "ipv6";
+
+	return policy.allowed.some((entry) => entry.kind === "net" && entry.family === family && portMatches(entry, port) && entry.list.check(address, family));
+}
+
+function listedName(policy: TargetPolicy, host: string, port: number | null) {
+	return policy.allowed.some((entry) => entry.kind === "name" && entry.name === host && portMatches(entry, port));
+}
+
+/**
+ * Connect-time rule for one resolved address of a target. Public addresses always pass; private ones pass when the deployment
+ * allows private targets, when the address is on the allowlist, or when the target's host name is on the allowlist (`viaListedName`).
+ * The always-blocked set never passes, whatever is listed.
+ */
+export function targetAddressAllowed(address: string, policyInput: boolean | TargetPolicy, port: number | null = null, viaListedName = false): boolean {
+	const policy = policyOf(policyInput);
 	if (!isIP(address) || address.includes("%") || alwaysBlockedAddress(address)) return false;
 	const mapped = mappedIPv4(address);
-	if (mapped) return targetAddressAllowed(mapped, allowPrivate);
+	if (mapped) return targetAddressAllowed(mapped, policy, port, viaListedName);
 
-	return allowPrivate || publicAddress(address);
+	return policy.allowPrivate || publicAddress(address) || viaListedName || listedAddress(policy, address, port);
 }
 
 const alwaysBlockedNames = new Set(["metadata.google.internal", "metadata.goog", "instance-data", "instance-data.ec2.internal", "metadata.azure.internal"]);
 
+/** Whether a target host name is on the allowlist for this port, so every address it resolves to is judged as listed. */
+export function targetNameListed(hostname: string, policyInput: boolean | TargetPolicy, port: number | null = null) {
+	const host = hostname
+		.replace(/^\[|\]$/g, "")
+		.replace(/\.$/, "")
+		.toLowerCase();
+
+	return !isIP(host) && !alwaysBlockedNames.has(host) && listedName(policyOf(policyInput), host, port);
+}
+
 /**
- * Create-time check of a URL host, with no DNS. Literal IPs are judged by `targetAddressAllowed`; names are judged by shape.
- * `new URL` has already normalized decimal, octal and hex IPv4 forms (`2130706433`, `0177.1`, `0x7f.1`) to dotted decimal.
+ * Create-time check of a URL host, with no DNS. Literal IPs are judged by `targetAddressAllowed`; names are judged by the allowlist,
+ * then by shape. `new URL` has already normalized decimal, octal and hex IPv4 forms (`2130706433`, `0177.1`, `0x7f.1`) to dotted decimal.
  * Resolving names is the connect-time check's job, because DNS can change after saving.
  */
-export function targetHostAllowed(hostname: string, allowPrivate: boolean) {
+export function targetHostAllowed(hostname: string, policyInput: boolean | TargetPolicy, port: number | null = null) {
+	const policy = policyOf(policyInput);
 	const host = hostname
 		.replace(/^\[|\]$/g, "")
 		.replace(/\.$/, "")
 		.toLowerCase();
 	if (!host) return false;
-	if (isIP(host)) return targetAddressAllowed(host, allowPrivate);
+	if (isIP(host)) return targetAddressAllowed(host, policy, port);
 	if (alwaysBlockedNames.has(host)) return false;
-	if (allowPrivate) return true;
+	if (policy.allowPrivate || listedName(policy, host, port)) return true;
 
 	return !(host === "localhost" || !host.includes(".") || [".localhost", ".local", ".internal", ".localdomain", ".home.arpa", ".lan", ".intranet", ".corp"].some((suffix) => host.endsWith(suffix)));
 }

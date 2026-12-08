@@ -4,7 +4,8 @@ import { Agent as HttpsAgent, request as httpsRequest } from "node:https";
 import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { AppError } from "../../contracts/src/errors.ts";
-import { targetAddressAllowed, targetHostAllowed } from "../../contracts/src/address-policy.ts";
+import { targetAddressAllowed, targetHostAllowed, targetNameListed, type TargetPolicy } from "../../contracts/src/address-policy.ts";
+import { readAllowedTargetHosts } from "./config.ts";
 
 export const blockedTargetError = "target_blocked";
 
@@ -43,9 +44,16 @@ export function allowPrivateTargets(env: Record<string, string | undefined> = pr
 	return env.PAYLOADBAY_ALLOW_PRIVATE_TARGETS?.trim().toLowerCase() === "true";
 }
 
+/** What this deployment allows for delivery targets: the private-network flag plus the allowlist. Same rules at save time and at connect time. */
+export function targetPolicy(env: Record<string, string | undefined> = process.env): TargetPolicy {
+	return { allowPrivate: allowPrivateTargets(env), allowed: readAllowedTargetHosts(env) };
+}
+
+const effectivePort = (url: URL) => (url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80);
+
 /** Create/update-time validation of a stored target URL (already parsed, so numeric host forms are normalized). No DNS here. */
-export function assertTargetUrl(url: URL, label: string, allowPrivate = allowPrivateTargets()) {
-	if (!targetHostAllowed(url.hostname, allowPrivate)) throw new AppError("invalid_target", 400, `The ${label} address is not allowed`);
+export function assertTargetUrl(url: URL, label: string, policy: boolean | TargetPolicy = targetPolicy()) {
+	if (!targetHostAllowed(url.hostname, policy, effectivePort(url))) throw new AppError("invalid_target", 400, `The ${label} address is not allowed`);
 }
 
 type Resolver = (hostname: string) => Promise<{ address: string; family: number }[]>;
@@ -60,7 +68,8 @@ export type TargetFetchInit = {
 };
 
 export type TargetFetchOptions = {
-	allowPrivate?: boolean;
+	/** Replaces the deployment policy; a boolean is the private-network flag alone. */
+	policy?: boolean | TargetPolicy;
 	/** Replaceable for tests. */
 	resolve?: Resolver;
 };
@@ -73,13 +82,15 @@ export type TargetFetchOptions = {
 export async function targetFetch(rawUrl: string | URL, init: TargetFetchInit, options: TargetFetchOptions = {}): Promise<Response> {
 	const url = new URL(rawUrl);
 	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new BlockedTargetError();
-	const allowPrivate = options.allowPrivate ?? allowPrivateTargets();
+	const policy = options.policy ?? targetPolicy();
+	const port = effectivePort(url);
 	init.signal?.throwIfAborted();
 	const hostname = url.hostname.replace(/^\[|\]$/g, "");
-	if (!targetHostAllowed(hostname, allowPrivate)) throw new BlockedTargetError();
+	if (!targetHostAllowed(hostname, policy, port)) throw new BlockedTargetError();
+	const listed = targetNameListed(hostname, policy, port);
 	const literal = isIP(hostname);
 	const addresses = literal ? [{ address: hostname, family: literal }] : await (options.resolve ?? systemResolver)(hostname);
-	if (!addresses.length || addresses.some(({ address }) => !targetAddressAllowed(address, allowPrivate))) throw new BlockedTargetError();
+	if (!addresses.length || addresses.some(({ address }) => !targetAddressAllowed(address, policy, port, listed))) throw new BlockedTargetError();
 	init.signal?.throwIfAborted();
 	const headers = new Headers(init.headers);
 	headers.delete("host");
