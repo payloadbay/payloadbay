@@ -61,16 +61,16 @@ export function numberShortcut(event: KeyInput, mac: boolean) {
 	return exact ? Number(digit) : null;
 }
 
-export type SingleKey = "?" | "/";
+export type SingleKey = "?" | "/" | "j" | "k";
 
 /**
- * `?` or `/` pressed on its own. Never inside an editor, never with Ctrl, Alt or Cmd, never while an overlay is
+ * `?`, `/`, `j` or `k` pressed on its own. Never inside an editor, never with Ctrl, Alt or Cmd, never while an overlay is
  * open, and never when the setting is off.
  */
 export function singleKeyShortcut(event: KeyInput & { target?: unknown }, options: { enabled: boolean; overlayOpen: boolean }): SingleKey | null {
 	if (!options.enabled || options.overlayOpen || isIgnoredKey(event)) return null;
 	if (event.ctrlKey || event.altKey || event.metaKey) return null;
-	if (event.key !== "?" && event.key !== "/") return null;
+	if (event.key !== "?" && event.key !== "/" && event.key !== "j" && event.key !== "k") return null;
 	if (isEditableTarget(event.target)) return null;
 
 	return event.key;
@@ -79,6 +79,14 @@ export function singleKeyShortcut(event: KeyInput & { target?: unknown }, option
 /** Ctrl K or Cmd K. */
 export function isModK(event: KeyInput) {
 	return (event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === "k" && !isIgnoredKey(event);
+}
+
+/** Ctrl B (Cmd B on macOS), the sidebar toggle. Never inside an editor, where it is bold or a caret move. */
+export function isModB(event: KeyInput & { target?: unknown }, mac: boolean) {
+	if (isIgnoredKey(event) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "b") return false;
+	if (isEditableTarget(event.target)) return false;
+
+	return mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
 }
 
 /** A dialog, popover or menu is open somewhere; toasts do not count. */
@@ -176,7 +184,7 @@ export function useIsMac() {
 	return useSyncExternalStore(subscribeNothing, readMac, () => false);
 }
 
-/** `?` and `/`: calls `onKey` for the key that was pressed while the single-key setting is on. */
+/** `?`, `/`, `j` and `k`: calls `onKey` for the key that was pressed while the single-key setting is on. */
 export function useSingleKeyShortcut(keys: SingleKey[], onKey: (key: SingleKey, event: KeyboardEvent) => void, enabled = true) {
 	const [allowed] = useSingleKeyShortcuts();
 
@@ -188,14 +196,27 @@ export function useSingleKeyShortcut(keys: SingleKey[], onKey: (key: SingleKey, 
 	}, enabled);
 }
 
-/** Alt+1..9 (Ctrl+1..9 on macOS) while `enabled`: calls `onNumber` with the 1-based position. Works inside the search field. */
-export function useNumberShortcut(onNumber: (position: number, event: KeyboardEvent) => void, enabled: boolean) {
+/**
+ * Alt+1..9 (Ctrl+1..9 on macOS) while `enabled`: calls `onNumber` with the 1-based position. Ignored inside inputs
+ * and editors unless `inEditable` is set, which only an open picker with its own search field does.
+ */
+export function useNumberShortcut(onNumber: (position: number, event: KeyboardEvent) => void, enabled: boolean, inEditable = false) {
 	const mac = useIsMac();
 
 	useGlobalKeys((event) => {
+		if (!inEditable && isEditableTarget(event.target)) return;
 		const position = numberShortcut(event, mac);
 		if (position) onNumber(position, event);
 	}, enabled);
+}
+
+/** Ctrl B / Cmd B: calls `onToggle` outside editors. */
+export function useModB(onToggle: (event: KeyboardEvent) => void) {
+	const mac = useIsMac();
+
+	useGlobalKeys((event) => {
+		if (isModB(event, mac)) onToggle(event);
+	});
 }
 
 /** Ctrl K / Cmd K. Exactly one mounted component should own it. */

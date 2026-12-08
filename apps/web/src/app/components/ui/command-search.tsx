@@ -159,13 +159,17 @@ export function CommandSearch({ open, onOpenChange, items, onAction, hideLaunche
 	/** The rows in the order shown; Alt+1..9 (Ctrl+1..9 on macOS) picks one of the first nine. */
 	const visible = groups.flatMap((section) => section.rows.map((row) => row.item.id));
 
-	useNumberShortcut((position, event) => {
-		const id = visible[position - 1];
-		event.preventDefault();
-		if (!id) return;
-		onAction(id);
-		close();
-	}, open);
+	useNumberShortcut(
+		(position, event) => {
+			const id = visible[position - 1];
+			event.preventDefault();
+			if (!id) return;
+			onAction(id);
+			close();
+		},
+		open,
+		true,
+	);
 
 	return (
 		<>
