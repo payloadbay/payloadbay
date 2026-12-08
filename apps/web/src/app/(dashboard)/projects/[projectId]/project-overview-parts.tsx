@@ -123,10 +123,7 @@ export function NewRouteDialog({ projectId, destinations, onClose, onCreated }: 
 												</ListBox.Item>
 											))}
 											<ListBox.Item id={scriptsOption} textValue='My scripts decide'>
-												<span className='flex min-w-0 flex-col'>
-													<span>My scripts decide</span>
-													<span className='text-muted text-xs'>The route&apos;s scripts send events to script destinations</span>
-												</span>
+												<span>My scripts decide</span>
 												<ListBox.ItemIndicator />
 											</ListBox.Item>
 										</ListBox>
