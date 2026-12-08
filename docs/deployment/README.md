@@ -134,7 +134,34 @@ request is sent, every resolved address must pass, the connection uses the addre
 was checked, and proxy environment variables are not used for these requests. Web and
 worker must share the setting. A public address on your own infrastructure is still a
 valid target, so keep internal services off public addresses or behind authentication.
-To reach a private receiver without the setting, use the [Runner](runner/README.md).
+
+### Reaching private receivers
+
+The [Runner](runner/README.md) is the preferred way to deliver to a private receiver: it
+needs no inbound access and no allowance on the instance.
+
+If the instance itself runs next to a few local applications, list just those with
+`PAYLOADBAY_ALLOWED_TARGET_HOSTS` instead of turning on every private address. It is a
+comma-separated list of host names (exact match, case-insensitive), IP addresses or CIDR
+networks, each with an optional `:port` (no port means any port):
+
+```
+PAYLOADBAY_ALLOWED_TARGET_HOSTS=receiver:8080,billing.internal,192.168.1.0/24:443
+```
+
+- `receiver:8080` is the service name of a container on the same Docker network, port 8080 only.
+- `billing.internal` allows that name on any port; every address it resolves to must be acceptable.
+- `192.168.1.0/24:443` allows any target in that network on port 443. Put IPv6 in brackets, for example `[fd00::/8]:443`.
+
+Listed targets are checked when saved and again when a request is sent, with the same
+resolve-once, check-every-address and pin-the-connection rules. The ranges that are
+refused even with `PAYLOADBAY_ALLOW_PRIVATE_TARGETS=true` (cloud metadata, link-local,
+multicast, reserved, scoped IPv6, SIIT, Teredo and `100::/64`) are refused for listed
+entries too, so a listed name can never resolve into them. Network entries match
+addresses, so a host name that resolves into a listed network is allowed at connect
+time, but saving a single-label or internal-looking name still needs the name itself
+on the list. A malformed entry stops the server from starting and names the entry.
+`PAYLOADBAY_ALLOW_PRIVATE_TARGETS=true` keeps working and allows all private addresses.
 
 Upgrading from an earlier build: destinations and targets that point at private
 addresses stop delivering and show as unreachable. Set

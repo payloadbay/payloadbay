@@ -32,6 +32,8 @@ x-runtime: &runtime
   PAYLOADBAY_DEPLOYMENT_MODE: ${PAYLOADBAY_DEPLOYMENT_MODE:-self-hosted}
   # Destinations and targets on private-network addresses are refused unless this is true. Link-local and metadata addresses are always refused.
   PAYLOADBAY_ALLOW_PRIVATE_TARGETS: ${PAYLOADBAY_ALLOW_PRIVATE_TARGETS:-}
+  # Comma-separated host names, IP addresses or CIDR networks (each with an optional :port) that targets may use even when private. Cloud metadata and link-local addresses stay refused.
+  PAYLOADBAY_ALLOWED_TARGET_HOSTS: ${PAYLOADBAY_ALLOWED_TARGET_HOSTS:-}
   # Mail goes through the useSend API when USESEND_API_KEY is set, otherwise through SMTP. Set one of the two.
   EMAIL_FROM: ${EMAIL_FROM:-}
   USESEND_BASE_URL: ${USESEND_BASE_URL:-}
