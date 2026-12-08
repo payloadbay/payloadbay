@@ -57,20 +57,20 @@ export const httpTargetInput = z
 	.strict();
 
 /**
- * A private receiver reached through a Runner. It has no URL: the Runner holds the local address, and the target is
- * healthy while that Runner is connected. `healthIntervalSeconds` is how long the target is held out of rotation after
+ * A private receiver reached through a Crane. It has no URL: the Crane holds the local address, and the target is
+ * healthy while that Crane is connected. `healthIntervalSeconds` is how long the target is held out of rotation after
  * a failed delivery.
  */
-export const runnerTargetInput = z
+export const craneTargetInput = z
 	.object({
 		...targetCommon,
-		kind: z.literal("runner"),
+		kind: z.literal("crane"),
 	})
 	.strict();
 
-export const targetInput = z.union([httpTargetInput, runnerTargetInput]);
+export const targetInput = z.union([httpTargetInput, craneTargetInput]);
 
-/** The kind of a target cannot change; a Runner target accepts only the fields it has. */
+/** The kind of a target cannot change; a Crane target accepts only the fields it has. */
 export const targetUpdateInput = httpTargetInput.omit({ kind: true }).partial();
 
 export const forwardEndpointInput = z

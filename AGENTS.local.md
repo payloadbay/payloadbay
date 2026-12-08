@@ -58,7 +58,7 @@ Current source boundaries:
 - `deploy/` for self-hosting and deployment material.
 - `scripts/` for product build and release tooling.
 
-The Runner is a separate repository. Do not move Runner CLI or native-binary
+Crane is a separate repository. Do not move Crane CLI or native-binary
 work into this repository without an explicit decision.
 
 ## Implementation rules

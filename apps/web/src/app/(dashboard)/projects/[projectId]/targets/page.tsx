@@ -24,7 +24,7 @@ import { notify } from "@lib/feedback";
 import { pluralize } from "@lib/format";
 import { resolveStatus } from "@lib/status";
 import type { ProjectSummary } from "@types";
-import { applyOrder, DestinationDialog, failureMessage, RoutingDialog, RoutingOverview, RunnerDialog, RunnerTokenDialog, TargetDialog } from "./destination-dialogs";
+import { applyOrder, DestinationDialog, failureMessage, RoutingDialog, RoutingOverview, CraneDialog, CraneTokenDialog, TargetDialog } from "./destination-dialogs";
 import { ScriptDestinations, type ScriptDestination } from "./script-destinations";
 
 type RouteSummary = { id: string; name: string; forward_group_id: string | null };
@@ -60,7 +60,7 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 	const [destinationForm, setDestinationForm] = useState<{ destination?: Destination; thenAdd?: TargetKind } | null>(null);
 	const [routingFor, setRoutingFor] = useState<{ destination: Destination; addRule: boolean } | null>(null);
 	const [targetForm, setTargetForm] = useState<{ destination: Destination; target?: Target; kind?: TargetKind } | null>(null);
-	const [runnerFor, setRunnerFor] = useState<Target | null>(null);
+	const [craneFor, setCraneFor] = useState<Target | null>(null);
 	const [tokenFor, setTokenFor] = useState<{ target: Target; token: string } | null>(null);
 	const [confirming, setConfirming] = useState<Confirmation | null>(null);
 
@@ -77,16 +77,16 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 
 	const [handledQuery, setHandledQuery] = useState(false);
 
-	// Links from the project overview open a step directly: ?new=destination[&kind=http|runner] or ?runner=<target id>.
+	// Links from the project overview open a step directly: ?new=destination[&kind=http|crane] or ?crane=<target id>.
 	if (!handledQuery && loadedDestinations && !destinationsResource.isRefreshing && typeof window !== "undefined") {
 		setHandledQuery(true);
 		const query = new URLSearchParams(window.location.search);
-		const runner = query.get("runner");
+		const crane = query.get("crane");
 		const kind = query.get("kind");
-		if (query.get("new") === "destination") setDestinationForm({ thenAdd: kind === "http" || kind === "runner" ? kind : undefined });
-		if (runner) {
-			const target = loadedDestinations.flatMap((destination) => destination.targets).find((item) => item.id === runner);
-			if (target) setRunnerFor(target);
+		if (query.get("new") === "destination") setDestinationForm({ thenAdd: kind === "http" || kind === "crane" ? kind : undefined });
+		if (crane) {
+			const target = loadedDestinations.flatMap((destination) => destination.targets).find((item) => item.id === crane);
+			if (target) setCraneFor(target);
 		}
 	}
 
@@ -166,12 +166,12 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 	}
 
 	function revokeToken(target: Target) {
-		setRunnerFor(null);
+		setCraneFor(null);
 		setConfirming({
 			title: `Revoke the token for ${target.name}?`,
-			body: "The Runner using it disconnects, and this target stops receiving events until you create a new token.",
+			body: "The Crane using it disconnects, and this target stops receiving events until you create a new token.",
 			label: "Revoke token",
-			run: () => api("/targets/" + target.id + "/runner", { method: "DELETE" }),
+			run: () => api("/targets/" + target.id + "/crane", { method: "DELETE" }),
 		});
 	}
 
@@ -231,7 +231,7 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 							onDelete={() => removeDestination(destination)}
 							onRouting={(addRule) => setRoutingFor({ destination, addRule })}
 							onEditTarget={(target) => setTargetForm({ destination, target })}
-							onRunner={setRunnerFor}
+							onCrane={setCraneFor}
 							onRemoveTarget={(target) => removeTarget(destination, target)}
 							onToggleTarget={(target) => void setEnabled(target, !target.enabled)}
 							onReorder={(ordered) => void reorder(ordered)}
@@ -276,30 +276,30 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 					onClose={() => setTargetForm(null)}
 					onSaved={(saved, token) => {
 						setTargetForm(null);
-						if (saved.kind === "runner" && !targetForm.target) {
+						if (saved.kind === "crane" && !targetForm.target) {
 							if (token) setTokenFor({ target: saved, token });
-							else setRunnerFor(saved);
+							else setCraneFor(saved);
 						}
 
 						void load();
 					}}
 				/>
 			)}
-			{runnerFor && (
-				<RunnerDialog
-					key={runnerFor.id}
-					target={runnerFor}
-					onClose={() => setRunnerFor(null)}
+			{craneFor && (
+				<CraneDialog
+					key={craneFor.id}
+					target={craneFor}
+					onClose={() => setCraneFor(null)}
 					onToken={(token) => {
-						setTokenFor({ target: runnerFor, token });
-						setRunnerFor(null);
+						setTokenFor({ target: craneFor, token });
+						setCraneFor(null);
 						void load();
 					}}
-					onRevoke={() => revokeToken(runnerFor)}
+					onRevoke={() => revokeToken(craneFor)}
 				/>
 			)}
 			{tokenFor && (
-				<RunnerTokenDialog
+				<CraneTokenDialog
 					key={tokenFor.token}
 					target={tokenFor.target}
 					token={tokenFor.token}
@@ -326,13 +326,13 @@ type DestinationCardProps = {
 	onDelete: () => void;
 	onRouting: (addRule: boolean) => void;
 	onEditTarget: (target: Target) => void;
-	onRunner: (target: Target) => void;
+	onCrane: (target: Target) => void;
 	onRemoveTarget: (target: Target) => void;
 	onToggleTarget: (target: Target) => void;
 	onReorder: (ordered: Target[]) => void;
 };
 
-function DestinationCard({ projectId, destination, routes, canEdit, onAddTarget, onEdit, onDelete, onRouting, onEditTarget, onRunner, onRemoveTarget, onToggleTarget, onReorder }: DestinationCardProps) {
+function DestinationCard({ projectId, destination, routes, canEdit, onAddTarget, onEdit, onDelete, onRouting, onEditTarget, onCrane, onRemoveTarget, onToggleTarget, onReorder }: DestinationCardProps) {
 	const strategy = strategyLabels[destination.mode];
 	const healthy = healthyCount(destination);
 	const total = destination.targets.length;
@@ -424,7 +424,7 @@ function DestinationCard({ projectId, destination, routes, canEdit, onAddTarget,
 
 			<Card.Content className='min-w-0'>
 				{total > 0 ? (
-					<TargetList destination={destination} receiving={receiving} canEdit={canEdit} onEdit={onEditTarget} onRunner={onRunner} onRemove={onRemoveTarget} onToggle={onToggleTarget} onReorder={onReorder} />
+					<TargetList destination={destination} receiving={receiving} canEdit={canEdit} onEdit={onEditTarget} onCrane={onCrane} onRemove={onRemoveTarget} onToggle={onToggleTarget} onReorder={onReorder} />
 				) : (
 					<EmptyState
 						bare
@@ -454,7 +454,7 @@ function problemSentence(destination: Destination, problem: Target, receiving: T
 	const wait = formatDuration(destination.maxWaitSeconds);
 
 	if (destination.mode === "broadcast") return `${problem.name} is ${state}. Its copies are retried for up to ${wait}.`;
-	if (receiving) return `${problem.name} is ${state}, so events go to ${receiving.name} until it ${problem.kind === "runner" ? "reconnects" : "recovers"}.`;
+	if (receiving) return `${problem.name} is ${state}, so events go to ${receiving.name} until it ${problem.kind === "crane" ? "reconnects" : "recovers"}.`;
 
 	return `${problem.name} is ${state} and no other target is healthy. New events wait up to ${wait}.`;
 }
@@ -464,14 +464,14 @@ type TargetListProps = {
 	receiving: Target | undefined;
 	canEdit: boolean;
 	onEdit: (target: Target) => void;
-	onRunner: (target: Target) => void;
+	onCrane: (target: Target) => void;
 	onRemove: (target: Target) => void;
 	onToggle: (target: Target) => void;
 	onReorder: (ordered: Target[]) => void;
 };
 
 /** The targets in priority order: a reorderable table on wide screens, cards on phones (reorder from the menu). */
-function TargetList({ destination, receiving, canEdit, onEdit, onRunner, onRemove, onToggle, onReorder }: TargetListProps) {
+function TargetList({ destination, receiving, canEdit, onEdit, onCrane, onRemove, onToggle, onReorder }: TargetListProps) {
 	const targets = destination.targets;
 	const canReorder = canEdit && targets.length > 1;
 
@@ -492,13 +492,13 @@ function TargetList({ destination, receiving, canEdit, onEdit, onRunner, onRemov
 				onAction: () => onEdit(target),
 			},
 		];
-		if (target.kind === "runner")
+		if (target.kind === "crane")
 			items.push({
-				id: "runner",
+				id: "crane",
 				label: "Connection steps",
 				description: "Commands and a new token",
 				icon: <IconPlugConnected />,
-				onAction: () => onRunner(target),
+				onAction: () => onCrane(target),
 			});
 		if (canReorder) {
 			items.push({
@@ -545,10 +545,10 @@ function TargetList({ destination, receiving, canEdit, onEdit, onRunner, onRemov
 	}
 
 	function reconnect(target: Target) {
-		if (!canEdit || target.kind !== "runner" || !hasProblem(target)) return null;
+		if (!canEdit || target.kind !== "crane" || !hasProblem(target)) return null;
 
 		return (
-			<Button size='sm' variant='secondary' onPress={() => onRunner(target)} className='shrink-0'>
+			<Button size='sm' variant='secondary' onPress={() => onCrane(target)} className='shrink-0'>
 				Reconnect
 			</Button>
 		);
@@ -644,9 +644,9 @@ function TargetIdentity({ target, receiving }: { target: Target; receiving: bool
 				)}
 			</span>
 			<span className='text-muted flex min-w-0 items-center gap-1.5 text-xs'>
-				{target.kind === "runner" ? <IconPlugConnected size={14} aria-hidden='true' className='shrink-0' /> : <IconWorld size={14} aria-hidden='true' className='shrink-0' />}
-				{target.kind === "runner" ? (
-					<span className='truncate'>Runner · forwards to localhost on that machine</span>
+				{target.kind === "crane" ? <IconPlugConnected size={14} aria-hidden='true' className='shrink-0' /> : <IconWorld size={14} aria-hidden='true' className='shrink-0' />}
+				{target.kind === "crane" ? (
+					<span className='truncate'>Crane · forwards to localhost on that machine</span>
 				) : (
 					<>
 						<span className='shrink-0'>HTTP ·</span>
@@ -660,14 +660,14 @@ function TargetIdentity({ target, receiving }: { target: Target; receiving: bool
 
 function TargetHealth({ target, inline = false }: { target: Target; inline?: boolean }) {
 	const health = targetHealth(target);
-	const seen = target.runner ? target.runner.lastSeenAt : target.health.lastCheckedAt;
+	const seen = target.crane ? target.crane.lastSeenAt : target.health.lastCheckedAt;
 
 	return (
 		<span className={inline ? "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1" : "flex min-w-0 flex-col items-start gap-1"}>
 			<StatusChip domain={health.domain} status={health.status} dot />
 			{seen && (
 				<span className='text-muted truncate text-xs'>
-					{target.runner ? "Last seen " : "Last check "}
+					{target.crane ? "Last seen " : "Last check "}
 					<RelativeTime value={seen} />
 				</span>
 			)}

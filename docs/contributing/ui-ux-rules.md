@@ -69,7 +69,7 @@ The single most common mistake was large message boxes pushed into the page, whi
 | A reversible action was applied                  | Toast with **Undo**                                             | "Role changed to Admin · Undo"                                         |
 | An action failed                                 | Toast with **Try again**, plus field errors if they apply       | "Couldn't save the rule · Try again"                                   |
 | The resource has an ongoing problem              | One compact alert at the top: problem, cause, fix               | "106 of 107 attempts failed · the app answered HTTP 500 · Open events" |
-| Something needs attention later                  | Notification bell                                               | "Runner disconnected"                                                  |
+| Something needs attention later                  | Notification bell                                               | "Crane disconnected"                                                  |
 
 **Do**
 
@@ -156,7 +156,7 @@ The single most common mistake was large message boxes pushed into the page, whi
 - Create dialogs ask for the name first. The slug is derived from it and shown with an optional "Edit".
 - After creating, open the new resource and show the next step.
 - Save single settings (a switch, an inline role select) immediately, with a toast that offers Undo.
-- Present choices with consequences (HTTP vs Runner, failover vs send to all, replay version) as option cards with a one-line outcome. Default to the safest option.
+- Present choices with consequences (HTTP vs Crane, failover vs send to all, replay version) as option cards with a one-line outcome. Default to the safest option.
 - Show a secret once, with Copy and an "I saved this key" confirmation.
 - Put destructive actions at the bottom of the ⋯ menu, in danger color. Open a confirm dialog that names the object and the consequence ("Deletes Example project and its 1,301 events"). Ask to type the name only for an organization or project.
 - When a delete is blocked, say why and how to fix it.

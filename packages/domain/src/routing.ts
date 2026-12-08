@@ -14,7 +14,7 @@ import { scheduleDispatch } from "./execution-lease.ts";
 export type DecisionTarget = {
 	id: string;
 	name: string;
-	kind: "http" | "runner";
+	kind: "http" | "crane";
 	role: "primary" | "copy" | "target";
 };
 
@@ -29,7 +29,7 @@ export type RoutingDecision = {
 	action: RoutingAction["type"] | "copy";
 	/** `failover` delivers to the first healthy target of `targets`; `fanout` delivers to every target of `targets`. */
 	delivery: "failover" | "fanout";
-	preferKind?: "runner" | "http";
+	preferKind?: "crane" | "http";
 	/** The targets that decide the event; null means every enabled target of the group, in position order, when it runs. */
 	targets: DecisionTarget[] | null;
 	/** Copy targets: each is delivered independently and never changes the event's outcome. */
@@ -49,7 +49,7 @@ export type RoutingContext = {
 type GroupTarget = {
 	id: string;
 	name: string;
-	kind: "http" | "runner";
+	kind: "http" | "crane";
 	position: number;
 	enabled: boolean;
 	healthy: boolean;

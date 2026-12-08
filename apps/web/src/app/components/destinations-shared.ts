@@ -8,13 +8,13 @@ import type { StatusDomain } from "@lib/status";
 
 export type Strategy = "single" | "broadcast";
 
-export type RunnerState = "never_connected" | "connected" | "disconnected" | "delivery_failed";
+export type CraneState = "never_connected" | "connected" | "disconnected" | "delivery_failed";
 
 export type Target = {
 	id: string;
 	groupId: string;
 	name: string;
-	kind: "http" | "runner";
+	kind: "http" | "crane";
 	position: number;
 	enabled: boolean;
 	deliveryUrl: string | null;
@@ -24,7 +24,7 @@ export type Target = {
 	healthIntervalSeconds: number;
 	healthTimeoutMs: number;
 	deliveryTimeoutMs: number;
-	runner?: { hasCredential: boolean; state: RunnerState; lastSeenAt: string | null };
+	crane?: { hasCredential: boolean; state: CraneState; lastSeenAt: string | null };
 	health: {
 		healthy: boolean;
 		lastCheckedAt: string | null;
@@ -64,10 +64,10 @@ export const strategyLabels: Record<
 	},
 };
 
-/** The status chip for a target's health: the Runner connection for Runner targets, the last check for HTTP targets. */
+/** The status chip for a target's health: the Crane connection for Crane targets, the last check for HTTP targets. */
 export function targetHealth(target: Target): { domain: StatusDomain; status: string } {
 	if (!target.enabled) return { domain: "target", status: "disabled" };
-	if (target.runner) return { domain: "runner", status: target.runner.state };
+	if (target.crane) return { domain: "crane", status: target.crane.state };
 	if (!target.health.lastCheckedAt) return { domain: "target", status: "unknown" };
 
 	return { domain: "target", status: target.health.healthy ? "healthy" : "unhealthy" };
@@ -77,13 +77,13 @@ export function targetHealth(target: Target): { domain: StatusDomain; status: st
 export function isHealthy(target: Target) {
 	if (!target.enabled) return false;
 
-	return target.runner ? target.runner.state === "connected" : target.health.healthy;
+	return target.crane ? target.crane.state === "connected" : target.health.healthy;
 }
 
-/** A target that should take events but can't: a dropped Runner or a failing health check. Off and never-checked targets aren't problems. */
+/** A target that should take events but can't: a dropped Crane or a failing health check. Off and never-checked targets aren't problems. */
 export function hasProblem(target: Target) {
 	if (!target.enabled) return false;
-	if (target.runner) return target.runner.state === "disconnected" || target.runner.state === "delivery_failed";
+	if (target.crane) return target.crane.state === "disconnected" || target.crane.state === "delivery_failed";
 
 	return Boolean(target.health.lastCheckedAt) && !target.health.healthy;
 }

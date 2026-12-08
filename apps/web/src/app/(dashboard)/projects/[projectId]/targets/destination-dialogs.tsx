@@ -16,7 +16,7 @@ import { notify } from "@lib/feedback";
 import { parseHeaderLines } from "@lib/header-lines";
 import { describeAction, describeCondition, lowerFirst, type RoutingAction, type RoutingCondition, type RoutingRule } from "@lib/routing";
 
-export const runnerGuideUrl = "https://github.com/payloadbay/payloadbay/blob/master/docs/runner/forwarding-target.md";
+export const craneGuideUrl = "https://github.com/payloadbay/payloadbay/blob/master/docs/crane/forwarding-target.md";
 
 export function failureMessage(cause: unknown, fallback: string) {
 	return cause instanceof Error ? cause.message : fallback;
@@ -173,7 +173,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 	const others = destination.targets.filter((item) => item.id !== target?.id);
 	const currentRank = target ? destination.targets.findIndex((item) => item.id === target.id) + 1 : others.length + 1;
 
-	const [kind, setKind] = useState<"http" | "runner">(target?.kind ?? initialKind ?? "http");
+	const [kind, setKind] = useState<"http" | "crane">(target?.kind ?? initialKind ?? "http");
 	const [name, setName] = useState(target?.name ?? "");
 	const [rank, setRank] = useState(currentRank);
 	const [deliveryUrl, setDeliveryUrl] = useState(target?.deliveryUrl ?? "");
@@ -249,9 +249,9 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 			}
 
 			let token: string | undefined;
-			if (!target && kind === "runner") {
+			if (!target && kind === "crane") {
 				try {
-					token = (await api<{ token: string }>("/targets/" + saved.id + "/runner", { method: "POST" })).token;
+					token = (await api<{ token: string }>("/targets/" + saved.id + "/crane", { method: "POST" })).token;
 				} catch {
 					// The connection steps open without a token and offer to create one.
 				}
@@ -274,7 +274,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 						<OptionCards
 							label='Kind'
 							value={kind}
-							onChange={(next) => setKind(next as "http" | "runner")}
+							onChange={(next) => setKind(next as "http" | "crane")}
 							options={[
 								{
 									id: "http",
@@ -282,8 +282,8 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 									icon: <IconWorld />,
 								},
 								{
-									id: "runner",
-									title: "Runner",
+									id: "crane",
+									title: "Crane",
 									icon: <IconPlugConnected />,
 								},
 							]}
@@ -371,7 +371,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 					)}
 				</Form>
 			</Modal.Body>
-			<DialogFooter form='target-form' busy={busy} submitLabel={target ? "Save target" : kind === "runner" ? "Add and get token" : "Add target"} onCancel={onClose} />
+			<DialogFooter form='target-form' busy={busy} submitLabel={target ? "Save target" : kind === "crane" ? "Add and get token" : "Add target"} onCancel={onClose} />
 		</FormModal>
 	);
 }
@@ -409,10 +409,10 @@ function HeaderField({ label, saved, value, error, onChange, clear, onClear }: H
 	);
 }
 
-// Runner connection
+// Crane connection
 
-/** The start commands from the Runner guide, with this installation's address filled in. */
-function RunnerCommands({ token }: { token?: string }) {
+/** The start commands from the Crane guide, with this installation's address filled in. */
+function CraneCommands({ token }: { token?: string }) {
 	const [origin, setOrigin] = useState("https://payloadbay.example");
 
 	useEffect(() => {
@@ -420,22 +420,22 @@ function RunnerCommands({ token }: { token?: string }) {
 		setOrigin(window.location.origin);
 	}, []);
 
-	const code = ["# point it at your local app", "export PAYLOADBAY_URL=" + origin, "export PAYLOADBAY_RUNNER_TARGET=http://localhost:3000/webhooks", "export PAYLOADBAY_RUNNER_TOKEN=" + (token ? "<token above>" : "<your Runner token>"), "node src/cli.mjs"].join("\n");
+	const code = ["# point it at your local app", "export PAYLOADBAY_URL=" + origin, "export PAYLOADBAY_CRANE_TARGET=http://localhost:3000/webhooks", "export PAYLOADBAY_CRANE_TOKEN=" + (token ? "<token above>" : "<your Crane token>"), "node src/cli.mjs"].join("\n");
 
 	return (
 		<div className='flex min-w-0 flex-col gap-2'>
-			<p className='text-sm font-medium'>Start the Runner</p>
+			<p className='text-sm font-medium'>Start the Crane</p>
 			<CodeBlock code={code} language='shellscript' />
-			<a className='text-accent w-fit text-sm underline' href={runnerGuideUrl} target='_blank' rel='noreferrer'>
-				Runner setup guide
+			<a className='text-accent w-fit text-sm underline' href={craneGuideUrl} target='_blank' rel='noreferrer'>
+				Crane setup guide
 			</a>
 		</div>
 	);
 }
 
-/** Polls the destination until the Runner target connects, then reports it once. */
-function RunnerWaiting({ target }: { target: Target }) {
-	const [connected, setConnected] = useState(target.runner?.state === "connected");
+/** Polls the destination until the Crane target connects, then reports it once. */
+function CraneWaiting({ target }: { target: Target }) {
+	const [connected, setConnected] = useState(target.crane?.state === "connected");
 
 	useEffect(() => {
 		if (connected) return;
@@ -445,9 +445,9 @@ function RunnerWaiting({ target }: { target: Target }) {
 			try {
 				const destination = await api<Destination>("/target-groups/" + target.groupId);
 				const current = destination.targets.find((item) => item.id === target.id);
-				if (active && current?.runner?.state === "connected") {
+				if (active && current?.crane?.state === "connected") {
 					setConnected(true);
-					notify.done("Runner connected", { description: `${target.name} is healthy.` });
+					notify.done("Crane connected", { description: `${target.name} is healthy.` });
 				}
 			} catch {
 				// Keep waiting; the next poll tries again.
@@ -464,45 +464,45 @@ function RunnerWaiting({ target }: { target: Target }) {
 		<Alert status={connected ? "success" : "accent"} role='status'>
 			<Alert.Indicator>{connected ? <IconCircleCheck size={18} aria-hidden='true' /> : <Spinner size='sm' color='current' />}</Alert.Indicator>
 			<Alert.Content>
-				<Alert.Description>{connected ? "Runner connected." : "Waiting for the Runner to connect…"}</Alert.Description>
+				<Alert.Description>{connected ? "Crane connected." : "Waiting for the Crane to connect…"}</Alert.Description>
 			</Alert.Content>
 		</Alert>
 	);
 }
 
-type RunnerTokenDialogProps = {
+type CraneTokenDialogProps = {
 	target: Target;
 	token: string;
 	onClose: () => void;
 };
 
-/** A new Runner token, shown once, with the start commands and a live wait for the first connection. */
-export function RunnerTokenDialog({ target, token, onClose }: RunnerTokenDialogProps) {
+/** A new Crane token, shown once, with the start commands and a live wait for the first connection. */
+export function CraneTokenDialog({ target, token, onClose }: CraneTokenDialogProps) {
 	return (
-		<SecretRevealDialog isOpen title={`Connect ${target.name}`} label='Runner token' secret={token} onClose={onClose}>
-			<RunnerCommands token={token} />
-			<RunnerWaiting target={target} />
+		<SecretRevealDialog isOpen title={`Connect ${target.name}`} label='Crane token' secret={token} onClose={onClose}>
+			<CraneCommands token={token} />
+			<CraneWaiting target={target} />
 		</SecretRevealDialog>
 	);
 }
 
-type RunnerDialogProps = {
+type CraneDialogProps = {
 	target: Target;
 	onClose: () => void;
 	onToken: (token: string) => void;
 	onRevoke: () => void;
 };
 
-/** Connection steps for an existing Runner target: its state, the commands and a new token. */
-export function RunnerDialog({ target, onClose, onToken, onRevoke }: RunnerDialogProps) {
+/** Connection steps for an existing Crane target: its state, the commands and a new token. */
+export function CraneDialog({ target, onClose, onToken, onRevoke }: CraneDialogProps) {
 	const [busy, setBusy] = useState(false);
 
-	const hasCredential = Boolean(target.runner?.hasCredential);
+	const hasCredential = Boolean(target.crane?.hasCredential);
 
 	async function generate() {
 		setBusy(true);
 		try {
-			onToken((await api<{ token: string }>("/targets/" + target.id + "/runner", { method: "POST" })).token);
+			onToken((await api<{ token: string }>("/targets/" + target.id + "/crane", { method: "POST" })).token);
 		} catch (cause) {
 			notify.failed("Couldn't create the token", { description: failureMessage(cause, "Try again."), retry: () => void generate() });
 		} finally {
@@ -511,14 +511,14 @@ export function RunnerDialog({ target, onClose, onToken, onRevoke }: RunnerDialo
 	}
 
 	return (
-		<FormModal title={"Runner for " + target.name} onClose={onClose} busy={busy}>
+		<FormModal title={"Crane for " + target.name} onClose={onClose} busy={busy}>
 			<Modal.Body className='flex flex-col gap-4'>
 				<div className='flex flex-wrap items-center gap-2 text-sm'>
 					<span className='text-muted'>Status</span>
-					{hasCredential ? <StatusChip domain='runner' status={target.runner?.state} dot /> : <span>No token yet</span>}
+					{hasCredential ? <StatusChip domain='crane' status={target.crane?.state} dot /> : <span>No token yet</span>}
 				</div>
-				<p className='text-muted text-sm'>{hasCredential ? "A new token disconnects the Runner that uses the current one." : "Create a token to connect a Runner to this target."}</p>
-				<RunnerCommands />
+				<p className='text-muted text-sm'>{hasCredential ? "A new token disconnects the Crane that uses the current one." : "Create a token to connect a Crane to this target."}</p>
+				<CraneCommands />
 				{hasCredential && (
 					<div>
 						<Button variant='danger-soft' size='sm' onPress={onRevoke}>
@@ -675,7 +675,7 @@ type ActionFieldsProps = {
 };
 
 function ActionFields({ destination, action, onChange, withStrategy = false, label }: ActionFieldsProps) {
-	const targets = destination.targets.map((target) => ({ id: target.id, label: target.name + (target.kind === "runner" ? " (Runner)" : "") }));
+	const targets = destination.targets.map((target) => ({ id: target.id, label: target.name + (target.kind === "crane" ? " (Crane)" : "") }));
 	const first = destination.targets[0]?.id ?? "";
 
 	function change(type: string) {
@@ -694,10 +694,10 @@ function ActionFields({ destination, action, onChange, withStrategy = false, lab
 					value={action.preferKind ?? "position"}
 					options={[
 						{ id: "position", label: "By priority only" },
-						{ id: "runner", label: "Runner targets, when connected" },
+						{ id: "crane", label: "Crane targets, when connected" },
 						{ id: "http", label: "HTTP targets" },
 					]}
-					onChange={(next) => onChange({ type: "first_healthy", ...(next === "position" ? {} : { preferKind: next as "runner" | "http" }) })}
+					onChange={(next) => onChange({ type: "first_healthy", ...(next === "position" ? {} : { preferKind: next as "crane" | "http" }) })}
 				/>
 			)}
 			{action?.type === "target" && <Choice label='Target' value={action.target} options={targets} onChange={(target) => onChange({ type: "target", target })} />}

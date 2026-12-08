@@ -12,7 +12,7 @@ import { receiveIngress } from "../../packages/domain/src/ingress.ts";
 import { processEventTask } from "../../apps/worker/src/tasks/process-event.ts";
 import { addTarget, createForwardEndpoint, createTargetGroup, getTargetGroup, listTargetGroups, probeDueTargets, removeTarget, updateTargetGroup } from "../../packages/domain/src/forwarding.ts";
 import { broadcastStatus, eventDetails, listEvents } from "../../packages/domain/src/events.ts";
-import { claimRunnerDelivery, completeRunnerDelivery, createTargetRunnerCredential } from "../../packages/domain/src/runner.ts";
+import { claimCraneDelivery, completeCraneDelivery, createTargetCraneCredential } from "../../packages/domain/src/crane.ts";
 import { replayEvent } from "../../packages/domain/src/replay.ts";
 
 const owner = { userId: "fixture-owner" };
@@ -50,7 +50,7 @@ test.afterEach(async () => {
 	await Promise.all(receivers.splice(0).map((close) => close()));
 });
 
-/** The Runner endpoints as the Next routes expose them, over a real HTTP listener. */
+/** The Crane endpoints as the Next routes expose them, over a real HTTP listener. */
 async function core(pool: Pool) {
 	const server: Server = createServer((request, response) => {
 		const chunks: Buffer[] = [];
@@ -58,15 +58,15 @@ async function core(pool: Pool) {
 		request.on("end", async () => {
 			const token = /^Bearer (.+)$/.exec(request.headers.authorization ?? "")?.[1] ?? "";
 			try {
-				if (request.url === "/api/v1/runner/claim") {
-					const delivery = await claimRunnerDelivery(pool, token, key);
+				if (request.url === "/api/v1/crane/claim") {
+					const delivery = await claimCraneDelivery(pool, token, key);
 
 					return void (delivery ? response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(delivery)) : response.writeHead(204).end());
 				}
 
-				const id = /^\/api\/v1\/runner\/deliveries\/([^/]+)\/complete$/.exec(request.url ?? "")?.[1];
+				const id = /^\/api\/v1\/crane\/deliveries\/([^/]+)\/complete$/.exec(request.url ?? "")?.[1];
 				const body = JSON.parse(Buffer.concat(chunks).toString());
-				await completeRunnerDelivery(pool, token, id!, body.leaseToken, body.result);
+				await completeCraneDelivery(pool, token, id!, body.leaseToken, body.result);
 				response.writeHead(204).end();
 			} catch (error) {
 				response.writeHead((error as { status?: number }).status ?? 500).end();
@@ -78,13 +78,13 @@ async function core(pool: Pool) {
 	return { url: "http://127.0.0.1:" + (server.address() as AddressInfo).port, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
 }
 
-/** A Runner that keeps polling and delivers to its local receiver, like the agent's loop. */
-function connectRunner(coreUrl: string, token: string, local: string) {
+/** A Crane that keeps polling and delivers to its local receiver, like the agent's loop. */
+function connectCrane(coreUrl: string, token: string, local: string) {
 	let stopped = false;
 	const loop = (async () => {
 		while (!stopped) {
 			const authorization = "Bearer " + token;
-			const claim = await fetch(coreUrl + "/api/v1/runner/claim", { method: "POST", headers: { authorization } });
+			const claim = await fetch(coreUrl + "/api/v1/crane/claim", { method: "POST", headers: { authorization } });
 			if (claim.status === 200) {
 				const envelope = await claim.json();
 				const response = await fetch(local, {
@@ -94,22 +94,22 @@ function connectRunner(coreUrl: string, token: string, local: string) {
 					redirect: "manual",
 				});
 				const result = { status: response.status, bodyBase64: Buffer.from(await response.arrayBuffer()).toString("base64"), contentType: response.headers.get("content-type") ?? "" };
-				await fetch(coreUrl + "/api/v1/runner/deliveries/" + envelope.id + "/complete", { method: "POST", headers: { authorization, "content-type": "application/json" }, body: JSON.stringify({ leaseToken: envelope.leaseToken, result }) });
+				await fetch(coreUrl + "/api/v1/crane/deliveries/" + envelope.id + "/complete", { method: "POST", headers: { authorization, "content-type": "application/json" }, body: JSON.stringify({ leaseToken: envelope.leaseToken, result }) });
 			}
 
 			await new Promise((resolve) => setTimeout(resolve, 50));
 		}
 	})();
 
-	const runner = {
+	const crane = {
 		async stop() {
 			stopped = true;
 			await loop;
 		},
 	};
-	running.push(runner);
+	running.push(crane);
 
-	return runner;
+	return crane;
 }
 
 const running: { stop(): Promise<void> }[] = [];
@@ -145,7 +145,7 @@ async function fixture(run: (f: Fixture) => Promise<void>, mode?: "single" | "br
 				endpoint,
 			});
 		} finally {
-			await Promise.all(running.splice(0).map((runner) => runner.stop()));
+			await Promise.all(running.splice(0).map((crane) => crane.stop()));
 		}
 	});
 }
@@ -373,24 +373,24 @@ test("BC05 when no target accepts the event it is failed, not partial", async ()
 	await two.close();
 });
 
-test("BC06 Runner and HTTP targets are delivered together; a disconnected Runner waits without blocking the HTTP target", async () => {
+test("BC06 Crane and HTTP targets are delivered together; a disconnected Crane waits without blocking the HTTP target", async () => {
 	const cloud = await application();
 	const laptop = await application();
 	await fixture(async ({ pool, db, config, groupId, endpoint }) => {
 		const server = await core(pool);
 		try {
 			await http(pool, groupId, "cloud", cloud, 1);
-			const runner = await addTarget(pool, owner, key, groupId, { kind: "runner", name: "laptop", position: 2 });
-			const credential = await createTargetRunnerCredential(pool, owner, runner.id);
+			const crane = await addTarget(pool, owner, key, groupId, { kind: "crane", name: "laptop", position: 2 });
+			const credential = await createTargetCraneCredential(pool, owner, crane.id);
 			await probeDueTargets(pool, key);
 			await receive(pool, endpoint.ingressKey, Buffer.from("mixed"));
 
 			const waiting = await process(pool, config);
 			assert.equal(waiting.state, "retry_wait");
-			assert.equal(cloud.state.received.length, 1, "the HTTP target is delivered while the Runner is away");
+			assert.equal(cloud.state.received.length, 1, "the HTTP target is delivered while the Crane is away");
 			assert.deepEqual(await states(db), { cloud: ["delivered", 1, null], laptop: ["pending", 0, null] });
 
-			connectRunner(server.url, credential.token, laptop.base + "/hook");
+			connectCrane(server.url, credential.token, laptop.base + "/hook");
 			await new Promise((resolve) => setTimeout(resolve, 300));
 			await dueNow(pool);
 			const done = await process(pool, config);
@@ -402,7 +402,7 @@ test("BC06 Runner and HTTP targets are delivered together; a disconnected Runner
 				(await db.query("SELECT target_name,target_kind,status_code FROM payloadbay.delivery_attempt ORDER BY started_at")).rows.map((a) => [a.target_name, a.target_kind, a.status_code]),
 				[
 					["cloud", "http", 200],
-					["laptop", "runner", 200],
+					["laptop", "crane", 200],
 				],
 			);
 		} finally {

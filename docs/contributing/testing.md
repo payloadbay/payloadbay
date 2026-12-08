@@ -9,7 +9,7 @@ Every test file is registered in `tests/config/inventory.json` with one owning l
 | `node`        | `bun run test:integration` | Domain, API and worker behaviour against real fixtures   |
 | `executor`    | `bun run test:executor`    | The script executor and its isolation                    |
 | `browser`     | `bun run test:browser`     | End-to-end flows in Chromium against the built app       |
-| `deployment`  | `bun run test:deployment`  | Images, installation and the Runner transport            |
+| `deployment`  | `bun run test:deployment`  | Images, installation and the Crane transport            |
 | `performance` | `bun run test:performance` | Delivery latency, without coverage instrumentation       |
 
 Pass `--collect-coverage` to collect source-mapped coverage. CI merges the coverage of all lanes and requires at least 80% of lines and functions in every source file.

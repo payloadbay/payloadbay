@@ -9,7 +9,7 @@ type SecretRevealDialogProps = {
 	onClose: () => void;
 	/** "Save your API key" */
 	title: string;
-	/** What the secret is: "API key", "Runner token". */
+	/** What the secret is: "API key", "Crane token". */
 	label: string;
 	secret: string;
 	/** Extra content under the value, for example a command that uses it. */
@@ -18,7 +18,7 @@ type SecretRevealDialogProps = {
 
 /** Shows a secret once: the value with Copy. It only closes through "I saved this …", so it can't be dismissed by accident. */
 export function SecretRevealDialog({ isOpen, onClose, title, label, secret, children }: SecretRevealDialogProps) {
-	// "Runner token" → "runner token", but "API key" keeps its capitals.
+	// "Crane token" → "crane token", but "API key" keeps its capitals.
 	const inSentence = label.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase());
 
 	return (

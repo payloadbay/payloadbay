@@ -326,7 +326,7 @@ export const targetGroup = domain.table(
 
 /**
  * One delivery destination of a target group. An HTTP target carries delivery and health URLs and is probed by the
- * prober. A Runner target has no URL: the Runner is the connection, and its health is derived from Runner polling.
+ * prober. A Crane target has no URL: the Crane is the connection, and its health is derived from Crane polling.
  * Headers are encrypted with the instance key.
  */
 export const target = domain.table(
@@ -344,8 +344,8 @@ export const target = domain.table(
 		deliveryHeaders: bytes("delivery_headers"),
 		healthUrl: text("health_url"),
 		healthHeaders: bytes("health_headers"),
-		runnerSeenAt: time("runner_seen_at"),
-		runnerHoldUntil: time("runner_hold_until"),
+		craneSeenAt: time("runner_seen_at"),
+		craneHoldUntil: time("runner_hold_until"),
 		healthIntervalSeconds: integer("health_interval_seconds").notNull().default(15),
 		healthTimeoutMs: integer("health_timeout_ms").notNull().default(5000),
 		deliveryTimeoutMs: integer("delivery_timeout_ms").notNull().default(15000),
@@ -364,8 +364,8 @@ export const target = domain.table(
 		index("target_due_check")
 			.on(t.nextCheckAt)
 			.where(sql`${t.enabled}`),
-		check("target_kind", sql`${t.kind} IN ('http','runner')`),
-		check("target_urls", sql`${t.kind}='runner' OR (${t.deliveryUrl} IS NOT NULL AND ${t.healthUrl} IS NOT NULL)`),
+		check("target_kind", sql`${t.kind} IN ('http','crane')`),
+		check("target_urls", sql`${t.kind}='crane' OR (${t.deliveryUrl} IS NOT NULL AND ${t.healthUrl} IS NOT NULL)`),
 		check("target_interval", sql`${t.healthIntervalSeconds} BETWEEN 2 AND 3600`),
 		check("target_health_timeout", sql`${t.healthTimeoutMs} BETWEEN 200 AND 30000`),
 		check("target_delivery_timeout", sql`${t.deliveryTimeoutMs} BETWEEN 1000 AND 60000`),
@@ -975,8 +975,8 @@ export const organizationSecurity = domain.table("organization_security", {
 	version: integer("version").notNull().default(1),
 });
 
-/** A Runner credential is scoped to exactly one destination or one Runner target. */
-export const runnerCredential = domain.table(
+/** A Crane credential is scoped to exactly one destination or one Crane target. */
+export const craneCredential = domain.table(
 	"runner_credential",
 	{
 		id: id(),
@@ -991,7 +991,7 @@ export const runnerCredential = domain.table(
 	(t) => [check("runner_credential_scope", sql`num_nonnulls(${t.destinationId},${t.targetId})=1`)],
 );
 
-export const runnerDelivery = domain.table(
+export const craneDelivery = domain.table(
 	"runner_delivery",
 	{
 		id: uuid("id")

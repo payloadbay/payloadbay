@@ -4,14 +4,14 @@ import { AppError } from "../../contracts/src/errors.ts";
 import { decryptPrivate } from "./private-crypto.ts";
 import type { Authority } from "./execution-lease.ts";
 import { isBlockedTarget, logBlockedTarget, targetFetch } from "./target-fetch.ts";
-import { runnerPresenceSeconds, sendThroughRunner } from "./runner.ts";
+import { cranePresenceSeconds, sendThroughCrane } from "./crane.ts";
 
 /**
  * A target kind is how one stored request reaches one target and how that target's health is decided. Forwarding
  * walks a group's targets in priority order and knows nothing else about a kind, so a new kind (or a route mode that
  * delivers to several targets) only needs an entry in `targetKinds` and a health rule in `healthSql`.
  */
-export type TargetKindName = "http" | "runner";
+export type TargetKindName = "http" | "crane";
 
 export type TargetRecord = {
 	id: string;
@@ -58,19 +58,19 @@ export type TargetKind = {
 /**
  * SQL boolean for "this target may receive events now", for a `payloadbay.target` row aliased `alias`.
  *
- * An HTTP target is healthy when its last probe passed. A Runner target is healthy while its Runner is connected
+ * An HTTP target is healthy when its last probe passed. A Crane target is healthy while its Crane is connected
  * (it polled within the presence window, or holds an unfinished lease) and the last delivery to it did not fail
  * within the hold period.
  */
 export const healthSql = (alias = "t") =>
-	`(CASE WHEN ${alias}.kind='runner' THEN
- ((COALESCE(${alias}.runner_seen_at>clock_timestamp()-interval '${runnerPresenceSeconds} seconds',false) OR EXISTS(SELECT 1 FROM payloadbay.runner_delivery d WHERE d.target_id=${alias}.id AND d.lease_digest IS NOT NULL AND d.payload IS NOT NULL AND d.expires_at>clock_timestamp()))
+	`(CASE WHEN ${alias}.kind='crane' THEN
+ ((COALESCE(${alias}.runner_seen_at>clock_timestamp()-interval '${cranePresenceSeconds} seconds',false) OR EXISTS(SELECT 1 FROM payloadbay.runner_delivery d WHERE d.target_id=${alias}.id AND d.lease_digest IS NOT NULL AND d.payload IS NOT NULL AND d.expires_at>clock_timestamp()))
  AND (${alias}.runner_hold_until IS NULL OR ${alias}.runner_hold_until<=clock_timestamp()))
  ELSE ${alias}.healthy END)`;
 
-/** Why a Runner target is not healthy, or null. HTTP targets report their own probe error. */
-export const runnerStateSql = (alias = "t") =>
-	`(CASE WHEN ${alias}.kind<>'runner' THEN NULL WHEN ${alias}.runner_seen_at IS NULL THEN 'never_connected'
+/** Why a Crane target is not healthy, or null. HTTP targets report their own probe error. */
+export const craneStateSql = (alias = "t") =>
+	`(CASE WHEN ${alias}.kind<>'crane' THEN NULL WHEN ${alias}.runner_seen_at IS NULL THEN 'never_connected'
  WHEN ${alias}.runner_hold_until>clock_timestamp() THEN 'delivery_failed'
  WHEN NOT ${healthSql(alias)} THEN 'disconnected' ELSE 'connected' END)`;
 
@@ -121,10 +121,10 @@ const http: TargetKind = {
 	async succeeded() {},
 };
 
-const runner: TargetKind = {
+const crane: TargetKind = {
 	async deliver(pool, target, request) {
 		try {
-			const reported = await sendThroughRunner(
+			const reported = await sendThroughCrane(
 				pool,
 				request.authority,
 				{
@@ -141,7 +141,7 @@ const runner: TargetKind = {
 				},
 				{ encryptionKey: request.encryptionKey, timeoutMs: target.delivery_timeout_ms, signal: request.signal },
 			);
-			if ("networkError" in reported) return { networkError: "runner_local_delivery_failed", response: Buffer.alloc(0) };
+			if ("networkError" in reported) return { networkError: "crane_local_delivery_failed", response: Buffer.alloc(0) };
 
 			return { status: reported.status, response: Buffer.from(reported.bodyBase64, "base64") };
 		} catch (error) {
@@ -152,7 +152,7 @@ const runner: TargetKind = {
 	},
 
 	async failed(pool, target, status, error) {
-		// Hold the target out of rotation for its check interval, even if the Runner keeps polling; it rejoins afterwards.
+		// Hold the target out of rotation for its check interval, even if the Crane keeps polling; it rejoins afterwards.
 		await pool.query(
 			`UPDATE payloadbay.target SET last_status=$2,last_error=$3,consecutive_failures=consecutive_failures+1,
  health_changed_at=clock_timestamp(),runner_hold_until=clock_timestamp()+health_interval_seconds*interval '1 second' WHERE id=$1`,
@@ -165,7 +165,7 @@ const runner: TargetKind = {
 	},
 };
 
-export const targetKinds: Record<TargetKindName, TargetKind> = { http, runner };
+export const targetKinds: Record<TargetKindName, TargetKind> = { http, crane };
 
 /** Decrypt a target's stored delivery headers, if it has any. */
 export function storedDeliveryHeaders(target: Pick<TargetRecord, "delivery_headers">, encryptionKey: string) {

@@ -31,11 +31,11 @@ This directory is the single source of truth for Payload Bay documentation. The 
 - [Request protection](request-protection.md)
 - [Request tools](request-client.md)
 
-## Runner
+## Crane
 
-- [Runner overview](runner/README.md)
-- [Outbound private receiver Runner](runner/outbound-delivery.md)
-- [Runner as a forwarding target](runner/forwarding-target.md)
+- [Crane overview](crane/README.md)
+- [Outbound private receiver Crane](crane/outbound-delivery.md)
+- [Crane as a forwarding target](crane/forwarding-target.md)
 
 ## Releases
 
