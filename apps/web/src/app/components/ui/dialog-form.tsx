@@ -94,13 +94,22 @@ function CreateScopeContent({ scope, onClose, onCreate, parents, parentLabel = "
 	const [slug, setSlug] = useState("");
 	const [editingSlug, setEditingSlug] = useState(false);
 	const [nameError, setNameError] = useState("");
+	const [slugError, setSlugError] = useState("");
 
 	const formId = "create-" + scope;
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
+		if (busy) return;
 		if (!name.trim()) {
 			setNameError(`Enter a name for the ${scope}.`);
+
+			return;
+		}
+
+		if (!slug) {
+			setSlugError("Enter a URL slug.");
+			setEditingSlug(true);
 
 			return;
 		}
@@ -150,7 +159,10 @@ function CreateScopeContent({ scope, onClose, onCreate, parents, parentLabel = "
 						onChange={(next) => {
 							setName(next);
 							setNameError("");
-							if (!editingSlug) setSlug(slugify(next));
+							if (!editingSlug) {
+								setSlug(slugify(next));
+								setSlugError("");
+							}
 						}}
 						maxLength={100}
 					>
@@ -159,10 +171,19 @@ function CreateScopeContent({ scope, onClose, onCreate, parents, parentLabel = "
 						<FieldError>{nameError}</FieldError>
 					</TextField>
 					{editingSlug ? (
-						<TextField value={slug} onChange={setSlug} pattern='[a-z0-9][a-z0-9-]*' maxLength={63}>
+						<TextField
+							value={slug}
+							isInvalid={Boolean(slugError)}
+							onChange={(next) => {
+								setSlug(next);
+								setSlugError("");
+							}}
+							pattern='[a-z0-9][a-z0-9-]*'
+							maxLength={63}
+						>
 							<Label>URL slug</Label>
 							<Input variant='secondary' className='font-mono' />
-							<FieldError>Use lowercase letters, numbers and hyphens.</FieldError>
+							<FieldError>{slugError || "Use lowercase letters, numbers and hyphens."}</FieldError>
 						</TextField>
 					) : (
 						<p className='text-muted flex min-w-0 items-center gap-1 text-xs'>

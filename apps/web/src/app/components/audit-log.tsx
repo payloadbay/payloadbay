@@ -169,7 +169,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 	if (!authorized)
 		return (
 			<Page title='Audit log'>
-				<NoAccessState title='Audit access is restricted' description='Ask an owner or admin for permission to read audit history.' />
+				<NoAccessState title='Audit access is restricted' />
 			</Page>
 		);
 

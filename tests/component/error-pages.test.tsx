@@ -1,0 +1,113 @@
+import { afterEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { AppRouterContext, type AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { cleanup, render, act } from "../helpers/component.ts";
+import RouteError from "../../apps/web/src/app/error";
+import GlobalError from "../../apps/web/src/app/global-error";
+import NotFound from "../../apps/web/src/app/not-found";
+import Loading from "../../apps/web/src/app/loading";
+import { StaleAlert, deliveryHealth } from "@components/overview-widgets";
+import { scopeHref } from "@components/scoped-settings";
+import { EventDetail } from "@components/events/event-detail";
+import { DashboardContext, type DashboardState } from "@components/shell/dashboard-context";
+
+afterEach(cleanup);
+
+test("route error page shows a focused title and retries through reset", async () => {
+	let resets = 0;
+	const { container } = await render(<RouteError error={new Error("boom")} reset={() => resets++} />);
+	const heading = container.querySelector("h3");
+	assert.equal(heading?.textContent, "Something went wrong");
+	assert.equal(document.activeElement, heading);
+	assert.equal(container.querySelectorAll("p").length, 0);
+	const button = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === "Try again");
+	assert.ok(button);
+	await act(async () => button.click());
+	assert.equal(resets, 1);
+});
+
+test("global error page renders its own document shell with a retry", async () => {
+	let resets = 0;
+	const { container } = await render(<GlobalError error={new Error("boom")} reset={() => resets++} />);
+	const button = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === "Try again");
+	assert.ok(button);
+	await act(async () => button.click());
+	assert.equal(resets, 1);
+});
+
+test("not-found page shows a focused title and a link back", async () => {
+	const { container } = await render(<NotFound />);
+	const heading = container.querySelector("h3");
+	assert.equal(heading?.textContent, "Page not found");
+	assert.equal(document.activeElement, heading);
+	assert.equal(container.querySelector("a")?.getAttribute("href"), "/");
+	assert.equal(container.querySelectorAll("p").length, 0);
+});
+
+test("loading page announces its status", async () => {
+	const { container } = await render(<Loading />);
+	assert.equal(container.querySelector("[role='status']")?.textContent?.includes("Loading"), true);
+});
+
+test("the failed-events alert needs a ratio as well as a count", () => {
+	assert.equal(deliveryHealth({ events: 200000, eventsNeedingAttention: 20 }), null);
+	assert.equal(deliveryHealth({ events: 1000, eventsNeedingAttention: 20 })?.title, "Many events failed");
+	assert.equal(deliveryHealth({ events: 100, eventsNeedingAttention: 6 })?.title, "Some events failed");
+	assert.equal(deliveryHealth({ events: 100, eventsNeedingAttention: 60 })?.title, "Most events failed");
+	assert.equal(deliveryHealth({ events: 0, eventsNeedingAttention: 0 }), null);
+});
+
+test("the stale alert separates a failed refresh from paused live updates", async () => {
+	const { container } = await render(
+		<>
+			<StaleAlert updatedAt={null} liveStatus='connected' onReconnect={() => undefined} />
+			<StaleAlert updatedAt={null} liveStatus='reconnecting' onReconnect={() => undefined} />
+		</>,
+	);
+	const text = container.textContent ?? "";
+	assert.match(text, /Couldn't refresh/);
+	assert.match(text, /Try again/);
+	assert.match(text, /Live updates paused/);
+	assert.match(text, /Reconnect now/);
+});
+
+test("the instance scope links to a page that exists", () => {
+	assert.equal(scopeHref("instance", "x"), "/organizations");
+});
+
+test("a 403 on an event shows no access, not not-found", async () => {
+	const original = globalThis.fetch;
+	globalThis.fetch = (async () => new Response(JSON.stringify({ error: { code: "forbidden", message: "Forbidden" } }), { status: 403, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
+	const dashboard = {
+		projects: [],
+		organizations: [],
+		workspaces: [],
+		me: {},
+		reload: async () => undefined,
+		fail: () => undefined,
+	} as unknown as DashboardState;
+	const router = {
+		push: () => undefined,
+		replace: () => undefined,
+		back: () => undefined,
+		forward: () => undefined,
+		refresh: () => undefined,
+		prefetch: () => undefined,
+	} as unknown as AppRouterInstance;
+	try {
+		const { container } = await render(
+			<AppRouterContext.Provider value={router}>
+				<DashboardContext.Provider value={dashboard}>
+					<EventDetail eventId='e1' stage='ingress' position={null} onStageChange={() => undefined} backHref='/events' revision={0} onGone={() => undefined} onReplayed={() => undefined} />
+				</DashboardContext.Provider>
+			</AppRouterContext.Provider>,
+		);
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+		const text = container.textContent ?? "";
+		assert.match(text, /No access to this event/);
+		assert.doesNotMatch(text, /not found|deleted/i);
+		assert.equal(container.querySelector("a")?.getAttribute("href"), "/events");
+	} finally {
+		globalThis.fetch = original;
+	}
+});

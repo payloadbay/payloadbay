@@ -622,7 +622,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 								<Modal.Body className='flex flex-col gap-4'>
 									<TextField value={name} onChange={(next) => (setName(next), setNameError(""))} isDisabled={busy || Boolean(creating?.rebind)} isInvalid={Boolean(nameError)}>
 										<Label>Secret key</Label>
-										<Input variant='secondary' className='font-mono' autoComplete='off' data-1p-ignore='true' data-lpignore='true' data-bwignore='true' spellCheck={false} placeholder='CREEM_API_KEY' />
+										<Input variant='secondary' className='font-mono' autoComplete='off' data-1p-ignore='true' data-lpignore='true' data-bwignore='true' spellCheck={false} placeholder='API_KEY' />
 										<p className={nameError ? "text-danger min-h-4 text-xs" : "text-muted min-h-4 truncate text-xs"}>{nameError || (name.trim() ? `Read as ctx.secrets.${name.trim()}` : "")}</p>
 									</TextField>
 									<TextField type={showValue ? "text" : "password"} value={value} onChange={(next) => (setValue(next), setValueError(""))} isDisabled={busy} isInvalid={Boolean(valueError)}>

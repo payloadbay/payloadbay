@@ -12,7 +12,7 @@ type RestrictedSectionProps = {
 	title: string;
 	/** The permission that's missing, in words: "Read code". */
 	permission: string;
-	/** Where the permission is granted: "Clipify". */
+	/** Where the permission is granted: "Acme". */
 	scopeName: string | null;
 	/** Hide the "You can still" link to the section the user is on. */
 	hide?: "playground";
@@ -28,7 +28,7 @@ export function RestrictedSection({ title, permission, scopeName, hide, children
 	async function copyLink() {
 		try {
 			await navigator.clipboard.writeText(location.href);
-			notify.done("Page link copied", { description: "Send it to a project owner or admin with your request." });
+			notify.done("Page link copied");
 		} catch {
 			notify.failed("Couldn't copy the link", { description: "Copy it from the address bar instead." });
 		}
@@ -38,7 +38,7 @@ export function RestrictedSection({ title, permission, scopeName, hide, children
 		<div className='grid min-w-0 items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_336px]'>
 			<NoAccessState
 				title={title}
-				description={`This needs the ${permission} permission${scopeName ? ` in ${scopeName}` : ""}. A project owner or admin can grant it.`}
+				description={`This needs the ${permission} permission${scopeName ? ` in ${scopeName}` : ""}.`}
 				action={
 					<Button variant='secondary' onPress={() => void copyLink()}>
 						<IconLink size={16} aria-hidden='true' />
@@ -51,8 +51,8 @@ export function RestrictedSection({ title, permission, scopeName, hide, children
 					<Card.Title>You can still</Card.Title>
 				</Card.Header>
 				<Card.Content className='flex flex-col gap-1'>
-					{hide !== "playground" && <StillLink href='?section=playground' icon={<IconPlayerPlay size={18} aria-hidden='true' />} title='Send a request in Playground' detail='See how the current version responds' />}
-					<StillLink href='?section=events' icon={<IconActivity size={18} aria-hidden='true' />} title='Inspect events' detail='Results and logs for each event' />
+					{hide !== "playground" && <StillLink href='?section=playground' icon={<IconPlayerPlay size={18} aria-hidden='true' />} title='Send a request in Playground' />}
+					<StillLink href='?section=events' icon={<IconActivity size={18} aria-hidden='true' />} title='Inspect events' />
 					{children}
 				</Card.Content>
 			</Card>
@@ -64,16 +64,14 @@ type StillLinkProps = {
 	href: string;
 	icon: ReactNode;
 	title: string;
-	detail: string;
 };
 
-function StillLink({ href, icon, title, detail }: StillLinkProps) {
+function StillLink({ href, icon, title }: StillLinkProps) {
 	return (
 		<Link href={href} className='hover:bg-surface-secondary -mx-2 flex min-w-0 items-center gap-3 rounded-xl px-2 py-2'>
 			<span className='text-muted shrink-0'>{icon}</span>
 			<span className='flex min-w-0 flex-1 flex-col'>
 				<span className='truncate text-sm font-medium'>{title}</span>
-				<span className='text-muted truncate text-xs'>{detail}</span>
 			</span>
 			<IconChevronRight size={16} aria-hidden='true' className='text-muted shrink-0' />
 		</Link>
