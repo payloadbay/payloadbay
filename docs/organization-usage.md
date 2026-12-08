@@ -25,16 +25,16 @@ checked against. `admission` is `null` without a configured acceptance window;
 otherwise it repeats the window's `from` and `to` and gives `used`, a decimal
 string with the accepted requests counted in that window.
 
-| Metric | Meaning |
-| --- | --- |
-| `ingress.recorded` | A durably recorded incoming request, including rejected or response-only requests |
-| `ingress.accepted` | An accepted request committed with its receipt and execution |
-| `execution.created` | A new logical execution, including a deliberate replay |
-| `execution.replayed` | The replay subset of created executions |
-| `processing.attempt.started` | A successful fenced worker claim |
-| `delivery.attempt.started` | An actual managed HTTP attempt recorded before sending |
-| `execution.succeeded` | An execution committed as successful |
-| `execution.failed` | An execution committed as terminally failed |
+| Metric                       | Meaning                                                                           |
+| ---------------------------- | --------------------------------------------------------------------------------- |
+| `ingress.recorded`           | A durably recorded incoming request, including rejected or response-only requests |
+| `ingress.accepted`           | An accepted request committed with its receipt and execution                      |
+| `execution.created`          | A new logical execution, including a deliberate replay                            |
+| `execution.replayed`         | The replay subset of created executions                                           |
+| `processing.attempt.started` | A successful fenced worker claim                                                  |
+| `delivery.attempt.started`   | An actual managed HTTP attempt recorded before sending                            |
+| `execution.succeeded`        | An execution committed as successful                                              |
+| `execution.failed`           | An execution committed as terminally failed                                       |
 
 Retries do not create another logical execution. A cached successful managed
 operation does not create another HTTP attempt. A recorded attempt cannot prove
@@ -94,22 +94,23 @@ Existing unflagged offers remain eligible without rewriting job IDs, payloads or
 generations. They do not acquire a retroactive fairness guarantee. New offers and
 recovery generations receive organization flags through the same enqueue path.
 
-Managed sends reserve destination capacity before creating their attempt or
-starting HTTP. The current configured destination concurrency applies when the
-same project still owns that destination; the pinned publication value is the
-fallback for retained targets. Custom managed HTTP targets use four slots per
-project and normalized URL. Cached successful operations return without reserving
-another slot or incrementing attempts.
+Managed sends are delivered outside the script, by the worker's delivery lane
+(`PAYLOADBAY_DELIVERY_CONCURRENCY` parallel deliveries per worker, 16 by default,
+shared with forwarding routes). Each delivery reserves destination capacity before
+creating its attempt or starting HTTP. The current configured destination
+concurrency applies when the same project still owns that destination; the pinned
+publication value is the fallback for retained targets. Custom managed HTTP
+targets use four slots per project and normalized URL. A reused operation returns
+its existing delivery without reserving another slot or incrementing attempts.
 
-An open attempt occupies capacity only while its matching execution generation
-has live authority. Completion, retry or expiry frees that authority without
-deleting attempt history. A stale worker cannot release a replacement's slot or
-commit its result. This does not make external HTTP exactly once: a response lost
-in a crash may be sent again, and an already-issued request cannot be withdrawn
-by a database fence.
+An attempt occupies capacity only while its delivery holds a live lease. Success,
+failure or lease expiry frees the slot without deleting attempt history; recovery
+retries a delivery whose worker died mid-send, and a stale worker cannot record a
+result for a delivery recovery took over. This does not make external HTTP exactly
+once: a response lost in a crash may be sent again, and an already-issued request
+cannot be withdrawn by a database fence.
 
-A destination at capacity raises `destination_capacity` before any HTTP attempt;
-the configured script owns how to handle or retry that operation. The script has
-already started, so its actual processing attempt remains recorded. This differs
-from organization pre-claim deferral, which runs no script and consumes no
-processing attempt.
+A destination at capacity does not reach the script: the delivery waits in the
+queue and starts as soon as a slot frees. Forwarding routes run in the same
+delivery lane and are not limited by the organization's processing concurrency,
+because they run no script.

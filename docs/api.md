@@ -25,8 +25,7 @@ creation resource. Organization keys may additionally restrict workspaces. No
 instance-scoped keys can be created; the creation contract excludes that scope
 and the HTTP handler explicitly rejects it.
 
-`POST /api/v1/notifications/{incidentId}/snooze` accepts `minutes` of 15, 60 or
-1440. Snoozing hides that incident from your account inbox until expiry. It does
+`POST /api/v1/notifications/{incidentId}/snooze` accepts `minutes` of 15, 60 or 1440. Snoozing hides that incident from your account inbox until expiry. It does
 not resolve the incident, change another recipient's inbox, suppress email
 subscriptions or mute a later incident. Dismissal remains a separate action.
 
@@ -53,7 +52,8 @@ under that key conflicts. A deliberate replay creates new execution history.
 It does not overwrite the original request or promise exactly-once HTTP effects.
 
 Event status filters repeat the query key, for example
-`state=failed_terminal&state=succeeded`. Usage reads require explicit increasing
+`state=failed_terminal&state=succeeded`. `delivering` selects events whose
+processing script finished while its accepted sends are still being delivered. Usage reads require explicit increasing
 UTC `from`/`to` bounds. The window includes its start and excludes its end.
 Returned counts are decimal strings to retain integer precision.
 
@@ -77,7 +77,6 @@ publication dependencies. The server still enforces them. Successful response
 fields depend on the caller's permissions; the document does not expose internal
 tables as an automatically generated public SDK. Private errors use the shared
 safe envelope and correlation ID.
-
 
 ## Jobs and queues
 
@@ -125,7 +124,6 @@ it does not establish mailbox delivery. Configured `runc`/`runsc` modes are
 reported separately for the app and executor, without claiming host attestation.
 This administrative snapshot is not an end-to-end readiness or delivery test.
 
-
 Publication history supports activation and reversible archival through the same
 version-checked PATCH command. Supply `archived: true` to archive, `false` to
 restore, or omit it to activate. Active and latest versions cannot be archived;
@@ -152,7 +150,7 @@ view. The filter never broadens access through an instance role.
 ## Forwarding to healthy targets
 
 By default (`mode` `single`) a forwarding route delivers each accepted request to
-exactly one currently healthy target, which is either an HTTP target or a [Runner target](runner/forwarding-target.md)
+exactly one currently healthy target, which is either an HTTP target or a [Crane target](crane/forwarding-target.md)
 for a private receiver. It suits an application that runs as several instances at once, such
 as a developer machine behind a tunnel plus preview deployments sharing one
 database, where instances come and go. Forwarding is native: no ingress or
@@ -164,9 +162,9 @@ Configuration uses the `destinations.configure` permission; reading uses
 The dashboard manages the same resources under **Delivery targets** in a project:
 create, edit and delete groups and targets, choose between delivering to the first
 healthy target or to every target, edit the group's routing rules (**Edit routing**:
-conditions, one-target, every-target, random, primary-plus-copy and Runner-first
+conditions, one-target, every-target, random, primary-plus-copy and Crane-first
 actions, and a default), see each target's state, last check and last
-status, and create, replace or revoke a Runner token (shown once, with a copy
+status, and create, replace or revoke a Crane token (shown once, with a copy
 button). A route that forwards to a group is created from **Add ingress route** by
 choosing the group under "Deliver events to"; a group that a route uses lists that
 route. `GET /api/v1/projects/{projectId}/endpoints` and `GET /api/v1/endpoints/{endpointId}`
@@ -177,11 +175,11 @@ carry `forward_group_id` / `forwardGroupId` (and the group name) for such routes
 | `POST /api/v1/projects/{projectId}/target-groups` | Create a group with an optional `maxWaitSeconds` (60 to 2,592,000, default 86,400), `mode` (`single`, the default, or `broadcast`), `routingRules` and `defaultAction` (see [Routing rules](#routing-rules)). |
 | `GET /api/v1/projects/{projectId}/target-groups` | List groups with their targets and health state. |
 | `GET`/`PATCH`/`DELETE /api/v1/target-groups/{groupId}` | Read, rename or change the time limit, `mode`, `routingRules` or `defaultAction` of, and delete a group. A group that a route uses cannot be deleted. |
-| `POST /api/v1/target-groups/{groupId}/targets` | Add a target. `kind` is `http` (the default) or `runner`. |
+| `POST /api/v1/target-groups/{groupId}/targets` | Add a target. `kind` is `http` (the default) or `crane`. |
 | `PATCH`/`DELETE /api/v1/targets/{targetId}` | Change or remove a target. A target's kind cannot change. A target that a routing rule names cannot be removed (`409 target_in_routing`). |
-| `POST`/`DELETE /api/v1/targets/{targetId}/runner` | Create (or rotate) and revoke the credential of a Runner target. The token is returned once. |
-| `GET`/`POST /api/v1/projects/{projectId}/runner-credentials` | List, or create one credential for several Runner targets of the project. See [One Runner for several targets](runner/forwarding-target.md#one-runner-for-several-targets). |
-| `POST /api/v1/runner-credentials/{credentialId}/targets`, `DELETE .../targets/{targetId}`, `DELETE /api/v1/runner-credentials/{credentialId}` | Add or remove targets of a credential without a new token, or revoke it. |
+| `POST`/`DELETE /api/v1/targets/{targetId}/crane` | Create (or rotate) and revoke the credential of a Crane target. The token is returned once. |
+| `GET`/`POST /api/v1/projects/{projectId}/crane-credentials` | List, or create one credential for several Crane targets of the project. See [One Crane for several targets](crane/forwarding-target.md#one-crane-for-several-targets). |
+| `POST /api/v1/crane-credentials/{credentialId}/targets`, `DELETE .../targets/{targetId}`, `DELETE /api/v1/crane-credentials/{credentialId}` | Add or remove targets of a credential without a new token, or revoke it. |
 | `POST /api/v1/projects/{projectId}/forward-endpoints` | Create a route that forwards to a group. The response carries `ingressKey`, the stable ingress URL segment. |
 
 An HTTP target has a `deliveryUrl` (where events are sent), a `healthUrl` (checked with
@@ -191,16 +189,16 @@ authorization header), `position` (priority, lowest first), `healthIntervalSecon
 are encrypted at rest and never returned; responses only say whether headers
 exist. Changing a health check marks the target unhealthy until it passes again.
 
-A Runner target (`"kind": "runner"`) has no health check to configure. It takes
+A Crane target (`"kind": "crane"`) has no health check to configure. It takes
 `name`, `position`, `enabled`, an optional `deliveryUrl` (its local URL, the address
-its Runner sends to as the Runner's host sees it; `null` removes it),
+its Crane sends to as the Crane's host sees it; `null` removes it),
 `deliveryHeaders`, `deliveryTimeoutMs` and `healthIntervalSeconds`, which for this kind is how long the target stays out of
-rotation after a failed delivery. Its health is derived from whether its Runner is
-connected; every target in `GET` responses carries its `kind`, and a Runner target
-adds `runner.state`, `runner.lastSeenAt`, `runner.hasCredential` and
-`runner.credentialId`. Only the status of a Runner target's response is kept, never
+rotation after a failed delivery. Its health is derived from whether its Crane is
+connected; every target in `GET` responses carries its `kind`, and a Crane target
+adds `crane.state`, `crane.lastSeenAt`, `crane.hasCredential` and
+`crane.credentialId`. Only the status of a Crane target's response is kept, never
 its body. See
-[Runner as a forwarding target](runner/forwarding-target.md).
+[Crane as a forwarding target](crane/forwarding-target.md).
 
 **Ingress.** The request body bytes and headers are stored in one transaction
 before the provider receives `200`. Request protection policies still apply first.
@@ -212,11 +210,11 @@ receiving application verifies the provider's signature itself. Payload Bay adds
 `x-payloadbay-attempt`. Delivery is at least once; receivers deduplicate by the
 provider's event id.
 
-| Outcome of a delivery | Result |
-| --- | --- |
-| `2xx` | The event succeeds. |
-| Network error, timeout (for a Runner target: no Runner took the delivery, or it dropped before reporting), `3xx`, `408`, `425`, `429` or `5xx` | The target is marked unhealthy and the next healthy target is tried. |
-| Any other `4xx` | The application refused the event. It fails as `target_rejected_<status>`, the target stays healthy and no other target is tried. |
+| Outcome of a delivery                                                                                                                        | Result                                                                                                                            |
+| -------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `2xx`                                                                                                                                        | The event succeeds.                                                                                                               |
+| Network error, timeout (for a Crane target: no Crane took the delivery, or it dropped before reporting), `3xx`, `408`, `425`, `429` or `5xx` | The target is marked unhealthy and the next healthy target is tried.                                                              |
+| Any other `4xx`                                                                                                                              | The application refused the event. It fails as `target_rejected_<status>`, the target stays healthy and no other target is tried. |
 
 **Waiting.** With no healthy target the event stays queued and is retried every
 two to fifteen seconds without spending the execution attempt limit. It is
@@ -233,19 +231,19 @@ attempt with its target (name, id and `target_kind`), status and time, and
 A group with `"mode": "broadcast"` delivers every accepted request to **every
 enabled target** of the group instead of one, so one provider event can feed, for
 example, a staging receiver, a production receiver and a private receiver behind a
-Runner. HTTP and Runner targets can be mixed. The default `single` mode is
+Crane. HTTP and Crane targets can be mixed. The default `single` mode is
 unchanged.
 
 Each target is its own state machine for the execution, kept in a per-target row
 that is created the first time the execution runs (targets added later do not join
 an execution already started):
 
-| Target state | Meaning |
-| --- | --- |
-| `pending` | Not attempted yet, or waiting for the target to be healthy (an HTTP health check passing, or its Runner connected). |
-| `retry_wait` | An attempt failed; the target is retried after an exponential backoff (1 s, 2 s, 4 s, up to 60 s) and once healthy again. |
-| `delivered` | The target answered `2xx`. It is never sent this execution's event again. |
-| `failed` | Final. `final_reason` is `target_rejected_<status>` (a `4xx` other than `408`, `425` or `429`, never retried), `attempts_exhausted` (the execution's attempt limit, counted per target), `delivery_time_limit` (`maxWaitSeconds` passed) or `target_removed`. |
+| Target state | Meaning                                                                                                                                                                                                                                                       |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pending`    | Not attempted yet, or waiting for the target to be healthy (an HTTP health check passing, or its Crane connected).                                                                                                                                            |
+| `retry_wait` | An attempt failed; the target is retried after an exponential backoff (1 s, 2 s, 4 s, up to 60 s) and once healthy again.                                                                                                                                     |
+| `delivered`  | The target answered `2xx`. It is never sent this execution's event again.                                                                                                                                                                                     |
+| `failed`     | Final. `final_reason` is `target_rejected_<status>` (a `4xx` other than `408`, `425` or `429`, never retried), `attempts_exhausted` (the execution's attempt limit, counted per target), `delivery_time_limit` (`maxWaitSeconds` passed) or `target_removed`. |
 
 Targets are attempted concurrently and retried independently: a failing target
 never causes a target that already succeeded to receive the event again, and it
@@ -253,12 +251,12 @@ does not delay them. While any target is open, the execution waits (as in single
 mode, without spending its processing attempts). The event-level result is
 aggregated from the targets:
 
-| Event status | When |
-| --- | --- |
-| `delivered` | Every target was delivered. The execution is `succeeded`. |
-| `partial` | Some targets were delivered and the rest failed. The execution is `failed_terminal` with reason `partial_delivery`. |
-| `failed` | No target was delivered. The execution is `failed_terminal` with reason `delivery_failed`. |
-| `pending` | At least one target is still open. |
+| Event status | When                                                                                                                |
+| ------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `delivered`  | Every target was delivered. The execution is `succeeded`.                                                           |
+| `partial`    | Some targets were delivered and the rest failed. The execution is `failed_terminal` with reason `partial_delivery`. |
+| `failed`     | No target was delivered. The execution is `failed_terminal` with reason `delivery_failed`.                          |
+| `pending`    | At least one target is still open.                                                                                  |
 
 `GET /api/v1/events/{eventId}` adds `deliveryTargets` (one entry per execution and
 target, with `state`, `attempts`, `last_status`, `last_error` and `final_reason`) and
@@ -292,28 +290,28 @@ the group `version`. A `PATCH` that omits them keeps them.
 
 ```json
 {
-  "routingRules": [
-    {
-      "name": "Preview 42",
-      "when": { "source": "header", "field": "x-preview", "operator": "equals", "value": "42" },
-      "then": { "type": "target", "target": "<target id>" }
-    },
-    {
-      "when": { "source": "body", "field": "pull_request.number", "operator": "exists" },
-      "then": { "type": "primary_copy", "primary": "<production id>", "copies": ["<runner id>"] }
-    }
-  ],
-  "defaultAction": { "type": "first_healthy", "preferKind": "runner" }
+	"routingRules": [
+		{
+			"name": "Preview 42",
+			"when": { "source": "header", "field": "x-preview", "operator": "equals", "value": "42" },
+			"then": { "type": "target", "target": "<target id>" }
+		},
+		{
+			"when": { "source": "body", "field": "pull_request.number", "operator": "exists" },
+			"then": { "type": "primary_copy", "primary": "<production id>", "copies": ["<crane id>"] }
+		}
+	],
+	"defaultAction": { "type": "first_healthy", "preferKind": "crane" }
 }
 ```
 
 **Conditions** (`when`, one per rule):
 
-| `source` | `field` | Meaning |
-| --- | --- | --- |
-| `header` | A header name (case-insensitive). | The request header of the stored event. |
-| `route` | Not used. | The route's slug, the `slug` of the ingress route that received the event. |
-| `body` | A JSON path such as `pull_request.number` or `items[0].id`. | A field of the stored request body, parsed as JSON. A body that is not JSON has no fields. |
+| `source` | `field`                                                     | Meaning                                                                                    |
+| -------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `header` | A header name (case-insensitive).                           | The request header of the stored event.                                                    |
+| `route`  | Not used.                                                   | The route's slug, the `slug` of the ingress route that received the event.                 |
+| `body`   | A JSON path such as `pull_request.number` or `items[0].id`. | A field of the stored request body, parsed as JSON. A body that is not JSON has no fields. |
 
 `operator` is `equals`, `not_equals`, `contains` or `exists` (`exists` takes no
 `value` and is not available for `route`). Comparisons are case-sensitive text
@@ -324,19 +322,19 @@ for it and for JSON `null`.
 
 **Actions** (`then` and `defaultAction`):
 
-| `type` | Effect |
-| --- | --- |
-| `first_healthy` | The first healthy target by `position`, with failover (the `single` behaviour). `preferKind` (`runner` or `http`) tries targets of that kind first, so `"preferKind": "runner"` means "the connected Runner, otherwise the next healthy target". |
-| `target` | Exactly one named target (`target` is its id). The event waits for that target; it never moves to another one. |
-| `all` | Every enabled target, each with its own state and retries (the `broadcast` behaviour). |
-| `random_healthy` | One target picked at random among the healthy enabled targets (optionally only among `targets`, a list of ids). |
-| `primary_copy` | `primary` receives the event like a single target. Each of `copies` (1 to 5 other targets) also receives it as an independent copy. |
+| `type`           | Effect                                                                                                                                                                                                                                        |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `first_healthy`  | The first healthy target by `position`, with failover (the `single` behaviour). `preferKind` (`crane` or `http`) tries targets of that kind first, so `"preferKind": "crane"` means "the connected Crane, otherwise the next healthy target". |
+| `target`         | Exactly one named target (`target` is its id). The event waits for that target; it never moves to another one.                                                                                                                                |
+| `all`            | Every enabled target, each with its own state and retries (the `broadcast` behaviour).                                                                                                                                                        |
+| `random_healthy` | One target picked at random among the healthy enabled targets (optionally only among `targets`, a list of ids).                                                                                                                               |
+| `primary_copy`   | `primary` receives the event like a single target. Each of `copies` (1 to 5 other targets) also receives it as an independent copy.                                                                                                           |
 
-**Prefer a connected Runner.** Targets are tried in `position` order, so a Runner
+**Prefer a connected Crane.** Targets are tried in `position` order, so a Crane
 target with the lowest position is already preferred while it is connected (its
 health is its presence). To say it explicitly, independent of positions, use
-`{ "type": "first_healthy", "preferKind": "runner" }`; in the dashboard this is
-**Try first: Runner targets, when connected** under the group's routing.
+`{ "type": "first_healthy", "preferKind": "crane" }`; in the dashboard this is
+**Try first: Crane targets, when connected** under the group's routing.
 
 **Copies.** A copy is a separate execution of the same event, with its own queue
 entry, delivery attempts, retries and result, labelled `role: "copy"` and sent with
@@ -454,7 +452,6 @@ passkey challenge after each email login. Passkey registration requires HTTPS
 outside local development. It depends on the relying-party hostname and the
 server-side credential record. Disposable previews reset those records on clean
 rebuild, so an authenticator's saved credential cannot sign in after that reset.
-
 
 The dashboard provider catalog matches all 36 built-in providers in the pinned
 Better Auth version. Provider labels are shared with sign-in. Cognito requires

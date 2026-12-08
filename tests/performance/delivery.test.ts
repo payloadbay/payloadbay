@@ -62,7 +62,7 @@ test("PF01 real HTTP ingress and critical delivery meet fixture latency targets 
 				await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
 				const config = { executorUrl: executor.url, executorToken: "fixture-executor-token-32-characters" };
 				const ingress = await compileSource(config, { stage: "ingress", body: 'return ctx.accept({event:{body:ctx.request.body,contentType:ctx.request.contentType},response:{status:202,body:"stored"}});' });
-				const processing = await compileSource(config, { stage: "processing", body: 'const result=await ctx.destinations.send("primary",{operationId:"primary",body:ctx.event.body});return result.ok?ctx.complete():ctx.retry({reason:"receiver unavailable"});' });
+				const processing = await compileSource(config, { stage: "processing", body: 'const result=await ctx.destinations.send("primary",{operationId:"primary",body:ctx.event.body});return result.accepted?ctx.complete():ctx.retry({reason:"receiver unavailable"});' });
 				const bulkProcessing = await compileSource(config, { stage: "processing", body: "await new Promise(resolve=>setTimeout(resolve,100));return ctx.complete();" });
 
 				const revision = async (value: typeof ingress) => (await db.query("INSERT INTO payloadbay.stage_revision(stage,body,body_digest,sdk_version,bundle,bundle_digest,source_map) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id", [value.stage, value.body, value.bodyDigest, value.sdkVersion, value.bundle, value.bundleDigest, JSON.stringify(value.sourceMap)])).rows[0].id;
@@ -103,7 +103,7 @@ test("PF01 real HTTP ingress and critical delivery meet fixture latency targets 
 				env.EXECUTOR_URL = "http://executor:8080";
 				env.SMTP_HOST = "smtp";
 				env.SMTP_PORT = "1025";
-				const keys = ["DATABASE_URL", "PUBLIC_URL", "SMTP_HOST", "SMTP_PORT", "SMTP_FROM", "SMTP_SECURE", "BETTER_AUTH_SECRET", "PAYLOADBAY_ENCRYPTION_KEY", "PAYLOADBAY_BOOTSTRAP_SECRET", "PAYLOADBAY_EXECUTOR_TOKEN", "PAYLOADBAY_BROKER_SECRET", "PAYLOADBAY_DEPLOYMENT_MODE", "EXECUTOR_URL"];
+				const keys = ["DATABASE_URL", "PUBLIC_URL", "SMTP_HOST", "SMTP_PORT", "SMTP_FROM", "SMTP_SECURE", "BETTER_AUTH_SECRET", "PAYLOADBAY_ENCRYPTION_KEY", "PAYLOADBAY_BOOTSTRAP_SECRET", "PAYLOADBAY_EXECUTOR_TOKEN", "PAYLOADBAY_BROKER_SECRET", "PAYLOADBAY_DEPLOYMENT_MODE", "PAYLOADBAY_ALLOW_PRIVATE_TARGETS", "EXECUTOR_URL"];
 				const names = { app: "pab-latency-app-" + suffix, worker: "pab-latency-worker-" + suffix };
 				for (const role of ["app", "worker"] as const) {
 					docker(["run", "--rm", "-d", "--name", names[role], "--network", fixture.network, "--network-alias", role, "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--pids-limit", "128", "--memory", "512m", "--cpus", "1", "--tmpfs", "/tmp:size=67108864,mode=1777", ...(role === "app" ? ["-p", "127.0.0.1::3000"] : []), ...keys.flatMap((name) => ["-e", name + "=" + env[name]]), role === "app" ? appImage : workerImage]);

@@ -55,10 +55,8 @@ test("RX04 executor source HTTP entrypoint enforces auth, contracts and byte-pre
 			response.writeHead(200, { "content-type": "application/json" }).end(
 				JSON.stringify(
 					packWire({
-						ok: true,
-						status: 202,
-						response: "queued",
-						attemptId: body.input.operationId,
+						accepted: true,
+						deliveryId: body.input.operationId,
 					}),
 				),
 			);
@@ -152,7 +150,7 @@ test("RX04 executor source HTTP entrypoint enforces auth, contracts and byte-pre
 			deadlineMs: 5000,
 		});
 		assert.equal(dry.status, 200);
-		assert.equal((await dry.json()).decision.attemptId, "dry-run:one");
+		assert.equal((await dry.json()).decision.deliveryId, "dry-run:one");
 		const managed = await post("/execute", {
 			stage: "processing",
 			bundle: 'export default async function(ctx){return await ctx.destinations.send("fixture",{operationId:"managed-one"});}',
@@ -161,7 +159,7 @@ test("RX04 executor source HTTP entrypoint enforces auth, contracts and byte-pre
 			deadlineMs: 5000,
 		});
 		assert.equal(managed.status, 200);
-		assert.equal((await managed.json()).decision.attemptId, "managed-one");
+		assert.equal((await managed.json()).decision.deliveryId, "managed-one");
 		const rejected = await post("/execute", {
 			stage: "processing",
 			bundle: 'export default async function(ctx){return await ctx.destinations.send("rejected",{operationId:"managed-two"});}',

@@ -326,8 +326,8 @@ export const targetGroup = domain.table(
 
 /**
  * One delivery destination of a target group. An HTTP target carries delivery and health URLs and is probed by the
- * prober. A Runner target may carry a delivery URL, the local address its Runner sends to, and has no health URL: the
- * Runner is the connection, and its health is derived from Runner polling.
+ * prober. A Crane target may carry a delivery URL, the local address its Crane sends to, and has no health URL: the
+ * Crane is the connection, and its health is derived from its Crane's stream.
  * Headers are encrypted with the instance key.
  */
 export const target = domain.table(
@@ -345,8 +345,8 @@ export const target = domain.table(
 		deliveryHeaders: bytes("delivery_headers"),
 		healthUrl: text("health_url"),
 		healthHeaders: bytes("health_headers"),
-		runnerSeenAt: time("runner_seen_at"),
-		runnerHoldUntil: time("runner_hold_until"),
+		craneSeenAt: time("runner_seen_at"),
+		craneHoldUntil: time("runner_hold_until"),
 		healthIntervalSeconds: integer("health_interval_seconds").notNull().default(15),
 		healthTimeoutMs: integer("health_timeout_ms").notNull().default(5000),
 		deliveryTimeoutMs: integer("delivery_timeout_ms").notNull().default(15000),
@@ -365,8 +365,8 @@ export const target = domain.table(
 		index("target_due_check")
 			.on(t.nextCheckAt)
 			.where(sql`${t.enabled}`),
-		check("target_kind", sql`${t.kind} IN ('http','runner')`),
-		check("target_urls", sql`${t.kind}='runner' OR (${t.deliveryUrl} IS NOT NULL AND ${t.healthUrl} IS NOT NULL)`),
+		check("target_kind", sql`${t.kind} IN ('http','crane')`),
+		check("target_urls", sql`${t.kind}='crane' OR (${t.deliveryUrl} IS NOT NULL AND ${t.healthUrl} IS NOT NULL)`),
 		check("target_interval", sql`${t.healthIntervalSeconds} BETWEEN 2 AND 3600`),
 		check("target_health_timeout", sql`${t.healthTimeoutMs} BETWEEN 200 AND 30000`),
 		check("target_delivery_timeout", sql`${t.deliveryTimeoutMs} BETWEEN 1000 AND 60000`),
@@ -609,7 +609,7 @@ export const execution = domain.table(
 		foreignKey({ name: "execution_publication_endpoint", columns: [t.publicationId, t.endpointId], foreignColumns: [publication.id as AnyPgColumn, publication.endpointId as AnyPgColumn] }),
 		unique("execution_id_endpoint").on(t.id, t.endpointId),
 		check("execution_role", sql`${t.role} IN ('primary','copy')`),
-		check("execution_state", sql`${t.state} IN ('queued','running','succeeded','retry_wait','failed_terminal')`),
+		check("execution_state", sql`${t.state} IN ('queued','running','delivering','succeeded','retry_wait','failed_terminal')`),
 		check("execution_generation", sql`${t.dispatchGeneration}>0`),
 		check("execution_max_attempts", sql`${t.maxAttempts} BETWEEN 1 AND 20`),
 		index("execution_recovery").on(t.state, t.dueAt, t.leaseExpiry),
@@ -646,6 +646,12 @@ export const dispatch = domain.table(
 	(t) => [primaryKey({ columns: [t.executionId, t.generation] }), foreignKey({ name: "dispatch_execution_endpoint", columns: [t.executionId, t.endpointId], foreignColumns: [execution.id as AnyPgColumn, execution.endpointId as AnyPgColumn] }), unique("dispatch_job_key").on(t.jobKey), check("dispatch_generation", sql`${t.generation}>0`)],
 );
 
+/**
+ * One logical send of an execution. A processing script's `send()` stores it as a queued delivery and returns at once;
+ * the delivery runs on its own lease (`lease_owner`, `lease_expiry`) and retries on its own schedule (`due_at`), so
+ * the script never waits for the receiver. `payload` holds the encrypted request until the delivery settles.
+ * Forwarding records its per-target sends here too, in `sending` without a lease, under the execution's own lease.
+ */
 export const managedOperation = domain.table(
 	"managed_operation",
 	{
@@ -653,14 +659,37 @@ export const managedOperation = domain.table(
 			.notNull()
 			.references((): AnyPgColumn => execution.id),
 		operationId: text("operation_id").notNull(),
+		deliveryId: uuid("delivery_id").notNull().defaultRandom(),
 		inputDigest: text("input_digest").notNull(),
 		destinationSnapshot: jsonb("destination_snapshot").notNull(),
 		state: text("state").notNull().default("ready"),
 		generation: integer("generation").notNull(),
 		successfulAttemptId: uuid("successful_attempt_id").references((): AnyPgColumn => deliveryAttempt.id),
 		result: jsonb("result"),
+		payload: bytes("payload"),
+		capacityKey: text("capacity_key"),
+		attempts: integer("attempts").notNull().default(0),
+		maxAttempts: integer("max_attempts").notNull().default(5),
+		dueAt: time("due_at").notNull().defaultNow(),
+		claimDeadlineAt: time("claim_deadline_at"),
+		leaseOwner: text("lease_owner"),
+		leaseExpiry: time("lease_expiry"),
+		finalReason: text("final_reason"),
+		createdAt: time("created_at").notNull().defaultNow(),
+		updatedAt: time("updated_at").notNull().defaultNow(),
 	},
-	(t) => [primaryKey({ columns: [t.executionId, t.operationId] }), check("managed_operation_state", sql`${t.state} IN ('ready','sending','succeeded','failed','uncertain')`)],
+	(t) => [
+		primaryKey({ columns: [t.executionId, t.operationId] }),
+		unique("managed_operation_delivery").on(t.deliveryId),
+		check("managed_operation_state", sql`${t.state} IN ('ready','queued','sending','retry_wait','succeeded','failed','uncertain')`),
+		check("managed_operation_attempts", sql`${t.maxAttempts} BETWEEN 1 AND 20`),
+		index("managed_operation_open")
+			.on(t.state, t.dueAt)
+			.where(sql`${t.state} IN ('queued','sending','retry_wait')`),
+		index("managed_operation_capacity")
+			.on(t.capacityKey)
+			.where(sql`${t.state}='sending'`),
+	],
 );
 
 export const deliveryAttempt = domain.table(
@@ -977,11 +1006,11 @@ export const organizationSecurity = domain.table("organization_security", {
 });
 
 /**
- * A Runner credential is scoped to one destination of the managed broker, or to one project whose Runner targets it
+ * A Crane credential is scoped to one destination of the managed broker, or to one project whose Crane targets it
  * reaches through `runner_credential_target`. `target_id` is the legacy single-target scope: the runtime backfill moves
  * it into a binding and clears it, so no current code path reads it.
  */
-export const runnerCredential = domain.table(
+export const craneCredential = domain.table(
 	"runner_credential",
 	{
 		id: id(),
@@ -998,16 +1027,16 @@ export const runnerCredential = domain.table(
 );
 
 /**
- * The Runner targets one active project credential may claim for. A target has at most one binding, so at most one
+ * The Crane targets one active project credential streams for. A target has at most one binding, so at most one
  * active credential; revoking a credential removes its bindings. The project is repeated so a binding can never cross
  * projects: the service checks it against the target's group when the binding is written.
  */
-export const runnerCredentialTarget = domain.table(
+export const craneCredentialTarget = domain.table(
 	"runner_credential_target",
 	{
 		credentialId: uuid("credential_id")
 			.notNull()
-			.references((): AnyPgColumn => runnerCredential.id, { onDelete: "cascade" }),
+			.references((): AnyPgColumn => craneCredential.id, { onDelete: "cascade" }),
 		targetId: uuid("target_id")
 			.notNull()
 			.references((): AnyPgColumn => target.id, { onDelete: "cascade" }),
@@ -1019,7 +1048,7 @@ export const runnerCredentialTarget = domain.table(
 	(t) => [primaryKey({ columns: [t.credentialId, t.targetId] }), unique("runner_credential_target_once").on(t.targetId)],
 );
 
-export const runnerDelivery = domain.table(
+export const craneDelivery = domain.table(
 	"runner_delivery",
 	{
 		id: uuid("id")

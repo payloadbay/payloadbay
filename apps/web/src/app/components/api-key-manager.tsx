@@ -187,7 +187,7 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 			}
 		>
 			{!scope ? (
-				<NoAccessState title='No API key access' description='Ask an owner or admin for permission to manage API keys.' />
+				<NoAccessState title='No API key access' />
 			) : !keys && !tokens.error ? (
 				<ResourceTable label='API keys' rows={[]} getId={(key: KeyRow) => key.id} columns={columns} mobile={() => ({ title: "" })} isLoading />
 			) : !keys ? (

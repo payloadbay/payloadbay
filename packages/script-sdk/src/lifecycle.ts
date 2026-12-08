@@ -45,12 +45,15 @@ export type DestinationClient = {
 	send(target: DestinationTarget, input: DefaultSendInput): Promise<SendResult>;
 } & { [Method in Lowercase<HttpMethod>]: { (input?: DefaultSendInput): Promise<SendResult>; (target: DestinationTarget, input?: DefaultSendInput): Promise<SendResult> } };
 
+/**
+ * A send is accepted, not delivered: Payload Bay stores it and delivers it right after, retrying a failed attempt on
+ * its own. The execution is complete once every accepted send was delivered, and failed if one could not be.
+ */
 export type SendResult = {
-	ok: boolean;
-	status?: number;
-	networkError?: string;
-	attemptId: string;
-	response?: string;
+	accepted: true;
+	/** Identifies the delivery in the event's history. */
+	deliveryId: string;
+	/** True when this operation id was already sent in an earlier run of the script. */
 	reused?: boolean;
 };
 

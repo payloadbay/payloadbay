@@ -2,15 +2,16 @@ import type { Pool } from "pg";
 import { createHash } from "node:crypto";
 import { AppError } from "../../contracts/src/errors.ts";
 import { decryptPrivate } from "./private-crypto.ts";
-import type { Authority } from "./execution-lease.ts";
-import { runnerPresenceSeconds, sendThroughRunner } from "./runner.ts";
+import { assertAuthority, type Authority } from "./execution-lease.ts";
+import { isBlockedTarget, logBlockedTarget, targetFetch } from "./target-fetch.ts";
+import { cranePresenceSeconds, sendThroughCrane } from "./crane.ts";
 
 /**
  * A target kind is how one stored request reaches one target and how that target's health is decided. Forwarding
  * walks a group's targets in priority order and knows nothing else about a kind, so a new kind (or a route mode that
  * delivers to several targets) only needs an entry in `targetKinds` and a health rule in `healthSql`.
  */
-export type TargetKindName = "http" | "runner";
+export type TargetKindName = "http" | "crane";
 
 export type TargetRecord = {
 	id: string;
@@ -38,7 +39,12 @@ export type DeliveryRequest = {
  * What came back from a target, whichever way it travelled. A `status` means the target answered; a `networkError`
  * means the exchange did not complete (it can accompany a status when the response body broke off).
  */
-export type DeliveryOutcome = { status?: number; networkError?: string; response: Buffer };
+export type DeliveryOutcome = {
+	status?: number;
+	networkError?: string;
+	response: Buffer;
+	/** The address policy refused the target. Never stored; it only stops retries. */ blocked?: true;
+};
 
 export type TargetKind = {
 	/** Send the request. Failures to reach the target are an outcome, not an exception. */
@@ -52,19 +58,19 @@ export type TargetKind = {
 /**
  * SQL boolean for "this target may receive events now", for a `payloadbay.target` row aliased `alias`.
  *
- * An HTTP target is healthy when its last probe passed. A Runner target is healthy while its Runner is connected
+ * An HTTP target is healthy when its last probe passed. A Crane target is healthy while its Crane is connected
  * (it polled within the presence window, or holds an unfinished lease) and the last delivery to it did not fail
  * within the hold period.
  */
 export const healthSql = (alias = "t") =>
-	`(CASE WHEN ${alias}.kind='runner' THEN
- ((COALESCE(${alias}.runner_seen_at>clock_timestamp()-interval '${runnerPresenceSeconds} seconds',false) OR EXISTS(SELECT 1 FROM payloadbay.runner_delivery d WHERE d.target_id=${alias}.id AND d.lease_digest IS NOT NULL AND d.payload IS NOT NULL AND d.expires_at>clock_timestamp()))
+	`(CASE WHEN ${alias}.kind='crane' THEN
+ ((COALESCE(${alias}.runner_seen_at>clock_timestamp()-interval '${cranePresenceSeconds} seconds',false) OR EXISTS(SELECT 1 FROM payloadbay.runner_delivery d WHERE d.target_id=${alias}.id AND d.lease_digest IS NOT NULL AND d.payload IS NOT NULL AND d.expires_at>clock_timestamp()))
  AND (${alias}.runner_hold_until IS NULL OR ${alias}.runner_hold_until<=clock_timestamp()))
  ELSE ${alias}.healthy END)`;
 
-/** Why a Runner target is not healthy, or null. HTTP targets report their own probe error. */
-export const runnerStateSql = (alias = "t") =>
-	`(CASE WHEN ${alias}.kind<>'runner' THEN NULL WHEN ${alias}.runner_seen_at IS NULL THEN 'never_connected'
+/** Why a Crane target is not healthy, or null. HTTP targets report their own probe error. */
+export const craneStateSql = (alias = "t") =>
+	`(CASE WHEN ${alias}.kind<>'crane' THEN NULL WHEN ${alias}.runner_seen_at IS NULL THEN 'never_connected'
  WHEN ${alias}.runner_hold_until>clock_timestamp() THEN 'delivery_failed'
  WHEN NOT ${healthSql(alias)} THEN 'disconnected' ELSE 'connected' END)`;
 
@@ -74,11 +80,10 @@ const http: TargetKind = {
 		let status: number | undefined;
 		try {
 			const timeout = AbortSignal.timeout(target.delivery_timeout_ms);
-			const response = await fetch(target.delivery_url!, {
+			const response = await targetFetch(target.delivery_url!, {
 				method: request.method,
 				headers: request.headers,
 				body: request.body,
-				redirect: "manual",
 				signal: request.signal ? AbortSignal.any([request.signal, timeout]) : timeout,
 			});
 			status = response.status;
@@ -89,8 +94,16 @@ const http: TargetKind = {
 					if (size > 1048576) break;
 					chunks.push(Buffer.from(chunk));
 				}
-		} catch {
-			return { status, networkError: request.signal?.aborted ? "delivery_aborted" : "delivery_network_error", response: Buffer.concat(chunks) };
+		} catch (failure) {
+			const blocked = isBlockedTarget(failure);
+			if (blocked) logBlockedTarget(target.delivery_url);
+
+			return {
+				status,
+				networkError: request.signal?.aborted ? "delivery_aborted" : "delivery_network_error",
+				response: Buffer.concat(chunks),
+				...(blocked ? { blocked: true as const } : {}),
+			};
 		}
 
 		return { status, response: Buffer.concat(chunks) };
@@ -108,16 +121,15 @@ const http: TargetKind = {
 	async succeeded() {},
 };
 
-const runner: TargetKind = {
+const crane: TargetKind = {
 	async deliver(pool, target, request) {
 		try {
-			const reported = await sendThroughRunner(
+			const reported = await sendThroughCrane(
 				pool,
-				request.authority,
 				{
 					attemptId: request.attemptId,
 					scope: { targetId: target.id },
-					operationId: request.operationId,
+					fence: (db) => assertAuthority(db, request.authority, true),
 					method: request.method,
 					headers: Object.fromEntries(request.headers),
 					body: request.body,
@@ -128,9 +140,9 @@ const runner: TargetKind = {
 				},
 				{ encryptionKey: request.encryptionKey, timeoutMs: target.delivery_timeout_ms, signal: request.signal },
 			);
-			if ("networkError" in reported) return { networkError: "runner_local_delivery_failed", response: Buffer.alloc(0) };
+			if ("networkError" in reported) return { networkError: "crane_local_delivery_failed", response: Buffer.alloc(0) };
 
-			// Only the status counts. A Runner target's response is never kept, so a target URL cannot be used to read a private service.
+			// Only the status counts. A Crane target's response is never kept, so a target URL cannot be used to read a private service.
 			return { status: reported.status, response: Buffer.alloc(0) };
 		} catch (error) {
 			if (request.signal?.aborted) return { networkError: "delivery_aborted", response: Buffer.alloc(0) };
@@ -140,7 +152,7 @@ const runner: TargetKind = {
 	},
 
 	async failed(pool, target, status, error) {
-		// Hold the target out of rotation for its check interval, even if the Runner keeps polling; it rejoins afterwards.
+		// Hold the target out of rotation for its check interval, even if the Crane keeps polling; it rejoins afterwards.
 		await pool.query(
 			`UPDATE payloadbay.target SET last_status=$2,last_error=$3,consecutive_failures=consecutive_failures+1,
  health_changed_at=clock_timestamp(),runner_hold_until=clock_timestamp()+health_interval_seconds*interval '1 second' WHERE id=$1`,
@@ -153,7 +165,7 @@ const runner: TargetKind = {
 	},
 };
 
-export const targetKinds: Record<TargetKindName, TargetKind> = { http, runner };
+export const targetKinds: Record<TargetKindName, TargetKind> = { http, crane };
 
 /** Decrypt a target's stored delivery headers, if it has any. */
 export function storedDeliveryHeaders(target: Pick<TargetRecord, "delivery_headers">, encryptionKey: string) {

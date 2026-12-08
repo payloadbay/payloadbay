@@ -70,7 +70,7 @@ export default function NotificationChannelsPage() {
 	if (!me.permissions.includes("settings.manage"))
 		return (
 			<Page title='Notification modules'>
-				<NoAccessState title='Notification modules are restricted' description='Ask an instance owner for permission to manage instance settings.' />
+				<NoAccessState title='Notification modules are restricted' />
 			</Page>
 		);
 
@@ -161,7 +161,7 @@ export default function NotificationChannelsPage() {
 						detail: `${channel.kind === "email" ? "Email" : "HTTP"} · ${channel.builtin ? "Built-in" : `v${channel.activeVersion}`} · ${origin(channel)}`,
 						leading: channel.kind === "email" ? <IconMail size={20} aria-hidden='true' className='text-muted' /> : <IconWebhook size={20} aria-hidden='true' className='text-muted' />,
 					})}
-					empty={<EmptyState title='No notification modules yet' description='Add a module to send alerts by email or HTTP.' />}
+					empty={<EmptyState title='No notification modules yet' />}
 				/>
 			)}
 

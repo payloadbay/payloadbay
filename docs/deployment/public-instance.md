@@ -69,3 +69,36 @@ way when someone leaves.
   offer scripts on ordinary Docker to people you do not trust.
 - **Alpha status.** State it to your invitees. Expect rough edges, no uptime
   guarantee, and breaking changes between alpha versions.
+
+## Browser security headers
+
+The web app sets these headers itself, so a reverse proxy does not need to.
+
+- **Every response** (pages and API): `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: strict-origin-when-cross-origin`, a `Permissions-Policy` that
+  turns off camera, microphone, geolocation, payment, USB and similar features,
+  `Cross-Origin-Opener-Policy: same-origin`, `X-Frame-Options: DENY`, and a
+  `Content-Security-Policy` with `frame-ancestors 'none'`, `base-uri 'self'`,
+  `form-action 'self'` and `object-src 'none'`.
+- **`Strict-Transport-Security`** (`max-age=31536000`) only when `PUBLIC_URL` is
+  `https://`. It does not include subdomains and is not a preload entry.
+- **Pages** carry a fuller `Content-Security-Policy` instead, with a per-request
+  script nonce: `default-src 'self'`, same-origin connections, blob workers for
+  the code editor, data and blob images, and the same framing and form rules.
+- **Email preview.** Pages under `/admin/notification-channels` also allow `https:`
+  images, so a previewed notification email can show its remote images. Every
+  other page allows only same-origin, `data:` and `blob:` images.
+- **Ingress URLs** (`/ingress/...`) are not touched; they set their own headers.
+
+Embedding the instance in another site is off. To allow it on purpose, set
+`PAYLOADBAY_FRAME_ANCESTORS` to a space-separated list of `'self'` and origins,
+for example `https://portal.example.com`. Anything else, including `*`, falls back to
+`'none'`. With a list of origins `X-Frame-Options` is omitted, because it cannot
+express one.
+
+Behind a reverse proxy, set each of these headers in one place. The app does not
+look at what the proxy adds: a header the proxy adds again arrives twice. Browsers
+combine repeated `Content-Security-Policy` headers by applying all of them, so a
+proxy that adds `frame-ancestors` still cannot widen the app's policy. If you
+prefer to manage the headers at the proxy, drop the proxy's own copies of the ones
+above rather than adding different values.

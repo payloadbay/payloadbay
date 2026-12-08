@@ -26,7 +26,7 @@ export function useOverviewSnapshot(enabled = true) {
 	const { subscribe, status } = useLiveSubscription();
 	const { data: overview, error, isLoading, isRefreshing, refresh } = useApiResource<OverviewSnapshot>(enabled ? "/overview" : null);
 
-	// When the figures on screen were loaded, for the "Live updates paused" notice.
+	// When the figures on screen were loaded, for the stale-figures notice.
 	const [loaded, setLoaded] = useState<{ data: OverviewSnapshot | undefined; at: Date | null }>({ data: undefined, at: null });
 
 	if (loaded.data !== overview) setLoaded({ data: overview, at: overview ? new Date() : null });
@@ -69,7 +69,7 @@ export function coversAllProjects(projects: ProjectSummary[], inScope: (project:
 
 type Health = { status: "danger" | "warning"; title: string } | null;
 
-/** Danger at ≥ 50 % of events failed or ≥ 20 failed events, warning at ≥ 5 %, nothing otherwise. Counts events, so a delivery that succeeded after retries is not a failure. */
+/** Danger at ≥ 50 % of events failed, or ≥ 20 failed events that are also ≥ 1 % of events; warning at ≥ 5 %; nothing otherwise. Counts events, so a delivery that succeeded after retries is not a failure. */
 export function deliveryHealth(totals: Record<string, number>): Health {
 	const failed = totals.eventsNeedingAttention ?? 0;
 	const events = totals.events ?? 0;
@@ -78,7 +78,7 @@ export function deliveryHealth(totals: Record<string, number>): Health {
 	const ratio = failed / events;
 
 	if (ratio >= 0.5) return { status: "danger", title: "Most events failed" };
-	if (failed >= 20) return { status: "danger", title: "Many events failed" };
+	if (failed >= 20 && ratio >= 0.01) return { status: "danger", title: "Many events failed" };
 	if (ratio >= 0.05) return { status: "warning", title: "Some events failed" };
 
 	return null;
@@ -101,10 +101,12 @@ export function DeliveryAlert({ overview, rulesHref, rulesLabel = "Set up failur
 }
 
 /** Shown while the figures on screen are stale. */
-export function StaleAlert({ updatedAt, onReconnect }: { updatedAt: Date | null; onReconnect: () => void }) {
+export function StaleAlert({ updatedAt, onReconnect, liveStatus = "connected" }: { updatedAt: Date | null; onReconnect: () => void; liveStatus?: "connecting" | "connected" | "reconnecting" }) {
+	const offline = liveStatus !== "connected";
+
 	return (
 		<BentoGrid.Item span={12} className='lg:col-span-full'>
-			<ProblemAlert status='warning' title='Live updates paused' cause={updatedAt ? `Figures are from ${formatTime(updatedAt)}.` : undefined} action={{ label: "Reconnect now", onPress: onReconnect }} />
+			<ProblemAlert status='warning' title={offline ? "Live updates paused" : "Couldn't refresh"} cause={updatedAt ? `Figures are from ${formatTime(updatedAt)}.` : undefined} action={{ label: offline ? "Reconnect now" : "Try again", onPress: onReconnect }} />
 		</BentoGrid.Item>
 	);
 }
@@ -295,7 +297,7 @@ export function RecentExecutions({ rows, description = "Latest processing runs a
 						</>
 					),
 				})}
-				empty={<EmptyState bare title='No executions yet' description='Runs appear here when a route receives a request.' icon={<IconActivity aria-hidden='true' />} />}
+				empty={<EmptyState bare title='No executions yet' icon={<IconActivity aria-hidden='true' />} />}
 			/>
 		</WidgetCard>
 	);

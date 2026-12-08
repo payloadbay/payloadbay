@@ -591,8 +591,8 @@ test("targets reorder with retry, leave rotation with undo and open a connection
 				})
 			).status(),
 		).toBe(200);
-	const runner = await page.request.post("/api/v1/target-groups/" + group.id + "/targets", { headers, data: { kind: "runner", name: "Office laptop", position: 3 } });
-	expect(runner.status()).toBe(200);
+	const crane = await page.request.post("/api/v1/target-groups/" + group.id + "/targets", { headers, data: { kind: "crane", name: "Office laptop", position: 3 } });
+	expect(crane.status()).toBe(200);
 	await page.goto("/projects/" + seed.project.id + "/targets");
 
 	const act = async (subject: string, item: RegExp) => {
@@ -621,7 +621,7 @@ test("targets reorder with retry, leave rotation with undo and open a connection
 	await expect(page.getByText("Backup app is back in rotation")).toBeVisible();
 	await closeToasts(page);
 	await act("Office laptop", /^Connection steps/);
-	await page.getByRole("dialog", { name: "Runner for Office laptop" }).getByRole("button", { name: "Close", exact: true }).first().click();
+	await page.getByRole("dialog", { name: "Crane for Office laptop" }).getByRole("button", { name: "Close", exact: true }).first().click();
 });
 
 test("an event opens from its link and offers copy, download, stages, attempts and replay", async ({ page }) => {
@@ -791,10 +791,10 @@ test("organization and workspace overviews recover, pause live updates and creat
 		await expect(page.getByText("Traffic summary unavailable")).toHaveCount(0);
 		state.failing = true;
 		expect((await page.request.post(route.ingressUrl, { data: "fixture" })).status()).toBeLessThan(500);
-		await expect(page.getByText("Live updates paused")).toBeVisible();
+		await expect(page.getByText("Couldn't refresh")).toBeVisible();
 		state.failing = false;
-		await page.getByRole("button", { name: "Reconnect now", exact: true }).click();
-		await expect(page.getByText("Live updates paused")).toHaveCount(0);
+		await page.getByRole("button", { name: "Try again", exact: true }).click();
+		await expect(page.getByText("Couldn't refresh")).toHaveCount(0);
 		const dialog = page.getByRole("dialog", { name: /^New (project|workspace)$/ });
 		await expect(async () => {
 			await page
@@ -900,10 +900,10 @@ test("a project recovers from a failed 24 hour summary and opens the new route d
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await page.getByRole("button", { name: "New route", exact: true }).click();
 	const newRoute = page.getByRole("dialog", { name: "New route", exact: true });
-	await newRoute.getByRole("textbox", { name: "Name", exact: true }).fill("Stripe payments");
-	await expect(newRoute.getByText("stripe-payments", { exact: true })).toBeVisible();
+	await newRoute.getByRole("textbox", { name: "Name", exact: true }).fill("Payments");
+	await expect(newRoute.getByText("payments", { exact: true })).toBeVisible();
 	await newRoute.getByRole("button", { name: "Edit", exact: true }).click();
-	await expect(newRoute.getByRole("textbox", { name: "URL name", exact: true })).toHaveValue("stripe-payments");
+	await expect(newRoute.getByRole("textbox", { name: "URL name", exact: true })).toHaveValue("payments");
 	await newRoute.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 

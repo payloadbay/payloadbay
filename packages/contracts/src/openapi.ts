@@ -13,7 +13,7 @@ type Operation = {
 	operationId: string;
 	summary: string;
 	tags: string[];
-	security: ({ apiToken: never[] } | { session: never[] } | { runnerToken: never[] })[];
+	security: ({ apiToken: never[] } | { session: never[] } | { craneToken: never[] })[];
 	parameters: {
 		in: string;
 		name: string;
@@ -28,8 +28,8 @@ type Operation = {
 };
 
 const names: Record<string, string> = {
-	runner: "Private delivery Runner",
-	"runner-credentials": "Private delivery Runner",
+	crane: "Private delivery Crane",
+	"crane-credentials": "Private delivery Crane",
 	bootstrap: "Installation setup",
 	changes: "Live updates",
 	"delivery-attempts": "Delivery attempts",
@@ -85,7 +85,7 @@ export function openApiDocument({ includeInternal = false }: { includeInternal?:
 			operationId: method + path.replace(/[^a-zA-Z0-9]+(.)?/g, (_, next: string | undefined) => next?.toUpperCase() ?? ""),
 			summary: apiSummaries[`${method} ${path}`] ?? `${method.toUpperCase()} ${path.slice(7)}`,
 			tags: [label],
-			security: publicOperation ? [] : resource === "runner" ? [{ runnerToken: [] }] : resource === "onboarding" ? [{ session: [] }] : [{ apiToken: [] }, { session: [] }],
+			security: publicOperation ? [] : resource === "crane" ? [{ craneToken: [] }] : resource === "onboarding" ? [{ session: [] }] : [{ apiToken: [] }, { session: [] }],
 			parameters: [...path.matchAll(/\{([^}]+)\}/g)].map((match) => ({
 				in: "path",
 				name: match[1],
@@ -97,7 +97,7 @@ export function openApiDocument({ includeInternal = false }: { includeInternal?:
 				default: { description: "Request rejected with a safe error envelope.", content: { "application/json": { schema: { $ref: "#/components/schemas/Error" } } } },
 			},
 		};
-		if (resource === "runner") operation.responses["204"] = { description: path.endsWith("/claim") ? "No pending delivery for the claimed targets or destination." : "Delivery result recorded." };
+		if (resource === "crane") operation.responses["204"] = { description: path.endsWith("/claim") ? "No pending delivery for this destination." : "Delivery result recorded." };
 		const query = method === "get" ? apiQuerySchemas[path] : undefined;
 		if (query) {
 			const input = z.toJSONSchema(query, { target: "draft-2020-12", io: "input" });
@@ -162,7 +162,7 @@ export function openApiDocument({ includeInternal = false }: { includeInternal?:
 		servers: [{ url: "/" }],
 		components: {
 			securitySchemes: {
-				runnerToken: { type: "http", scheme: "bearer", description: "A revocable Runner credential, scoped to one destination or to a set of Runner targets in one project; session cookies and ordinary API keys are not accepted on Runner claim/complete endpoints." },
+				craneToken: { type: "http", scheme: "bearer", description: "A revocable Crane credential, scoped to one destination or to a set of Crane targets in one project; session cookies and ordinary API keys are not accepted on Crane stream and acknowledgement endpoints." },
 				apiToken: { type: "http", scheme: "bearer", description: "A scoped Payload Bay API token. Permissions are intersected with the current user grants." },
 				session: {
 					type: "apiKey",

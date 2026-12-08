@@ -120,8 +120,58 @@ unless organization onboarding was explicitly selected.
 Destinations are reached from the worker's network. A destination's `localhost`
 refers to the worker container, not the Docker host or another application. Use a
 reachable service DNS name, LAN address or host routing configured by the
-operator. Private destinations are supported; ingress data cannot choose a
-configured destination's URL and redirects remain disabled.
+operator. Ingress data cannot choose a configured destination's URL and redirects
+remain disabled.
+
+The worker delivers outgoing requests and forwarding routes in a lane of its own, apart
+from script processing. `PAYLOADBAY_DELIVERY_CONCURRENCY` (1 to 128, default 16) sets how
+many it sends in parallel per worker process; each destination's own concurrency setting
+still applies. Raise it when receivers are slow and many events arrive at once.
+
+Destination and target URLs, including health checks, must not point at private-network
+addresses (RFC 1918, carrier-grade NAT, loopback, unique-local IPv6) unless
+`PAYLOADBAY_ALLOW_PRIVATE_TARGETS=true` is set. It is off by default in every
+deployment mode, so a URL such as `http://192.168.1.20/hook`, `http://localhost:3000`
+or `http://receiver:8080` is refused when saved and again when a request is sent.
+Link-local and cloud metadata addresses (for example `169.254.169.254`), multicast and
+reserved ranges are refused even with the setting on. Hostnames are resolved when a
+request is sent, every resolved address must pass, the connection uses the address that
+was checked, and proxy environment variables are not used for these requests. Web and
+worker must share the setting. A public address on your own infrastructure is still a
+valid target, so keep internal services off public addresses or behind authentication.
+
+### Reaching private receivers
+
+The [Runner](runner/README.md) is the preferred way to deliver to a private receiver: it
+needs no inbound access and no allowance on the instance.
+
+If the instance itself runs next to a few local applications, list just those with
+`PAYLOADBAY_ALLOWED_TARGET_HOSTS` instead of turning on every private address. It is a
+comma-separated list of host names (exact match, case-insensitive), IP addresses or CIDR
+networks, each with an optional `:port` (no port means any port):
+
+```
+PAYLOADBAY_ALLOWED_TARGET_HOSTS=receiver:8080,billing.internal,192.168.1.0/24:443
+```
+
+- `receiver:8080` is the service name of a container on the same Docker network, port 8080 only.
+- `billing.internal` allows that name on any port; every address it resolves to must be acceptable.
+- `192.168.1.0/24:443` allows any target in that network on port 443. Put IPv6 in brackets, for example `[fd00::/8]:443`.
+
+Listed targets are checked when saved and again when a request is sent, with the same
+resolve-once, check-every-address and pin-the-connection rules. The ranges that are
+refused even with `PAYLOADBAY_ALLOW_PRIVATE_TARGETS=true` (cloud metadata, link-local,
+multicast, reserved, scoped IPv6, SIIT, Teredo and `100::/64`) are refused for listed
+entries too, so a listed name can never resolve into them. Network entries match
+addresses, so a host name that resolves into a listed network is allowed at connect
+time, but saving a single-label or internal-looking name still needs the name itself
+on the list. A malformed entry stops the server from starting and names the entry.
+`PAYLOADBAY_ALLOW_PRIVATE_TARGETS=true` keeps working and allows all private addresses.
+
+Upgrading from an earlier build: destinations and targets that point at private
+addresses stop delivering and show as unreachable. Set
+`PAYLOADBAY_ALLOW_PRIVATE_TARGETS=true` in the environment of web and worker if you
+rely on them, then recreate the stack.
 
 ## Updates and recovery
 

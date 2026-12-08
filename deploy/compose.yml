@@ -1,6 +1,7 @@
 # Operator deployment: published images only, no source build or Docker socket.
 x-runtime: &runtime
   PUBLIC_URL: ${PUBLIC_URL:?Set the public HTTPS URL}
+  PAYLOADBAY_FRAME_ANCESTORS: ${PAYLOADBAY_FRAME_ANCESTORS:-}
   BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?}
   PAYLOADBAY_ENCRYPTION_KEY: ${PAYLOADBAY_ENCRYPTION_KEY:?}
   PAYLOADBAY_BOOTSTRAP_SECRET: ${PAYLOADBAY_BOOTSTRAP_SECRET:?}
@@ -10,6 +11,10 @@ x-runtime: &runtime
   PAYLOADBAY_EXECUTOR_RUNTIME: ${PAYLOADBAY_EXECUTOR_RUNTIME:-runc}
   # Operator stack defaults to self-hosted (the instance owner manages every organization). Set hosted for a multi-customer service.
   PAYLOADBAY_DEPLOYMENT_MODE: ${PAYLOADBAY_DEPLOYMENT_MODE:-self-hosted}
+  # Destinations and targets on private-network addresses are refused unless this is true. Link-local and metadata addresses are always refused.
+  PAYLOADBAY_ALLOW_PRIVATE_TARGETS: ${PAYLOADBAY_ALLOW_PRIVATE_TARGETS:-}
+  # Comma-separated host names, IP addresses or CIDR networks (each with an optional :port) that targets may use even when private. Cloud metadata and link-local addresses stay refused.
+  PAYLOADBAY_ALLOWED_TARGET_HOSTS: ${PAYLOADBAY_ALLOWED_TARGET_HOSTS:-}
   SMTP_HOST: ${SMTP_HOST:?}
   SMTP_PORT: ${SMTP_PORT:-587}
   SMTP_SECURE: ${SMTP_SECURE:-false}

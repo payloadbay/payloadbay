@@ -16,6 +16,7 @@ const entry = (label: string, color: StatusColor, description?: string): StatusE
 export const eventStatus = {
 	queued: entry("Queued", "default"),
 	running: entry("Processing", "accent"),
+	delivering: entry("Delivering", "accent"),
 	pending: entry("Delivering", "accent"),
 	retry_wait: entry("Retry scheduled", "warning"),
 	retry_wait_target: entry("Retry scheduled", "warning"),
@@ -36,6 +37,7 @@ export const eventStatus = {
 export const runStatus = {
 	queued: entry("Queued", "default"),
 	running: entry("Processing", "accent"),
+	delivering: entry("Delivering", "accent"),
 	retry_wait: entry("Retry scheduled", "warning"),
 	succeeded: entry("Completed", "success"),
 	delivered: entry("Delivered", "success"),
@@ -53,8 +55,8 @@ export const jobStatus = {
 	expired: entry("Expired", "warning"),
 } satisfies Record<string, StatusEntry>;
 
-/** A Runner target's connection. */
-export const runnerStatus = {
+/** A Crane target's connection. */
+export const craneStatus = {
 	never_connected: entry("Not connected yet", "default"),
 	connected: entry("Connected", "success"),
 	disconnected: entry("Disconnected", "danger"),
@@ -122,7 +124,7 @@ export const statusDictionary = {
 	event: eventStatus,
 	run: runStatus,
 	job: jobStatus,
-	runner: runnerStatus,
+	crane: craneStatus,
 	target: targetHealth,
 	service: serviceStatus,
 	live: liveStatus,

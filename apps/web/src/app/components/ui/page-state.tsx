@@ -101,7 +101,7 @@ export function ListSkeleton({ label = "Loading…", rows = 4, className = "" }:
 
 export type EmptyStateProps = {
 	title: ReactNode;
-	description: ReactNode;
+	description?: ReactNode;
 	icon?: ReactNode;
 	action?: ReactNode;
 	/** Real next steps under the description: route URLs, a test command, suggestions. */
@@ -111,7 +111,7 @@ export type EmptyStateProps = {
 	className?: string;
 };
 
-/** Nothing to show yet: states what is missing and, when possible, how to create it. */
+/** Nothing to show yet: states what is missing. */
 export function EmptyState({ title, description, icon, action, children, bare = false, className = "" }: EmptyStateProps) {
 	return (
 		<div className={`flex flex-col items-center gap-4 ${bare ? "" : "border-border rounded-2xl border border-dashed py-12"} ${className}`}>
@@ -129,18 +129,21 @@ export type ErrorStateProps = {
 	/** A second way out, for example a link to the event log. */
 	secondaryAction?: ReactNode;
 	size?: PageStateSize;
+	/** Focus the title on mount (full-page states). */
+	focusTitle?: boolean;
 };
 
 /**
  * Failed load with a recovery action. The failure is explained once, here; callers must not
  * also raise a toast for the same load error.
  */
-export function ErrorState({ title, description, onRetry, retryLabel = "Try again", secondaryAction, size = "panel" }: ErrorStateProps) {
+export function ErrorState({ title, description, onRetry, retryLabel = "Try again", secondaryAction, size = "panel", focusTitle }: ErrorStateProps) {
 	return (
 		<div role='alert' className={`flex w-full items-center justify-center ${heights[size]}`}>
 			<ResourceEmptyState
 				title={title}
-				description={description ?? "Check your connection and try again."}
+				description={description}
+				focusTitle={focusTitle}
 				icon={<IconAlertTriangle aria-hidden='true' className='text-danger' />}
 				action={
 					(onRetry || secondaryAction) && (
@@ -161,13 +164,14 @@ export function ErrorState({ title, description, onRetry, retryLabel = "Try agai
 
 export type NoAccessStateProps = {
 	title: ReactNode;
-	description: ReactNode;
+	description?: ReactNode;
+	focusTitle?: boolean;
 	action?: ReactNode;
 };
 
 /** The signed-in user lacks the permission for this page. Not a failure, so no retry. */
-export function NoAccessState({ title, description, action }: NoAccessStateProps) {
-	return <ResourceEmptyState role='alert' className='border-border rounded-xl border border-dashed py-12' title={title} description={description} icon={<IconLock aria-hidden='true' />} action={action} />;
+export function NoAccessState({ title, description, action, focusTitle }: NoAccessStateProps) {
+	return <ResourceEmptyState role='alert' focusTitle={focusTitle} className='border-border rounded-xl border border-dashed py-12' title={title} description={description} icon={<IconLock aria-hidden='true' />} action={action} />;
 }
 
 export type NotFoundStateProps = {
@@ -176,15 +180,18 @@ export type NotFoundStateProps = {
 	/** Where to go instead. */
 	backHref: string;
 	backLabel: string;
+	description?: ReactNode;
+	focusTitle?: boolean;
 };
 
 /** An unknown resource, URL or section. Never a blank page, and no retry: retrying can't help. */
-export function NotFoundState({ title, backHref, backLabel }: NotFoundStateProps) {
+export function NotFoundState({ title, backHref, backLabel, description, focusTitle }: NotFoundStateProps) {
 	return (
 		<div className='flex min-h-[50dvh] w-full items-center justify-center'>
 			<ResourceEmptyState
 				title={title}
-				description='It may have been deleted, or the link is wrong.'
+				description={description}
+				focusTitle={focusTitle}
 				icon={<IconMapPinOff aria-hidden='true' />}
 				action={
 					<Link href={backHref} className='button button--secondary'>

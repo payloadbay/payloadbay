@@ -5,7 +5,8 @@ import { createServer } from "node:net";
 import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync, mkdirSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { build } from "esbuild";
-import { runNodeCoverage } from "./coverage.ts";
+import { beginNodeCoverage, finishNodeCoverage } from "./coverage.ts";
+import { laneLimits, runBounded } from "./bounded.ts";
 import { ensureNextBuild } from "./next-build.ts";
 import { inventory, registry } from "./inventory.ts";
 import { selectAffected, assertNonemptyRun, checkCoverage, testLanes } from "./policy.ts";
@@ -103,8 +104,8 @@ if (process.env.PAB_TEST_SHARD && (!shardMatch || Number(shardMatch[1]) > Number
 const shard = shardMatch ? { index: Number(shardMatch[1]), total: Number(shardMatch[2]) } : undefined;
 if (shard && mode !== "browser" && mode !== "node") throw Error("PAB_TEST_SHARD applies to the browser and node lanes only");
 // Child test processes inherit the run id, label their Docker resources with it and share one executor image.
-// This runner removes whatever the run still holds when it ends. It has no signal handler on purpose:
-// it blocks in spawnSync, so each test process handles SIGINT/SIGTERM itself and `bun run test:clean` sweeps the rest.
+// This runner removes whatever the run still holds when it ends. Lanes run under runBounded, which relays
+// SIGINT/SIGTERM to the test process group; each test process cleans up after itself and `bun run test:clean` sweeps the rest.
 process.env.PAB_TEST_RUN_ID = runId;
 process.on("exit", () => removeRunResources(runId));
 const reports = `test-results/${runId}`;
@@ -120,6 +121,8 @@ for (const lane of lanes) {
 	const env: NodeJS.ProcessEnv & { PAB_TEST_ARTIFACT_DIR: string } = {
 		...process.env,
 		TZ: "UTC",
+		// Test receivers listen on loopback.
+		PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "true",
 		TSX_TSCONFIG_PATH: resolve(lane === "component" ? "tests/config/tsconfig.component.json" : "tests/config/tsconfig.json"),
 		PAB_TEST_ARTIFACT_DIR: `${reports}/${lane}`,
 	};
@@ -192,13 +195,38 @@ for (const lane of lanes) {
 		options = ["--import", "tsx", "scripts/tests/browser.ts", ...selected, ...(grep ? ["--grep", grep] : []), ...(testList ? [`--test-list=${testList}`] : [])];
 	} else {
 		command = "node";
-		options = ["--import", "tsx", "--test", lane === "performance" ? "--test-concurrency=1" : "--test-concurrency=2", "--test-reporter=tap", "--test-reporter-destination=stdout", "--test-reporter=./scripts/tests/duration-reporter.mjs", `--test-reporter-destination=${env.PAB_TEST_ARTIFACT_DIR}/durations.json`, ...(grep ? ["--test-name-pattern", grep] : []), ...laneFiles];
+		options = [
+			"--import",
+			"tsx",
+			"--test",
+			lane === "performance" ? "--test-concurrency=1" : "--test-concurrency=2",
+			"--test-timeout=" + (lane === "node" || lane === "performance" ? 150_000 : 300_000),
+			"--test-reporter=tap",
+			"--test-reporter-destination=stdout",
+			"--test-reporter=./scripts/tests/progress-reporter.mjs",
+			"--test-reporter-destination=stderr",
+			"--test-reporter=./scripts/tests/duration-reporter.mjs",
+			`--test-reporter-destination=${env.PAB_TEST_ARTIFACT_DIR}/durations.json`,
+			...(grep ? ["--test-name-pattern", grep] : []),
+			...laneFiles,
+		];
 	}
 
-	const result = laneCoverage && lane !== "unit" ? runNodeCoverage(options, { directory: `${env.PAB_TEST_ARTIFACT_DIR}/coverage`, env, include: ["apps/**/src/**/*.ts", "apps/**/src/**/*.tsx", "packages/**/src/**/*.ts", "packages/**/src/**/*.tsx", "scripts/**/*.ts"] }) : spawnSync(command, options, { encoding: "utf8", env, maxBuffer: 16 * 1024 * 1024 });
+	// A stuck fixture or test must fail the lane with a message, not sit silent until the CI job limit.
+	const limits = laneLimits(lane);
+	const bounded = { label: `${lane} lane${shard ? ` (shard ${shard.index}/${shard.total})` : ""}`, ...limits };
+	console.log(`[test] ${lane} lane: ${laneFiles.length} file(s), silent limit ${limits.idleMs / 1000} s, total limit ${limits.totalMs / 60_000} min`);
+	let result: Awaited<ReturnType<typeof runBounded>>;
+	if (laneCoverage && lane !== "unit") {
+		const coverageOptions = { directory: `${env.PAB_TEST_ARTIFACT_DIR}/coverage`, env, include: ["apps/**/src/**/*.ts", "apps/**/src/**/*.tsx", "packages/**/src/**/*.ts", "packages/**/src/**/*.tsx", "scripts/**/*.ts"] };
+		const coverageRun = beginNodeCoverage(coverageOptions);
+		try {
+			result = finishNodeCoverage(await runBounded("node", options, { ...bounded, env: coverageRun.env }), coverageOptions, coverageRun.raw);
+		} finally {
+			coverageRun.dispose();
+		}
+	} else result = await runBounded(command, options, { ...bounded, env });
 	writeFileSync(`${env.PAB_TEST_ARTIFACT_DIR}/console.txt`, (result.stdout ?? "") + (result.stderr ?? ""));
-	process.stdout.write(result.stdout ?? "");
-	process.stderr.write(result.stderr ?? "");
 	if (result.error) throw result.error;
 	const report = (result.stdout ?? "") + (result.stderr ?? "");
 	if (result.status !== 0) {

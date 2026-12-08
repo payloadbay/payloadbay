@@ -108,7 +108,7 @@ CREATE OR REPLACE FUNCTION payloadbay.enqueue(identifier text,payload json,run_a
  RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE job_id bigint;
 BEGIN
- IF identifier NOT IN ('process_event','platform_job') THEN RAISE EXCEPTION 'unsupported job type'; END IF;
+ IF identifier NOT IN ('process_event','forward_event','deliver','platform_job') THEN RAISE EXCEPTION 'unsupported job type'; END IF;
  SELECT (graphile_worker.add_job(identifier,payload,NULL,run_at,5,job_key,priority)).id INTO job_id;
  RETURN job_id;
 END $$;
@@ -121,8 +121,9 @@ CREATE OR REPLACE FUNCTION payloadbay.enqueue(identifier text,payload json,run_a
  RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
 DECLARE job_id bigint;job_flags text[];job_organization uuid;
 BEGIN
- IF identifier NOT IN ('process_event','platform_job') THEN RAISE EXCEPTION 'unsupported job type'; END IF;
- job_flags:=CASE WHEN identifier='platform_job' AND priority>=1000 THEN ARRAY['maintenance'] WHEN identifier='platform_job' THEN ARRAY['platform'] WHEN priority<=0 THEN ARRAY['critical'] ELSE ARRAY['bulk'] END;
+ IF identifier NOT IN ('process_event','forward_event','deliver','platform_job') THEN RAISE EXCEPTION 'unsupported job type'; END IF;
+ -- Deliveries and forwarding run in their own wide lane and carry no flags; the organization lanes only see process_event.
+ job_flags:=CASE WHEN identifier IN ('forward_event','deliver') THEN ARRAY[]::text[] WHEN identifier='platform_job' AND priority>=1000 THEN ARRAY['maintenance'] WHEN identifier='platform_job' THEN ARRAY['platform'] WHEN priority<=0 THEN ARRAY['critical'] ELSE ARRAY['bulk'] END;
  IF identifier='process_event' THEN
   SELECT w.organization_id INTO job_organization FROM payloadbay.execution x JOIN payloadbay.endpoint e ON e.id=x.endpoint_id JOIN payloadbay.project p ON p.id=e.project_id JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE x.id=(payload->>'executionId')::uuid;
   IF job_organization IS NOT NULL THEN job_flags:=array_append(job_flags,'organization:'||job_organization::text); END IF;
@@ -307,7 +308,7 @@ END $$;
 DROP TRIGGER IF EXISTS release_ingress_diagnostic_budget ON payloadbay.event;
 CREATE TRIGGER release_ingress_diagnostic_budget AFTER DELETE ON payloadbay.event FOR EACH ROW EXECUTE FUNCTION payloadbay.release_ingress_diagnostic_budget();
 
--- A Runner credential reaches its project's Runner targets through bindings (issue #118). Move each legacy
+-- A Crane credential reaches its project's Crane targets through bindings (issue #118). Move each legacy
 -- single-target credential into its project and one binding, then clear the legacy column so a later run of this
 -- file never restores a binding that was removed since. Revoked legacy credentials get a project and no binding.
 UPDATE payloadbay.runner_credential c SET project_id=g.project_id FROM payloadbay.target t JOIN payloadbay.target_group g ON g.id=t.group_id

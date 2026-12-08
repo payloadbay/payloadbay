@@ -1,9 +1,12 @@
-import type { Pool } from "pg";
+import type { Pool, PoolClient } from "pg";
 import { createHash, randomUUID } from "node:crypto";
 import { recordEndpointUsage } from "./usage.ts";
 import { transaction } from "./db.ts";
-import { sendThroughRunner } from "./runner.ts";
-import { assertAuthority, type Authority } from "./execution-lease.ts";
+import { sendThroughCrane } from "./crane.ts";
+import { appendChange } from "./changes.ts";
+import { encryptPrivate, decryptPrivate } from "./private-crypto.ts";
+import { isBlockedTarget, logBlockedTarget, targetFetch } from "./target-fetch.ts";
+import { assertAuthority, settleExecution, type Authority } from "./execution-lease.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import type { DestinationTarget, SendInput, SendResult } from "../../script-sdk/src/lifecycle.ts";
 
@@ -35,103 +38,191 @@ function canonical(value: unknown): string {
 	return JSON.stringify(value);
 }
 
-export async function managedSend(pool: Pool, authority: Authority, target: DestinationTarget, input: SendInput, options: { timeoutMs?: number; signal?: AbortSignal; encryptionKey?: string } = {}): Promise<SendResult> {
+type Destination = {
+	id: string;
+	name: string;
+	isDefault?: boolean;
+	concurrency?: number;
+	httpConfig: {
+		url: string;
+		method?: string;
+		headers?: Record<string, string>;
+		transport?: "crane";
+	};
+};
+
+/** The request a delivery sends, stored encrypted until the delivery settles: script headers may carry secrets. */
+type StoredRequest = {
+	url: string;
+	method: string;
+	headers: Record<string, string>;
+	bodyBase64: string;
+	transport?: "crane";
+	destinationId: string;
+};
+
+/** A delivery attempt either reached the receiver, was refused by it, or never got a usable answer. */
+export function classifyStatus(status: number | undefined): "delivered" | "rejected" | "target_failure" {
+	if (status === undefined) return "target_failure";
+	if (status >= 200 && status < 300) return "delivered";
+	if (status === 408 || status === 425 || status === 429 || status >= 500 || status < 200 || (status >= 300 && status < 400)) return "target_failure";
+
+	return "rejected";
+}
+
+/** Wait before the next attempt: one second, doubling, at most a minute. */
+export const retryDelayMs = (attempt: number) => Math.min(60000, 1000 * 2 ** Math.max(0, attempt - 1));
+
+/** Queue the delivery job. `claim_deadline_at` lets recovery re-queue a delivery whose job was lost. */
+async function enqueueDelivery(db: PoolClient, deliveryId: string, delayMs = 0) {
+	await db.query("UPDATE payloadbay.managed_operation SET due_at=clock_timestamp()+$2::int*interval '1 millisecond',claim_deadline_at=clock_timestamp()+($2::int+30000)*interval '1 millisecond',updated_at=clock_timestamp() WHERE delivery_id=$1", [deliveryId, delayMs]);
+	await db.query("SELECT payloadbay.enqueue('deliver',$1::json,clock_timestamp()+$2::int*interval '1 millisecond',NULL,0::smallint)", [JSON.stringify({ deliveryId }), delayMs]);
+}
+
+/**
+ * Accept one send of a processing script. The request is stored as a queued delivery and the call returns at once with
+ * the delivery's id; `runDelivery` sends it, retries it and finally decides the execution's outcome. The operation id
+ * keeps a send idempotent across retries of the script: the same id with the same input returns the same delivery.
+ */
+export async function managedSend(pool: Pool, authority: Authority, target: DestinationTarget, input: SendInput, options: { encryptionKey?: string } = {}): Promise<SendResult> {
 	if (typeof input.operationId !== "string" || !input.operationId || input.operationId.length > 128) throw new AppError("invalid_operation", 400, "Provide a stable operation identifier");
 	if (typeof input.body !== "string" && !(input.body instanceof Uint8Array)) throw new AppError("invalid_body", 400, "Provide a string or binary request body");
 	const body = Buffer.from(input.body);
 	if (body.byteLength > 1048576) throw new AppError("body_too_large", 413, "Delivery body exceeds 1 MiB");
-	const prepared = await transaction(pool, async (db) => {
+	if (!options.encryptionKey) throw new AppError("delivery_unavailable", 503, "Delivery is unavailable");
+	const encryptionKey = options.encryptionKey;
+
+	return transaction(pool, async (db) => {
 		const execution = await assertAuthority(db, authority, true);
 		const publication = (await db.query("SELECT destination_snapshot FROM payloadbay.publication WHERE id=$1", [execution.publication_id])).rows[0];
 		if (typeof target !== "string") throw new AppError("invalid_target", 400, "Choose a configured destination");
 
-		const entries = Object.values(publication.destination_snapshot) as {
-			id: string;
-			name: string;
-			isDefault?: boolean;
-			concurrency?: number;
-			httpConfig: {
-				url: string;
-				method?: string;
-				headers?: Record<string, string>;
-				transport?: "runner";
-			};
-		}[];
+		const entries = Object.values(publication.destination_snapshot) as Destination[];
 		const destination = target === "default" ? (entries.find((d) => d.isDefault) ?? entries.find((d) => d.name === "default")) : entries.find((d) => d.id === target || d.name === target);
 		if (!destination) throw new AppError("destination_unavailable", 409, "Destination is not in this publication");
-		const snapshot = destination;
-		const destinationId = destination.id;
-		let capacityLimit = destination.concurrency ?? 4;
 		const url = httpTarget(destination.httpConfig.url);
 		const method = input.method ?? destination.httpConfig.method ?? "POST";
-		const configuredHeaders = destination.httpConfig.headers ?? {};
 		if (!["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"].includes(method)) throw new AppError("invalid_method", 400, "Choose a supported HTTP method");
 		if (["GET", "HEAD"].includes(method) && body.byteLength) throw new AppError("invalid_body", 400, "GET and HEAD requests cannot have a body");
 
-		const headers = new Headers(configuredHeaders);
+		const headers = new Headers(destination.httpConfig.headers ?? {});
 		for (const [key, value] of Object.entries(input.headers ?? {})) headers.set(key, value);
 		const normalized = Object.fromEntries(headers);
 		const digest = createHash("sha256")
 			.update(canonical({ url, method, headers: normalized }))
 			.update(body)
 			.digest("hex");
-		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING", [execution.id, input.operationId, digest, JSON.stringify(snapshot), authority.generation]);
-		const operation = (await db.query("SELECT * FROM payloadbay.managed_operation WHERE execution_id=$1 AND operation_id=$2 FOR UPDATE", [execution.id, input.operationId])).rows[0];
-		if (operation.input_digest !== digest) throw new AppError("operation_input_changed", 409, "Operation identifier was reused with different input");
-		if (operation.state === "succeeded") return { cached: { ...operation.result, reused: true } as SendResult };
-		if (operation.state === "sending" && operation.generation === authority.generation) throw new AppError("operation_busy", 409, "This operation is already being sent");
-		const projectId = (await db.query("SELECT project_id FROM payloadbay.endpoint WHERE id=$1", [execution.endpoint_id])).rows[0].project_id as string;
-		const current = (await db.query("SELECT concurrency FROM payloadbay.destination WHERE id::text=$1 AND project_id=$2", [destinationId, projectId])).rows[0];
-		if (current) capacityLimit = current.concurrency;
+		const existing = (await db.query("SELECT delivery_id,input_digest,state,claim_deadline_at FROM payloadbay.managed_operation WHERE execution_id=$1 AND operation_id=$2 FOR UPDATE", [execution.id, input.operationId])).rows[0];
+		if (existing && existing.input_digest !== digest) throw new AppError("operation_input_changed", 409, "Operation identifier was reused with different input");
+		// A send recorded before deliveries were queued (no claim deadline) that did not succeed is sent again as a delivery.
+		const legacy = existing && existing.claim_deadline_at === null && existing.state !== "succeeded";
+		if (existing && !legacy) return { accepted: true, deliveryId: existing.delivery_id, reused: true };
 
-		if (!Number.isInteger(capacityLimit) || capacityLimit < 1 || capacityLimit > 128) throw new AppError("destination_unavailable", 409, "Destination capacity requires operator attention");
+		const projectId = (await db.query("SELECT project_id FROM payloadbay.endpoint WHERE id=$1", [execution.endpoint_id])).rows[0].project_id as string;
 		const capacityKey =
 			projectId +
 			":" +
 			createHash("sha256")
-				.update("configured:" + destinationId)
+				.update("configured:" + destination.id)
 				.digest("hex");
-		await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["destination-capacity:" + capacityKey]);
-		const occupied = (
-			await db.query(
-				`SELECT count(*)::int AS n FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id
- WHERE a.capacity_key=$1 AND a.ended_at IS NULL AND x.state='running'
- AND x.dispatch_generation=a.generation AND x.lease_expiry>clock_timestamp()`,
-				[capacityKey],
-			)
-		).rows[0].n;
-		if (occupied >= capacityLimit) throw new AppError("destination_capacity", 429, "Destination is at capacity; retry this operation later");
-		const attemptId = randomUUID();
-		await db.query("INSERT INTO payloadbay.delivery_attempt(id,execution_id,operation_id,execution_attempt,generation,capacity_key) VALUES($1,$2,$3,$4,$5,$6)", [attemptId, execution.id, input.operationId, execution.attempt_number, authority.generation, capacityKey]);
-		await recordEndpointUsage(db, execution.endpoint_id, "delivery.attempt.started", attemptId);
-		await db.query("UPDATE payloadbay.managed_operation SET state='sending',generation=$3 WHERE execution_id=$1 AND operation_id=$2", [execution.id, input.operationId, authority.generation]);
-
-		return {
-			attemptId,
-			destinationId,
-			transport: destination.httpConfig.transport,
+		const request: StoredRequest = {
 			url,
 			method,
 			headers: normalized,
+			bodyBase64: body.toString("base64"),
+			destinationId: destination.id,
+			...(destination.httpConfig.transport === "crane" ? { transport: "crane" as const } : {}),
+		};
+		const payload = encryptPrivate(request, encryptionKey);
+		const stored = (
+			await db.query(
+				`INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation,state,payload,capacity_key,max_attempts)
+ VALUES($1,$2,$3,$4,$5,'queued',$6,$7,$8)
+ ON CONFLICT(execution_id,operation_id) DO UPDATE SET state='queued',payload=EXCLUDED.payload,capacity_key=EXCLUDED.capacity_key,generation=EXCLUDED.generation,attempts=0,result=NULL,final_reason=NULL,lease_owner=NULL,lease_expiry=NULL
+ RETURNING delivery_id`,
+				[execution.id, input.operationId, digest, JSON.stringify(destination), authority.generation, payload, capacityKey, execution.max_attempts],
+			)
+		).rows[0];
+		await enqueueDelivery(db, stored.delivery_id);
+
+		return { accepted: true, deliveryId: stored.delivery_id };
+	});
+}
+
+type ClaimedDelivery = {
+	deliveryId: string;
+	executionId: string;
+	operationId: string;
+	endpointId: string;
+	attempt: number;
+	maxAttempts: number;
+	attemptId: string;
+	request: StoredRequest;
+};
+
+/** Take the delivery's lease if it is due and its destination has a free slot; otherwise leave it for a later job. */
+async function claimDelivery(pool: Pool, deliveryId: string, owner: string, leaseMs: number, encryptionKey: string): Promise<ClaimedDelivery | null> {
+	return transaction(pool, async (db) => {
+		const operation = (await db.query("SELECT o.*,x.endpoint_id FROM payloadbay.managed_operation o JOIN payloadbay.execution x ON x.id=o.execution_id WHERE o.delivery_id=$1 FOR UPDATE OF o", [deliveryId])).rows[0];
+		if (!operation || !["queued", "retry_wait"].includes(operation.state) || !operation.payload) return null;
+		if ((await db.query("SELECT $1::timestamptz>clock_timestamp() AS later", [operation.due_at])).rows[0].later) return null;
+
+		// A destination's concurrency setting bounds its parallel deliveries across every worker.
+		const snapshot = operation.destination_snapshot as Destination;
+		const current = (await db.query("SELECT d.concurrency FROM payloadbay.destination d JOIN payloadbay.endpoint e ON e.project_id=d.project_id WHERE d.id::text=$1 AND e.id=$2", [snapshot.id, operation.endpoint_id])).rows[0];
+		const limit = current?.concurrency ?? snapshot.concurrency ?? 4;
+		await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["destination-capacity:" + operation.capacity_key]);
+		const occupied = (await db.query("SELECT count(*)::int AS n FROM payloadbay.managed_operation WHERE capacity_key=$1 AND state='sending' AND lease_expiry>clock_timestamp()", [operation.capacity_key])).rows[0].n;
+		if (occupied >= limit) {
+			await enqueueDelivery(db, deliveryId, 250);
+
+			return null;
+		}
+
+		const attempt = operation.attempts + 1;
+		const attemptId = randomUUID();
+		await db.query("UPDATE payloadbay.managed_operation SET state='sending',attempts=$2,lease_owner=$3,lease_expiry=clock_timestamp()+$4::int*interval '1 millisecond',updated_at=clock_timestamp() WHERE delivery_id=$1", [deliveryId, attempt, owner, leaseMs]);
+		await db.query("INSERT INTO payloadbay.delivery_attempt(id,execution_id,operation_id,execution_attempt,generation,capacity_key) VALUES($1,$2,$3,$4,$5,$6)", [attemptId, operation.execution_id, operation.operation_id, attempt, operation.generation, operation.capacity_key]);
+		await recordEndpointUsage(db, operation.endpoint_id, "delivery.attempt.started", attemptId);
+
+		return {
+			deliveryId,
+			executionId: operation.execution_id,
+			operationId: operation.operation_id,
+			endpointId: operation.endpoint_id,
+			attempt,
+			maxAttempts: operation.max_attempts,
+			attemptId,
+			request: decryptPrivate<StoredRequest>(operation.payload, encryptionKey),
 		};
 	});
-	if (prepared.cached) return prepared.cached;
-	const started = performance.now();
+}
+
+/** Send one claimed request over HTTP or through the destination's Crane. A failure to reach the receiver is an outcome. */
+async function transmit(pool: Pool, claimed: ClaimedDelivery, owner: string, options: { encryptionKey: string; timeoutMs: number; signal?: AbortSignal }) {
+	const { request } = claimed;
+	const body = Buffer.from(request.bodyBase64, "base64");
 	let status: number | undefined;
 	let networkError: string | undefined;
+	let blocked = false;
 	const chunks: Buffer[] = [];
 	try {
-		if (prepared.transport === "runner") {
-			const reported = await sendThroughRunner(
+		if (request.transport === "crane") {
+			const reported = await sendThroughCrane(
 				pool,
-				authority,
 				{
-					attemptId: prepared.attemptId!,
-					scope: { destinationId: prepared.destinationId! },
-					operationId: input.operationId,
-					method: prepared.method!,
-					headers: prepared.headers!,
+					attemptId: claimed.attemptId,
+					scope: { destinationId: request.destinationId },
+					method: request.method,
+					headers: request.headers,
 					body,
+					idempotencyKey: createHash("sha256")
+						.update(claimed.executionId + ":" + claimed.operationId)
+						.digest("hex"),
+					fence: async (db) => {
+						const live = await db.query("SELECT 1 FROM payloadbay.managed_operation WHERE delivery_id=$1 AND lease_owner=$2 AND state='sending' AND lease_expiry>clock_timestamp()", [claimed.deliveryId, owner]);
+						if (!live.rowCount) throw new AppError("stale_delivery", 409, "Delivery lease is no longer active");
+					},
 				},
 				options,
 			);
@@ -141,12 +232,12 @@ export async function managedSend(pool: Pool, authority: Authority, target: Dest
 				chunks.push(Buffer.from(reported.bodyBase64, "base64"));
 			}
 		} else {
-			const response = await fetch(prepared.url!, {
-				method: prepared.method,
-				headers: prepared.headers,
-				body: ["GET", "HEAD"].includes(prepared.method!) ? undefined : body,
-				redirect: "manual",
-				signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(options.timeoutMs ?? 10000)]) : AbortSignal.timeout(options.timeoutMs ?? 10000),
+			const timeout = AbortSignal.timeout(options.timeoutMs);
+			const response = await targetFetch(request.url, {
+				method: request.method,
+				headers: request.headers,
+				body: ["GET", "HEAD"].includes(request.method) ? undefined : body,
+				signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
 			});
 			status = response.status;
 			let size = 0;
@@ -157,23 +248,95 @@ export async function managedSend(pool: Pool, authority: Authority, target: Dest
 					chunks.push(Buffer.from(chunk));
 				}
 		}
-	} catch {
+	} catch (failure) {
+		if (isBlockedTarget(failure)) {
+			blocked = true;
+			logBlockedTarget(request.url);
+		}
+
 		networkError = "delivery_network_error";
 	}
 
-	const responseBody = Buffer.concat(chunks);
-	const result: SendResult = {
-		ok: networkError === undefined && status !== undefined && status >= 200 && status < 300,
-		attemptId: prepared.attemptId!,
-		...(status === undefined ? {} : { status }),
-		...(networkError ? { networkError } : {}),
-		response: responseBody.subarray(0, 65536).toString("utf8"),
+	return {
+		status,
+		networkError,
+		blocked,
+		response: Buffer.concat(chunks),
 	};
-	await transaction(pool, async (db) => {
-		await assertAuthority(db, authority, true);
-		await db.query("UPDATE payloadbay.delivery_attempt SET ended_at=clock_timestamp(),status_code=$2,network_error=$3,response_digest=$4,response_body=$5,duration_ms=$6 WHERE id=$1 AND generation=$7", [result.attemptId, status ?? null, networkError ?? null, createHash("sha256").update(responseBody).digest("hex"), responseBody.subarray(0, 65536), Math.round(performance.now() - started), authority.generation]);
-		await db.query("UPDATE payloadbay.managed_operation SET state=$3,result=$4,successful_attempt_id=$5 WHERE execution_id=$1 AND operation_id=$2 AND generation=$6", [authority.executionId, input.operationId, result.ok ? "succeeded" : "failed", JSON.stringify(result), result.ok ? result.attemptId : null, authority.generation]);
-	});
+}
 
-	return result;
+/**
+ * Run one delivery job: claim the delivery, send it, record the attempt and decide what comes next. A `2xx` delivers;
+ * another `4xx` than 408, 425 and 429 fails for good; anything else is retried with backoff until the attempt limit.
+ * The last delivery of an execution to settle finishes that execution.
+ */
+export async function runDelivery(pool: Pool, deliveryId: string, options: { encryptionKey: string; timeoutMs?: number; signal?: AbortSignal }) {
+	const owner = "delivery-" + randomUUID();
+	const timeoutMs = Math.min(options.timeoutMs ?? 10000, 60000);
+	const claimed = await claimDelivery(pool, deliveryId, owner, timeoutMs + 30000, options.encryptionKey);
+	if (!claimed) return null;
+	const started = performance.now();
+	const sent = await transmit(pool, claimed, owner, { encryptionKey: options.encryptionKey, timeoutMs, signal: options.signal });
+	const outcome = classifyStatus(sent.networkError ? undefined : sent.status);
+	const ok = outcome === "delivered";
+
+	return transaction(pool, async (db) => {
+		await db.query("UPDATE payloadbay.delivery_attempt SET ended_at=clock_timestamp(),status_code=$2,network_error=$3,response_digest=$4,response_body=$5,duration_ms=$6 WHERE id=$1", [claimed.attemptId, sent.status ?? null, sent.networkError ?? null, createHash("sha256").update(sent.response).digest("hex"), sent.response.subarray(0, 65536), Math.round(performance.now() - started)]);
+		const live = (await db.query("SELECT 1 FROM payloadbay.managed_operation WHERE delivery_id=$1 AND lease_owner=$2 AND state='sending' FOR UPDATE", [deliveryId, owner])).rowCount;
+		// Recovery took the delivery over after the lease ran out; the attempt stays recorded, the decision is its.
+		if (!live) return null;
+		const result = JSON.stringify({
+			ok,
+			attemptId: claimed.attemptId,
+			status: sent.status ?? null,
+			networkError: sent.networkError ?? null,
+		});
+		const exhausted = claimed.attempt >= claimed.maxAttempts;
+		const finalReason = ok ? null : outcome === "rejected" ? "target_rejected_" + sent.status : sent.blocked ? "target_unavailable" : exhausted ? "attempts_exhausted" : null;
+		const state = ok ? "succeeded" : finalReason ? "failed" : "retry_wait";
+		await db.query(
+			`UPDATE payloadbay.managed_operation SET state=$2,result=$3::jsonb,successful_attempt_id=$4,final_reason=$5,lease_owner=NULL,lease_expiry=NULL,updated_at=clock_timestamp(),
+ payload=CASE WHEN $2='retry_wait' THEN payload END WHERE delivery_id=$1`,
+			[deliveryId, state, result, ok ? claimed.attemptId : null, finalReason],
+		);
+		if (state === "retry_wait") await enqueueDelivery(db, deliveryId, retryDelayMs(claimed.attempt));
+		else await settleExecution(db, claimed.executionId);
+		const scope = (await db.query("SELECT project_id FROM payloadbay.endpoint WHERE id=$1", [claimed.endpointId])).rows[0];
+		await appendChange(db, { scope: { type: "project", id: scope.project_id }, kind: "execution.changed", resourceId: claimed.executionId });
+
+		return { state, attemptId: claimed.attemptId, status: sent.status ?? null };
+	});
+}
+
+/**
+ * Recovery for deliveries: a lease that ran out (a worker died mid-send) counts as a failed attempt and is retried or
+ * failed; a queued delivery whose job was lost is queued again. At-least-once: the receiver may see a send twice.
+ */
+export async function recoverDeliveries(pool: Pool) {
+	return transaction(pool, async (db) => {
+		const expired = (
+			await db.query(
+				`UPDATE payloadbay.managed_operation SET state=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'retry_wait' END,final_reason=CASE WHEN attempts>=max_attempts THEN 'attempts_exhausted' END,
+ payload=CASE WHEN attempts>=max_attempts THEN NULL ELSE payload END,lease_owner=NULL,lease_expiry=NULL,updated_at=clock_timestamp()
+ WHERE delivery_id IN (SELECT delivery_id FROM payloadbay.managed_operation WHERE state='sending' AND lease_expiry IS NOT NULL AND lease_expiry<=clock_timestamp() ORDER BY lease_expiry LIMIT 100 FOR UPDATE SKIP LOCKED)
+ RETURNING delivery_id,execution_id,operation_id,state,attempts`,
+			)
+		).rows as {
+			delivery_id: string;
+			execution_id: string;
+			operation_id: string;
+			state: string;
+			attempts: number;
+		}[];
+		for (const row of expired) {
+			await db.query("UPDATE payloadbay.delivery_attempt SET ended_at=clock_timestamp(),network_error='delivery_interrupted' WHERE execution_id=$1 AND operation_id=$2 AND ended_at IS NULL", [row.execution_id, row.operation_id]);
+			if (row.state === "retry_wait") await enqueueDelivery(db, row.delivery_id, retryDelayMs(row.attempts));
+			else await settleExecution(db, row.execution_id);
+		}
+
+		const lost = (await db.query("SELECT delivery_id,GREATEST(0,extract(epoch FROM (due_at-clock_timestamp()))*1000)::int AS wait_ms FROM payloadbay.managed_operation WHERE state IN ('queued','retry_wait') AND claim_deadline_at<=clock_timestamp() ORDER BY claim_deadline_at LIMIT 100 FOR UPDATE SKIP LOCKED")).rows as { delivery_id: string; wait_ms: number }[];
+		for (const row of lost) await enqueueDelivery(db, row.delivery_id, row.wait_ms);
+
+		return expired.length + lost.length;
+	});
 }

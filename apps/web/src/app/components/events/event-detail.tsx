@@ -13,7 +13,7 @@ import { cn } from "@lib/cn";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { CopyableValue } from "@components/ui/copyable-value";
-import { ErrorState, ListSkeleton, LoadingState, NotFoundState } from "@components/ui/page-state";
+import { ErrorState, ListSkeleton, LoadingState, NoAccessState } from "@components/ui/page-state";
 import { RelativeTime } from "@components/ui/relative-time";
 import { RowMenu } from "@components/ui/row-menu";
 import { StatusChip } from "@components/ui/status-chip";
@@ -162,7 +162,17 @@ export function EventDetail({ eventId, stage, onStageChange, backHref, position,
 	}, [publications]);
 
 	if (error) {
-		if (error.status === 403) return <NotFoundState title='Event not available' backHref={backHref} backLabel='Back to events' />;
+		if (error.status === 403)
+			return (
+				<NoAccessState
+					title='No access to this event'
+					action={
+						<Link href={backHref} className='button button--secondary'>
+							Back to events
+						</Link>
+					}
+				/>
+			);
 
 		return (
 			<ErrorState
@@ -679,7 +689,7 @@ function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }
 									{latestTargets.map((target, position) => (
 										<li key={target.target_id} className='border-border flex min-w-0 items-center gap-2 rounded-full border py-1 pr-1 pl-2 text-sm'>
 											<span className='bg-default flex size-5 shrink-0 items-center justify-center rounded-full text-xs tabular-nums'>{position + 1}</span>
-											{target.target_kind === "runner" ? <IconTerminal2 size={16} aria-label='Runner' /> : <IconWorld size={16} aria-label='HTTP' />}
+											{target.target_kind === "crane" ? <IconTerminal2 size={16} aria-label='Crane' /> : <IconWorld size={16} aria-label='HTTP' />}
 											<span className='max-w-48 truncate'>{target.target_name}</span>
 											<StatusChip domain='event' status={target.state === "retry_wait" ? "retry_wait_target" : target.state} />
 											<span className='text-muted pr-1 text-xs'>{pluralize(target.attempts, "attempt")}</span>
@@ -792,7 +802,7 @@ function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }
 													label: "Target",
 													value: (
 														<span className='flex min-w-0 items-center gap-1.5'>
-															{selected.target_kind === "runner" ? <IconTerminal2 size={16} aria-label='Runner' /> : selected.target_kind === "http" ? <IconWorld size={16} aria-label='HTTP' /> : null}
+															{selected.target_kind === "crane" ? <IconTerminal2 size={16} aria-label='Crane' /> : selected.target_kind === "http" ? <IconWorld size={16} aria-label='HTTP' /> : null}
 															<span className='truncate'>{selected.target_name ?? "Destination"}</span>
 															{selected.role === "copy" && (
 																<Chip size='sm' variant='soft'>

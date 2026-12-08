@@ -2,10 +2,10 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "./schema.ts";
 import { Pool, type PoolClient } from "pg";
 
-export function database(connectionString: string) {
+export function database(connectionString: string, options: { max?: number } = {}) {
 	const pool = new Pool({
 		connectionString,
-		max: 10,
+		max: options.max ?? 10,
 		connectionTimeoutMillis: 5000,
 		statement_timeout: 10000,
 		lock_timeout: 5000,

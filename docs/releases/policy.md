@@ -3,7 +3,7 @@
 Payload Bay publishes coordinated, versioned releases of the app, worker,
 executor, migrator and operator Compose definition (the single-container image
 has no separate migrator; it migrates on start). The landing website and the
-future Runner are separate release boundaries. A preview deployment is not a
+future Crane are separate release boundaries. A preview deployment is not a
 release.
 
 ## Versions and support

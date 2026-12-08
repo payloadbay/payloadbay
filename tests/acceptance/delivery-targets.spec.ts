@@ -28,10 +28,10 @@ async function seedGroup(page: Page, projectId: string, mode: "single" | "broadc
 		},
 	});
 	expect(http.status()).toBe(200);
-	const runner = await page.request.post("/api/v1/target-groups/" + group.id + "/targets", { headers, data: { kind: "runner", name: "Office laptop", position: 2 } });
-	expect(runner.status()).toBe(200);
+	const crane = await page.request.post("/api/v1/target-groups/" + group.id + "/targets", { headers, data: { kind: "crane", name: "Office laptop", position: 2 } });
+	expect(crane.status()).toBe(200);
 
-	return { groupId: group.id as string, httpId: (await http.json()).id as string, runnerId: (await runner.json()).id as string };
+	return { groupId: group.id as string, httpId: (await http.json()).id as string, craneId: (await crane.json()).id as string };
 }
 
 async function chooseAction(page: Page, subject: string, item: RegExp) {
@@ -45,15 +45,15 @@ async function chooseAction(page: Page, subject: string, item: RegExp) {
 async function revealedToken(page: Page, name: string) {
 	const label = await page
 		.getByRole("dialog", { name: "Connect " + name, exact: true })
-		.locator('[aria-label^="Runner token: "]')
+		.locator('[aria-label^="Crane token: "]')
 		.getAttribute("aria-label");
 
-	return label!.slice("Runner token: ".length);
+	return label!.slice("Crane token: ".length);
 }
 
 async function closeToken(page: Page, name: string) {
 	const dialog = page.getByRole("dialog", { name: "Connect " + name, exact: true });
-	await dialog.getByRole("button", { name: "I saved this runner token", exact: true }).click();
+	await dialog.getByRole("button", { name: "I saved this crane token", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 }
 
@@ -74,7 +74,7 @@ test("DT01 target groups list their targets in priority order with kind, state a
 	await expect(rows.nth(1)).toContainText("HTTP");
 	await expect(rows.nth(1)).toContainText("Not checked yet");
 	await expect(rows.nth(2)).toContainText("Office laptop");
-	await expect(rows.nth(2)).toContainText("Runner");
+	await expect(rows.nth(2)).toContainText("Crane");
 	await expect(rows.nth(2)).toContainText("Not connected yet");
 	await expect(rows.nth(2)).toContainText("None yet");
 	await expect(page.getByText(/ · No route uses it yet/)).toBeVisible();
@@ -85,7 +85,7 @@ test("DT01 target groups list their targets in priority order with kind, state a
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
 
-test("DT02 a broadcast group with an HTTP target and a Runner target is created from the dashboard", async ({ page, context }) => {
+test("DT02 a broadcast group with an HTTP target and a Crane target is created from the dashboard", async ({ page, context }) => {
 	await context.grantPermissions(["clipboard-read", "clipboard-write"]);
 	const projectId = await seedProject(page);
 	await page.goto("/projects/" + projectId + "/targets");
@@ -113,31 +113,31 @@ test("DT02 a broadcast group with an HTTP target and a Runner target is created 
 	await expect(grid.getByRole("row", { name: /Web app/ })).toBeVisible();
 
 	await page.getByRole("button", { name: "Add target" }).first().click();
-	const runner = page.getByRole("dialog", { name: "Add target" });
-	await runner.getByText("Runner", { exact: true }).click();
-	await expect(runner.getByRole("radio", { name: /^Runner/ })).toBeChecked();
-	await expect(runner.getByLabel("Delivery URL")).toHaveCount(0);
-	await runner.getByLabel("Name", { exact: true }).fill("Laptop");
-	await runner.getByRole("button", { name: "Add and get token" }).click();
+	const crane = page.getByRole("dialog", { name: "Add target" });
+	await crane.getByText("Crane", { exact: true }).click();
+	await expect(crane.getByRole("radio", { name: /^Crane/ })).toBeChecked();
+	await expect(crane.getByLabel("Delivery URL")).toHaveCount(0);
+	await crane.getByLabel("Name", { exact: true }).fill("Laptop");
+	await crane.getByRole("button", { name: "Add and get token" }).click();
 
 	const token = page.getByRole("dialog", { name: "Connect Laptop" });
 	const value = await revealedToken(page, "Laptop");
-	expect(value).toMatch(/^pabr_[a-f0-9]{64}$/);
-	await token.getByRole("button", { name: "Copy runner token" }).click();
-	await expect(page.getByText("Runner token copied")).toBeVisible();
+	expect(value).toMatch(/^pabc_[a-f0-9]{64}$/);
+	await token.getByRole("button", { name: "Copy crane token" }).click();
+	await expect(page.getByText("Crane token copied")).toBeVisible();
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(value);
-	await expect(token.getByRole("link", { name: "Runner setup guide" })).toHaveAttribute("href", /docs\/runner\/forwarding-target\.md/);
+	await expect(token.getByRole("link", { name: "Crane setup guide" })).toHaveAttribute("href", /docs\/crane\/forwarding-target\.md/);
 	await closeToken(page, "Laptop");
 	await expect(grid.getByRole("row", { name: /Laptop/ })).toContainText("Not connected yet");
 	await expect(page.getByText(value)).toHaveCount(0);
 
 	await chooseAction(page, "Laptop", /^Connection steps/);
-	const again = page.getByRole("dialog", { name: "Runner for Laptop" });
+	const again = page.getByRole("dialog", { name: "Crane for Laptop" });
 	await expect(again.getByText("Not connected yet")).toBeVisible();
-	await expect(again.locator('[aria-label^="Runner token: "]')).toHaveCount(0);
+	await expect(again.locator('[aria-label^="Crane token: "]')).toHaveCount(0);
 	await again.getByRole("button", { name: "Create new token" }).click();
 	const rotated = await revealedToken(page, "Laptop");
-	expect(rotated).toMatch(/^pabr_/);
+	expect(rotated).toMatch(/^pabc_/);
 	expect(rotated).not.toBe(value);
 	await closeToken(page, "Laptop");
 
@@ -145,7 +145,7 @@ test("DT02 a broadcast group with an HTTP target and a Runner target is created 
 	expect(groups[0].mode).toBe("broadcast");
 	expect(groups[0].targets.map((item: { name: string; kind: string; hasDeliveryHeaders: boolean }) => [item.name, item.kind, item.hasDeliveryHeaders])).toEqual([
 		["Web app", "http", true],
-		["Laptop", "runner", false],
+		["Laptop", "crane", false],
 	]);
 });
 
@@ -194,22 +194,22 @@ test("DT03 groups and targets are edited, headers stay hidden and duplicate name
 	await expect(page.getByRole("dialog", { name: "Edit target" }).getByRole("checkbox", { name: "Remove the saved headers" })).toBeVisible();
 });
 
-test("DT04 deleting targets, revoking a Runner token and deleting a group each ask first", async ({ page }) => {
+test("DT04 deleting targets, revoking a Crane token and deleting a group each ask first", async ({ page }) => {
 	const projectId = await seedProject(page);
 	const seeded = await seedGroup(page, projectId);
-	const token = await page.request.post("/api/v1/targets/" + seeded.runnerId + "/runner", { headers: commandHeaders() });
+	const token = await page.request.post("/api/v1/targets/" + seeded.craneId + "/crane", { headers: commandHeaders() });
 	expect(token.status()).toBe(200);
 	await page.goto("/projects/" + projectId + "/targets");
 
 	await chooseAction(page, "Office laptop", /^Connection steps/);
-	await page.getByRole("dialog", { name: "Runner for Office laptop" }).getByRole("button", { name: "Revoke token" }).click();
+	await page.getByRole("dialog", { name: "Crane for Office laptop" }).getByRole("button", { name: "Revoke token" }).click();
 	const revoke = page.getByRole("alertdialog", { name: "Revoke the token for Office laptop?" });
 	await revoke.getByRole("button", { name: "Cancel" }).click();
 	await expect(revoke).toHaveCount(0);
 	await chooseAction(page, "Office laptop", /^Connection steps/);
-	await page.getByRole("dialog", { name: "Runner for Office laptop" }).getByRole("button", { name: "Revoke token" }).click();
+	await page.getByRole("dialog", { name: "Crane for Office laptop" }).getByRole("button", { name: "Revoke token" }).click();
 	await revoke.getByRole("button", { name: "Revoke token" }).click();
-	await expect.poll(async () => (await (await page.request.get("/api/v1/target-groups/" + seeded.groupId)).json()).targets[1].runner.hasCredential).toBe(false);
+	await expect.poll(async () => (await (await page.request.get("/api/v1/target-groups/" + seeded.groupId)).json()).targets[1].crane.hasCredential).toBe(false);
 
 	await chooseAction(page, "Primary app", /^Remove target/);
 	await page.getByRole("alertdialog", { name: "Remove Primary app?" }).getByRole("button", { name: "Remove target" }).click();
@@ -282,8 +282,8 @@ test("DT07 routing rules are edited in order, saved, shown in plain language and
 	await dialog.getByRole("textbox", { name: "Header name" }).fill("x-preview");
 	await dialog.getByRole("textbox", { name: "Value" }).fill("42");
 	await chooseOption(dialog.getByRole("group", { name: "Rule 1" }).getByRole("button", { name: /Then/ }), "primary_copy");
-	await expect(dialog.getByRole("checkbox", { name: "Office laptop (Runner)" })).toBeVisible();
-	await dialog.getByRole("checkbox", { name: "Office laptop (Runner)" }).check();
+	await expect(dialog.getByRole("checkbox", { name: "Office laptop (Crane)" })).toBeVisible();
+	await dialog.getByRole("checkbox", { name: "Office laptop (Crane)" }).check();
 
 	await dialog.getByRole("button", { name: "Add rule" }).click();
 	await chooseOption(dialog.getByRole("group", { name: "Rule 2" }).getByRole("button", { name: /When/ }), "body");
@@ -296,7 +296,7 @@ test("DT07 routing rules are edited in order, saved, shown in plain language and
 	await expect(dialog.getByRole("group", { name: "Rule 1" }).getByRole("textbox", { name: "Header name" })).toBeVisible();
 
 	await chooseOption(dialog.getByRole("group", { name: "When no rule matches" }).getByRole("button", { name: /Then/ }), "first_healthy");
-	await chooseOption(dialog.getByRole("group", { name: "When no rule matches" }).getByRole("button", { name: /Try first/ }), "runner");
+	await chooseOption(dialog.getByRole("group", { name: "When no rule matches" }).getByRole("button", { name: /Try first/ }), "crane");
 	await dialog.getByRole("button", { name: "Save routing" }).click();
 	await expect(dialog).toHaveCount(0);
 
@@ -304,12 +304,12 @@ test("DT07 routing rules are edited in order, saved, shown in plain language and
 	await expect(overview).toContainText("Preview 42");
 	await expect(overview).toContainText('If the header x-preview is "42", send to Primary app and a copy to Office laptop.');
 	await expect(overview).toContainText("If the body field pull_request.number is present");
-	await expect(overview).toContainText("Otherwise: send to the first healthy target, Runner targets first.");
+	await expect(overview).toContainText("Otherwise: send to the first healthy target, Crane targets first.");
 
 	const saved = await (await page.request.get("/api/v1/target-groups/" + seeded.groupId)).json();
 	expect(saved.routingRules).toHaveLength(2);
-	expect(saved.routingRules[0].then).toEqual({ type: "primary_copy", primary: seeded.httpId, copies: [seeded.runnerId] });
-	expect(saved.defaultAction).toEqual({ type: "first_healthy", preferKind: "runner" });
+	expect(saved.routingRules[0].then).toEqual({ type: "primary_copy", primary: seeded.httpId, copies: [seeded.craneId] });
+	expect(saved.defaultAction).toEqual({ type: "first_healthy", preferKind: "crane" });
 
 	await page.reload();
 	await expect(page.getByRole("region", { name: "Routing rules for Production" })).toContainText("Preview 42");
@@ -340,7 +340,7 @@ test("DT08 the event inspector shows which rule matched and which targets were c
 						operator: "equals",
 						value: "42",
 					},
-					then: { type: "primary_copy", primary: seeded.httpId, copies: [seeded.runnerId] },
+					then: { type: "primary_copy", primary: seeded.httpId, copies: [seeded.craneId] },
 				},
 			],
 		},
@@ -363,14 +363,14 @@ test("DT08 the event inspector shows which rule matched and which targets were c
 	await expect(replay.getByRole("switch", { name: /Pick targets again with current routing rules/ })).not.toBeChecked();
 });
 
-test("DT09 Runner targets get a local URL in the dashboard and share one Runner token without target variables", async ({ page }) => {
+test("DT09 Crane targets get a local URL in the dashboard and share one Crane token without target variables", async ({ page }) => {
 	const projectId = await seedProject(page);
 	const seeded = await seedGroup(page, projectId);
 	const headers = commandHeaders();
 	const second = await page.request.post("/api/v1/target-groups/" + seeded.groupId + "/targets", {
 		headers,
 		data: {
-			kind: "runner",
+			kind: "crane",
 			name: "Payments box",
 			deliveryUrl: "http://app:3000/payment/creem",
 			position: 3,
@@ -379,8 +379,8 @@ test("DT09 Runner targets get a local URL in the dashboard and share one Runner 
 	expect(second.status()).toBe(200);
 	await page.goto("/projects/" + projectId + "/targets");
 
-	await page.getByRole("button", { name: "Share one Runner" }).click();
-	const before = page.getByRole("dialog", { name: "Share one Runner" });
+	await page.getByRole("button", { name: "Share one Crane" }).click();
+	const before = page.getByRole("dialog", { name: "Share one Crane" });
 	await expect(before.getByText("Give this target a local URL first.")).toBeVisible();
 	await expect(before.getByRole("checkbox", { name: /Office laptop/ })).toBeDisabled();
 	await before.getByRole("button", { name: "Close", exact: true }).last().click();
@@ -395,27 +395,27 @@ test("DT09 Runner targets get a local URL in the dashboard and share one Runner 
 	await edit.getByRole("button", { name: "Save target" }).click();
 	await expect(edit).toHaveCount(0);
 
-	await page.getByRole("button", { name: "Share one Runner" }).click();
-	const share = page.getByRole("dialog", { name: "Share one Runner" });
+	await page.getByRole("button", { name: "Share one Crane" }).click();
+	const share = page.getByRole("dialog", { name: "Share one Crane" });
 	await share.getByText("Office laptop", { exact: true }).click();
 	await expect(share.getByRole("checkbox", { name: /Office laptop/ })).toBeChecked();
 	await share.getByText("Payments box", { exact: true }).click();
 	await expect(share.getByRole("checkbox", { name: /Payments box/ })).toBeChecked();
 	await share.getByRole("button", { name: "Create token" }).click();
-	const token = page.getByRole("dialog", { name: "Connect your Runner" });
-	await expect(token).toContainText("PAYLOADBAY_RUNNER_TOKEN");
-	await expect(token).not.toContainText("PAYLOADBAY_RUNNER_TARGET");
-	await token.getByRole("button", { name: "I saved this runner token", exact: true }).click();
+	const token = page.getByRole("dialog", { name: "Connect your Crane" });
+	await expect(token).toContainText("PAYLOADBAY_CRANE_TOKEN");
+	await expect(token).not.toContainText("PAYLOADBAY_CRANE_TARGET");
+	await token.getByRole("button", { name: "I saved this crane token", exact: true }).click();
 
-	const credentials = await (await page.request.get("/api/v1/projects/" + projectId + "/runner-credentials")).json();
+	const credentials = await (await page.request.get("/api/v1/projects/" + projectId + "/crane-credentials")).json();
 	expect(credentials.credentials).toHaveLength(1);
 	expect(credentials.credentials[0].targets.map((target: { deliveryUrl: string }) => target.deliveryUrl).sort()).toEqual(["http://app:3000/payment/creem", "http://app:3000/payment/stripe"]);
 
 	await chooseAction(page, "Office laptop", /^Connection steps/);
-	const steps = page.getByRole("dialog", { name: "Runner for Office laptop" });
-	await expect(steps).toContainText("shares its Runner with Payments box");
+	const steps = page.getByRole("dialog", { name: "Crane for Office laptop" });
+	await expect(steps).toContainText("shares its Crane with Payments box");
 	await expect(steps).toContainText("http://app:3000/payment/stripe");
 	await steps.getByRole("button", { name: "Disconnect this target" }).click();
-	await page.getByRole("alertdialog", { name: "Disconnect Office laptop from its Runner?" }).getByRole("button", { name: "Disconnect target" }).click();
-	await expect.poll(async () => (await (await page.request.get("/api/v1/projects/" + projectId + "/runner-credentials")).json()).credentials[0].targets.length).toBe(1);
+	await page.getByRole("alertdialog", { name: "Disconnect Office laptop from its Crane?" }).getByRole("button", { name: "Disconnect target" }).click();
+	await expect.poll(async () => (await (await page.request.get("/api/v1/projects/" + projectId + "/crane-credentials")).json()).credentials[0].targets.length).toBe(1);
 });

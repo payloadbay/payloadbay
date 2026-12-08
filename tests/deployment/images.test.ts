@@ -89,7 +89,7 @@ test("U253 restricted worker image delivers accepted bytes through isolated exec
 			await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
 			const config = { executorUrl: executor.url, executorToken: "fixture-executor-token-32-characters" };
 			const ingress = await compileSource(config, { stage: "ingress", body: 'return ctx.accept({event:{body:ctx.request.body,contentType:ctx.request.contentType},response:{status:202,body:"stored"}});' });
-			const processing = await compileSource(config, { stage: "processing", body: 'const delivery=await ctx.destinations.send("primary",{operationId:"primary",body:ctx.event.body});return delivery.ok?ctx.complete():ctx.retry({reason:"delivery failed"});' });
+			const processing = await compileSource(config, { stage: "processing", body: 'const delivery=await ctx.destinations.send("primary",{operationId:"primary",body:ctx.event.body});return delivery.accepted?ctx.complete():ctx.retry({reason:"delivery failed"});' });
 
 			const revision = async (value: typeof ingress) => (await db.query("INSERT INTO payloadbay.stage_revision(stage,body,body_digest,sdk_version,bundle,bundle_digest,source_map) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id", [value.stage, value.body, value.bodyDigest, value.sdkVersion, value.bundle, value.bundleDigest, JSON.stringify(value.sourceMap)])).rows[0].id;
 
@@ -123,7 +123,7 @@ test("U253 restricted worker image delivers accepted bytes through isolated exec
 			env.SMTP_HOST = "smtp";
 			env.SMTP_PORT = "1025";
 			env.EXECUTOR_URL = "http://executor:8080";
-			const keys = ["DATABASE_URL", "PUBLIC_URL", "SMTP_HOST", "SMTP_PORT", "SMTP_FROM", "SMTP_SECURE", "BETTER_AUTH_SECRET", "PAYLOADBAY_ENCRYPTION_KEY", "PAYLOADBAY_BOOTSTRAP_SECRET", "PAYLOADBAY_EXECUTOR_TOKEN", "PAYLOADBAY_BROKER_SECRET", "PAYLOADBAY_DEPLOYMENT_MODE", "EXECUTOR_URL"];
+			const keys = ["DATABASE_URL", "PUBLIC_URL", "SMTP_HOST", "SMTP_PORT", "SMTP_FROM", "SMTP_SECURE", "BETTER_AUTH_SECRET", "PAYLOADBAY_ENCRYPTION_KEY", "PAYLOADBAY_BOOTSTRAP_SECRET", "PAYLOADBAY_EXECUTOR_TOKEN", "PAYLOADBAY_BROKER_SECRET", "PAYLOADBAY_DEPLOYMENT_MODE", "PAYLOADBAY_ALLOW_PRIVATE_TARGETS", "EXECUTOR_URL"];
 			docker(["run", "--rm", "-d", "--name", name, "--network", f.network, "--network-alias", "worker", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--pids-limit", "128", "--memory", "512m", "--tmpfs", "/tmp:size=16777216,mode=1777", ...keys.flatMap((key) => ["-e", key + "=" + env[key]]), "payloadbay-bootstrap/worker:local"]);
 			started = true;
 			let state = "";

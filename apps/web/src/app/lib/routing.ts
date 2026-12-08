@@ -7,7 +7,7 @@ export type RoutingCondition = {
 	value?: string;
 };
 
-export type RoutingAction = { type: "first_healthy"; preferKind?: "runner" | "http" } | { type: "target"; target: string } | { type: "all" } | { type: "random_healthy"; targets?: string[] } | { type: "primary_copy"; primary: string; copies: string[] };
+export type RoutingAction = { type: "first_healthy"; preferKind?: "crane" | "http" } | { type: "target"; target: string } | { type: "all" } | { type: "random_healthy"; targets?: string[] } | { type: "primary_copy"; primary: string; copies: string[] };
 
 export type RoutingRule = { name?: string; when: RoutingCondition; then: RoutingAction };
 
@@ -28,7 +28,7 @@ export function describeCondition(condition: RoutingCondition) {
 export function describeAction(action: RoutingAction, nameOf: (id: string) => string) {
 	switch (action.type) {
 		case "first_healthy":
-			return action.preferKind === "runner" ? "Send to the first healthy target, Runner targets first" : action.preferKind === "http" ? "Send to the first healthy target, web address targets first" : "Send to the first healthy target";
+			return action.preferKind === "crane" ? "Send to the first healthy target, Crane targets first" : action.preferKind === "http" ? "Send to the first healthy target, web address targets first" : "Send to the first healthy target";
 		case "target":
 			return "Send to " + nameOf(action.target);
 		case "all":

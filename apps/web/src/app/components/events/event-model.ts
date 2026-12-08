@@ -39,7 +39,7 @@ export type Attempt = {
 	execution_id: string;
 	operation_id: string;
 	target_name?: string | null;
-	target_kind?: "http" | "runner" | null;
+	target_kind?: "http" | "crane" | null;
 	role?: "primary" | "copy";
 	status_code: number | null;
 	network_error: string | null;
@@ -52,7 +52,7 @@ export type DeliveryTarget = {
 	execution_id: string;
 	target_id: string;
 	target_name: string;
-	target_kind: "http" | "runner";
+	target_kind: "http" | "crane";
 	state: "pending" | "retry_wait" | "delivered" | "failed";
 	attempts: number;
 	last_status: number | null;
@@ -69,11 +69,11 @@ export type RoutingDecision = {
 		| {
 				id: string;
 				name: string;
-				kind: "http" | "runner";
+				kind: "http" | "crane";
 				role: string;
 		  }[]
 		| null;
-	copies: { id: string; name: string; kind: "http" | "runner" }[];
+	copies: { id: string; name: string; kind: "http" | "crane" }[];
 	unresolved?: true;
 };
 
@@ -161,7 +161,7 @@ export function eventStatus(event: Pick<EventSummary, "ingressOutcome" | "state"
 	return event.deliveryState;
 }
 
-const inProgressStates = new Set(["queued", "running", "pending", "accept"]);
+const inProgressStates = new Set(["queued", "running", "delivering", "pending", "accept"]);
 
 export function isInProgress(status: string) {
 	return inProgressStates.has(status);

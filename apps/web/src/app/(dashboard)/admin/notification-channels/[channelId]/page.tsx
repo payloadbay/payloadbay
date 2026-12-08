@@ -233,7 +233,7 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 			setForking(false);
 			receive(await api<Channel>("/notification-channels/" + saved.id));
 			if (channelId !== saved.id) router.replace("/admin/notification-channels/" + saved.id);
-			notify.done("Published v" + saved.activeVersion, { description: "Queued alerts keep the version they started with." });
+			notify.done("Published v" + saved.activeVersion);
 		});
 	}
 
