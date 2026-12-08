@@ -15,11 +15,11 @@ The naming is inspired by [Uptime Kuma](https://github.com/louislam/uptime-kuma)
 the release title equals the tag, the GitHub prerelease flag follows the version
 suffix, and images carry the exact version, a major tag and a channel tag.
 
-| Item | Format | Example |
-| --- | --- | --- |
-| Git tag and release title | `v<major>.<minor>.<patch>` or `v<major>.<minor>.<patch>-<channel>.<n>`, channel `alpha`, `beta` or `rc` | `v0.1.0-alpha.1` |
-| Image tag | the tag without `v` | `0.1.0-alpha.1` |
-| GitHub release | prerelease if and only if the tag has a suffix | alpha, beta and rc are prereleases |
+| Item                      | Format                                                                                                  | Example                            |
+| ------------------------- | ------------------------------------------------------------------------------------------------------- | ---------------------------------- |
+| Git tag and release title | `v<major>.<minor>.<patch>` or `v<major>.<minor>.<patch>-<channel>.<n>`, channel `alpha`, `beta` or `rc` | `v0.1.0-alpha.1`                   |
+| Image tag                 | the tag without `v`                                                                                     | `0.1.0-alpha.1`                    |
+| GitHub release            | prerelease if and only if the tag has a suffix                                                          | alpha, beta and rc are prereleases |
 
 The first release is `v0.1.0-alpha.1`. The workflow accepts only
 `^v\d+\.\d+\.\d+(-[a-z]+\.\d+)?$` with the channel restricted to `alpha`, `beta`
@@ -29,12 +29,12 @@ The application image is `ghcr.io/payloadbay/payloadbay` and the executor image 
 `ghcr.io/payloadbay/payloadbay-executor`. Both get these tags, computed once and
 applied to each image:
 
-| Release | Tags pushed |
-| --- | --- |
-| `v0.1.0-alpha.1` | `0.1.0-alpha.1`, `alpha` |
-| `v0.1.0-beta.2` | `0.1.0-beta.2`, `beta` |
-| `v1.0.0-rc.1` | `1.0.0-rc.1`, `rc` |
-| `v1.4.2` | `1.4.2`, `1.4`, `1`, `latest` |
+| Release          | Tags pushed                   |
+| ---------------- | ----------------------------- |
+| `v0.1.0-alpha.1` | `0.1.0-alpha.1`, `alpha`      |
+| `v0.1.0-beta.2`  | `0.1.0-beta.2`, `beta`        |
+| `v1.0.0-rc.1`    | `1.0.0-rc.1`, `rc`            |
+| `v1.4.2`         | `1.4.2`, `1.4`, `1`, `latest` |
 
 - A prerelease never gets `latest`, a `<major>` or a `<major>.<minor>` tag.
 - A floating tag moves only when the release is the newest in its line: a patch
@@ -52,9 +52,11 @@ Operators should pin the exact version, preferably with its digest. Floating tag
 
 On pull requests that touch the image inputs, and on manual runs of the workflow
 (Actions, "Single-container image", "Run workflow", which is a dry run and has no
-option to publish), the `build-test` job:
+option to publish), the `build-test` job runs once per architecture on a native
+runner (`linux/amd64` on pull requests; `linux/amd64` and `linux/arm64` on a
+release or a manual run, with no emulation). Each run:
 
-1. builds the `linux/amd64` image and loads it locally, never pushing;
+1. builds the image for its architecture and loads it locally, never pushing;
    it builds the executor image the same way and runs
    `scripts/release/smoke-executor.sh` against it under ordinary Docker: the executor
    must start in self-hosted mode, and in hosted mode it must refuse to start on
@@ -64,8 +66,8 @@ option to publish), the `build-test` job:
 3. runs `scripts/release/smoke-single.sh`, which requires the setup page to
    answer 200 and `/api/v1/health` to answer with a JSON body (200, or 401 for an
    anonymous caller);
-4. outside pull requests, also builds both images for `linux/amd64,linux/arm64`
-   (arm64 through QEMU) without pushing.
+4. caches the built layers per architecture, so the `publish` job of the same
+   release does not build them again.
 
 These checks do not run gVisor and do not prove isolation. After the images are
 published, the hosted instance's host is checked with
@@ -93,8 +95,9 @@ A pull request, a tag push or a manual run never publishes.
 4. The `publish` job then waits for approval of the protected `release`
    environment. Review the run and approve it in the run page ("Review
    deployments"). Nothing is pushed before this approval.
-5. After approval the job builds the application and executor images for
-   `linux/amd64` and `linux/arm64`, pushes the tags above with a BuildKit SBOM and
+5. After approval the job assembles the application and executor images for
+   `linux/amd64` and `linux/arm64` from the layers the build jobs cached (a cache
+   miss rebuilds that layer, arm64 through QEMU), pushes the tags above with a BuildKit SBOM and
    `mode=max` provenance, adds a GitHub build-provenance attestation for each
    digest, and writes both pushed digests to the run summary.
 6. The first time only: GHCR creates each package as private. In the organization's

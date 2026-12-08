@@ -14,6 +14,8 @@ interface Step {
 
 interface Job {
 	if?: string;
+	"runs-on"?: string;
+	strategy?: { matrix: Record<string, unknown> };
 	needs?: string | string[];
 	environment?: string;
 	permissions?: Record<string, string>;
@@ -141,8 +143,34 @@ test("SI19 the executor image is built, smoke-tested, tagged and published under
 	assert.match(publish.steps.find((step) => step.run?.includes("imagetools inspect"))!.run!, /EXECUTOR_IMAGE/);
 	assert.equal(build.steps.filter((step) => step.with?.file === "deploy/Dockerfile.executor" && pushing(step)).length, 0);
 	assert.ok(build.steps.some((step) => step.with?.file === "deploy/Dockerfile.executor" && step.with?.load === true));
-	assert.ok(build.steps.some((step) => step.if === "github.event_name != 'pull_request'" && step.with?.file === "deploy/Dockerfile.executor" && step.with?.platforms === "linux/amd64,linux/arm64" && !pushing(step)));
+	assert.ok(build.steps.some((step) => step.with?.file === "deploy/Dockerfile.executor" && step.with?.platforms === "linux/${{ matrix.arch }}" && !pushing(step)));
 	assert.match(build.steps.map((step) => step.run ?? "").join("\n"), /scripts\/release\/smoke-executor\.sh/);
+});
+
+test("SI22 each architecture builds and smoke-tests on a native runner, and publishing reuses those layers", () => {
+	// Pull requests build amd64 only; a release or a manual run also builds arm64, on an arm64 runner instead of QEMU.
+	assert.equal(build.strategy?.matrix.arch, `\${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64","arm64"]') }}`);
+	assert.equal(build["runs-on"], "${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}");
+	assert.equal(build.steps.filter((step) => step.uses?.startsWith("docker/setup-qemu-action@")).length, 0);
+	const builds = build.steps.filter((step) => step.uses?.startsWith("docker/build-push-action@"));
+	assert.deepEqual(builds.map((step) => step.with?.file).sort(), ["deploy/Dockerfile.executor", "deploy/Dockerfile.single"]);
+	for (const step of builds) {
+		assert.equal(step.with?.platforms, "linux/${{ matrix.arch }}");
+		assert.equal(step.with?.load, true, "every built image is loaded and smoke-tested");
+		assert.match(String(step.with?.["cache-to"]), /^type=gha,scope=(single|executor)-\$\{\{ matrix\.arch \}\},mode=max$/);
+	}
+
+	for (const [file, scope] of [
+		["deploy/Dockerfile.single", "single"],
+		["deploy/Dockerfile.executor", "executor"],
+	]) {
+		const push = publish.steps.find((step) => pushing(step) && step.with?.file === file)!;
+		assert.deepEqual(String(push.with?.["cache-from"]).trim().split("\n"), [`type=gha,scope=${scope}-amd64`, `type=gha,scope=${scope}-arm64`]);
+		assert.equal(push.with?.["cache-to"], undefined, "the publish job reads the build cache and never writes it");
+	}
+
+	// The publish job keeps QEMU so a cache miss still produces both architectures.
+	assert.equal(publish.steps.filter((step) => step.uses?.startsWith("docker/setup-qemu-action@")).length, 1);
 });
 
 test("SI20 the hosted compose file pins the isolation properties and reaches the executor over a network the database is not on", () => {
@@ -215,7 +243,7 @@ test("SI07 the build job smoke-tests the loaded image against a throwaway Postgr
 	assert.match(run, /--no-build/);
 	assert.match(run, /scripts\/release\/smoke-single\.sh/);
 	assert.match(run, /compose.*down --volumes/);
-	assert.ok(build.steps.some((step) => step.if === "github.event_name != 'pull_request'" && step.with?.platforms === "linux/amd64,linux/arm64" && step.with?.file === "deploy/Dockerfile.single" && !pushing(step)));
+	assert.ok(build.steps.some((step) => step.with?.platforms === "linux/${{ matrix.arch }}" && step.with?.file === "deploy/Dockerfile.single" && step.with?.load === true && !pushing(step)));
 });
 
 interface Resolved {
