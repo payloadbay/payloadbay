@@ -97,6 +97,48 @@ test("U96 managed configured destination returns real HTTP success", async () =>
 	});
 });
 
+async function withTargetEnv(values: Record<string, string>, run: () => Promise<void>) {
+	const env = globalThis.process.env;
+	const previous = Object.fromEntries(Object.keys(values).map((key) => [key, env[key]]));
+	Object.assign(env, values);
+	try {
+		await run();
+	} finally {
+		for (const [key, value] of Object.entries(previous)) {
+			if (value === undefined) delete env[key];
+			else env[key] = value;
+		}
+	}
+}
+
+test("U96b an allowlisted loopback receiver is delivered to while other private targets stay blocked", async () => {
+	await deliveryFixture(async ({ pool, db, authority, httpUrl }) => {
+		const port = new URL(httpUrl).port;
+		await withTargetEnv({ PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "false", PAYLOADBAY_ALLOWED_TARGET_HOSTS: `127.0.0.1:${Number(port) + 1}` }, async () => {
+			const refused = await sendNow(pool, authority, "primary", { operationId: "unlisted-port", body: "x" });
+			assert.equal(refused.state, "failed", "a refused address cannot succeed on retry");
+			assert.equal((await db.query("SELECT final_reason FROM payloadbay.managed_operation WHERE delivery_id=$1", [refused.deliveryId])).rows[0].final_reason, "target_unavailable");
+			assert.equal((await (await fetch(httpUrl + "/receipts")).json()).length, 0);
+		});
+		await withTargetEnv({ PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "false", PAYLOADBAY_ALLOWED_TARGET_HOSTS: `localhost, 127.0.0.1:${port}` }, async () => {
+			const delivered = await sendNow(pool, authority, "primary", { operationId: "listed", body: "y" });
+			assert.equal(delivered.state, "succeeded");
+			assert.equal(delivered.status, 200);
+			assert.equal((await (await fetch(httpUrl + "/receipts")).json()).length, 1);
+			assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt WHERE status_code=200")).rows[0].n, 1);
+		});
+	});
+	await deliveryFixture(
+		async ({ pool, authority }) => {
+			await withTargetEnv({ PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "false", PAYLOADBAY_ALLOWED_TARGET_HOSTS: "127.0.0.1" }, async () => {
+				const refused = await sendNow(pool, authority, "primary", { operationId: "other-private", body: "z" });
+				assert.equal(refused.state, "failed");
+			});
+		},
+		{ url: "http://10.255.255.1:81/delivery" },
+	);
+});
+
 test("send accepts at once and queues the delivery without contacting the receiver", async () => {
 	await deliveryFixture(async ({ pool, db, authority, httpUrl }) => {
 		const accepted = await send(pool, authority, "primary", { operationId: "queued-send", body: "secret-bearing body" });

@@ -3,6 +3,7 @@ import { installationPolicySettings, executorRuntimes, executorRuntimeSchema, ha
 import type { OAuthClient } from "../../contracts/src/oauth.ts";
 import { smtpSchema, usesendSchema, type SmtpConfig, type UsesendConfig } from "../../contracts/src/config.ts";
 import { AppError } from "../../contracts/src/errors.ts";
+import { parseAllowedTargetHosts, type AllowedTargetHost } from "../../contracts/src/address-policy.ts";
 import { createHash } from "node:crypto";
 import { resolveBaseUrl } from "./base-url.ts";
 
@@ -113,6 +114,21 @@ function derivedSecret(authSecret: string | undefined, purpose: string) {
 	return authSecret ? createHash("sha256").update(`payloadbay:${purpose}:${authSecret}`).digest("hex") : undefined;
 }
 
+let parsedHosts: { text: string; entries: AllowedTargetHost[] } | undefined;
+
+/** The entries of `PAYLOADBAY_ALLOWED_TARGET_HOSTS`. A malformed list is a configuration error that names the entry, never silently ignored. */
+export function readAllowedTargetHosts(env: Record<string, string | undefined>) {
+	const text = env.PAYLOADBAY_ALLOWED_TARGET_HOSTS ?? "";
+	if (parsedHosts?.text === text) return parsedHosts.entries;
+	try {
+		parsedHosts = { text, entries: parseAllowedTargetHosts(text) };
+	} catch (error) {
+		throw new AppError("configuration_required", 503, `PAYLOADBAY_ALLOWED_TARGET_HOSTS is invalid: ${(error as Error).message}. Use comma-separated host names, IP addresses or CIDR networks, each with an optional :port.`);
+	}
+
+	return parsedHosts.entries;
+}
+
 export function readServerConfig(env: Record<string, string | undefined>) {
 	let publicUrl: string;
 	try {
@@ -123,6 +139,7 @@ export function readServerConfig(env: Record<string, string | undefined>) {
 
 	if (env.PAYLOADBAY_EXECUTOR !== undefined && !["enabled", "disabled"].includes(env.PAYLOADBAY_EXECUTOR)) throw new AppError("configuration_required", 503, "Server configuration requires attention");
 	const executorEnabled = env.PAYLOADBAY_EXECUTOR !== "disabled";
+	readAllowedTargetHosts(env);
 	const parsed = serverSchema.safeParse({
 		databaseUrl: env.DATABASE_URL,
 		publicUrl,
