@@ -25,7 +25,7 @@ one Crane target.
 
 ## Run the agent
 
-The agent needs Node 22.23.5 or newer. Configuration is environment-only; the
+Crane is a single static binary for Linux, macOS and Windows, also available as the `ghcr.io/payloadbay/crane` image. See the [Crane README](https://github.com/payloadbay/crane#install) for installation. Configuration is environment-only; the
 credential, the Core URL and the local URL never appear as command-line arguments
 or in logs.
 
@@ -43,7 +43,7 @@ or in logs.
 export PAYLOADBAY_URL=https://payloadbay.example.test
 export PAYLOADBAY_CRANE_TARGET=http://localhost:3000/webhooks
 export PAYLOADBAY_CRANE_TOKEN=...   # from your secret store
-node src/cli.mjs
+crane
 ```
 
 The agent fails at start-up for a malformed configuration and exits with code 1.
