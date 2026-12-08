@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { closeServer } from "../helpers/http-server.ts";
 import type { Pool, PoolClient } from "pg";
 import { authFixture, fixtureConfig } from "../helpers/auth-fixtures.ts";
 import { seedScope } from "../helpers/domain-fixtures.ts";
@@ -54,7 +55,7 @@ async function application(behaviour: { health?: number; delivery?: number } = {
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
 
-	return { state, base, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+	return { state, base, close: () => closeServer(server) };
 }
 
 type ForwardingFixture = {
