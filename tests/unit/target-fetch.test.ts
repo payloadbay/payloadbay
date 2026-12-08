@@ -100,11 +100,11 @@ const resolver = (...answers: string[]) => {
 
 test("connect time refuses literal private targets unless allowed, and metadata always", async () => {
 	seen.length = 0;
-	await expect(targetFetch(`http://127.0.0.1:${port}/`, { method: "GET", signal: signal() }, { allowPrivate: false })).rejects.toThrow("target_blocked");
-	await expect(targetFetch(`http://[::ffff:127.0.0.1]:${port}/`, { method: "GET", signal: signal() }, { allowPrivate: false })).rejects.toThrow("target_blocked");
-	await expect(targetFetch(`http://169.254.169.254/`, { method: "GET", signal: signal() }, { allowPrivate: true })).rejects.toThrow("target_blocked");
-	await expect(targetFetch(`ftp://example.com/`, { method: "GET", signal: signal() }, { allowPrivate: true })).rejects.toThrow("target_blocked");
-	await expect(targetFetch(`http://user:pw@example.com/`, { method: "GET", signal: signal() }, { allowPrivate: true })).rejects.toThrow("target_blocked");
+	await expect(targetFetch(`http://127.0.0.1:${port}/`, { method: "GET", signal: signal() }, { policy: false })).rejects.toThrow("target_blocked");
+	await expect(targetFetch(`http://[::ffff:127.0.0.1]:${port}/`, { method: "GET", signal: signal() }, { policy: false })).rejects.toThrow("target_blocked");
+	await expect(targetFetch(`http://169.254.169.254/`, { method: "GET", signal: signal() }, { policy: true })).rejects.toThrow("target_blocked");
+	await expect(targetFetch(`ftp://example.com/`, { method: "GET", signal: signal() }, { policy: true })).rejects.toThrow("target_blocked");
+	await expect(targetFetch(`http://user:pw@example.com/`, { method: "GET", signal: signal() }, { policy: true })).rejects.toThrow("target_blocked");
 	expect(seen).toHaveLength(0);
 	const response = await targetFetch(
 		`http://127.0.0.1:${port}/ok`,
@@ -114,7 +114,7 @@ test("connect time refuses literal private targets unless allowed, and metadata 
 			body: Buffer.from("x"),
 			signal: signal(),
 		},
-		{ allowPrivate: true },
+		{ policy: true },
 	);
 	expect(response.status).toBe(200);
 	expect(await response.text()).toBe("hello");
@@ -125,12 +125,12 @@ test("every resolved address is checked, so a name with one private answer is re
 	for (const answers of [["10.0.0.5"], ["93.184.216.34", "10.0.0.5"], ["::1"], ["2606:4700::1", "169.254.169.254"], ["::ffff:127.0.0.1"], []]) {
 		seen.length = 0;
 		const dns = resolver(...answers);
-		await expect(targetFetch(`http://mixed.example.com:${port}/`, { method: "GET", signal: signal() }, { allowPrivate: false, resolve: dns.resolve })).rejects.toThrow("target_blocked");
+		await expect(targetFetch(`http://mixed.example.com:${port}/`, { method: "GET", signal: signal() }, { policy: false, resolve: dns.resolve })).rejects.toThrow("target_blocked");
 		expect(dns.calls).toEqual(["mixed.example.com"]);
 		expect(seen).toHaveLength(0);
 	}
 
-	await expect(targetFetch(`http://meta.example.com/`, { method: "GET", signal: signal() }, { allowPrivate: true, resolve: resolver("169.254.169.254").resolve })).rejects.toThrow("target_blocked");
+	await expect(targetFetch(`http://meta.example.com/`, { method: "GET", signal: signal() }, { policy: true, resolve: resolver("169.254.169.254").resolve })).rejects.toThrow("target_blocked");
 });
 
 test("DNS rebinding cannot swap the checked address: the connection never resolves the name again", async () => {
@@ -140,20 +140,20 @@ test("DNS rebinding cannot swap the checked address: the connection never resolv
 
 	const rebinding = async () => (++calls === 1 ? [{ address: "127.0.0.1", family: 4 }] : [{ address: "169.254.169.254", family: 4 }]);
 
-	const response = await targetFetch(`http://rebind.example.com:${port}/pinned`, { method: "GET", signal: signal() }, { allowPrivate: true, resolve: rebinding });
+	const response = await targetFetch(`http://rebind.example.com:${port}/pinned`, { method: "GET", signal: signal() }, { policy: true, resolve: rebinding });
 	expect(response.status).toBe(200);
 	expect(calls).toBe(1);
 	expect(seen).toEqual([{ url: "/pinned", host: `rebind.example.com:${port}` }]);
 
 	// The name itself does not resolve in the system resolver; only the pinned address can have been used.
 	await response.text();
-	await expect(targetFetch(`http://rebind.invalid:${port}/`, { method: "GET", signal: signal() }, { allowPrivate: true })).rejects.toThrow();
+	await expect(targetFetch(`http://rebind.invalid:${port}/`, { method: "GET", signal: signal() }, { policy: true })).rejects.toThrow();
 });
 
 test("redirects are returned, never followed, so a redirect to a private address is not requested", async () => {
 	seen.length = 0;
 	const dns = resolver("127.0.0.1");
-	const response = await targetFetch(`http://redirector.example.com:${port}/redirect`, { method: "GET", signal: signal() }, { allowPrivate: true, resolve: dns.resolve });
+	const response = await targetFetch(`http://redirector.example.com:${port}/redirect`, { method: "GET", signal: signal() }, { policy: true, resolve: dns.resolve });
 	expect(response.status).toBe(302);
 	expect(response.headers.get("location")).toBe("http://169.254.169.254/latest/meta-data");
 	await response.body?.cancel();
@@ -162,7 +162,7 @@ test("redirects are returned, never followed, so a redirect to a private address
 });
 
 test("a caller abort stops the request", async () => {
-	await expect(targetFetch(`http://127.0.0.1:${port}/`, { method: "GET", signal: AbortSignal.abort() }, { allowPrivate: true })).rejects.toThrow();
+	await expect(targetFetch(`http://127.0.0.1:${port}/`, { method: "GET", signal: AbortSignal.abort() }, { policy: true })).rejects.toThrow();
 });
 
 test("special-purpose IPv4 ranges are not public", () => {
@@ -184,7 +184,7 @@ test("an environment proxy cannot take over a target request", async () => {
 		import http from "node:http";
 		const { targetFetch } = await import(${JSON.stringify(new URL("../../packages/domain/src/target-fetch.ts", import.meta.url).href)});
 		const control = await new Promise((resolve) => http.get("http://control.example.test:${port}/control", (reply) => { reply.resume(); resolve(reply.statusCode); }).on("error", () => resolve("error")));
-		const response = await targetFetch("http://pinned.example.test:${port}/direct", { method: "GET" }, { allowPrivate: true, resolve: async () => [{ address: "127.0.0.1", family: 4 }] });
+		const response = await targetFetch("http://pinned.example.test:${port}/direct", { method: "GET" }, { policy: true, resolve: async () => [{ address: "127.0.0.1", family: 4 }] });
 		console.log(JSON.stringify({ control, direct: response.status, text: await response.text() }));
 	`;
 	const child = spawn("node", ["--import", "tsx", "--input-type=module", "-e", script], {

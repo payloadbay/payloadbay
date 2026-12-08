@@ -75,6 +75,49 @@ test("U96 managed configured destination returns real HTTP success", async () =>
 	});
 });
 
+async function withTargetEnv(values: Record<string, string>, run: () => Promise<void>) {
+	const env = globalThis.process.env;
+	const previous = Object.fromEntries(Object.keys(values).map((key) => [key, env[key]]));
+	Object.assign(env, values);
+	try {
+		await run();
+	} finally {
+		for (const [key, value] of Object.entries(previous)) {
+			if (value === undefined) delete env[key];
+			else env[key] = value;
+		}
+	}
+}
+
+test("U96b an allowlisted loopback receiver is delivered to while other private targets stay blocked", async () => {
+	await deliveryFixture(async ({ pool, db, authority, httpUrl }) => {
+		const port = new URL(httpUrl).port;
+		await withTargetEnv({ PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "false", PAYLOADBAY_ALLOWED_TARGET_HOSTS: `127.0.0.1:${Number(port) + 1}` }, async () => {
+			const refused = await managedSend(pool, authority, "primary", { operationId: "unlisted-port", body: "x" });
+			assert.equal(refused.ok, false);
+			assert.equal(refused.networkError, "delivery_network_error");
+			assert.equal((await (await fetch(httpUrl + "/receipts")).json()).length, 0);
+		});
+		await withTargetEnv({ PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "false", PAYLOADBAY_ALLOWED_TARGET_HOSTS: `localhost, 127.0.0.1:${port}` }, async () => {
+			const delivered = await managedSend(pool, authority, "primary", { operationId: "listed", body: "y" });
+			assert.equal(delivered.ok, true);
+			assert.equal(delivered.status, 200);
+			assert.equal((await (await fetch(httpUrl + "/receipts")).json()).length, 1);
+			assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt WHERE status_code=200")).rows[0].n, 1);
+		});
+	});
+	await deliveryFixture(
+		async ({ pool, authority }) => {
+			await withTargetEnv({ PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "false", PAYLOADBAY_ALLOWED_TARGET_HOSTS: "127.0.0.1" }, async () => {
+				const refused = await managedSend(pool, authority, "primary", { operationId: "other-private", body: "z" });
+				assert.equal(refused.ok, false);
+				assert.equal(refused.networkError, "delivery_network_error");
+			});
+		},
+		{ url: "http://10.255.255.1:81/delivery" },
+	);
+});
+
 test("U99 operation ID cannot change its request content", async () => {
 	await deliveryFixture(async ({ pool, authority, httpUrl }) => {
 		await managedSend(pool, authority, "primary", { operationId: "stable", body: "first" });
