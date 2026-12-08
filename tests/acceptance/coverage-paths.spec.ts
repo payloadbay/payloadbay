@@ -629,7 +629,10 @@ test("an event opens from its link and offers copy, download, stages, attempts a
 	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
 	const events = await (await page.request.get("/api/v1/events?endpointId=" + demo.route.id)).json();
 	const id = events.items[0].id as string;
-	// A queued event refreshes itself, so keep its load failing until "Try again" rather than once.
+	// A queued event reloads itself on live updates and when the project list arrives. Hold live updates back
+	// and keep the load failing until the page has settled, so only "Try again" can load the event.
+	const liveUpdates = /\/api\/v1\/changes/;
+	await page.route(liveUpdates, (route) => route.abort());
 	let eventLoadFails = true;
 	await page.route(new RegExp("/api/v1/events/" + id + "$"), async (route) => {
 		if (eventLoadFails && route.request().method() === "GET") await route.fulfill({ status: 503, json: outage });
@@ -638,10 +641,12 @@ test("an event opens from its link and offers copy, download, stages, attempts a
 	await page.goto("/events/" + id);
 	await expect(page).toHaveURL(new RegExp("/events\\?event=" + id));
 	await expect(page.getByRole("heading", { name: "Event unavailable", exact: true })).toBeVisible();
+	await page.waitForLoadState("networkidle");
 	eventLoadFails = false;
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	const inspector = page.getByRole("region", { name: "Event", exact: true });
 	await expect(inspector).toBeVisible();
+	await page.unroute(liveUpdates);
 	await inspector.getByRole("tab", { name: /^Ingress/ }).click();
 	await inspector.getByRole("button", { name: "Copy as cURL", exact: true }).click();
 	await closeToasts(page);
