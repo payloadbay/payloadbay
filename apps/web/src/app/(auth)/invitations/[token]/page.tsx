@@ -7,6 +7,7 @@ import { Alert, Button, Card, Chip, Spinner, buttonVariants } from "@heroui/reac
 import { IconAlertTriangle, IconCircleCheck, IconLink, IconLogout, IconUserPlus } from "@tabler/icons-react";
 import { api, ApiFailure } from "@lib/api-client";
 import { notify } from "@lib/feedback";
+import { resetApiCache } from "@lib/use-api-resource";
 import { formatDate } from "@lib/format";
 import type { MeProfile } from "@types";
 import { ErrorState } from "@components/ui/page-state";
@@ -158,6 +159,7 @@ export default function InvitationPage({ params }: { params: Promise<{ token: st
 
 	async function signOut() {
 		await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+		resetApiCache();
 	}
 
 	if (load.state === "loading") return <AuthCardSkeleton label='Loading invitation…' />;

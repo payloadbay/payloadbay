@@ -269,10 +269,14 @@ export function ScopeSwitcher({ level, data, model, recentProjectIds, label, tri
 	};
 
 	// The Nth visible row is the Nth item in the results list; pressing it runs the row's own link and close.
-	useNumberShortcut((position, event) => {
-		event.preventDefault();
-		results.current?.querySelectorAll<HTMLElement>("[role='menuitem']")[position - 1]?.click();
-	}, open);
+	useNumberShortcut(
+		(position, event) => {
+			event.preventDefault();
+			results.current?.querySelectorAll<HTMLElement>("[role='menuitem']")[position - 1]?.click();
+		},
+		open,
+		true,
+	);
 
 	const placeholder = level === "organization" ? "Find an organization…" : level === "workspace" ? "Find a workspace…" : level === "route" ? "Find a route in " + (project?.name ?? "this project") + "…" : "Find a workspace or project…";
 
