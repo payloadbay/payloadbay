@@ -11,6 +11,7 @@ import { createCraneCredential, revokeCraneCredential, claimCraneDelivery, compl
 import type { Authority } from "../../packages/domain/src/execution-lease.ts";
 import { managedSend, recoverDeliveries, runDelivery } from "../../packages/domain/src/delivery.ts";
 import { craneCompletion } from "../../packages/contracts/src/crane.ts";
+import { openCraneStream } from "../../packages/domain/src/crane-stream.ts";
 
 const encryptionKey = "synthetic-crane-fixture-encryption-key";
 
@@ -179,4 +180,79 @@ test("Crane completion contracts reject oversized or malformed response bytes", 
 	for (const result of [{ status: 999, bodyBase64: "", contentType: "" }, { status: 200, bodyBase64: "not base64", contentType: "" }, { status: 200, bodyBase64: Buffer.alloc(65537).toString("base64"), contentType: "" }, { networkError: "arbitrary private diagnostic" }]) {
 		assert.equal(craneCompletion.safeParse({ leaseToken: "a".repeat(64), result }).success, false);
 	}
+});
+
+/** Read NDJSON lines from a Crane stream as they arrive. */
+function lines(stream: ReadableStream<Uint8Array>) {
+	const reader = stream.getReader();
+	const decoder = new TextDecoder();
+	let buffered = "";
+
+	return async function next(): Promise<Record<string, unknown> | null> {
+		for (;;) {
+			const end = buffered.indexOf("\n");
+			if (end >= 0) {
+				const value = buffered.slice(0, end);
+				buffered = buffered.slice(end + 1);
+
+				return JSON.parse(value);
+			}
+
+			const chunk = await reader.read();
+			if (chunk.done) return null;
+			buffered += decoder.decode(chunk.value, { stream: true });
+		}
+	};
+}
+
+test("Crane stream pushes queued requests oldest first without polling and ends when the credential is revoked", async () => {
+	await fixture(async ({ pool, authority, destinationId, token }) => {
+		await assert.rejects(openCraneStream(pool, "pabc_" + "0".repeat(64), encryptionKey), { code: "unauthenticated" });
+		// A backlog queued while no Crane is connected arrives in order as soon as one connects.
+		const first = start(pool, authority, { operationId: "backlog-one", body: "one" }, 10000);
+		await new Promise((resolve) => setTimeout(resolve, 50));
+		const second = start(pool, authority, { operationId: "backlog-two", body: "two" }, 10000);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		const controller = new AbortController();
+		const next = lines(await openCraneStream(pool, token, encryptionKey, controller.signal));
+		assert.deepEqual(await next(), { type: "hello", heartbeatMs: 5000 });
+		const one = (await next()) as {
+			type: string;
+			id: string;
+			leaseToken: string;
+			bodyBase64: string;
+		};
+		const two = (await next()) as {
+			type: string;
+			id: string;
+			leaseToken: string;
+			bodyBase64: string;
+		};
+		assert.equal(one.type, "http");
+		assert.deepEqual(
+			[one.bodyBase64, two.bodyBase64].map((value) => Buffer.from(value, "base64").toString()),
+			["one", "two"],
+		);
+		const acknowledged = performance.now();
+		await completeCraneDelivery(pool, token, one.id, one.leaseToken, { status: 204, bodyBase64: "", contentType: "" });
+		assert.equal((await first)?.state, "succeeded");
+		assert.ok(performance.now() - acknowledged < 1000, "the acknowledgement wakes the sender at once");
+		await completeCraneDelivery(pool, token, two.id, two.leaseToken, { status: 204, bodyBase64: "", contentType: "" });
+		assert.equal((await second)?.state, "succeeded");
+
+		// A request queued while connected is pushed the moment it commits.
+		const queued = performance.now();
+		const third = start(pool, authority, { operationId: "live", body: "three" }, 10000);
+		const pushed = (await next()) as { id: string; leaseToken: string };
+		assert.ok(performance.now() - queued < 1000);
+		await completeCraneDelivery(pool, token, pushed.id, pushed.leaseToken, { status: 204, bodyBase64: "", contentType: "" });
+		assert.equal((await third)?.state, "succeeded");
+
+		// The next heartbeat sees the revoked credential and closes the tunnel.
+		await revokeCraneCredential(pool, { userId: "fixture-owner" }, destinationId);
+		let ended = false;
+		for (let i = 0; i < 3 && !ended; i++) ended = (await next()) === null;
+		assert.equal(ended, true);
+		controller.abort();
+	});
 });

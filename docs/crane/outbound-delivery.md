@@ -8,8 +8,7 @@ This page covers a Crane used by a configured destination. For the agent
 settings and protocol see the [Crane guide](README.md); to use a Crane as a
 target in a forwarding group see [Crane as a forwarding target](forwarding-target.md).
 
-Payload Bay remains the public receiving endpoint. A local agent polls outbound,
-then delivers to a fixed local HTTP(S) URL chosen by its operator. Your local app
+Payload Bay remains the public receiving endpoint. A local agent keeps a permanent outbound tunnel open and delivers every request pushed down it to a fixed local HTTP(S) URL chosen by its operator. Your local app
 needs no public port. This is durable webhook delivery, not a general-purpose
 ngrok reverse proxy: provider challenges are answered by the Core ingress script.
 
@@ -30,7 +29,7 @@ ngrok reverse proxy: provider challenges are answered by the Core ingress script
    takes its local URL from a server delivery envelope.
 5. DELETE `/api/v1/destinations/:id/crane` to revoke credentials. Rotation,
    creator membership removal, parent API-key expiry/revocation and organization
-   passkey policy are rechecked on subsequent claims and acknowledgements.
+   passkey policy are rechecked on every heartbeat and acknowledgement.
 
 The HTTP URL editor does not yet offer a dedicated Crane mode selector; this
 initial developer flow uses the documented API. Do not promise a polished
@@ -38,12 +37,7 @@ end-user connection wizard until that interface has been designed and tested.
 
 ## Protocol and failure semantics
 
-`POST /api/v1/crane/claim` uses only the destination-scoped Crane bearer token.
-It returns 204 when idle, or an encrypted-at-rest delivery decoded for that
-credential with `id`, `idempotencyKey`, `method`, `headers`, `bodyBase64`,
-`leaseToken` and `leaseExpiresAt`. A delivery attempt is claimed once; an offline
-agent lets the attempt time out, and the delivery is retried like any other failed
-attempt. The normal delivery-attempt history records the outcome.
+`GET /api/v1/crane/connect` uses only the destination-scoped Crane bearer token. It streams each queued delivery to that credential the moment it is queued, decoded from its encrypted-at-rest form, with `id`, `idempotencyKey`, `method`, `headers`, `bodyBase64`, `leaseToken` and `leaseExpiresAt`. A delivery attempt is pushed once; when no agent is connected the attempt times out (`crane_unclaimed`), and the delivery is retried like any other failed attempt. The normal delivery-attempt history records the outcome.
 
 `POST /api/v1/crane/deliveries/:id/complete` accepts the lease and a bounded HTTP
 response or `local_delivery_failed`. Expired, wrong-destination, revoked and
@@ -62,17 +56,7 @@ exactly-once delivery and does not follow local redirects.
 
 ## Checks
 
-`tests/integration/crane.test.ts` exercises encrypted storage, private HTTP
-bytes, single claims, timeouts, replay fencing, platform-admin exclusion and
-credential revocation. `tests/deployment/crane.test.ts` runs the real Next APIs
-and the protocol client. Set `PAB_CRANE_MODULE` to the absolute file URL of the
-separate agent module to run the same API acceptance against the actual agent.
-The CI deployment lane checks out the public agent at
-[`4402813`](https://github.com/payloadbay/crane/commit/4402813172c9f0f373aab2f8b3b219a5f252b7e3)
-and sets that module explicitly; it refuses to silently fall back to the inline
-client in CI. The checkout is ignored source, not a release artifact. Update the
-pin alongside protocol changes. Local Core checks still need no sibling checkout
-or external package unless testing the standalone agent.
+`tests/integration/crane.test.ts` exercises encrypted storage, private HTTP bytes, single pushes, backlog order, timeouts, replay fencing, platform-admin exclusion and credential revocation on the stream. `tests/deployment/crane.test.ts` runs the real Next APIs with an inline tunnel client. Set `PAB_CRANE_BINARY` to a built Crane binary to run the same API acceptance against the actual agent. The CI deployment lane builds the public agent at [`4095afb`](https://github.com/payloadbay/crane/commit/4095afb0093deae20cb055558f5f42851a948a91) and sets that binary explicitly; it refuses to silently fall back to the inline client in CI. The checkout is ignored source, not a release artifact. Update the pin alongside protocol changes. Local Core checks still need no sibling checkout or Go toolchain unless testing the standalone agent.
 
 These tests use disposable development databases. The first ordinary release
 migration remains master-CI-owned; no local release SQL is generated.

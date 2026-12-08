@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { nextFixture } from "../helpers/next-fixture.ts";
 import { seedScope, seedEvent } from "../helpers/domain-fixtures.ts";
 import { permissions } from "../../packages/contracts/src/permissions.ts";
@@ -8,27 +10,99 @@ import { createToken } from "../../packages/domain/src/tokens.ts";
 import { claimExecution } from "../../packages/domain/src/execution-lease.ts";
 import { managedSend, runDelivery } from "../../packages/domain/src/delivery.ts";
 
-async function protocolClient(server: string, target: string, token: string) {
-	const authorization = "Bearer " + token;
-	const claim = await fetch(server + "/api/v1/crane/claim", { method: "POST", headers: { authorization } });
-	if (claim.status === 204) return { state: "idle" };
-	assert.equal(claim.status, 200);
-	const envelope = await claim.json();
-	const local = await fetch(target, {
-		method: envelope.method,
-		headers: { ...envelope.headers, "x-payloadbay-delivery-id": envelope.idempotencyKey },
-		body: ["GET", "HEAD"].includes(envelope.method) ? undefined : Buffer.from(envelope.bodyBase64, "base64"),
-		redirect: "manual",
-	});
-	const result = { status: local.status, bodyBase64: Buffer.from(await local.arrayBuffer()).toString("base64"), contentType: local.headers.get("content-type") ?? "" };
-	const completion = await fetch(server + "/api/v1/crane/deliveries/" + envelope.id + "/complete", { method: "POST", headers: { authorization, "content-type": "application/json" }, body: JSON.stringify({ leaseToken: envelope.leaseToken, result }) });
-	assert.equal(completion.status, 204);
+/** Open the tunnel and return a reader of its NDJSON lines; the first line is checked to be the hello. */
+async function openTunnel(server: string, token: string, signal: AbortSignal) {
+	const response = await fetch(server + "/api/v1/crane/connect", { headers: { authorization: "Bearer " + token }, signal });
+	assert.equal(response.status, 200);
+	assert.equal(response.headers.get("content-type"), "application/x-ndjson");
+	const reader = response.body!.getReader();
+	const decoder = new TextDecoder();
+	let buffered = "";
 
-	return { state: "reported" };
+	const next = async (): Promise<Record<string, unknown> | null> => {
+		for (;;) {
+			const end = buffered.indexOf("\n");
+			if (end >= 0) {
+				const line = buffered.slice(0, end);
+				buffered = buffered.slice(end + 1);
+
+				return JSON.parse(line);
+			}
+
+			const chunk = await reader.read().catch(() => ({ done: true as const, value: undefined }));
+			if (chunk.done) return null;
+			buffered += decoder.decode(chunk.value, { stream: true });
+		}
+	};
+
+	assert.equal((await next())?.type, "hello");
+
+	return next;
+}
+
+/**
+ * Run a Crane against the real Next APIs until stopped: the pinned standalone binary when PAB_CRANE_BINARY is set
+ * (CI), otherwise an inline client that speaks the same tunnel protocol.
+ */
+async function startCrane(server: string, target: string, token: string) {
+	if (process.env.PAB_CRANE_BINARY) {
+		const child = spawn(process.env.PAB_CRANE_BINARY, [], {
+			env: {
+				PATH: process.env.PATH,
+				PAYLOADBAY_URL: server,
+				PAYLOADBAY_CRANE_TARGET: target,
+				PAYLOADBAY_CRANE_TOKEN: token,
+				PAYLOADBAY_CRANE_GRACE_MS: "2000",
+			},
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		let output = "";
+		child.stdout.on("data", (chunk) => (output += chunk));
+		child.stderr.on("data", (chunk) => (output += chunk));
+		const exited = once(child, "exit");
+
+		return async () => {
+			child.kill("SIGTERM");
+			const [code] = await exited;
+			assert.equal(code, 0, output);
+			assert.equal(output.includes(token), false, "the Crane never logs its credential");
+		};
+	}
+
+	const controller = new AbortController();
+	const next = await openTunnel(server, token, controller.signal);
+	const authorization = "Bearer " + token;
+	const loop = (async () => {
+		for (let line = await next(); line; line = await next()) {
+			if (line.type !== "http") continue;
+			const envelope = line as {
+				id: string;
+				method: string;
+				headers: Record<string, string>;
+				bodyBase64: string;
+				idempotencyKey: string;
+				leaseToken: string;
+			};
+			const local = await fetch(target, {
+				method: envelope.method,
+				headers: { ...envelope.headers, "x-payloadbay-delivery-id": envelope.idempotencyKey },
+				body: ["GET", "HEAD"].includes(envelope.method) ? undefined : Buffer.from(envelope.bodyBase64, "base64"),
+				redirect: "manual",
+			});
+			const result = { status: local.status, bodyBase64: Buffer.from(await local.arrayBuffer()).toString("base64"), contentType: local.headers.get("content-type") ?? "" };
+			const completion = await fetch(server + "/api/v1/crane/deliveries/" + envelope.id + "/complete", { method: "POST", headers: { authorization, "content-type": "application/json" }, body: JSON.stringify({ leaseToken: envelope.leaseToken, result }) });
+			assert.equal(completion.status, 204);
+		}
+	})();
+
+	return async () => {
+		controller.abort();
+		await loop;
+	};
 }
 
 test("Crane real Next APIs deliver private bytes, reject ambient authority and revoke derived credentials", async () => {
-	if (process.env.CI === "true") assert.ok(process.env.PAB_CRANE_MODULE, "CI must exercise the pinned standalone Crane, not the inline protocol client");
+	if (process.env.CI === "true") assert.ok(process.env.PAB_CRANE_BINARY, "CI must exercise the pinned standalone Crane, not the inline protocol client");
 	await nextFixture(async (f) => {
 		const scope = await seedScope(f.db);
 		await f.db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
@@ -50,7 +124,7 @@ test("Crane real Next APIs deliver private bytes, reject ambient authority and r
 		assert.equal(configured.headers.get("cache-control"), "no-store");
 		const credential = await configured.json();
 		for (const authorization of ["", "Bearer " + key.secret, "Bearer pabc_" + "0".repeat(64)]) {
-			assert.equal((await fetch(f.url + "/api/v1/crane/claim", { method: "POST", headers: { authorization } })).status, 401);
+			assert.equal((await fetch(f.url + "/api/v1/crane/connect", { headers: { authorization } })).status, 401);
 		}
 
 		const http = (await f.db.query("SELECT http_config FROM payloadbay.destination WHERE id=$1", [destination.id])).rows[0].http_config;
@@ -86,34 +160,24 @@ test("Crane real Next APIs deliver private bytes, reject ambient authority and r
 		}
 
 		const sending = start({ operationId: "private-api-send", body: Buffer.from([0, 255, 42]) });
-		const external = process.env.PAB_CRANE_MODULE ? await import(process.env.PAB_CRANE_MODULE) : null;
-
-		async function deliverPending() {
-			for (let i = 0; i < 100; i++) {
-				const outcome = external ? await external.runOnce(external.configuration({ PAYLOADBAY_URL: f.url, PAYLOADBAY_CRANE_TARGET: f.httpUrl + "/delivery", PAYLOADBAY_CRANE_TOKEN: credential.token })) : await protocolClient(f.url, f.httpUrl + "/delivery", credential.token);
-				if (outcome.state === "reported") return;
-				await new Promise((resolve) => setTimeout(resolve, 20));
+		const stopCrane = await startCrane(f.url, f.httpUrl + "/delivery", credential.token);
+		try {
+			assert.equal((await sending)?.state, "succeeded");
+			assert.equal((await (await fetch(f.httpUrl + "/receipts")).json())[0].body, Buffer.from([0, 255, 42]).toString("base64"));
+			for (const method of ["GET", "HEAD"] as const) {
+				assert.equal((await start({ operationId: "private-api-" + method, method, body: "" }))?.state, "succeeded");
+				const receipt = (await (await fetch(f.httpUrl + "/receipts")).json()).at(-1);
+				assert.equal(receipt.method, method);
+				assert.equal(receipt.body, "");
 			}
-
-			assert.fail("Crane did not report the pending delivery");
-		}
-
-		await deliverPending();
-		assert.equal((await sending)?.state, "succeeded");
-		assert.equal((await (await fetch(f.httpUrl + "/receipts")).json())[0].body, Buffer.from([0, 255, 42]).toString("base64"));
-		for (const method of ["GET", "HEAD"] as const) {
-			const sendingMethod = start({ operationId: "private-api-" + method, method, body: "" });
-			await deliverPending();
-			assert.equal((await sendingMethod)?.state, "succeeded");
-			const receipt = (await (await fetch(f.httpUrl + "/receipts")).json()).at(-1);
-			assert.equal(receipt.method, method);
-			assert.equal(receipt.body, "");
+		} finally {
+			await stopCrane();
 		}
 
 		const headers = { authorization: "Bearer " + credential.token, "content-type": "application/json" };
 		assert.equal((await fetch(f.url + "/api/v1/crane/deliveries/" + crypto.randomUUID() + "/complete", { method: "POST", headers, body: JSON.stringify({ leaseToken: "a".repeat(64), result: { networkError: "local_delivery_failed" } }) })).status, 409);
 		await f.db.query("UPDATE payloadbay.api_token SET revoked_at=clock_timestamp() WHERE id=$1", [key.id]);
-		assert.equal((await fetch(f.url + "/api/v1/crane/claim", { method: "POST", headers })).status, 401, "revoking the setup API key also revokes its derived Crane authority");
+		assert.equal((await fetch(f.url + "/api/v1/crane/connect", { headers })).status, 401, "revoking the setup API key also revokes its derived Crane authority");
 		const deleted = await fetch(setupPath, { method: "DELETE", headers: { authorization: "Bearer " + key.secret } });
 		assert.equal(deleted.status, 401);
 		const ownerKey = await createToken(
@@ -161,12 +225,14 @@ test("Crane target real Next APIs issue a target credential, show connectivity a
 		assert.equal(issued.headers.get("cache-control"), "no-store");
 		const credential = await issued.json();
 		const crane = { authorization: "Bearer " + credential.token };
-		assert.equal((await fetch(f.url + "/api/v1/crane/claim", { method: "POST", headers: crane })).status, 204, "an idle poll is the heartbeat");
+		const tunnel = new AbortController();
+		await openTunnel(f.url, credential.token, tunnel.signal);
 		const listed = await (await fetch(f.url + "/api/v1/target-groups/" + group.id, { headers: { authorization } })).json();
 		assert.equal(listed.targets[0].health.healthy, true);
 		assert.equal(listed.targets[0].crane.state, "connected");
 
+		tunnel.abort();
 		assert.equal((await fetch(setup, { method: "DELETE", headers: { authorization } })).status, 200);
-		assert.equal((await fetch(f.url + "/api/v1/crane/claim", { method: "POST", headers: crane })).status, 401);
+		assert.equal((await fetch(f.url + "/api/v1/crane/connect", { headers: crane })).status, 401);
 	});
 });
