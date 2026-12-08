@@ -30,6 +30,7 @@ export function NewRouteDialog({ projectId, destinations, onClose, onCreated }: 
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
+		if (busy) return;
 		const next: typeof errors = {};
 		if (!name.trim()) next.name = "Enter a name.";
 		if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug)) next.slug = "Use lowercase letters, numbers and dashes.";

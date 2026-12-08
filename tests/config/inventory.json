@@ -11,6 +11,8 @@
 		"tests/unit/tooling.test.ts": "unit",
 		"tests/component/setup-steps.test.tsx": "component",
 		"tests/component/page-state.test.tsx": "component",
+		"tests/component/revert-policy.test.ts": "component",
+		"tests/component/create-scope-dialog.test.tsx": "component",
 		"tests/component/project-overview-parts.test.tsx": "component",
 		"tests/component/error-pages.test.tsx": "component",
 		"tests/component/shortcut-guards.test.tsx": "component",
