@@ -1,7 +1,9 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
 import { readServerConfig } from "@domain/config";
+import { resolveBaseUrl } from "@domain/base-url";
 import { database } from "@domain/db";
+import { newNonce, pagePolicy, pagePolicyHeader, securityHeaders } from "./security-headers";
 
 /**
  * First-install routing. Until the instance has an owner, every page leads to /setup:
@@ -10,6 +12,9 @@ import { database } from "@domain/db";
  *
  * The state is read on every page request (no cache), so the redirect stops the moment
  * setup completes. If the read fails, the request goes through unchanged.
+ *
+ * Every response it handles also carries the browser security headers (see security-headers.ts).
+ * Ingress responses are left alone: they set their own sandboxing headers.
  */
 
 type Pool = ReturnType<typeof database>;
@@ -30,20 +35,42 @@ async function isConfigured(): Promise<boolean | undefined> {
 	}
 }
 
+function isApi(pathname: string) {
+	return pathname === "/api" || pathname.startsWith("/api/");
+}
+
+/** The API and the public reference pages never redirect to setup. */
+function redirects(pathname: string) {
+	return !isApi(pathname) && pathname !== "/docs" && !pathname.startsWith("/docs/");
+}
+
+function redirectTarget(request: NextRequest, configured: boolean | undefined) {
+	const { pathname } = request.nextUrl;
+	if (configured === undefined) return undefined;
+	if (!configured && pathname !== "/setup") return "/setup";
+	if (configured && pathname === "/setup") return getSessionCookie(request) ? "/" : "/login";
+
+	return undefined;
+}
+
 export async function proxy(request: NextRequest) {
 	const { pathname } = request.nextUrl;
-	const onSetup = pathname === "/setup";
+	const frameAncestors = process.env.PAYLOADBAY_FRAME_ANCESTORS;
+	const development = process.env.NODE_ENV !== "production";
+	const configured = redirects(pathname) ? await isConfigured() : undefined;
+	const target = redirectTarget(request, configured);
+	// The page policy goes on the request too, so Next stamps its own inline scripts with the nonce.
+	const policy = isApi(pathname) || target ? undefined : pagePolicy(newNonce(), { frameAncestors, development });
+	const forwarded = new Headers(request.headers);
+	if (policy) forwarded.set(pagePolicyHeader, policy);
+	const response = target ? NextResponse.redirect(new URL(target, request.url)) : NextResponse.next({ request: { headers: forwarded } });
+	for (const [name, value] of Object.entries(securityHeaders({ publicUrl: resolveBaseUrl(process.env).href, frameAncestors }))) response.headers.set(name, value);
+	if (policy) response.headers.set(pagePolicyHeader, policy);
 
-	const configured = await isConfigured();
-	if (configured === undefined) return NextResponse.next();
-
-	if (!configured && !onSetup) return NextResponse.redirect(new URL("/setup", request.url));
-	if (configured && onSetup) return NextResponse.redirect(new URL(getSessionCookie(request) ? "/" : "/login", request.url));
-
-	return NextResponse.next();
+	return response;
 }
 
 export const config = {
-	// Pages only: not the API, ingress, Next assets, brand files, docs or anything with a file extension.
-	matcher: ["/((?!api/|api$|ingress/|ingress$|_next/|brand/|docs/|docs$|.*\\..*).*)"],
+	// Everything but ingress, Next assets, brand files and anything with a file extension. The API is matched for its headers only.
+	matcher: ["/((?!ingress/|ingress$|_next/|brand/|.*\\..*).*)"],
 };
