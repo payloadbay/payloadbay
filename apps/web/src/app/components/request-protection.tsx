@@ -725,7 +725,7 @@ function RuleEditor({ editor, scopeNoun, scopeName, busy, onClose, onPickTemplat
 										}}
 									>
 										<Label>Name</Label>
-										<Input variant='secondary' placeholder={filter ? "Require Stripe signature" : "Burst guard"} />
+										<Input variant='secondary' placeholder={filter ? "Require signature" : "Burst guard"} />
 										<FieldError>{nameError}</FieldError>
 									</TextField>
 
@@ -814,7 +814,7 @@ function RateFields({ rate, scopeNoun, onChange }: RateFieldsProps) {
 
 type HeaderRow = { id: string; name: string; value: string };
 
-/** One level of the test trace: "Require Stripe signature matched → Block", "No filter matched", "No rules". */
+/** One level of the test trace: "Require signature matched → Block", "No filter matched", "No rules". */
 function traceLabel(item: TestResult["results"][number], rules: number) {
 	if (item.action === "block") return item.rule ? `${item.rule.name} matched → Block` : "No filter matched → Block";
 	if (item.action === "skip") return `${item.rule?.name ?? "A filter"} matched → Allow`;

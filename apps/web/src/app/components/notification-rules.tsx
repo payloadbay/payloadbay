@@ -317,7 +317,7 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 	if (!resource || !resource.permissions.includes("notifications.rules.manage"))
 		return (
 			<Page title='Notification rules'>
-				<NoAccessState title='Notification rules are restricted' description='Ask an owner or admin for permission to manage notification rules.' />
+				<NoAccessState title='Notification rules are restricted' />
 			</Page>
 		);
 

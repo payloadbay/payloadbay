@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent } from "react";
-import { Alert, Button, Card, Description, FieldError, Form, Input, InputGroup, Label, Spinner, TextField, buttonVariants } from "@heroui/react";
+import { Alert, Button, Card, FieldError, Form, Input, InputGroup, Label, Spinner, TextField, buttonVariants } from "@heroui/react";
 import { IconAlertCircle, IconArrowRight, IconCircleCheck, IconDatabase, IconEye, IconEyeOff, IconMail, IconRefresh, IconUserCircle } from "@tabler/icons-react";
 import { api, ApiFailure } from "@lib/api-client";
 import { authClient } from "@lib/auth-client";
@@ -13,16 +13,13 @@ import { useInstanceState } from "@components/shell/auth-frame";
 import { AuthCardSkeleton, AuthHeader, IdentityRow, StepMeter } from "@components/auth-card";
 import { CodeRequestFailure, CodeStep, startCodeCooldown, useCodeCooldown } from "@components/auth-code-step";
 
-/** The one environment variable the installer must look up, so the setup screen names it. */
-const SECRET_VARIABLE = "PAYLOADBAY_BOOTSTRAP_SECRET";
-
 /** What to check when setup can't reach a service. Plain words only: setting names belong in the docs. */
 const SERVICE_CHECKS = [
-	{ label: "Database", icon: IconDatabase, detail: "The connection address is set and the database is running." },
-	{ label: "Email", icon: IconMail, detail: "The mail server address, port and sender are set." },
+	{ label: "Database", icon: IconDatabase },
+	{ label: "Email", icon: IconMail },
 ];
 
-const WRONG_SECRET = "This doesn't match the secret on this server. Check for extra spaces, and restart the server if you changed it.";
+const WRONG_SECRET = "This doesn't match the setup secret.";
 
 const STEP_COUNT = 3;
 
@@ -169,7 +166,7 @@ export function SetupPanel() {
 	if (check.state === "unavailable")
 		return (
 			<>
-				<AuthHeader title='Setup can’t start yet' description='Payload Bay couldn’t reach its database or mail server.' />
+				<AuthHeader title='Setup can’t start yet' />
 				<Card.Content className='flex flex-col gap-4'>
 					<Alert status='danger'>
 						<Alert.Indicator>
@@ -178,12 +175,10 @@ export function SetupPanel() {
 						<Alert.Content className='min-w-0'>
 							<Alert.Title>Check the server configuration</Alert.Title>
 							<ul className='text-foreground/85 mt-1 flex flex-col gap-1.5 text-sm'>
-								{SERVICE_CHECKS.map(({ label, icon: ServiceIcon, detail }) => (
+								{SERVICE_CHECKS.map(({ label, icon: ServiceIcon }) => (
 									<li key={label} className='flex min-w-0 items-start gap-2'>
 										<ServiceIcon size={15} aria-hidden='true' className='text-muted mt-0.5 shrink-0' />
-										<span className='min-w-0'>
-											<span className='font-medium'>{label}:</span> {detail}
-										</span>
+										<span className='min-w-0 font-medium'>{label}</span>
 									</li>
 								))}
 							</ul>
@@ -222,7 +217,7 @@ export function SetupPanel() {
 	if (stage === "owner")
 		return (
 			<>
-				<AuthHeader lead={<StepMeter step={2} total={STEP_COUNT} label='Owner account' />} title='Create your owner account' description='You’ll sign in with a code sent to this email.' />
+				<AuthHeader lead={<StepMeter step={2} total={STEP_COUNT} label='Owner account' />} title='Create your owner account' />
 				<Card.Content>
 					<Form validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submitOwner}>
 						<TextField
@@ -276,7 +271,7 @@ export function SetupPanel() {
 
 	return (
 		<>
-			<AuthHeader lead={<StepMeter step={1} total={STEP_COUNT} label='Setup secret' />} title='Set up Payload Bay' description='Prove you control this server.' />
+			<AuthHeader lead={<StepMeter step={1} total={STEP_COUNT} label='Setup secret' />} title='Set up Payload Bay' />
 			<Card.Content>
 				<Form validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submitSecret}>
 					<TextField
@@ -306,13 +301,6 @@ export function SetupPanel() {
 						<div className='min-h-4'>
 							<FieldError>{secretError}</FieldError>
 						</div>
-						<Description className='flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5'>
-							<span>The value of</span>
-							<span className='bg-surface-secondary inline-flex max-w-full min-w-0 items-center rounded-lg pl-2'>
-								<CopyableValue value={SECRET_VARIABLE} label='Variable name' tail={8} />
-							</span>
-							<span>in the server’s env file.</span>
-						</Description>
 					</TextField>
 					<Button type='submit' fullWidth>
 						Continue

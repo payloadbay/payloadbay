@@ -900,10 +900,10 @@ test("a project recovers from a failed 24 hour summary and opens the new route d
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await page.getByRole("button", { name: "New route", exact: true }).click();
 	const newRoute = page.getByRole("dialog", { name: "New route", exact: true });
-	await newRoute.getByRole("textbox", { name: "Name", exact: true }).fill("Stripe payments");
-	await expect(newRoute.getByText("stripe-payments", { exact: true })).toBeVisible();
+	await newRoute.getByRole("textbox", { name: "Name", exact: true }).fill("Payments");
+	await expect(newRoute.getByText("payments", { exact: true })).toBeVisible();
 	await newRoute.getByRole("button", { name: "Edit", exact: true }).click();
-	await expect(newRoute.getByRole("textbox", { name: "URL name", exact: true })).toHaveValue("stripe-payments");
+	await expect(newRoute.getByRole("textbox", { name: "URL name", exact: true })).toHaveValue("payments");
 	await newRoute.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 

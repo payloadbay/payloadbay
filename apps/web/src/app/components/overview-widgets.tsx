@@ -297,7 +297,7 @@ export function RecentExecutions({ rows, description = "Latest processing runs a
 						</>
 					),
 				})}
-				empty={<EmptyState bare title='No executions yet' description='Runs appear here when a route receives a request.' icon={<IconActivity aria-hidden='true' />} />}
+				empty={<EmptyState bare title='No executions yet' icon={<IconActivity aria-hidden='true' />} />}
 			/>
 		</WidgetCard>
 	);

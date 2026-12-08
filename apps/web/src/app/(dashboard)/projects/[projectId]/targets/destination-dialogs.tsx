@@ -140,10 +140,9 @@ export function DestinationDialog({ projectId, destination, onClose, onSaved }: 
 						options={(Object.keys(strategyLabels) as Strategy[]).map((key) => ({
 							id: key,
 							title: strategyLabels[key].title,
-							description: strategyLabels[key].description,
 						}))}
 					/>
-					<DurationField label='Wait limit' value={maxWait} onChange={setMaxWait} units={[durationUnits.minutes, durationUnits.hours, durationUnits.days]} min={60} max={2592000} showError={submitted} description='How long an event waits for a healthy target before it fails.' />
+					<DurationField label='Wait limit' value={maxWait} onChange={setMaxWait} units={[durationUnits.minutes, durationUnits.hours, durationUnits.days]} min={60} max={2592000} showError={submitted} />
 				</Form>
 			</Modal.Body>
 			<DialogFooter form='destination-form' busy={busy} submitLabel={destination ? "Save destination" : "Create destination"} onCancel={onClose} />
@@ -280,13 +279,11 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 								{
 									id: "http",
 									title: "HTTP endpoint",
-									description: "Payload Bay sends events to a URL it can reach.",
 									icon: <IconWorld />,
 								},
 								{
 									id: "runner",
 									title: "Runner",
-									description: "A CLI on your machine pulls events and passes them to localhost.",
 									icon: <IconPlugConnected />,
 								},
 							]}
@@ -796,7 +793,7 @@ export function RoutingDialog({ destination, addRule = false, onClose, onSaved }
 	}
 
 	return (
-		<FormModal title={"Routing for " + destination.name} subtitle='The first rule that matches decides where an event goes.' onClose={onClose} busy={busy} wide>
+		<FormModal title={"Routing for " + destination.name} onClose={onClose} busy={busy} wide>
 			<Modal.Body>
 				<Form id='routing-form' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
 					{rules.length === 0 && <p className='text-muted text-sm'>No rules yet. Every event follows the setting below.</p>}

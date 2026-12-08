@@ -74,7 +74,6 @@ export function NoEventsYet({ projectIds, endpointId, createHref }: { projectIds
 		return (
 			<EmptyState
 				title='No events yet'
-				description='Create a route to start receiving requests.'
 				icon={<IconInbox />}
 				action={
 					<Link href={createHref} className='button button--secondary'>
@@ -86,7 +85,7 @@ export function NoEventsYet({ projectIds, endpointId, createHref }: { projectIds
 	}
 
 	return (
-		<EmptyState title='No events yet' description='Send a request to one of your routes. It appears here as soon as it arrives.' icon={<IconInbox />}>
+		<EmptyState title='No events yet' icon={<IconInbox />}>
 			{routes === null ? (
 				<Spinner size='sm' className='self-center' aria-label='Loading routes' />
 			) : (
