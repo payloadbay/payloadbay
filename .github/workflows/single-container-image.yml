@@ -87,25 +87,29 @@ jobs:
           if [[ "$passed" -lt 1 ]]; then echo 'CI validation has not succeeded for the tagged commit.' >&2; exit 1; fi
 
   build-test:
-    name: Build and smoke-test (no push)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    name: Build and smoke-test (${{ matrix.arch }}, no push)
+    # Each architecture builds on a native runner: emulating arm64 on amd64 made the application build take 25 minutes.
+    # Pull requests build amd64 only. The layers are cached per architecture so the publish job does not rebuild them.
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: ${{ fromJSON(github.event_name == 'pull_request' && '["amd64"]' || '["amd64","arm64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        if: github.event_name != 'pull_request'
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Build the amd64 image locally
+      - name: Build the image for this architecture locally
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile.single
           target: single
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           load: true
           push: false
           tags: payloadbay-single:ci
@@ -114,8 +118,8 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=AGPL-3.0-only
             org.opencontainers.image.title=Payload Bay
-          cache-from: type=gha,scope=single-amd64
-          cache-to: type=gha,scope=single-amd64,mode=max
+          cache-from: type=gha,scope=single-${{ matrix.arch }}
+          cache-to: type=gha,scope=single-${{ matrix.arch }},mode=max
       - name: Verify the non-root runtime identity
         run: |
           set -euo pipefail
@@ -162,24 +166,13 @@ jobs:
           PAYLOADBAY_BOOTSTRAP_SECRET: unused
           PUBLIC_URL: http://127.0.0.1:3000
         run: docker compose -f deploy/compose.single.yml down --volumes --remove-orphans
-      - name: Build the multi-architecture image without pushing
-        if: github.event_name != 'pull_request'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: deploy/Dockerfile.single
-          target: single
-          platforms: linux/amd64,linux/arm64
-          push: false
-          cache-from: type=gha,scope=single-multiarch
-          cache-to: type=gha,scope=single-multiarch,mode=max
-      - name: Build the amd64 executor image locally
+      - name: Build the executor image for this architecture locally
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: deploy/Dockerfile.executor
           target: runner
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.arch }}
           load: true
           push: false
           tags: payloadbay-executor:ci
@@ -188,25 +181,14 @@ jobs:
             org.opencontainers.image.revision=${{ github.sha }}
             org.opencontainers.image.licenses=AGPL-3.0-only
             org.opencontainers.image.title=Payload Bay executor
-          cache-from: type=gha,scope=executor-amd64
-          cache-to: type=gha,scope=executor-amd64,mode=max
+          cache-from: type=gha,scope=executor-${{ matrix.arch }}
+          cache-to: type=gha,scope=executor-${{ matrix.arch }},mode=max
       - name: Verify the executor non-root identity and its hosted fail-closed behavior
         run: |
           set -euo pipefail
           user=$(docker image inspect --format '{{.Config.User}}' payloadbay-executor:ci)
           if [[ "$user" != 'node' ]]; then echo 'The executor must use the non-root node identity.' >&2; exit 1; fi
           scripts/release/smoke-executor.sh payloadbay-executor:ci
-      - name: Build the multi-architecture executor image without pushing
-        if: github.event_name != 'pull_request'
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          file: deploy/Dockerfile.executor
-          target: runner
-          platforms: linux/amd64,linux/arm64
-          push: false
-          cache-from: type=gha,scope=executor-multiarch
-          cache-to: type=gha,scope=executor-multiarch,mode=max
 
   publish:
     name: Publish to GHCR (release, protected)
@@ -267,6 +249,10 @@ jobs:
           sbom: true
           provenance: mode=max
           tags: ${{ steps.tags.outputs.executor }}
+          # Layers the build job cached for this commit on native runners; a miss falls back to a full (emulated) build.
+          cache-from: |
+            type=gha,scope=executor-amd64
+            type=gha,scope=executor-arm64
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ needs.validate.outputs.version }}
@@ -291,6 +277,9 @@ jobs:
           sbom: true
           provenance: mode=max
           tags: ${{ steps.tags.outputs.app }}
+          cache-from: |
+            type=gha,scope=single-amd64
+            type=gha,scope=single-arm64
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.version=${{ needs.validate.outputs.version }}
