@@ -791,10 +791,10 @@ test("organization and workspace overviews recover, pause live updates and creat
 		await expect(page.getByText("Traffic summary unavailable")).toHaveCount(0);
 		state.failing = true;
 		expect((await page.request.post(route.ingressUrl, { data: "fixture" })).status()).toBeLessThan(500);
-		await expect(page.getByText("Live updates paused")).toBeVisible();
+		await expect(page.getByText("Couldn't refresh")).toBeVisible();
 		state.failing = false;
-		await page.getByRole("button", { name: "Reconnect now", exact: true }).click();
-		await expect(page.getByText("Live updates paused")).toHaveCount(0);
+		await page.getByRole("button", { name: "Try again", exact: true }).click();
+		await expect(page.getByText("Couldn't refresh")).toHaveCount(0);
 		const dialog = page.getByRole("dialog", { name: /^New (project|workspace)$/ });
 		await expect(async () => {
 			await page

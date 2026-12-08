@@ -7,6 +7,7 @@ import { IconDeviceLaptop, IconPlus, IconRoute, IconTerminal2, IconWorld } from 
 import { BentoGrid } from "@components/ui/bento-grid";
 import { CopyableValue } from "@components/ui/copyable-value";
 import { KPI } from "@components/ui/display";
+import { deliveryHealth } from "@components/overview-widgets";
 import { Page } from "@components/ui/page-header";
 import { PageSection } from "@components/ui/page-section";
 import { EmptyState, ErrorState, ListSkeleton, NoAccessState, NotFoundState } from "@components/ui/page-state";
@@ -396,12 +397,12 @@ function ProjectAlert({ projectId, totals, routes, destinations, onDismiss }: Pr
 	const broken = used.flatMap((destination) => destination.targets.filter(hasProblem).map((target) => ({ destination, target })));
 	const first = broken[0];
 	const failedEvents = totals?.eventsNeedingAttention ?? 0;
-	const failRatio = totals && totals.events > 0 ? failedEvents / totals.events : 0;
-	const failing = totals !== null && failedEvents > 0 && (failRatio >= 0.05 || failedEvents >= 20);
+	const health = totals ? deliveryHealth(totals) : null;
+	const failing = health !== null;
 
 	const eventsHref = "/projects/" + projectId + "/events?tab=attention&range=24h";
 	const destinationsHref = "/projects/" + projectId + "/targets";
-	const cost = failing ? `${failedEvents} of ${pluralize(totals.events, "event")} failed in the last 24 hours.` : "";
+	const cost = failing ? `${failedEvents} of ${pluralize(totals?.events ?? 0, "event")} failed in the last 24 hours.` : "";
 
 	if (first) {
 		const { destination, target } = first;
@@ -423,7 +424,7 @@ function ProjectAlert({ projectId, totals, routes, destinations, onDismiss }: Pr
 
 	if (!failing) return null;
 
-	return <ProblemAlert status={failRatio >= 0.5 || failedEvents >= 20 ? "danger" : "warning"} title={failRatio >= 0.5 ? "Most events failed" : failedEvents >= 20 ? "Many events failed" : "Some events failed"} cause={cost} action={{ label: "View failed events", href: eventsHref }} secondary={{ label: "Open destinations", href: destinationsHref }} onDismiss={onDismiss} />;
+	return <ProblemAlert status={health.status} title={health.title} cause={cost} action={{ label: "View failed events", href: eventsHref }} secondary={{ label: "Open destinations", href: destinationsHref }} onDismiss={onDismiss} />;
 }
 
 function stateLabel(target: Target) {

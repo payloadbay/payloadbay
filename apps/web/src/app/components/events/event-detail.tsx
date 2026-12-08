@@ -13,7 +13,7 @@ import { cn } from "@lib/cn";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { CopyableValue } from "@components/ui/copyable-value";
-import { ErrorState, ListSkeleton, LoadingState, NotFoundState } from "@components/ui/page-state";
+import { ErrorState, ListSkeleton, LoadingState, NoAccessState } from "@components/ui/page-state";
 import { RelativeTime } from "@components/ui/relative-time";
 import { RowMenu } from "@components/ui/row-menu";
 import { StatusChip } from "@components/ui/status-chip";
@@ -169,7 +169,17 @@ export function EventDetail({ eventId, stage, onStageChange, backHref, position,
 	}, [publications]);
 
 	if (error) {
-		if (error.status === 403) return <NotFoundState title='Event not available' backHref={backHref} backLabel='Back to events' />;
+		if (error.status === 403)
+			return (
+				<NoAccessState
+					title='No access to this event'
+					action={
+						<Link href={backHref} className='button button--secondary'>
+							Back to events
+						</Link>
+					}
+				/>
+			);
 
 		return (
 			<ErrorState

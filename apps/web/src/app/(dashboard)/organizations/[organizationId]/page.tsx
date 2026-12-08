@@ -148,7 +148,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 			}
 		>
 			<BentoGrid>
-				{scoped && overview && error && <StaleAlert updatedAt={updatedAt} onReconnect={() => void load()} />}
+				{scoped && overview && error && <StaleAlert updatedAt={updatedAt} liveStatus={liveStatus} onReconnect={() => void load()} />}
 				{scoped && overview && <DeliveryAlert overview={overview} rulesHref={ruleWorkspace ? `/workspaces/${ruleWorkspace.id}/notifications` : undefined} />}
 				{scoped && !overview && error && (
 					<BentoGrid.Item>

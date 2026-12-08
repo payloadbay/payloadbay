@@ -107,7 +107,7 @@ export default function DashboardPage() {
 			}
 		>
 			<BentoGrid className='lg:grid-cols-5'>
-				{overview && error && <StaleAlert updatedAt={updatedAt} onReconnect={() => void load()} />}
+				{overview && error && <StaleAlert updatedAt={updatedAt} liveStatus={liveStatus} onReconnect={() => void load()} />}
 
 				{overview ? (
 					<>
