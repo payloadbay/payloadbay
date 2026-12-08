@@ -6,7 +6,7 @@ import { AlertDialog, Button, Input, Label, TextField } from "@heroui/react";
 type ConfirmDialogProps = {
 	isOpen: boolean;
 	onClose: () => void;
-	/** "Delete Creem (test)?" */
+	/** "Delete Example project?" */
 	title: string;
 	/** The exact consequence: "Deletes the route and its 1,301 events. This can't be undone." */
 	children: ReactNode;

@@ -128,7 +128,7 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 			const result = await api<{ id: string; version: number }>("/endpoints/" + endpointId + "/publications", { method: "PATCH", json: { publicationId: publication.id, expectedVersion: route.version } });
 			workspace.setRoute((previous) => ({ ...previous, version: result.version, activePublicationId: result.id }));
 			await workspace.reload();
-			notify.done(`v${publication.version_number} is current`, { description: "New events use this version." });
+			notify.done(`v${publication.version_number} is current`);
 		} catch (cause) {
 			notify.failed(`Couldn't make v${publication.version_number} current`, { description: cause instanceof Error ? cause.message : undefined });
 			throw cause;
@@ -151,7 +151,6 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 			<Page title='Publications' description={description}>
 				<EmptyState
 					title='Nothing published yet'
-					description='This route rejects requests until its first version is published. Publishing v1 makes the receiving URL live with the scripts below.'
 					icon={<IconRocket aria-hidden='true' />}
 					action={
 						<div className='flex flex-wrap justify-center gap-2'>

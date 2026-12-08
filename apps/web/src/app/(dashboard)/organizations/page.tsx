@@ -96,7 +96,7 @@ export default function OrganizationsPage() {
 							}
 						/>
 					) : (
-						<EmptyState title='No organizations shared with you' description='Ask an instance admin to add you to an organization.' icon={<IconBuildingCommunity aria-hidden='true' />} />
+						<EmptyState title='No organizations shared with you' icon={<IconBuildingCommunity aria-hidden='true' />} />
 					)
 				}
 			/>

@@ -420,7 +420,7 @@ export default function InstallationPage() {
 	if (!authorized)
 		return (
 			<Page title='Installation'>
-				<NoAccessState title='Installation access is restricted' description='Ask an instance owner for permission to manage installation settings.' />
+				<NoAccessState title='Installation access is restricted' />
 			</Page>
 		);
 

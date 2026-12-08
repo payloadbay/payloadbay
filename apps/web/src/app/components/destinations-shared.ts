@@ -50,20 +50,17 @@ export const strategyLabels: Record<
 		chip: string;
 		title: string;
 		sentence: string;
-		description: string;
 	}
 > = {
 	single: {
 		chip: "Failover",
 		title: "Failover",
 		sentence: "First healthy target by priority",
-		description: "Each event goes to the first healthy target, in priority order.",
 	},
 	broadcast: {
 		chip: "Send to all",
 		title: "Send to all",
 		sentence: "Every target, each retried on its own",
-		description: "Each event goes to every target, and each one is retried on its own.",
 	},
 };
 
