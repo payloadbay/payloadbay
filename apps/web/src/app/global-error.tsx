@@ -6,7 +6,7 @@ export default function GlobalError({ reset }: { error: Error & { digest?: strin
 	return (
 		<html lang='en' data-theme='dark'>
 			<body className='flex min-h-svh flex-col'>
-				<ErrorState size='screen' title='Something went wrong' description={null} onRetry={reset} focusTitle />
+				<ErrorState size='screen' title='Something went wrong' onRetry={reset} focusTitle />
 			</body>
 		</html>
 	);

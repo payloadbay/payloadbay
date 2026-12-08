@@ -142,7 +142,7 @@ export function ErrorState({ title, description, onRetry, retryLabel = "Try agai
 		<div role='alert' className={`flex w-full items-center justify-center ${heights[size]}`}>
 			<ResourceEmptyState
 				title={title}
-				description={description === undefined ? "Check your connection and try again." : description}
+				description={description}
 				focusTitle={focusTitle}
 				icon={<IconAlertTriangle aria-hidden='true' className='text-danger' />}
 				action={
@@ -180,7 +180,6 @@ export type NotFoundStateProps = {
 	/** Where to go instead. */
 	backHref: string;
 	backLabel: string;
-	/** Defaults to a short hint; pass `null` for title and action only. */
 	description?: ReactNode;
 	focusTitle?: boolean;
 };
@@ -191,7 +190,7 @@ export function NotFoundState({ title, backHref, backLabel, description, focusTi
 		<div className='flex min-h-[50dvh] w-full items-center justify-center'>
 			<ResourceEmptyState
 				title={title}
-				description={description === undefined ? "It may have been deleted, or the link is wrong." : description}
+				description={description}
 				focusTitle={focusTitle}
 				icon={<IconMapPinOff aria-hidden='true' />}
 				action={

@@ -1,6 +1,6 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { AppRouterContext, type AppRouterInstance } from "../../apps/web/node_modules/next/dist/shared/lib/app-router-context.shared-runtime";
+import { AppRouterContext, type AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { cleanup, render, act } from "../helpers/component.ts";
 import RouteError from "../../apps/web/src/app/error";
 import GlobalError from "../../apps/web/src/app/global-error";
@@ -79,11 +79,21 @@ test("a 403 on an event shows no access, not not-found", async () => {
 	const original = globalThis.fetch;
 	globalThis.fetch = (async () => new Response(JSON.stringify({ error: { code: "forbidden", message: "Forbidden" } }), { status: 403, headers: { "content-type": "application/json" } })) as unknown as typeof fetch;
 	const dashboard = {
- projects: [], organizations: [], workspaces: [], me: {}, reload: async () => undefined, fail: () => undefined 
-} as unknown as DashboardState;
+		projects: [],
+		organizations: [],
+		workspaces: [],
+		me: {},
+		reload: async () => undefined,
+		fail: () => undefined,
+	} as unknown as DashboardState;
 	const router = {
- push: () => undefined, replace: () => undefined, back: () => undefined, forward: () => undefined, refresh: () => undefined, prefetch: () => undefined 
-} as unknown as AppRouterInstance;
+		push: () => undefined,
+		replace: () => undefined,
+		back: () => undefined,
+		forward: () => undefined,
+		refresh: () => undefined,
+		prefetch: () => undefined,
+	} as unknown as AppRouterInstance;
 	try {
 		const { container } = await render(
 			<AppRouterContext.Provider value={router}>

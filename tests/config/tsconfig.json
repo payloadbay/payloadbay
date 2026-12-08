@@ -17,7 +17,8 @@
 			"@api/*": ["../../apps/web/./src/app/lib/api/*"],
 			"@contracts/*": ["../../apps/web/../../packages/contracts/src/*"],
 			"@domain/*": ["../../apps/web/../../packages/domain/src/*"],
-			"@sdk/*": ["../../apps/web/../../packages/script-sdk/src/*"]
+			"@sdk/*": ["../../apps/web/../../packages/script-sdk/src/*"],
+			"next/dist/*": ["../../apps/web/node_modules/next/dist/*"]
 		},
 		"jsx": "react-jsx"
 	},
