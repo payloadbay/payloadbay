@@ -12,6 +12,7 @@ import type { Authority } from "../../packages/domain/src/execution-lease.ts";
 import { managedSend, recoverDeliveries, runDelivery } from "../../packages/domain/src/delivery.ts";
 import { craneCompletion } from "../../packages/contracts/src/crane.ts";
 import { openCraneStream } from "../../packages/domain/src/crane-stream.ts";
+import { subscribe } from "../../packages/domain/src/notifications-hub.ts";
 
 const encryptionKey = "synthetic-crane-fixture-encryption-key";
 
@@ -254,5 +255,50 @@ test("Crane stream pushes queued requests oldest first without polling and ends 
 		for (let i = 0; i < 3 && !ended; i++) ended = (await next()) === null;
 		assert.equal(ended, true);
 		controller.abort();
+	});
+});
+
+test("the notification hub wakes listeners by key and wakes all of them again after its connection is lost", async () => {
+	await withFixtures(async (f) => {
+		const pool = database(f.databaseUrl);
+		try {
+			const calls = { a: 0, b: 0 };
+
+			const waitFor = async (predicate: () => boolean, label: string) => {
+				const deadline = Date.now() + 10000;
+				while (!predicate()) {
+					if (Date.now() > deadline) throw Error("Timed out waiting for " + label + ": " + JSON.stringify(calls));
+					await new Promise((resolve) => setTimeout(resolve, 25));
+				}
+			};
+
+			const stopA = await subscribe(pool, "payloadbay_crane", "key-a", () => calls.a++);
+			const stopB = await subscribe(pool, "payloadbay_crane", "key-b", () => calls.b++);
+			await pool.query("SELECT pg_notify('payloadbay_crane','key-a')");
+			await waitFor(() => calls.a === 1, "the keyed notification");
+			assert.equal(calls.b, 0);
+
+			// Drop the shared LISTEN connection: after reconnecting the hub calls every listener once, so nothing sent meanwhile is lost.
+			const errors: unknown[] = [];
+			const originalError = console.error;
+			console.error = (...args: unknown[]) => void errors.push(args);
+			try {
+				await pool.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE pid<>pg_backend_pid() AND query LIKE 'LISTEN payloadbay_crane%'");
+				await waitFor(() => calls.a === 2 && calls.b === 1, "the wake-up after reconnecting");
+			} finally {
+				console.error = originalError;
+			}
+
+			assert.ok(errors.length >= 1);
+			await pool.query("SELECT pg_notify('payloadbay_crane','key-b')");
+			await waitFor(() => calls.b === 2, "a notification on the new connection");
+			stopA();
+			stopB();
+			await pool.query("SELECT pg_notify('payloadbay_crane','key-a')");
+			await new Promise((resolve) => setTimeout(resolve, 200));
+			assert.equal(calls.a, 2);
+		} finally {
+			await pool.end();
+		}
 	});
 });
