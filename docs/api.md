@@ -180,6 +180,8 @@ carry `forward_group_id` / `forwardGroupId` (and the group name) for such routes
 | `POST /api/v1/target-groups/{groupId}/targets` | Add a target. `kind` is `http` (the default) or `runner`. |
 | `PATCH`/`DELETE /api/v1/targets/{targetId}` | Change or remove a target. A target's kind cannot change. A target that a routing rule names cannot be removed (`409 target_in_routing`). |
 | `POST`/`DELETE /api/v1/targets/{targetId}/runner` | Create (or rotate) and revoke the credential of a Runner target. The token is returned once. |
+| `GET`/`POST /api/v1/projects/{projectId}/runner-credentials` | List, or create one credential for several Runner targets of the project. See [One Runner for several targets](runner/forwarding-target.md#one-runner-for-several-targets). |
+| `POST /api/v1/runner-credentials/{credentialId}/targets`, `DELETE .../targets/{targetId}`, `DELETE /api/v1/runner-credentials/{credentialId}` | Add or remove targets of a credential without a new token, or revoke it. |
 | `POST /api/v1/projects/{projectId}/forward-endpoints` | Create a route that forwards to a group. The response carries `ingressKey`, the stable ingress URL segment. |
 
 An HTTP target has a `deliveryUrl` (where events are sent), a `healthUrl` (checked with
@@ -194,7 +196,7 @@ It takes `name`, `position`, `enabled`, `deliveryHeaders`, `deliveryTimeoutMs` a
 `healthIntervalSeconds`, which for this kind is how long the target stays out of
 rotation after a failed delivery. Its health is derived from whether its Runner is
 connected; every target in `GET` responses carries its `kind`, and a Runner target
-adds `runner.state`, `runner.lastSeenAt` and `runner.hasCredential`. See
+adds `runner.state`, `runner.lastSeenAt`, `runner.hasCredential`, `runner.credentialId` and `runner.key` (its Runner key, settable as `runnerKey`). See
 [Runner as a forwarding target](runner/forwarding-target.md).
 
 **Ingress.** The request body bytes and headers are stored in one transaction

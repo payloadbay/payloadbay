@@ -24,7 +24,15 @@ export type Target = {
 	healthIntervalSeconds: number;
 	healthTimeoutMs: number;
 	deliveryTimeoutMs: number;
-	runner?: { hasCredential: boolean; state: RunnerState; lastSeenAt: string | null };
+	runner?: {
+		/** How a Runner serving several targets tells this one apart; null until set. */
+		key: string | null;
+		hasCredential: boolean;
+		/** The token's credential; targets sharing one Runner share it. */
+		credentialId: string | null;
+		state: RunnerState;
+		lastSeenAt: string | null;
+	};
 	health: {
 		healthy: boolean;
 		lastCheckedAt: string | null;

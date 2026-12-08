@@ -57,6 +57,12 @@ export const httpTargetInput = z
 	.strict();
 
 /**
+ * How a Runner tells its targets apart: the Runner maps each key to a local route from its own environment
+ * (`PAYLOADBAY_RUNNER_TARGET_<KEY>`), so Core never stores or sends a local address. Unique within a project.
+ */
+export const runnerKey = z.string().regex(/^[a-z0-9_-]{1,64}$/);
+
+/**
  * A private receiver reached through a Runner. It has no URL: the Runner holds the local address, and the target is
  * healthy while that Runner is connected. `healthIntervalSeconds` is how long the target is held out of rotation after
  * a failed delivery.
@@ -65,13 +71,14 @@ export const runnerTargetInput = z
 	.object({
 		...targetCommon,
 		kind: z.literal("runner"),
+		runnerKey: runnerKey.nullable().optional(),
 	})
 	.strict();
 
 export const targetInput = z.union([httpTargetInput, runnerTargetInput]);
 
 /** The kind of a target cannot change; a Runner target accepts only the fields it has. */
-export const targetUpdateInput = httpTargetInput.omit({ kind: true }).partial();
+export const targetUpdateInput = httpTargetInput.omit({ kind: true }).extend({ runnerKey: runnerKey.nullable() }).partial();
 
 export const forwardEndpointInput = z
 	.object({

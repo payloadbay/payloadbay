@@ -362,3 +362,52 @@ test("DT08 the event inspector shows which rule matched and which targets were c
 	const replay = page.getByRole("dialog", { name: "Replay event" });
 	await expect(replay.getByRole("switch", { name: /Pick targets again with current routing rules/ })).not.toBeChecked();
 });
+
+test("DT09 Runner targets get keys and share one Runner token, with a start command per key", async ({ page }) => {
+	const projectId = await seedProject(page);
+	const seeded = await seedGroup(page, projectId);
+	const headers = commandHeaders();
+	const second = await page.request.post("/api/v1/target-groups/" + seeded.groupId + "/targets", {
+		headers,
+		data: {
+			kind: "runner",
+			name: "Payments box",
+			runnerKey: "creem",
+			position: 3,
+		},
+	});
+	expect(second.status()).toBe(200);
+	await page.goto("/projects/" + projectId + "/targets");
+
+	await chooseAction(page, "Office laptop", /^Edit target/);
+	const edit = page.getByRole("dialog", { name: "Edit target" });
+	await edit.getByLabel("Runner key (optional)").fill("creem");
+	await edit.getByRole("button", { name: "Save target" }).click();
+	await expect(edit.getByText("Another Runner target in this project uses this key.")).toBeVisible();
+	await edit.getByLabel("Runner key (optional)").fill("stripe");
+	await edit.getByRole("button", { name: "Save target" }).click();
+	await expect(edit).toHaveCount(0);
+
+	await page.getByRole("button", { name: "Share one Runner" }).click();
+	const share = page.getByRole("dialog", { name: "Share one Runner" });
+	await share.getByText("Office laptop", { exact: true }).click();
+	await expect(share.getByRole("checkbox", { name: /Office laptop/ })).toBeChecked();
+	await share.getByText("Payments box", { exact: true }).click();
+	await expect(share.getByRole("checkbox", { name: /Payments box/ })).toBeChecked();
+	await share.getByRole("button", { name: "Create token" }).click();
+	const token = page.getByRole("dialog", { name: "Connect your Runner" });
+	await expect(token).toContainText("PAYLOADBAY_RUNNER_TARGET_STRIPE=/webhooks/stripe");
+	await expect(token).toContainText("PAYLOADBAY_RUNNER_TARGET_CREEM=/webhooks/creem");
+	await token.getByRole("button", { name: "I saved this runner token", exact: true }).click();
+
+	const credentials = await (await page.request.get("/api/v1/projects/" + projectId + "/runner-credentials")).json();
+	expect(credentials.credentials).toHaveLength(1);
+	expect(credentials.credentials[0].targets.map((target: { runnerKey: string }) => target.runnerKey).sort()).toEqual(["creem", "stripe"]);
+
+	await chooseAction(page, "Office laptop", /^Connection steps/);
+	const steps = page.getByRole("dialog", { name: "Runner for Office laptop" });
+	await expect(steps).toContainText("shares its Runner with Payments box");
+	await steps.getByRole("button", { name: "Disconnect this target" }).click();
+	await page.getByRole("alertdialog", { name: "Disconnect Office laptop from its Runner?" }).getByRole("button", { name: "Disconnect target" }).click();
+	await expect.poll(async () => (await (await page.request.get("/api/v1/projects/" + projectId + "/runner-credentials")).json()).credentials[0].targets.length).toBe(1);
+});

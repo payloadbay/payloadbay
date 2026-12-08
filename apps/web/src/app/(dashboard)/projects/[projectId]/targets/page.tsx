@@ -24,7 +24,7 @@ import { notify } from "@lib/feedback";
 import { pluralize } from "@lib/format";
 import { resolveStatus } from "@lib/status";
 import type { ProjectSummary } from "@types";
-import { applyOrder, DestinationDialog, failureMessage, RoutingDialog, RoutingOverview, RunnerDialog, RunnerTokenDialog, TargetDialog } from "./destination-dialogs";
+import { applyOrder, DestinationDialog, failureMessage, RoutingDialog, RoutingOverview, RunnerDialog, RunnerTokenDialog, SharedRunnerDialog, TargetDialog } from "./destination-dialogs";
 import { ScriptDestinations, type ScriptDestination } from "./script-destinations";
 
 type RouteSummary = { id: string; name: string; forward_group_id: string | null };
@@ -62,6 +62,7 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 	const [targetForm, setTargetForm] = useState<{ destination: Destination; target?: Target; kind?: TargetKind } | null>(null);
 	const [runnerFor, setRunnerFor] = useState<Target | null>(null);
 	const [tokenFor, setTokenFor] = useState<{ target: Target; token: string } | null>(null);
+	const [sharing, setSharing] = useState(false);
 	const [confirming, setConfirming] = useState<Confirmation | null>(null);
 
 	const { refresh: refreshProject } = projectResource;
@@ -74,6 +75,10 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 	}, [refreshProject, refreshDestinations, refreshRoutes, refreshScripts]);
 
 	const loadedDestinations = destinationsResource.data;
+
+	const runnerTargets = destinations.flatMap((destination) => destination.targets).filter((target) => target.kind === "runner");
+
+	const sharedWith = (target: Target) => (target.runner?.credentialId ? runnerTargets.filter((other) => other.id !== target.id && other.runner?.credentialId === target.runner?.credentialId) : []);
 
 	const [handledQuery, setHandledQuery] = useState(false);
 
@@ -167,6 +172,17 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 
 	function revokeToken(target: Target) {
 		setRunnerFor(null);
+		if (sharedWith(target).length) {
+			setConfirming({
+				title: `Disconnect ${target.name} from its Runner?`,
+				body: "This target stops receiving events until it gets a token again. The other targets on that Runner keep working.",
+				label: "Disconnect target",
+				run: () => api("/targets/" + target.id + "/runner", { method: "DELETE" }),
+			});
+
+			return;
+		}
+
 		setConfirming({
 			title: `Revoke the token for ${target.name}?`,
 			body: "The Runner using it disconnects, and this target stops receiving events until you create a new token.",
@@ -194,6 +210,12 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 			actions={
 				<>
 					<RefreshHint isRefreshing={refreshing} />
+					{canEdit && runnerTargets.length > 1 && (
+						<Button variant='secondary' onPress={() => setSharing(true)}>
+							<IconPlugConnected size={18} aria-hidden='true' />
+							Share one Runner
+						</Button>
+					)}
 					{canEdit && (
 						<Button variant='primary' onPress={() => setDestinationForm({})}>
 							<IconPlus size={18} aria-hidden='true' />
@@ -290,6 +312,7 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 				<RunnerDialog
 					key={runnerFor.id}
 					target={runnerFor}
+					sharedWith={sharedWith(runnerFor)}
 					onClose={() => setRunnerFor(null)}
 					onToken={(token) => {
 						setTokenFor({ target: runnerFor, token });
@@ -310,6 +333,7 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 					}}
 				/>
 			)}
+			{sharing && <SharedRunnerDialog projectId={projectId} targets={runnerTargets} onClose={() => setSharing(false)} onChanged={() => void load()} />}
 			<ConfirmDialog isOpen={confirming !== null} onClose={() => setConfirming(null)} title={confirming?.title ?? ""} confirmLabel={confirming?.label ?? ""} onConfirm={confirm}>
 				{confirming?.body}
 			</ConfirmDialog>

@@ -20,8 +20,8 @@ agent lives in [payloadbay/runner](https://github.com/payloadbay/runner).
 | Guide | [Outbound private receiver Runner](outbound-delivery.md) | [Runner as a forwarding target](forwarding-target.md) |
 
 Both use the same agent, the same two endpoints and the same token format; the
-agent cannot tell them apart. A credential is scoped to exactly one destination or
-one Runner target.
+agent cannot tell them apart. A credential is scoped to one destination, or to one
+or more Runner targets of one project.
 
 ## Run the agent
 
@@ -32,7 +32,7 @@ or in logs.
 | Variable | Required | Default | Meaning |
 | --- | --- | --- | --- |
 | `PAYLOADBAY_URL` | yes | | Core HTTPS origin, no path. Plain HTTP is accepted only on loopback. |
-| `PAYLOADBAY_RUNNER_TARGET` | yes | | The local HTTP(S) URL requests are sent to. The server can never change it. |
+| `PAYLOADBAY_RUNNER_TARGET` | yes, unless keyed routes are set | | The local HTTP(S) URL requests are sent to. The server can never change it. |
 | `PAYLOADBAY_RUNNER_TOKEN` | yes | | The `pabr_...` credential from Core. |
 | `PAYLOADBAY_RUNNER_POLL_INTERVAL_MS` | no | 2000 | Pause between idle polls (250 to 10000). |
 | `PAYLOADBAY_RUNNER_TIMEOUT_MS` | no | 15000 | Longest wait for the local receiver (1000 to 60000), also bounded by the lease. |
@@ -45,6 +45,24 @@ export PAYLOADBAY_RUNNER_TARGET=http://localhost:3000/webhooks
 export PAYLOADBAY_RUNNER_TOKEN=...   # from your secret store
 node src/cli.mjs
 ```
+
+### Several targets
+
+One agent can serve several [Runner targets](forwarding-target.md#one-runner-for-several-targets)
+with one token. Instead of `PAYLOADBAY_RUNNER_TARGET`, set one variable per Runner key:
+
+| Variable | Meaning |
+| --- | --- |
+| `PAYLOADBAY_RUNNER_TARGET_<KEY>` | The local route for the target whose Runner key is `<key>`: an absolute `http(s)` URL, or a path resolved against `PAYLOADBAY_RUNNER_BASE_URL`. `<KEY>` is the key in upper or lower case; a `-` stays a `-`, which shells cannot `export`, so prefer `_` in keys. |
+| `PAYLOADBAY_RUNNER_BASE_URL` | Base URL for keys given as a path. |
+| `PAYLOADBAY_RUNNER_HEALTH_<KEY>` | Optional local health URL (absolute, or a path against the base). While it does not answer `2xx`, the key is left out of claims, so its target turns unhealthy and failover applies. |
+
+Each key has its own claim loop, so a slow or failing route never delays the
+others. A key the credential is not bound to is retried at the backoff cap while
+the other keys keep delivering, and a delivery for a key without a route is refused
+as `local_delivery_failed`. `PAYLOADBAY_RUNNER_TARGET` without keys keeps working
+for a single-target credential; against a credential that serves several targets
+the agent stops with exit code 1.
 
 The agent fails at start-up for a malformed configuration and exits with code 1.
 Out-of-range values are rejected, not clamped. The poll interval and the backoff
@@ -75,12 +93,18 @@ or a healthy Runner would flap between connected and disconnected.
 The protocol is two bearer-authenticated JSON endpoints. Only the Runner token is
 accepted on them; sessions and ordinary API keys are not.
 
-`POST /api/v1/runner/claim` returns `204` when nothing is waiting, or `200` with
-one delivery:
+`POST /api/v1/runner/claim` takes an optional body `{"targets": ["stripe", ...]}`
+naming the Runner keys this claim serves (1 to 64, each once). Without a body the
+credential must serve exactly one target, or a destination; a credential serving
+several targets answers `400 runner_targets_required`, and a key the credential is
+not bound to answers `403 runner_target_not_bound`. A credential whose targets were
+all removed answers `403 runner_no_targets`. It returns `204` when nothing is
+waiting for those targets, or `200` with one delivery:
 
 | Field | Meaning |
 | --- | --- |
 | `id` | The delivery (attempt) identifier. |
+| `target` | The Runner key of the target this delivery is for, when the target has one. Never a URL. |
 | `leaseToken` | Secret proof of the lease, needed to acknowledge. |
 | `leaseExpiresAt` | When the lease ends. The agent refuses a delivery with under a second left. |
 | `method`, `headers`, `bodyBase64` | The request to replay. `GET` and `HEAD` carry no body. |
@@ -100,8 +124,9 @@ delivery.
 
 ## Security
 
-- Credentials are random, hashed at rest, scoped to one destination or target and
-  revocable. The creator's permissions and any parent API-key limits are checked
+- Credentials are random, hashed at rest, scoped to one destination or to bound
+  Runner targets of one project, and revocable. A claim or acknowledgement only ever
+  reaches targets the credential is bound to at that moment. The creator's permissions and any parent API-key limits are checked
   again on every use.
 - Queued request bytes and headers are encrypted with the instance encryption key
   and cleared once the delivery ends or expires.

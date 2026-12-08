@@ -28,12 +28,105 @@ shows Connected while its Runner polls. The API steps are:
 
 3. Create its credential with `POST /api/v1/targets/{targetId}/runner`. The
    `pabr_...` token is returned once and only its hash is stored. Posting again
-   rotates it and revokes the previous token; `DELETE` revokes it. The caller needs
+   rotates it and revokes the previous token; `DELETE` revokes it. To serve several
+   targets from one Runner, see [One Runner for several targets](#one-runner-for-several-targets). The caller needs
    `destinations.configure` and `payload.read`, and those permissions of the
    credential's creator, including any API-key restriction, are checked again on
    every claim and acknowledgement.
 4. Start the Runner with the token, the Core origin and the local target URL. See
    the [Runner guide](README.md).
+
+## One Runner for several targets
+
+One Runner process with one token can serve several Runner targets of a project,
+for example a container that receives Creem, Stripe and Twitch EventSub webhooks on
+different routes. Each target gets a **Runner key**, and the Runner maps each key to
+a local route from its own environment. Core still never sends or stores a local
+address: a claimed delivery names its key, never a URL.
+
+1. Give each Runner target a key: `runnerKey` on `POST
+/api/v1/target-groups/{groupId}/targets` or `PATCH /api/v1/targets/{targetId}`
+   (dashboard: Edit target, "Runner key"). A key is 1 to 64 characters of `a-z`,
+   `0-9`, `-` and `_`, and unique within the project (`409 runner_key_conflict`).
+   `null` removes it.
+2. Create one credential for the targets:
+
+   ```http
+   POST /api/v1/projects/{projectId}/runner-credentials
+   {"targetIds": ["<creem target>", "<stripe target>", "<eventsub target>"]}
+   ```
+
+   The response has `id`, `projectId`, `createdAt`, `targets` (each with `id`,
+   `name` and `runnerKey`) and the `pabr_...` `token`, shown once. In the dashboard,
+   use **Share one Runner** on the destinations page.
+
+3. Start one Runner with a route per key:
+
+   ```sh
+   PAYLOADBAY_RUNNER_BASE_URL=http://app:3000
+   PAYLOADBAY_RUNNER_TARGET_CREEM=/payment/creem/webhook
+   PAYLOADBAY_RUNNER_TARGET_STRIPE=/payment/stripe/webhook
+   PAYLOADBAY_RUNNER_TARGET_EVENTSUB=/twitch/eventsub
+   ```
+
+   See the [Runner guide](README.md#several-targets) for the variables.
+
+Manage the credential without a new token:
+
+| Request                                                                              | Effect                                                                                                      |
+| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/projects/{projectId}/runner-credentials`                                | The project's active credentials and the targets each serves. Tokens are never returned again.              |
+| `POST /api/v1/runner-credentials/{credentialId}/targets` with `{"targetIds": [...]}` | Bind more targets. The Runner only needs the new key variables.                                             |
+| `DELETE /api/v1/runner-credentials/{credentialId}/targets/{targetId}`                | Unbind one target. The last target cannot be removed (`409 runner_credential_last_target`); revoke instead. |
+| `DELETE /api/v1/runner-credentials/{credentialId}`                                   | Revoke the token: every key stops at the next claim.                                                        |
+
+All of these work with an API token, so a deployment can be provisioned by a script.
+They need `destinations.configure` and `payload.read` on the project.
+
+Rules:
+
+- A credential belongs to one project and binds only that project's Runner targets.
+  A target in another project is reported as `404`, like a missing one.
+- A target has at most one active credential (`409 runner_target_bound`). Unbind it
+  from its current credential first.
+- A credential that serves more than one target needs a key on every target
+  (`409 runner_key_required`), and a key cannot be removed while the target shares a
+  credential.
+- At most 64 targets per credential.
+- `POST /api/v1/targets/{targetId}/runner` still issues a single-target credential.
+  For a target that shared a credential, it takes that target out of the shared one
+  and the others keep working; `DELETE` on the same path does the same without a new
+  token. A credential that served only that target is revoked.
+
+**Claims per key.** The Runner names the keys it serves in each claim, and Core
+hands out only deliveries for bound targets with those keys. Presence is refreshed
+only for the targets a claim names, so a key the Runner leaves out (for example
+because its local health check fails) turns its target unhealthy and failover
+applies before a delivery is attempted. The Runner runs one claim loop per key, so
+a slow or failing route holds up only its own target.
+
+### Docker Compose example
+
+```yaml
+services:
+  app:
+    image: example/app
+    # Receives /payment/creem/webhook, /payment/stripe/webhook and /twitch/eventsub.
+  runner:
+    image: node:22-alpine
+    working_dir: /runner
+    command: ["node", "src/cli.mjs"]
+    volumes:
+      - ./runner:/runner:ro
+    environment:
+      PAYLOADBAY_URL: https://payloadbay.example.test
+      PAYLOADBAY_RUNNER_TOKEN: ${PAYLOADBAY_RUNNER_TOKEN}
+      PAYLOADBAY_RUNNER_BASE_URL: http://app:3000
+      PAYLOADBAY_RUNNER_TARGET_CREEM: /payment/creem/webhook
+      PAYLOADBAY_RUNNER_TARGET_STRIPE: /payment/stripe/webhook
+      PAYLOADBAY_RUNNER_TARGET_EVENTSUB: /twitch/eventsub
+      PAYLOADBAY_RUNNER_HEALTH_STRIPE: http://app:3000/health
+```
 
 ## Health
 
@@ -81,7 +174,7 @@ most 64 KiB of the response.
 **Lease.** A claim takes a lease on one delivery. The lease expires with the
 target's `deliveryTimeoutMs` (default 15 seconds, at least 1 second must remain
 for a claim). A Runner acknowledges with the lease token; an acknowledgement that
-is late, replayed, for another target or after revocation is rejected with
+is late, replayed, for a target the credential is not bound to or after revocation is rejected with
 `stale_delivery` and changes nothing.
 
 **Outcome.** The Runner's report is classified exactly like an HTTP response:
@@ -134,8 +227,9 @@ attempts show the reason above in `network_error`.
 
 ## Limits
 
-- One Runner credential and connection per target. Several Runners behind one
-  target are not supported. Fan-out to several targets, copies, conditional
+- At most one active Runner credential per target. One Runner may serve several
+  targets (see above); several Runners with the same credential share its claims,
+  but load balancing beyond that is not a goal. Fan-out to several targets, copies, conditional
   routing and a random healthy target are group settings; see
   [Routing rules](../api.md#routing-rules).
 - Request and response bodies for Runner targets are bounded by the Runner

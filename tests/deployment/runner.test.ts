@@ -177,3 +177,88 @@ test("Runner target real Next APIs issue a target credential, show connectivity 
 		assert.equal((await fetch(f.url + "/api/v1/runner/claim", { method: "POST", headers: runner })).status, 401);
 	});
 });
+
+test("Runner targets real Next APIs: one credential for several keyed targets, provisioned with an API token and claimed per key", async () => {
+	await nextFixture(async (f) => {
+		const scope = await seedScope(f.db);
+		await f.db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		await f.db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','organization',$1,'owner',$2)", [scope.organization, permissions]);
+		const key = await createToken(
+			f.pool,
+			{ userId: "fixture-owner" },
+			{
+				scope: { type: "project", id: scope.project },
+				name: "Runner provisioning",
+				permissions: ["destinations.configure", "payload.read", "metadata.read"],
+				expiresAt: new Date(Date.now() + 60000),
+			},
+		);
+		const authorization = "Bearer " + key.secret;
+		const json = { authorization, "content-type": "application/json" };
+
+		const post = (path: string, body: unknown) => fetch(f.url + "/api/v1" + path, { method: "POST", headers: json, body: JSON.stringify(body) });
+
+		const targets: Record<string, { id: string }> = {};
+		for (const runnerKey of ["creem", "stripe", "eventsub"]) {
+			const group = await (await post("/projects/" + scope.project + "/target-groups", { name: "group-" + runnerKey })).json();
+			const created = await post("/target-groups/" + group.id + "/targets", { kind: "runner", name: runnerKey, runnerKey });
+			assert.equal(created.status, 200);
+			targets[runnerKey] = await created.json();
+		}
+
+		assert.equal((await post("/target-groups/" + (await (await post("/projects/" + scope.project + "/target-groups", { name: "dup" })).json()).id + "/targets", { kind: "runner", name: "dup", runnerKey: "stripe" })).status, 409);
+
+		const issued = await post("/projects/" + scope.project + "/runner-credentials", { targetIds: [targets.creem.id, targets.stripe.id] });
+		assert.equal(issued.status, 200);
+		assert.equal(issued.headers.get("cache-control"), "no-store");
+		const credential = await issued.json();
+		assert.match(credential.token, /^pabr_[a-f0-9]{64}$/);
+		const runner = { authorization: "Bearer " + credential.token };
+
+		const claim = (body?: unknown) => fetch(f.url + "/api/v1/runner/claim", { method: "POST", headers: body ? { ...runner, "content-type": "application/json" } : runner, ...(body ? { body: JSON.stringify(body) } : {}) });
+
+		assert.equal((await claim({ targets: ["creem", "stripe"] })).status, 204);
+		const keyless = await claim();
+		assert.equal(keyless.status, 400);
+		assert.equal((await keyless.json()).error.code, "runner_targets_required");
+		const unbound = await claim({ targets: ["eventsub"] });
+		assert.equal(unbound.status, 403);
+		assert.equal((await unbound.json()).error.code, "runner_target_not_bound");
+		assert.equal((await claim({ targets: ["creem", "creem"] })).status, 400);
+		assert.equal((await claim({ targets: ["creem"], url: "http://localhost" })).status, 400);
+
+		// The standalone Runner, when it supports keys, claims per key through the real route.
+		const external = process.env.PAB_RUNNER_MODULE ? await import(process.env.PAB_RUNNER_MODULE) : null;
+		const keyedConfig = external?.configuration({
+			PAYLOADBAY_URL: f.url,
+			PAYLOADBAY_RUNNER_TOKEN: credential.token,
+			PAYLOADBAY_RUNNER_BASE_URL: f.httpUrl,
+			PAYLOADBAY_RUNNER_TARGET_CREEM: "/creem",
+			PAYLOADBAY_RUNNER_TARGET_STRIPE: "/stripe",
+		});
+		if (keyedConfig?.routes?.length) {
+			await f.db.query("UPDATE payloadbay.target SET runner_seen_at=NULL");
+			const stripeRoute = keyedConfig.routes.find((route: { key: string }) => route.key === "stripe");
+			assert.equal((await external.runOnce(keyedConfig, new AbortController().signal, stripeRoute)).state, "idle");
+			const seen = Object.fromEntries((await f.db.query("SELECT runner_key,runner_seen_at IS NOT NULL AS seen FROM payloadbay.target WHERE runner_key IS NOT NULL")).rows.map((row) => [row.runner_key, row.seen]));
+			assert.deepEqual(seen, { creem: false, stripe: true, eventsub: false }, "a keyed claim refreshes only its own target");
+		}
+
+		// Adding a target keeps the token; the new key is claimable at once.
+		assert.equal((await post("/runner-credentials/" + credential.id + "/targets", { targetIds: [targets.eventsub.id] })).status, 200);
+		assert.equal((await claim({ targets: ["eventsub"] })).status, 204);
+		const listed = await (await fetch(f.url + "/api/v1/projects/" + scope.project + "/runner-credentials", { headers: { authorization } })).json();
+		assert.equal(listed.credentials.length, 1);
+		assert.equal(listed.credentials[0].targets.length, 3);
+		assert.equal(JSON.stringify(listed).includes("pabr_"), false);
+
+		assert.equal((await fetch(f.url + "/api/v1/runner-credentials/" + credential.id + "/targets/" + targets.creem.id, { method: "DELETE", headers: { authorization } })).status, 200);
+		assert.equal((await claim({ targets: ["creem"] })).status, 403);
+		assert.equal((await fetch(f.url + "/api/v1/runner-credentials/" + credential.id, { method: "DELETE", headers: { authorization } })).status, 200);
+		assert.equal((await claim({ targets: ["stripe"] })).status, 401);
+
+		// The released Runner's claim, with no body, still works for a single-target credential.
+		const single = await (await fetch(f.url + "/api/v1/targets/" + targets.creem.id + "/runner", { method: "POST", headers: { authorization } })).json();
+		assert.equal((await fetch(f.url + "/api/v1/runner/claim", { method: "POST", headers: { authorization: "Bearer " + single.token } })).status, 204);
+	});
+});

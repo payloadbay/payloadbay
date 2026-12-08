@@ -306,3 +306,14 @@ BEGIN
 END $$;
 DROP TRIGGER IF EXISTS release_ingress_diagnostic_budget ON payloadbay.event;
 CREATE TRIGGER release_ingress_diagnostic_budget AFTER DELETE ON payloadbay.event FOR EACH ROW EXECUTE FUNCTION payloadbay.release_ingress_diagnostic_budget();
+
+-- A Runner credential reaches its project's Runner targets through bindings (issue #118). Move each legacy
+-- single-target credential into its project and one binding, then clear the legacy column so a later run of this
+-- file never restores a binding that was removed since. Revoked legacy credentials get a project and no binding.
+UPDATE payloadbay.runner_credential c SET project_id=g.project_id FROM payloadbay.target t JOIN payloadbay.target_group g ON g.id=t.group_id
+ WHERE c.target_id=t.id AND c.project_id IS NULL;
+INSERT INTO payloadbay.runner_credential_target(credential_id,target_id,project_id)
+ SELECT c.id,c.target_id,c.project_id FROM payloadbay.runner_credential c WHERE c.target_id IS NOT NULL AND c.revoked_at IS NULL
+ ON CONFLICT DO NOTHING;
+UPDATE payloadbay.runner_credential SET target_id=NULL WHERE target_id IS NOT NULL AND project_id IS NOT NULL;
+GRANT DELETE ON payloadbay.runner_credential_target TO payloadbay_app;
