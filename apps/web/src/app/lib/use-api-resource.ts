@@ -17,6 +17,9 @@ const MAX_ENTRIES = 100;
 
 const cache = new Map<string, Entry>();
 
+/** Bumped whenever the whole cache is dropped; a read that started in an earlier epoch never writes its result. */
+let epoch = 0;
+
 function remember(path: string, data: unknown) {
 	cache.delete(path);
 	cache.set(path, { data, at: Date.now() });
@@ -30,14 +33,15 @@ export function peekApiCache<T>(path: string): T | undefined {
 
 /** Forget cached reads, for example after a change that affects many pages. Without a prefix, forgets all. */
 export function clearApiCache(prefix?: string) {
+	if (!prefix) epoch++;
 	for (const key of [...cache.keys()]) if (!prefix || key.startsWith(prefix)) cache.delete(key);
 }
 
 let sessionUser: string | null = null;
 
-/** Records whose data the cache holds. A different account than before forgets everything cached for the previous one. */
+/** Records which account the cache holds. Any change of account (including from none) forgets everything cached before. */
 export function bindApiCacheToUser(userId: string) {
-	if (sessionUser !== null && sessionUser !== userId) clearApiCache();
+	if (sessionUser !== userId) clearApiCache();
 	sessionUser = userId;
 }
 
@@ -87,8 +91,18 @@ export function useApiResource<T>(path: string | null): ApiResource<T> {
 
 	const load = useCallback(async (target: string) => {
 		setState((current) => (current.path === target ? { ...current, pending: true } : current));
+		const started = epoch;
+
 		try {
 			const data = await api<T>(target);
+
+			// The account changed while this was loading: the answer belongs to the previous one.
+			if (started !== epoch) {
+				setState((current) => (current.path === target ? { ...current, pending: false } : current));
+
+				return;
+			}
+
 			remember(target, data);
 			if (latest.current === target)
 				setState({

@@ -1,6 +1,7 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { cleanup, render, act } from "../helpers/component.ts";
+import { CommandSearch } from "@components/ui/command-search";
 import { useModB, useNumberShortcut, useSingleKeyShortcut } from "@components/ui/use-shortcuts";
 
 afterEach(cleanup);
@@ -104,4 +105,13 @@ test("the sidebar toggle uses Ctrl off macOS and leaves editors, IME and held ke
 	await press(container.querySelector("#rich")!, { key: "b", code: "KeyB", ctrlKey: true });
 	assert.equal(prevented.defaultPrevented, false);
 	assert.deepEqual(log, ["toggle"]);
+});
+
+test("the command palette runs a row on Alt+1 typed inside its own search field", async () => {
+	const actions: string[] = [];
+	await render(<CommandSearch open onOpenChange={() => undefined} reduceMotion items={[{ id: "alpha", label: "Alpha", kind: "page" }]} onAction={(id) => actions.push(id)} />);
+	const field = document.querySelector("input");
+	assert.ok(field);
+	await press(field, alt1);
+	assert.deepEqual(actions, ["alpha"]);
 });
