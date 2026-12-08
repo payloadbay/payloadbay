@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { closeServer } from "../helpers/http-server.ts";
 import type { Pool, PoolClient } from "pg";
 import { authFixture, fixtureConfig } from "../helpers/auth-fixtures.ts";
 import { seedScope } from "../helpers/domain-fixtures.ts";
@@ -36,7 +37,7 @@ async function application(delivery = 200) {
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	const base = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
 
-	const close = () => new Promise<void>((resolve) => server.close(() => resolve()));
+	const close = () => closeServer(server);
 
 	receivers.push(close);
 
@@ -75,7 +76,7 @@ async function core(pool: Pool) {
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 
-	return { url: "http://127.0.0.1:" + (server.address() as AddressInfo).port, close: () => new Promise<void>((resolve) => server.close(() => resolve())) };
+	return { url: "http://127.0.0.1:" + (server.address() as AddressInfo).port, close: () => closeServer(server) };
 }
 
 /** A Crane that keeps polling and delivers to its local receiver, like the agent's loop. */

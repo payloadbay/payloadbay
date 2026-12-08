@@ -33,13 +33,29 @@ function labelFile() {
 	return join(labelDirectory, "labels.yml");
 }
 
-const docker = (args: string[]) => execFileSync("docker", ["compose", "-f", "deploy/compose.dev.yml", "-f", labelFile(), "-p", project, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+/** Run docker compose for the fixture stack. A call that outlives its limit fails naming the step instead of hanging the lane. */
+function docker(args: string[], step = "docker compose " + args[0], timeout = 60_000) {
+	try {
+		return execFileSync("docker", ["compose", "-f", "deploy/compose.dev.yml", "-f", labelFile(), "-p", project, ...args], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "pipe"],
+			timeout,
+			killSignal: "SIGKILL",
+		});
+	} catch (error) {
+		if ((error as { code?: string }).code === "ETIMEDOUT") throw Error(`Test fixture step "${step}" did not finish within ${timeout / 1000} s (project ${project}); a stuck image pull, build or health check`);
+		throw error;
+	}
+}
+
+const within = (ms: number) => AbortSignal.timeout(ms);
 
 let infrastructure: Promise<Fixture> | undefined;
 let serial: Promise<unknown> = Promise.resolve();
 
 async function start() {
-	docker(["up", "--build", "-d", "--wait", "--wait-timeout", "60", "postgres", "smtp", "http"]);
+	// Pulling and building images is the slow part; the health wait inside it is capped at 60 s.
+	docker(["up", "--build", "-d", "--wait", "--wait-timeout", "60", "postgres", "smtp", "http"], "start postgres, smtp and http fixtures (image pull, build and health wait)", 150_000);
 
 	const port = (service: string, containerPort: number) =>
 		Number(
@@ -59,7 +75,7 @@ async function start() {
 	};
 	for (let i = 0; i < 50; i++) {
 		try {
-			await fetch(fixture.httpUrl + "/health");
+			await fetch(fixture.httpUrl + "/health", { signal: within(5000) });
 			break;
 		} catch {
 			if (i === 49) throw Error("HTTP fixture unavailable");
@@ -119,12 +135,12 @@ export async function withFixtures<T>(run: (fixture: Fixture) => Promise<T>): Pr
 	const database = "case_" + randomUUID().replaceAll("-", "");
 	try {
 		const shared = await (infrastructure ??= start());
-		admin = new Client({ connectionString: shared.databaseUrl });
+		admin = new Client({ connectionString: shared.databaseUrl, connectionTimeoutMillis: 30_000 });
 		await admin.connect();
 		await admin.query(`CREATE DATABASE "${database}"`);
-		const reset = await fetch(shared.httpUrl + "/reset", { method: "POST" });
+		const reset = await fetch(shared.httpUrl + "/reset", { method: "POST", signal: within(30_000) });
 		if (!reset.ok) throw Error("HTTP fixture reset failed");
-		const cleared = await fetch(shared.mailUrl + "/api/v1/messages", { method: "DELETE" });
+		const cleared = await fetch(shared.mailUrl + "/api/v1/messages", { method: "DELETE", signal: within(30_000) });
 		if (!cleared.ok) throw Error("SMTP fixture reset failed");
 		const url = new URL(shared.databaseUrl);
 		url.pathname = "/" + database;
