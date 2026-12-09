@@ -3,6 +3,7 @@ import { deliveryTemplate } from "../../script-sdk/src/templates/delivery.ts";
 import { randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { transaction } from "./db.ts";
+import { appendChange } from "./changes.ts";
 import { requirePermission } from "./membership.ts";
 import type { Actor } from "./authorization.ts";
 import { AppError } from "../../contracts/src/errors.ts";
@@ -18,7 +19,7 @@ export async function endpointFor(pool: Pool | PoolClient, actor: Actor, id: str
 export async function listEndpoints(pool: Pool, actor: Actor, projectId: string) {
 	await requirePermission(pool, actor, { type: "project", id: projectId }, "metadata.read");
 
-	return (await pool.query("SELECT e.id,e.name,e.slug,e.active_publication_id,e.paused,e.priority,e.config_version,e.forward_group_id,g.name AS forward_group_name FROM payloadbay.endpoint e LEFT JOIN payloadbay.target_group g ON g.id=e.forward_group_id WHERE e.project_id=$1 ORDER BY e.name,e.id LIMIT 200", [projectId])).rows;
+	return (await pool.query("SELECT e.id,e.name,e.slug,e.active_publication_id,e.paused,e.priority,e.config_version,e.forward_group_id,e.delivery_ttl_seconds,g.name AS forward_group_name FROM payloadbay.endpoint e LEFT JOIN payloadbay.target_group g ON g.id=e.forward_group_id WHERE e.project_id=$1 ORDER BY e.name,e.id LIMIT 200", [projectId])).rows;
 }
 
 export async function createEndpoint(
@@ -75,6 +76,31 @@ export async function setEndpointPaused(pool: Pool, actor: Actor, input: { id: s
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'project',$2,'endpoint.delivery_state',$3,$4)", [actor.userId, endpoint.project_id, input.id, JSON.stringify({ paused: input.paused })]);
 
 		return { id: row.id, paused: row.paused, version: row.config_version };
+	});
+}
+
+/** Longest time to live a route accepts: thirty days, in seconds. */
+export const maxDeliveryTtlSeconds = 2592000;
+
+/**
+ * Change a route's delivery options. The time to live counts from when Payload Bay received an event; once it has passed,
+ * the event is never delivered, not on retry and not when a Crane reconnects. Null removes the limit.
+ */
+export async function updateEndpointDelivery(pool: Pool, actor: Actor, input: { id: string; deliveryTtlSeconds: number | null; expectedVersion: number }) {
+	const ttl = input.deliveryTtlSeconds;
+	if (ttl !== null && (!Number.isInteger(ttl) || ttl < 1 || ttl > maxDeliveryTtlSeconds)) throw new AppError("invalid_input", 400, "Choose a time to live between 1 second and 30 days");
+
+	return transaction(pool, async (db) => {
+		const endpoint = (await db.query("SELECT * FROM payloadbay.endpoint WHERE id=$1", [input.id])).rows[0];
+		if (!endpoint) throw new AppError("not_found", 404, "Ingress route unavailable");
+		await requirePermission(db, actor, { type: "project", id: endpoint.project_id }, "endpoints.configure");
+		const locked = (await db.query("SELECT config_version FROM payloadbay.endpoint WHERE id=$1 FOR UPDATE", [input.id])).rows[0];
+		if (locked.config_version !== input.expectedVersion) throw new AppError("version_conflict", 409, "Ingress route changed; reload before changing delivery options");
+		const row = (await db.query("UPDATE payloadbay.endpoint SET delivery_ttl_seconds=$2,config_version=config_version+1 WHERE id=$1 RETURNING id,delivery_ttl_seconds,config_version", [input.id, ttl])).rows[0];
+		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'project',$2,'endpoint.delivery_options',$3,$4)", [actor.userId, endpoint.project_id, input.id, JSON.stringify({ deliveryTtlSeconds: ttl })]);
+		await appendChange(db, { scope: { type: "project", id: endpoint.project_id }, kind: "configuration.changed", resourceId: input.id });
+
+		return { id: row.id as string, deliveryTtlSeconds: row.delivery_ttl_seconds as number | null, version: row.config_version as number };
 	});
 }
 

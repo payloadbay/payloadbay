@@ -368,6 +368,76 @@ test("an execution whose deliveries all succeed completes when the last one sett
 	});
 });
 
+/** Age the fixture's event; events are immutable by trigger, so only the disposable test database may do this. */
+async function ageEvent(db: PoolClient, seconds: number) {
+	await db.query("ALTER TABLE payloadbay.event DISABLE TRIGGER USER");
+	await db.query("UPDATE payloadbay.event SET received_at=clock_timestamp()-$1::int*interval '1 second'", [seconds]);
+	await db.query("ALTER TABLE payloadbay.event ENABLE TRIGGER USER");
+}
+
+test("a delivery past its route's time to live is never sent, also not on retry, and the execution fails as expired", async () => {
+	const { finishExecution } = await import("../../packages/domain/src/execution-lease.ts");
+	await deliveryFixture(async ({ pool, db, authority }) => {
+		await db.query("UPDATE payloadbay.endpoint SET delivery_ttl_seconds=60");
+		const fresh = await sendNow(pool, authority, "unavailable", { operationId: "fresh", body: "a" });
+		assert.equal(fresh.state, "retry_wait", "a young event is sent and retried as usual");
+		const late = await send(pool, authority, "primary", { operationId: "late", body: "b" });
+		await finishExecution(pool, authority, { kind: "complete" });
+		await ageEvent(db, 61);
+		assert.equal(await deliver(pool, fresh.deliveryId), null, "the retry is not sent");
+		assert.equal(await deliver(pool, late.deliveryId), null, "the queued delivery is not sent");
+		assert.deepEqual((await db.query("SELECT operation_id,state,final_reason,payload FROM payloadbay.managed_operation ORDER BY operation_id")).rows, [
+			{
+ operation_id: "fresh", state: "expired", final_reason: "expired", payload: null 
+},
+			{
+ operation_id: "late", state: "expired", final_reason: "expired", payload: null 
+},
+		]);
+		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt")).rows[0].n, 1, "only the attempt made before expiry exists");
+		assert.deepEqual((await db.query("SELECT state,final_result FROM payloadbay.execution")).rows[0], { state: "failed_terminal", final_result: { kind: "fail", reason: "expired" } });
+	});
+});
+
+test("deliveries with the same ordering key go out one after another in send order, other keys stay parallel", async () => {
+	await deliveryFixture(async ({ pool, db, authority, httpUrl }) => {
+		const first = await send(pool, authority, "primary", { operationId: "k1", body: "k1", orderingKey: "customer-1" });
+		const second = await send(pool, authority, "primary", { operationId: "k2", body: "k2", orderingKey: "customer-1" });
+		const other = await send(pool, authority, "primary", { operationId: "o1", body: "o1", orderingKey: "customer-2" });
+		const unkeyed = await send(pool, authority, "primary", { operationId: "u1", body: "u1" });
+		assert.equal(await deliver(pool, second.deliveryId), null, "the second waits for the first");
+		assert.equal((await deliver(pool, other.deliveryId))?.state, "succeeded", "another key is not held back");
+		assert.equal((await deliver(pool, unkeyed.deliveryId))?.state, "succeeded", "a send without a key is not held back");
+		assert.equal((await deliver(pool, first.deliveryId))?.state, "succeeded");
+		assert.equal((await deliver(pool, second.deliveryId))?.state, "succeeded", "the second goes once the first was answered");
+		const bodies = ((await (await fetch(httpUrl + "/receipts")).json()) as { body: string }[]).map((receipt) => Buffer.from(receipt.body, "base64").toString());
+		assert.ok(bodies.indexOf("k1") < bodies.indexOf("k2"));
+
+		// One in flight holds back even a delivery sent before it, so same-key sends never overlap.
+		const third = await send(pool, authority, "primary", { operationId: "k3", body: "k3", orderingKey: "customer-1" });
+		const fourth = await send(pool, authority, "primary", { operationId: "k4", body: "k4", orderingKey: "customer-1" });
+		await db.query("UPDATE payloadbay.managed_operation SET state='sending',lease_owner='elsewhere',lease_expiry=clock_timestamp()+interval '1 minute' WHERE delivery_id=$1", [fourth.deliveryId]);
+		assert.equal(await deliver(pool, third.deliveryId), null);
+		await db.query("UPDATE payloadbay.managed_operation SET state='queued',lease_owner=NULL,lease_expiry=NULL WHERE delivery_id=$1", [fourth.deliveryId]);
+		assert.equal((await deliver(pool, third.deliveryId))?.state, "succeeded");
+	});
+});
+
+test("a same-key delivery that fails for good lets the next one go, and a changed key is a changed operation", async () => {
+	await deliveryFixture(async ({ pool, db, authority }) => {
+		const failing = await send(pool, authority, "unavailable", { operationId: "f1", body: "f1", orderingKey: "order-7" });
+		const next = await send(pool, authority, "primary", { operationId: "f2", body: "f2", orderingKey: "order-7" });
+		await db.query("UPDATE payloadbay.managed_operation SET max_attempts=1 WHERE delivery_id=$1", [failing.deliveryId]);
+		assert.equal(await deliver(pool, next.deliveryId), null);
+		assert.equal((await deliver(pool, failing.deliveryId))?.state, "failed");
+		const woken = (await db.query("SELECT claim_deadline_at<=clock_timestamp()+interval '31 seconds' AS soon FROM payloadbay.managed_operation WHERE delivery_id=$1", [next.deliveryId])).rows[0];
+		assert.equal(woken.soon, true, "settling the first queues the next one at once");
+		assert.equal((await deliver(pool, next.deliveryId))?.state, "succeeded");
+		await assert.rejects(send(pool, authority, "primary", { operationId: "f2", body: "f2", orderingKey: "order-8" }), { code: "operation_input_changed" });
+		await assert.rejects(send(pool, authority, "primary", { operationId: "f3", body: "f3", orderingKey: "" }), { code: "invalid_ordering_key" });
+	});
+});
+
 test("U117 inspection distinguishes delivery attempt failure from handler completion", async () => {
 	const { eventDetails } = await import("../../packages/domain/src/events.ts");
 	const { finishExecution } = await import("../../packages/domain/src/execution-lease.ts");

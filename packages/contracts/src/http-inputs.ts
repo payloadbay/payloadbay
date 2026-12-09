@@ -67,3 +67,6 @@ export const invitationAcceptInput = z.object({ token: z.string().regex(/^[A-Za-
 export const tokenRevokeInput = z.object({ scope: tokenScopeSchema, id: z.uuid() }).strict();
 
 export const emptyCommandInput = z.object({}).strict();
+
+/** A route's delivery options: the time to live of its events in seconds (1 second to 30 days), or null for none. */
+export const endpointDeliveryInput = z.object({ deliveryTtlSeconds: z.number().int().min(1).max(2592000).nullable() }).strict();

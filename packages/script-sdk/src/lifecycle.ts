@@ -36,6 +36,11 @@ export type SendInput = {
 	body: Body;
 	headers?: Record<string, string>;
 	method?: HttpMethod;
+	/**
+	 * Deliveries of this route with the same key go out one after another, each once the one before it was answered or
+	 * finally failed; different keys and sends without a key stay parallel. 1 to 200 characters.
+	 */
+	orderingKey?: string;
 };
 
 export type DefaultSendInput = Omit<SendInput, "operationId" | "body"> & { operationId?: string; body?: Body };

@@ -142,6 +142,8 @@ never cascaded away. Destination removal is serialized with publication snapshot
 creation through the project lock. The operator should pause a used route rather
 than delete its retained history.
 
+`PATCH /api/v1/endpoints/{endpointId}` with `If-Match` sets the route's delivery options: `{ "deliveryTtlSeconds": 3600 }` (1 to 2,592,000) or `null` for no time to live. It needs `endpoints.configure`, returns `{ id, deliveryTtlSeconds, version }` and is audited as `endpoint.delivery_options`. `GET /api/v1/endpoints/{endpointId}` returns `deliveryTtlSeconds`. An event older than the time to live is never delivered: a scripted delivery settles as `expired` and a forwarded event fails with reason `expired` (see [Asynchronous delivery](request-protection.md)).
+
 `GET /api/v1/overview?endpointId=<uuid>` applies the same current metadata and token
 checks as endpoint access before returning exact route-filtered traffic buckets
 and recent executions. Omitting endpointId retains the authorized all-project
@@ -170,17 +172,17 @@ choosing the group under "Deliver events to"; a group that a route uses lists th
 route. `GET /api/v1/projects/{projectId}/endpoints` and `GET /api/v1/endpoints/{endpointId}`
 carry `forward_group_id` / `forwardGroupId` (and the group name) for such routes.
 
-| Operation | Purpose |
-| --- | --- |
-| `POST /api/v1/projects/{projectId}/target-groups` | Create a group with an optional `maxWaitSeconds` (60 to 2,592,000, default 86,400), `mode` (`single`, the default, or `broadcast`), `routingRules` and `defaultAction` (see [Routing rules](#routing-rules)). |
-| `GET /api/v1/projects/{projectId}/target-groups` | List groups with their targets and health state. |
-| `GET`/`PATCH`/`DELETE /api/v1/target-groups/{groupId}` | Read, rename or change the time limit, `mode`, `routingRules` or `defaultAction` of, and delete a group. A group that a route uses cannot be deleted. |
-| `POST /api/v1/target-groups/{groupId}/targets` | Add a target. `kind` is `http` (the default) or `crane`. |
-| `PATCH`/`DELETE /api/v1/targets/{targetId}` | Change or remove a target. A target's kind cannot change. A target that a routing rule names cannot be removed (`409 target_in_routing`). |
-| `POST`/`DELETE /api/v1/targets/{targetId}/crane` | Create (or rotate) and revoke the credential of a Crane target. The token is returned once. |
-| `GET`/`POST /api/v1/projects/{projectId}/crane-credentials` | List, or create one credential for several Crane targets of the project. See [One Crane for several targets](crane/forwarding-target.md#one-crane-for-several-targets). |
-| `POST /api/v1/crane-credentials/{credentialId}/targets`, `DELETE .../targets/{targetId}`, `DELETE /api/v1/crane-credentials/{credentialId}` | Add or remove targets of a credential without a new token, or revoke it. |
-| `POST /api/v1/projects/{projectId}/forward-endpoints` | Create a route that forwards to a group. The response carries `ingressKey`, the stable ingress URL segment. |
+| Operation                                                                                                                                   | Purpose                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/v1/projects/{projectId}/target-groups`                                                                                           | Create a group with an optional `maxWaitSeconds` (60 to 2,592,000, default 86,400), `mode` (`single`, the default, or `broadcast`), `routingRules` and `defaultAction` (see [Routing rules](#routing-rules)). |
+| `GET /api/v1/projects/{projectId}/target-groups`                                                                                            | List groups with their targets and health state.                                                                                                                                                              |
+| `GET`/`PATCH`/`DELETE /api/v1/target-groups/{groupId}`                                                                                      | Read, rename or change the time limit, `mode`, `routingRules` or `defaultAction` of, and delete a group. A group that a route uses cannot be deleted.                                                         |
+| `POST /api/v1/target-groups/{groupId}/targets`                                                                                              | Add a target. `kind` is `http` (the default) or `crane`.                                                                                                                                                      |
+| `PATCH`/`DELETE /api/v1/targets/{targetId}`                                                                                                 | Change or remove a target. A target's kind cannot change. A target that a routing rule names cannot be removed (`409 target_in_routing`).                                                                     |
+| `POST`/`DELETE /api/v1/targets/{targetId}/crane`                                                                                            | Create (or rotate) and revoke the credential of a Crane target. The token is returned once.                                                                                                                   |
+| `GET`/`POST /api/v1/projects/{projectId}/crane-credentials`                                                                                 | List, or create one credential for several Crane targets of the project. See [One Crane for several targets](crane/forwarding-target.md#one-crane-for-several-targets).                                       |
+| `POST /api/v1/crane-credentials/{credentialId}/targets`, `DELETE .../targets/{targetId}`, `DELETE /api/v1/crane-credentials/{credentialId}` | Add or remove targets of a credential without a new token, or revoke it.                                                                                                                                      |
+| `POST /api/v1/projects/{projectId}/forward-endpoints`                                                                                       | Create a route that forwards to a group. The response carries `ingressKey`, the stable ingress URL segment.                                                                                                   |
 
 An HTTP target has a `deliveryUrl` (where events are sent), a `healthUrl` (checked with
 `GET`), optional `deliveryHeaders` and `healthHeaders` (for example an
@@ -220,7 +222,7 @@ provider's event id.
 two to fifteen seconds without spending the execution attempt limit. It is
 delivered as soon as a health check passes. When `maxWaitSeconds` has passed since
 it was received, the execution fails with reason `delivery_time_limit`; the event
-itself is always kept.
+itself is always kept. A route's time to live (`deliveryTtlSeconds`) also applies: once it has passed the execution fails with reason `expired` instead, even if `maxWaitSeconds` is longer.
 
 **Inspection and replay.** `GET /api/v1/events/{eventId}` lists every delivery
 attempt with its target (name, id and `target_kind`), status and time, and
@@ -238,12 +240,12 @@ Each target is its own state machine for the execution, kept in a per-target row
 that is created the first time the execution runs (targets added later do not join
 an execution already started):
 
-| Target state | Meaning                                                                                                                                                                                                                                                       |
-| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pending`    | Not attempted yet, or waiting for the target to be healthy (an HTTP health check passing, or its Crane connected).                                                                                                                                            |
-| `retry_wait` | An attempt failed; the target is retried after an exponential backoff (1 s, 2 s, 4 s, up to 60 s) and once healthy again.                                                                                                                                     |
-| `delivered`  | The target answered `2xx`. It is never sent this execution's event again.                                                                                                                                                                                     |
-| `failed`     | Final. `final_reason` is `target_rejected_<status>` (a `4xx` other than `408`, `425` or `429`, never retried), `attempts_exhausted` (the execution's attempt limit, counted per target), `delivery_time_limit` (`maxWaitSeconds` passed) or `target_removed`. |
+| Target state | Meaning                                                                                                                                                                                                                                                                                                    |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pending`    | Not attempted yet, or waiting for the target to be healthy (an HTTP health check passing, or its Crane connected).                                                                                                                                                                                         |
+| `retry_wait` | An attempt failed; the target is retried after an exponential backoff (1 s, 2 s, 4 s, up to 60 s) and once healthy again.                                                                                                                                                                                  |
+| `delivered`  | The target answered `2xx`. It is never sent this execution's event again.                                                                                                                                                                                                                                  |
+| `failed`     | Final. `final_reason` is `target_rejected_<status>` (a `4xx` other than `408`, `425` or `429`, never retried), `attempts_exhausted` (the execution's attempt limit, counted per target), `delivery_time_limit` (`maxWaitSeconds` passed), `expired` (the route's time to live passed) or `target_removed`. |
 
 Targets are attempted concurrently and retried independently: a failing target
 never causes a target that already succeeded to receive the event again, and it

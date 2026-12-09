@@ -1,6 +1,8 @@
 import { protectedRoute } from "@api/protected";
 import { uuid, version } from "@api/parameters";
-import { endpointFor, deleteEndpoint } from "@domain/endpoints";
+import { readJson } from "@api/handler";
+import { endpointDeliveryInput } from "@contracts/http-inputs";
+import { endpointFor, deleteEndpoint, updateEndpointDelivery } from "@domain/endpoints";
 
 export const runtime = "nodejs";
 
@@ -17,6 +19,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ endp
 			slug: e.slug,
 			paused: e.paused,
 			priority: e.priority,
+			deliveryTtlSeconds: e.delivery_ttl_seconds ?? null,
 			forwardGroupId: e.forward_group_id ?? null,
 			forwardGroupName: e.forward_group_name ?? null,
 			version: e.config_version,
@@ -25,6 +28,10 @@ export async function GET(request: Request, { params }: { params: Promise<{ endp
 			...(permissions.includes("endpoints.configure") ? { ingressUrl: new URL("/ingress/" + e.ingress_key, config.publicUrl).href } : {}),
 		};
 	});
+}
+
+export async function PATCH(request: Request, { params }: { params: Promise<{ endpointId: string }> }) {
+	return protectedRoute(request, async ({ pool }, actor) => updateEndpointDelivery(pool, actor, { id: uuid((await params).endpointId), ...(await readJson(request, endpointDeliveryInput)), expectedVersion: version(request) }));
 }
 
 export async function DELETE(request: Request, { params }: { params: Promise<{ endpointId: string }> }) {
