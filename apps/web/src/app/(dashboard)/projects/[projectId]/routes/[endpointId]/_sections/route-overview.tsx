@@ -541,7 +541,7 @@ function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: 
 						<span className='text-muted truncate text-xs'>{ttlSummary(route.deliveryTtlSeconds)}</span>
 					</span>
 					{can("endpoints.configure") && (
-						<Button size='sm' variant='ghost' className='shrink-0' onPress={() => setEditing(true)}>
+						<Button size='sm' variant='ghost' className='shrink-0' aria-label='Change time to live' onPress={() => setEditing(true)}>
 							Change
 						</Button>
 					)}
