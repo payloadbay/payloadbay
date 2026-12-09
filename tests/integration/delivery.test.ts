@@ -388,11 +388,17 @@ test("a delivery past its route's time to live is never sent, also not on retry,
 		assert.equal(await deliver(pool, late.deliveryId), null, "the queued delivery is not sent");
 		assert.deepEqual((await db.query("SELECT operation_id,state,final_reason,payload FROM payloadbay.managed_operation ORDER BY operation_id")).rows, [
 			{
- operation_id: "fresh", state: "expired", final_reason: "expired", payload: null 
-},
+				operation_id: "fresh",
+				state: "expired",
+				final_reason: "expired",
+				payload: null,
+			},
 			{
- operation_id: "late", state: "expired", final_reason: "expired", payload: null 
-},
+				operation_id: "late",
+				state: "expired",
+				final_reason: "expired",
+				payload: null,
+			},
 		]);
 		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt")).rows[0].n, 1, "only the attempt made before expiry exists");
 		assert.deepEqual((await db.query("SELECT state,final_result FROM payloadbay.execution")).rows[0], { state: "failed_terminal", final_result: { kind: "fail", reason: "expired" } });
