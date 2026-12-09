@@ -465,6 +465,10 @@ type ForwardContext = {
 	headers: Record<string, string>;
 	request_method: string;
 	expired: boolean;
+	/** The route's time to live ended (as opposed to the group's delivery time limit). */
+	ttl_expired: boolean;
+	/** When the route's time to live ends, on this process's monotonic clock, or null when the route has none. */
+	ttlDeadline: number | null;
 	group_id: string;
 	mode: GroupMode;
 	role: "primary" | "copy";
@@ -506,6 +510,7 @@ async function deliverOnce(pool: Pool, options: ForwardOptions, context: Forward
 		headers,
 		body,
 		encryptionKey: options.encryptionKey,
+		ttlRemainingMs: context.ttlDeadline === null ? null : Math.max(1, Math.ceil(context.ttlDeadline - performance.now())),
 		signal: options.signal,
 	});
 	const { status, networkError } = delivered;
@@ -535,17 +540,20 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 	const context = (
 		await pool.query(
 			`SELECT x.id AS execution_id,x.attempt_number,x.max_attempts,e.id AS event_id,e.original_body,e.headers,e.request_method,e.endpoint_id,x.role,COALESCE(x.routing_decision,e.routing_decision) AS routing_decision,
- (clock_timestamp()-e.received_at)>make_interval(secs=>g.max_wait_seconds) AS expired,g.id AS group_id,
+ COALESCE((clock_timestamp()-e.received_at)>make_interval(secs=>ep.delivery_ttl_seconds),false) AS ttl_expired,
+ (extract(epoch FROM (e.received_at+make_interval(secs=>ep.delivery_ttl_seconds)-clock_timestamp()))*1000)::float8 AS ttl_remaining_ms,
+ (clock_timestamp()-e.received_at)>make_interval(secs=>LEAST(g.max_wait_seconds,COALESCE(ep.delivery_ttl_seconds,g.max_wait_seconds))) AS expired,g.id AS group_id,
  CASE WHEN g.mode='broadcast' OR EXISTS(SELECT 1 FROM payloadbay.execution_target et WHERE et.execution_id=x.id) THEN 'broadcast' ELSE 'single' END AS mode
  FROM payloadbay.execution x JOIN payloadbay.event e ON e.id=x.event_id JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.target_group g ON g.id=ep.forward_group_id WHERE x.id=$1`,
 			[authority.executionId],
 		)
-	).rows[0] as (ForwardContext & { endpoint_id: string }) | undefined;
+	).rows[0] as (ForwardContext & { endpoint_id: string; ttl_remaining_ms: number | null }) | undefined;
 	if (!context) return { kind: "fail", reason: "forward_group_unavailable" };
+	context.ttlDeadline = context.ttl_remaining_ms === null ? null : performance.now() + context.ttl_remaining_ms;
 	// An execution without a stored decision (created before routing existed) follows the group mode, as it always did.
 	let decision = context.routing_decision;
 	if (decision?.unresolved) {
-		if (context.expired) return { kind: "fail", reason: "delivery_time_limit" };
+		if (context.expired) return { kind: "fail", reason: expiryReason(context) };
 		// The random pick found no healthy target when the event was accepted; pick once, now, and keep the choice.
 		const resolved = await resolveRandom(pool, context.group_id, decision);
 		if (!resolved) return { kind: "defer", delayMs: options.defaultDeferMs ?? 5000 };
@@ -554,7 +562,7 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 	}
 
 	if (decision ? decision.delivery === "fanout" : context.mode === "broadcast") return broadcastEvent(pool, options, context, decision?.targets ?? null);
-	if (context.expired) return { kind: "fail", reason: "delivery_time_limit" };
+	if (context.expired) return { kind: "fail", reason: expiryReason(context) };
 	const restricted = decision?.targets?.map((target) => target.id) ?? null;
 	if (restricted && !(await pool.query("SELECT 1 FROM payloadbay.target WHERE group_id=$1 AND id=ANY($2::uuid[]) LIMIT 1", [context.group_id, restricted])).rowCount) return { kind: "fail", reason: "target_removed" };
 	// Health is read per target by kind: a probe result for HTTP, Crane connectivity for a Crane.
@@ -563,6 +571,8 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 	if (decision?.preferKind) targets.sort((a, b) => Number(b.kind === decision.preferKind) - Number(a.kind === decision.preferKind) || a.position - b.position);
 
 	for (const target of targets.filter((t) => t.healthy)) {
+		// An earlier target may have used up the rest of the time to live.
+		if (ttlEnded(context)) return { kind: "fail", reason: "expired" };
 		const { outcome, status, networkError } = await deliverOnce(pool, options, context, target, context.attempt_number);
 		const kind = targetKinds[target.kind];
 		if (outcome === "delivered") {
@@ -572,10 +582,27 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 		}
 
 		if (outcome === "rejected") return { kind: "fail", reason: "target_rejected_" + status };
-		await kind.failed(pool, target, status, networkError ?? "http_" + status);
+		if (!cutShort(context, networkError)) await kind.failed(pool, target, status, networkError ?? "http_" + status);
 	}
 
+	if (ttlEnded(context)) return { kind: "fail", reason: "expired" };
+
 	return { kind: "defer", delayMs: deferDelay(options, targets) };
+}
+
+/** Whether the route's time to live ended while this execution was running. */
+function ttlEnded(context: Pick<ForwardContext, "ttlDeadline">) {
+	return context.ttlDeadline !== null && performance.now() >= context.ttlDeadline;
+}
+
+/** The time to live ended before a Crane took the request, which says nothing about the target's health. */
+function cutShort(context: Pick<ForwardContext, "ttlDeadline">, networkError: string | undefined) {
+	return ttlEnded(context) && networkError === "crane_unclaimed";
+}
+
+/** An event past its route's time to live is shown as expired; past the group's delivery time limit it keeps that reason. */
+function expiryReason(context: Pick<ForwardContext, "ttl_expired">) {
+	return context.ttl_expired ? "expired" : "delivery_time_limit";
 }
 
 /** How long to wait before looking for a healthy target again: the shortest health interval, within two to fifteen seconds. */
@@ -607,7 +634,7 @@ async function broadcastEvent(pool: Pool, options: ForwardOptions, context: Forw
 	// The set is the routing decision's targets when there is one, otherwise the group's enabled targets right now.
 	if (chosen) await pool.query("INSERT INTO payloadbay.execution_target(execution_id,target_id,target_name,target_kind) SELECT $1,c.id,c.name,c.kind FROM jsonb_to_recordset($2::jsonb) AS c(id uuid,name text,kind text) WHERE NOT EXISTS(SELECT 1 FROM payloadbay.execution_target et WHERE et.execution_id=$1) ON CONFLICT DO NOTHING", [id, JSON.stringify(chosen)]);
 	else await pool.query("INSERT INTO payloadbay.execution_target(execution_id,target_id,target_name,target_kind) SELECT $1,t.id,t.name,t.kind FROM payloadbay.target t WHERE t.group_id=$2 AND t.enabled AND NOT EXISTS(SELECT 1 FROM payloadbay.execution_target et WHERE et.execution_id=$1) ON CONFLICT DO NOTHING", [id, context.group_id]);
-	if (context.expired) await pool.query("UPDATE payloadbay.execution_target SET state='failed',final_reason='delivery_time_limit',updated_at=clock_timestamp() WHERE execution_id=$1 AND state IN ('pending','retry_wait')", [id]);
+	if (context.expired) await pool.query("UPDATE payloadbay.execution_target SET state='failed',final_reason=$2,updated_at=clock_timestamp() WHERE execution_id=$1 AND state IN ('pending','retry_wait')", [id, expiryReason(context)]);
 	const open = (
 		await pool.query(
 			`SELECT et.target_id AS id,et.target_name AS name,et.target_kind AS kind,et.attempts,et.due_at<=clock_timestamp() AS due,t.id IS NOT NULL AS present,COALESCE(t.enabled,false) AS enabled,
@@ -638,7 +665,7 @@ async function broadcastEvent(pool: Pool, options: ForwardOptions, context: Forw
 				return;
 			}
 
-			await kind.failed(pool, target, status, error!);
+			if (!cutShort(context, networkError)) await kind.failed(pool, target, status, error!);
 			if (blocked) {
 				// The address policy refuses this target, so retrying cannot help: fail it for good under a plain reason.
 				await pool.query("UPDATE payloadbay.execution_target SET state='failed',attempts=$3,last_status=NULL,last_error=$4,final_reason='target_unavailable',updated_at=clock_timestamp() WHERE execution_id=$1 AND target_id=$2", [id, target.id, attempt, error]);
@@ -646,18 +673,18 @@ async function broadcastEvent(pool: Pool, options: ForwardOptions, context: Forw
 				return;
 			}
 
-			const exhausted = attempt >= context.max_attempts;
+			const finalReason = ttlEnded(context) ? "expired" : attempt >= context.max_attempts ? "attempts_exhausted" : null;
 			await pool.query(
-				`UPDATE payloadbay.execution_target SET state=CASE WHEN $6 THEN 'failed' ELSE 'retry_wait' END,attempts=$3,last_status=$4,last_error=$5,final_reason=CASE WHEN $6 THEN 'attempts_exhausted' END,
+				`UPDATE payloadbay.execution_target SET state=CASE WHEN $6::text IS NULL THEN 'retry_wait' ELSE 'failed' END,attempts=$3,last_status=$4,last_error=$5,final_reason=$6,
  due_at=clock_timestamp()+make_interval(secs=>$7::int/1000.0),updated_at=clock_timestamp() WHERE execution_id=$1 AND target_id=$2`,
-				[id, target.id, attempt, status ?? null, error, exhausted, Math.min(60000, 1000 * 2 ** (attempt - 1))],
+				[id, target.id, attempt, status ?? null, error, finalReason, Math.min(60000, 1000 * 2 ** (attempt - 1))],
 			);
 		}),
 	);
 	const failure = settled.find((result) => result.status === "rejected");
 	if (failure) throw (failure as PromiseRejectedResult).reason;
 
-	const remaining = (await pool.query("SELECT state,GREATEST(0,extract(epoch FROM (due_at-clock_timestamp()))*1000)::int AS wait_ms FROM payloadbay.execution_target WHERE execution_id=$1", [id])).rows as { state: string; wait_ms: number }[];
+	const remaining = (await pool.query("SELECT state,final_reason,GREATEST(0,extract(epoch FROM (due_at-clock_timestamp()))*1000)::int AS wait_ms FROM payloadbay.execution_target WHERE execution_id=$1", [id])).rows as { state: string; final_reason: string | null; wait_ms: number }[];
 	const stillOpen = remaining.filter((row) => row.state === "pending" || row.state === "retry_wait");
 	if (stillOpen.length) {
 		const soonest = Math.min(...stillOpen.map((row) => row.wait_ms));
@@ -667,6 +694,8 @@ async function broadcastEvent(pool: Pool, options: ForwardOptions, context: Forw
 
 	const delivered = remaining.filter((row) => row.state === "delivered").length;
 	if (delivered === remaining.length && delivered > 0) return { kind: "complete" };
+
+	if (!delivered && remaining.every((row) => row.final_reason === "expired")) return { kind: "fail", reason: "expired" };
 
 	return { kind: "fail", reason: delivered > 0 ? "partial_delivery" : "delivery_failed" };
 }

@@ -25,6 +25,7 @@ import { formatPercent, formatNumber, pluralize } from "@lib/format";
 import { resolveStatus } from "@lib/status";
 import { cn } from "@lib/cn";
 import type { RouteWorkspace } from "./route-types";
+import { RouteDeliveryOptionsDialog, ttlSummary } from "./route-delivery-options";
 
 type TrafficRow = TrafficSnapshot["series"][number] & {
 	responded?: number;
@@ -455,8 +456,10 @@ function TrafficCard({ activity }: { activity: RouteTraffic | null }) {
 }
 
 function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: TargetGroup | null }) {
-	const { route, projectId, can } = workspace;
+	const { route, projectId, can, setRoute } = workspace;
 	const targets = [...(group?.targets ?? [])].sort((a, b) => a.position - b.position);
+
+	const [editing, setEditing] = useState(false);
 
 	return (
 		<Card className='min-w-0'>
@@ -532,7 +535,29 @@ function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: 
 						)}
 					</>
 				)}
+				<div className='border-separator mt-auto flex min-w-0 items-center justify-between gap-3 border-t pt-3'>
+					<span className='flex min-w-0 flex-col'>
+						<span className='text-sm font-medium'>Time to live</span>
+						<span className='text-muted truncate text-xs'>{ttlSummary(route.deliveryTtlSeconds)}</span>
+					</span>
+					{can("endpoints.configure") && (
+						<Button size='sm' variant='ghost' className='shrink-0' aria-label='Change time to live' onPress={() => setEditing(true)}>
+							Change
+						</Button>
+					)}
+				</div>
 			</Card.Content>
+			{editing && (
+				<RouteDeliveryOptionsDialog
+					route={route}
+					onClose={() => setEditing(false)}
+					onSaved={(saved) => {
+						setRoute((previous) => ({ ...previous, deliveryTtlSeconds: saved.deliveryTtlSeconds, version: saved.version }));
+						setEditing(false);
+						notify.done(saved.deliveryTtlSeconds ? "Time to live saved" : "Events no longer expire");
+					}}
+				/>
+			)}
 		</Card>
 	);
 }

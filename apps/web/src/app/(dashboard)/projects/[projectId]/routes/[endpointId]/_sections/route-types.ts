@@ -27,6 +27,8 @@ export type Route = {
 	ingressUrl?: string;
 	forwardGroupId?: string | null;
 	forwardGroupName?: string | null;
+	/** Time to live of the route's events in seconds; null when they never expire. */
+	deliveryTtlSeconds?: number | null;
 };
 
 export type Publication = {

@@ -247,6 +247,52 @@ test("F05 an undelivered event fails visibly after the time limit", async () => 
 	});
 });
 
+test("F05b an event past its route's time to live is not forwarded and fails as expired", async () => {
+	const { updateEndpointDelivery } = await import("../../packages/domain/src/endpoints.ts");
+	await forwardingFixture(async ({ pool, db, config, endpoint }) => {
+		const version = (await db.query("SELECT config_version FROM payloadbay.endpoint WHERE id=$1", [endpoint.id])).rows[0].config_version;
+		assert.deepEqual((await updateEndpointDelivery(pool, owner, { id: endpoint.id, deliveryTtlSeconds: 30, expectedVersion: version })).deliveryTtlSeconds, 30);
+		await receive(pool, endpoint.ingressKey, Buffer.from("stale"));
+		await db.query("ALTER TABLE payloadbay.event DISABLE TRIGGER USER");
+		await db.query("UPDATE payloadbay.event SET received_at=clock_timestamp()-interval '31 seconds'");
+		await db.query("ALTER TABLE payloadbay.event ENABLE TRIGGER USER");
+		const execution = await process(pool, config);
+		assert.equal(execution.state, "failed_terminal");
+		assert.equal(execution.final_result.reason, "expired", "the route's time to live is shorter than the group's wait limit");
+		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt")).rows[0].n, 0, "nothing was sent");
+	});
+});
+
+test("F05c an event whose time to live ends while one target fails is not sent to the next target", async () => {
+	const slow = createServer((request, response) => {
+		if (request.url === "/health") return void response.writeHead(200).end("health");
+		setTimeout(() => response.writeHead(500).end(), 2500);
+	});
+	await new Promise<void>((resolve) => slow.listen(0, "127.0.0.1", resolve));
+	const slowBase = "http://127.0.0.1:" + (slow.address() as AddressInfo).port;
+	const next = await application();
+	try {
+		await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+			await addTarget(pool, owner, key, groupId, { name: "slow", deliveryUrl: slowBase + "/hook", healthUrl: slowBase + "/health" });
+			await addTarget(pool, owner, key, groupId, { name: "next", deliveryUrl: next.base + "/hook", healthUrl: next.base + "/health" });
+			await healthyNow(pool);
+			await db.query("UPDATE payloadbay.endpoint SET delivery_ttl_seconds=2");
+			await receive(pool, endpoint.ingressKey, Buffer.from("short-lived"));
+			const execution = await process(pool, config);
+			assert.equal(execution.state, "failed_terminal");
+			assert.equal(execution.final_result.reason, "expired");
+			assert.deepEqual(
+				(await db.query("SELECT target_name FROM payloadbay.delivery_attempt")).rows.map((row) => row.target_name),
+				["slow"],
+			);
+			assert.equal(next.state.received.length, 0, "the next target never receives an expired event");
+		});
+	} finally {
+		await closeServer(slow);
+		await next.close();
+	}
+});
+
 test("F06 a refusal from the application fails the event and keeps the target healthy", async () => {
 	const app = await application({ delivery: 400 });
 	try {

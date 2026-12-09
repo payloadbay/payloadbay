@@ -333,6 +333,7 @@ export async function claimForScope(db: PoolClient, access: CraneAccess, encrypt
 			`SELECT q.id,q.payload,t.delivery_url,LEAST(q.expires_at,${ownerExpiry}) AS expires_at FROM payloadbay.runner_delivery q
  ${ownerJoin} LEFT JOIN payloadbay.target t ON t.id=q.target_id
  WHERE ${accessCondition(access, 1)} AND q.lease_digest IS NULL AND q.payload IS NOT NULL AND q.expires_at>clock_timestamp()+interval '1 second'
+ AND (q.pickup_until IS NULL OR q.pickup_until>clock_timestamp())
  AND a.ended_at IS NULL AND ${ownerExpiry}>clock_timestamp()+interval '1 second'
  ORDER BY q.expires_at,q.id LIMIT $2 FOR UPDATE OF q SKIP LOCKED`,
 			[accessParameter(access), limit],
@@ -416,7 +417,13 @@ export async function sendThroughCrane(
 		/** Proves inside the queuing transaction that the caller still owns the send (an execution or a delivery lease). */
 		fence: (db: PoolClient) => Promise<unknown>;
 	},
-	options: { encryptionKey?: string; timeoutMs?: number; signal?: AbortSignal },
+	options: {
+		encryptionKey?: string;
+		timeoutMs?: number;
+		/** A Crane must take the request within this time (the rest of the route's time to live); one that did may still answer until the timeout. */
+		pickupMs?: number | null;
+		signal?: AbortSignal;
+	},
 ) {
 	if (!options.encryptionKey) throw new AppError("crane_unavailable", 503, "Crane transport is unavailable");
 	if (Object.entries(input.headers).reduce((size, [name, value]) => size + Buffer.byteLength(name) + Buffer.byteLength(value), 0) > 16384) throw new AppError("headers_too_large", 413, "Crane request headers exceed 16 KiB");
@@ -437,16 +444,18 @@ export async function sendThroughCrane(
 	try {
 		await transaction(pool, async (db) => {
 			await input.fence(db);
-			await db.query("INSERT INTO payloadbay.runner_delivery(id,destination_id,target_id,payload,expires_at) VALUES($1,$2,$3,$4,clock_timestamp()+$5*interval '1 millisecond')", [input.attemptId, input.scope.destinationId ?? null, input.scope.targetId ?? null, payload, timeout]);
+			await db.query("INSERT INTO payloadbay.runner_delivery(id,destination_id,target_id,payload,expires_at,pickup_until) VALUES($1,$2,$3,$4,clock_timestamp()+$5*interval '1 millisecond',clock_timestamp()+$6::float8*interval '1 millisecond')", [input.attemptId, input.scope.destinationId ?? null, input.scope.targetId ?? null, payload, timeout, options.pickupMs ?? null]);
 			await db.query("SELECT pg_notify('payloadbay_crane',$1)", [scopeKey(input.scope)]);
 		});
 		const deadline = performance.now() + timeout;
+		// One second on top, so a claim that was just committing at the end of the pickup time is still seen.
+		const pickupDeadline = Math.min(deadline, performance.now() + (options.pickupMs ?? timeout) + 1000);
 		let claimed = false;
 		while (!options.signal?.aborted) {
 			const row = (await pool.query("SELECT result,lease_digest IS NOT NULL AS claimed FROM payloadbay.runner_delivery WHERE id=$1", [input.attemptId])).rows[0];
 			if (row?.result) return row.result as CraneResult;
 			claimed = Boolean(row?.claimed);
-			const left = deadline - performance.now();
+			const left = (claimed ? deadline : pickupDeadline) - performance.now();
 			if (left <= 0) break;
 			// Sleep until the acknowledgement's notification, the deadline or the caller's abort, whichever comes first.
 			await new Promise<void>((resolve) => {

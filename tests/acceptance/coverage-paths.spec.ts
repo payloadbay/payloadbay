@@ -345,6 +345,38 @@ test("a route recovers from a failed load and pauses delivery with retry and und
 	await expect(page.getByRole("button", { name: "Pause delivery", exact: true })).toBeVisible();
 });
 
+test("a route sets and clears its time to live and retries a failed save", async ({ page }) => {
+	const demo = await seedDemo(page);
+	const base = "/projects/" + demo.project.id + "/routes/" + demo.route.id;
+	await page.goto(base);
+	const ttlRow = page.getByRole("button", { name: "Change time to live", exact: true }).locator("..");
+	await expect(ttlRow).toContainText("Events never expire");
+	await page.getByRole("button", { name: "Change time to live", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "Delivery options", exact: true });
+	await dialog.getByText("Expire undelivered events", { exact: true }).click();
+	await page.keyboard.press("Escape");
+	await expect(dialog).toHaveCount(0);
+	await expect(ttlRow).toContainText("Events never expire");
+	await page.getByRole("button", { name: "Change time to live", exact: true }).click();
+	await dialog.getByText("Expire undelivered events", { exact: true }).click();
+	await dialog.getByRole("textbox", { name: "Time to live", exact: true }).fill("2");
+	await failOnce(page, "**/api/v1/endpoints/" + demo.route.id, "PATCH");
+	await dialog.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(page.getByText("Couldn't save delivery options", { exact: true })).toBeVisible();
+	await dialog.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(ttlRow).toContainText(/Events expire after 2 h/);
+	expect((await (await page.request.get("/api/v1/endpoints/" + demo.route.id)).json()).deliveryTtlSeconds).toBe(7200);
+
+	await page.reload();
+	await page.getByRole("button", { name: "Change time to live", exact: true }).click();
+	await dialog.getByText("Expire undelivered events", { exact: true }).click();
+	await dialog.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(ttlRow).toContainText("Events never expire");
+	expect((await (await page.request.get("/api/v1/endpoints/" + demo.route.id)).json()).deliveryTtlSeconds).toBeNull();
+});
+
 test("route versions compare drafts and published scripts line by line", async ({ page }) => {
 	await ensureBrowserOwner(page);
 	const seed = await seedRoute(page, "Compare");

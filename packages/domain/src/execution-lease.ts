@@ -84,12 +84,14 @@ export async function assertAuthority(client: PoolClient, authority: Authority, 
  * Where an execution's scripted deliveries stand: `open` while any is queued, in flight or waiting for a retry,
  * otherwise the outcome they decide. An execution without scripted deliveries is `delivered`.
  */
-export async function deliveryVerdict(client: PoolClient, executionId: string): Promise<"open" | "delivered" | "partial_delivery" | "delivery_failed"> {
-	const counts = (await client.query("SELECT count(*) FILTER(WHERE state IN ('queued','sending','retry_wait'))::int AS open,count(*) FILTER(WHERE state='succeeded')::int AS delivered,count(*) FILTER(WHERE state='failed')::int AS failed FROM payloadbay.managed_operation WHERE execution_id=$1", [executionId])).rows[0];
+export async function deliveryVerdict(client: PoolClient, executionId: string): Promise<"open" | "delivered" | "partial_delivery" | "delivery_failed" | "expired"> {
+	const counts = (await client.query("SELECT count(*) FILTER(WHERE state IN ('queued','sending','retry_wait'))::int AS open,count(*) FILTER(WHERE state='succeeded')::int AS delivered,count(*) FILTER(WHERE state='failed')::int AS failed,count(*) FILTER(WHERE state='expired')::int AS expired FROM payloadbay.managed_operation WHERE execution_id=$1", [executionId])).rows[0];
 	if (counts.open) return "open";
-	if (!counts.failed) return "delivered";
+	if (!counts.failed && !counts.expired) return "delivered";
+	if (counts.delivered) return "partial_delivery";
 
-	return counts.delivered ? "partial_delivery" : "delivery_failed";
+	// Nothing reached a receiver: the event outlived its route's time to live unless a send also failed outright.
+	return counts.failed ? "delivery_failed" : "expired";
 }
 
 /**
@@ -116,7 +118,7 @@ export async function finishExecution(pool: Pool, authority: Authority, decision
 		// A completed script hands over to its deliveries: the execution waits without a lease until they settle.
 		// Forwarding records its per-target sends as operations too, but decides its own outcome, so it opts out.
 		const verdict = decision.kind === "complete" && options.deliveries !== false ? await deliveryVerdict(client, execution.id) : "delivered";
-		const result = verdict === "partial_delivery" || verdict === "delivery_failed" ? { kind: "fail" as const, reason: verdict } : decision;
+		const result = verdict === "partial_delivery" || verdict === "delivery_failed" || verdict === "expired" ? { kind: "fail" as const, reason: verdict } : decision;
 		const retry = result.kind === "retry" && execution.attempt_number < (options.maxAttempts ?? 5);
 		const state = verdict === "open" ? "delivering" : result.kind === "complete" ? "succeeded" : retry ? "retry_wait" : "failed_terminal";
 		const attemptState = state === "delivering" ? "succeeded" : state;

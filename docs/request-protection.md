@@ -126,12 +126,20 @@ other deliveries, within the destination's concurrency setting:
 
 When the script returns `ctx.complete()`, its execution shows as delivering until
 every accepted send settled. It then completes if all were delivered, or fails as
-`partial_delivery` (some delivered) or `delivery_failed` (none delivered). A script
+`partial_delivery` (some delivered), `delivery_failed` (none delivered) or `expired` (none delivered because the route's time to live passed, see below). A script
 that runs again, for example after `ctx.retry()`, gets the same delivery back for
 the same operation ID (`reused: true`) instead of sending twice. Delivery stays
 at-least-once: a receiver may see a request again after a crash.
 Successful operations are reused on retry. At-least-once delivery still requires
 receiver-side deduplication when a network failure leaves remote receipt unknown.
+
+**Ordering key.** Sends are parallel by default. Give related sends the same `orderingKey` (1 to 200 characters) to deliver them one after another: within one route, a delivery with a key waits until every earlier delivery with that key was answered, or failed for good, and two deliveries with the same key are never in flight together. They go out in the order the sends were accepted, also across events, so a key such as a customer or order id keeps that customer's updates in order. Different keys and sends without a key are not held back. A failed or expired delivery lets the next one go. The key is part of the operation: reusing an operation ID with another key is rejected.
+
+```ts
+await ctx.destinations.send({ body: ctx.event.body, orderingKey: "customer-" + customerId });
+```
+
+**Time to live.** A route can set a time to live (`PATCH /api/v1/endpoints/{endpointId}` with `deliveryTtlSeconds`, or Delivery options on the route overview). It counts from when Payload Bay received the event. A delivery that has not been sent when it passes is never sent, also not on a retry or when a Crane reconnects: it settles as `expired`. A delivery already in flight finishes.
 
 Instance shared-code pages are unavailable. Customer helpers and middleware
 remain within their organization boundary. An instance role alone grants no
