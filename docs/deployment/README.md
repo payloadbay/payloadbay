@@ -142,7 +142,7 @@ valid target, so keep internal services off public addresses or behind authentic
 
 ### Reaching private receivers
 
-The [Runner](runner/README.md) is the preferred way to deliver to a private receiver: it
+[Crane](../crane/README.md) is the preferred way to deliver to a private receiver: it
 needs no inbound access and no allowance on the instance.
 
 If the instance itself runs next to a few local applications, list just those with

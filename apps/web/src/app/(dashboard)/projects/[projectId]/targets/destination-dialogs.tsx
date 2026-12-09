@@ -442,7 +442,7 @@ function CraneCommands({ token, localUrlSet = false }: { token?: string; localUr
 	}, []);
 
 	const routes = localUrlSet ? [] : ["# point it at your local app", "export PAYLOADBAY_CRANE_TARGET=http://localhost:3000/webhooks"];
-	const code = [...routes, "export PAYLOADBAY_URL=" + origin, "export PAYLOADBAY_CRANE_TOKEN=" + (token ? "<token above>" : "<your Crane token>"), "node src/cli.mjs"].join("\n");
+	const code = [...routes, "export PAYLOADBAY_URL=" + origin, "export PAYLOADBAY_CRANE_TOKEN=" + (token ? "<token above>" : "<your Crane token>"), "crane"].join("\n");
 
 	return (
 		<div className='flex min-w-0 flex-col gap-2'>
