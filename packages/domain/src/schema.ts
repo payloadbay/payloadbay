@@ -296,8 +296,10 @@ export const endpoint = domain.table(
 		configVersion: integer("config_version").notNull().default(1),
 		deploymentMode: text("deployment_mode").notNull().default("self_hosted"),
 		forwardGroupId: uuid("forward_group_id").references((): AnyPgColumn => targetGroup.id),
+		/** Time to live of this route's events: older than this (from when they were received), they are never delivered. Null means no expiry. */
+		deliveryTtlSeconds: integer("delivery_ttl_seconds"),
 	},
-	(t) => [unique("endpoint_ingress_key").on(t.ingressKey), unique("endpoint_project_slug").on(t.projectId, t.slug), unique("endpoint_id_project").on(t.id, t.projectId), foreignKey({ name: "endpoint_active_publication", columns: [t.activePublicationId, t.id], foreignColumns: [publication.id as AnyPgColumn, publication.endpointId as AnyPgColumn] })],
+	(t) => [check("endpoint_delivery_ttl", sql`${t.deliveryTtlSeconds} BETWEEN 1 AND 2592000`), unique("endpoint_ingress_key").on(t.ingressKey), unique("endpoint_project_slug").on(t.projectId, t.slug), unique("endpoint_id_project").on(t.id, t.projectId), foreignKey({ name: "endpoint_active_publication", columns: [t.activePublicationId, t.id], foreignColumns: [publication.id as AnyPgColumn, publication.endpointId as AnyPgColumn] })],
 );
 
 /**
@@ -675,17 +677,24 @@ export const managedOperation = domain.table(
 		leaseOwner: text("lease_owner"),
 		leaseExpiry: time("lease_expiry"),
 		finalReason: text("final_reason"),
+		/** Set by the script: deliveries of one route with the same key go out one after another, in the order they were sent. */
+		orderingKey: text("ordering_key"),
+		endpointId: uuid("endpoint_id").references((): AnyPgColumn => endpoint.id),
 		createdAt: time("created_at").notNull().defaultNow(),
 		updatedAt: time("updated_at").notNull().defaultNow(),
 	},
 	(t) => [
 		primaryKey({ columns: [t.executionId, t.operationId] }),
 		unique("managed_operation_delivery").on(t.deliveryId),
-		check("managed_operation_state", sql`${t.state} IN ('ready','queued','sending','retry_wait','succeeded','failed','uncertain')`),
+		check("managed_operation_state", sql`${t.state} IN ('ready','queued','sending','retry_wait','succeeded','failed','expired','uncertain')`),
+		check("managed_operation_ordering_key", sql`${t.orderingKey} IS NULL OR (${t.endpointId} IS NOT NULL AND length(${t.orderingKey}) BETWEEN 1 AND 200)`),
 		check("managed_operation_attempts", sql`${t.maxAttempts} BETWEEN 1 AND 20`),
 		index("managed_operation_open")
 			.on(t.state, t.dueAt)
 			.where(sql`${t.state} IN ('queued','sending','retry_wait')`),
+		index("managed_operation_ordering")
+			.on(t.endpointId, t.orderingKey, t.createdAt)
+			.where(sql`${t.orderingKey} IS NOT NULL AND ${t.state} IN ('queued','sending','retry_wait')`),
 		index("managed_operation_capacity")
 			.on(t.capacityKey)
 			.where(sql`${t.state}='sending'`),

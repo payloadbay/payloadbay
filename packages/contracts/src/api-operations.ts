@@ -34,6 +34,7 @@ export const apiOperations = [
 	["get", "/api/v1/endpoints/{endpointId}/protection"],
 	["put", "/api/v1/endpoints/{endpointId}/protection"],
 	["get", "/api/v1/endpoints/{endpointId}"],
+	["patch", "/api/v1/endpoints/{endpointId}"],
 	["delete", "/api/v1/endpoints/{endpointId}"],
 	["post", "/api/v1/endpoints/{endpointId}/test"],
 	["get", "/api/v1/endpoints/{endpointId}/tests"],
