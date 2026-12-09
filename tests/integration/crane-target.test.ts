@@ -586,3 +586,62 @@ test("RT10 a disabled Crane target is skipped even while its Crane is connected"
 	await local.close();
 	await remote.close();
 });
+
+test("RT11 a forwarded event is not handed to a Crane after its time to live, in single and broadcast mode", async () => {
+	for (const mode of ["single", "broadcast"] as const) {
+		await fixture(async ({ pool, db, config, groupId, endpoint }) => {
+			const app = await application();
+			const server = await core(pool);
+			try {
+				const target = await craneTarget(pool, groupId, "laptop", { deliveryTimeoutMs: 8000 });
+				await db.query("UPDATE payloadbay.target_group SET mode=$1", [mode]);
+				// Seen a moment ago, so the target counts as connected, but nothing takes the request.
+				assert.equal((await poll(server.url, target.token, app.base)).state, "idle");
+				await db.query("UPDATE payloadbay.endpoint SET delivery_ttl_seconds=2");
+				await receive(pool, endpoint.ingressKey, Buffer.from("short-lived"));
+				const running = process(pool, config);
+				let queued = false;
+				for (let i = 0; i < 100 && !queued; i++) {
+					queued = Boolean((await db.query("SELECT 1 FROM payloadbay.runner_delivery")).rowCount);
+					if (!queued) await new Promise((resolve) => setTimeout(resolve, 20));
+				}
+
+				assert.equal(queued, true, "the request waits for the Crane");
+				await db.query("SELECT pg_sleep(GREATEST(0,extract(epoch FROM (received_at+interval '2050 milliseconds'-clock_timestamp())))) FROM payloadbay.event");
+				assert.equal((await poll(server.url, target.token, app.base)).state, "idle", "a Crane that comes back late gets nothing");
+				const execution = await running;
+				assert.equal(execution.state, "failed_terminal");
+				assert.equal(execution.final_result.reason, "expired");
+				assert.equal(app.state.received.length, 0);
+				assert.equal((await db.query("SELECT runner_hold_until FROM payloadbay.target")).rows[0].runner_hold_until, null, "the target is not blamed for the route's time to live");
+			} finally {
+				await server.close();
+				await app.close();
+			}
+		});
+	}
+});
+
+test("RT12 a Crane that took an event before its time to live ended may still answer afterwards", async () => {
+	await fixture(async ({ pool, db, config, groupId, endpoint }) => {
+		const server = createServer((_request, response) => {
+			setTimeout(() => response.writeHead(200).end("ok"), 2500);
+		});
+		await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const coreServer = await core(pool);
+		try {
+			const target = await craneTarget(pool, groupId);
+			const local = "http://127.0.0.1:" + (server.address() as AddressInfo).port;
+			assert.equal((await poll(coreServer.url, target.token, local)).state, "idle");
+			await db.query("UPDATE payloadbay.endpoint SET delivery_ttl_seconds=2");
+			await receive(pool, endpoint.ingressKey, Buffer.from("in flight"));
+			connectCrane(coreServer.url, target.token, local);
+			const execution = await process(pool, config);
+			assert.equal(execution.state, "succeeded");
+			assert.equal((await db.query("SELECT status_code FROM payloadbay.delivery_attempt")).rows[0].status_code, 200);
+		} finally {
+			await coreServer.close();
+			await closeServer(server);
+		}
+	});
+});

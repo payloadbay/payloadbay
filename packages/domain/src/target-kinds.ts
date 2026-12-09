@@ -32,6 +32,8 @@ export type DeliveryRequest = {
 	headers: Headers;
 	body: Buffer<ArrayBuffer>;
 	encryptionKey: string;
+	/** Milliseconds until the route's time to live ends, or null when the route has none. */
+	ttlRemainingMs: number | null;
 	signal?: AbortSignal;
 };
 
@@ -138,7 +140,13 @@ const crane: TargetKind = {
 						.update("forward:" + request.authority.executionId)
 						.digest("hex"),
 				},
-				{ encryptionKey: request.encryptionKey, timeoutMs: target.delivery_timeout_ms, signal: request.signal },
+				{
+					encryptionKey: request.encryptionKey,
+					timeoutMs: target.delivery_timeout_ms,
+					// A Crane that has not picked the request up when the route's time to live ends must not get it later.
+					pickupMs: request.ttlRemainingMs,
+					signal: request.signal,
+				},
 			);
 			if ("networkError" in reported) return { networkError: "crane_local_delivery_failed", response: Buffer.alloc(0) };
 

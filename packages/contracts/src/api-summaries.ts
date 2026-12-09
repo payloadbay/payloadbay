@@ -34,6 +34,7 @@ export const apiSummaries: Record<string, string> = {
 	"get /api/v1/endpoints/{endpointId}/protection": "Get route request protection",
 	"put /api/v1/endpoints/{endpointId}/protection": "Update route request protection",
 	"get /api/v1/endpoints/{endpointId}": "Get a route",
+	"patch /api/v1/endpoints/{endpointId}": "Change a route's delivery options",
 	"delete /api/v1/endpoints/{endpointId}": "Delete a route",
 	"post /api/v1/endpoints/{endpointId}/test": "Test a route",
 	"get /api/v1/endpoints/{endpointId}/tests": "List saved route tests",

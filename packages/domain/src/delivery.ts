@@ -89,6 +89,8 @@ export async function managedSend(pool: Pool, authority: Authority, target: Dest
 	if (typeof input.body !== "string" && !(input.body instanceof Uint8Array)) throw new AppError("invalid_body", 400, "Provide a string or binary request body");
 	const body = Buffer.from(input.body);
 	if (body.byteLength > 1048576) throw new AppError("body_too_large", 413, "Delivery body exceeds 1 MiB");
+	if (input.orderingKey !== undefined && (typeof input.orderingKey !== "string" || !input.orderingKey || input.orderingKey.length > 200)) throw new AppError("invalid_ordering_key", 400, "Provide an ordering key of 1 to 200 characters");
+	const orderingKey = input.orderingKey ?? null;
 	if (!options.encryptionKey) throw new AppError("delivery_unavailable", 503, "Delivery is unavailable");
 	const encryptionKey = options.encryptionKey;
 
@@ -109,7 +111,14 @@ export async function managedSend(pool: Pool, authority: Authority, target: Dest
 		for (const [key, value] of Object.entries(input.headers ?? {})) headers.set(key, value);
 		const normalized = Object.fromEntries(headers);
 		const digest = createHash("sha256")
-			.update(canonical({ url, method, headers: normalized }))
+			.update(
+				canonical({
+					url,
+					method,
+					headers: normalized,
+					...(orderingKey === null ? {} : { orderingKey }),
+				}),
+			)
 			.update(body)
 			.digest("hex");
 		const existing = (await db.query("SELECT delivery_id,input_digest,state,claim_deadline_at FROM payloadbay.managed_operation WHERE execution_id=$1 AND operation_id=$2 FOR UPDATE", [execution.id, input.operationId])).rows[0];
@@ -136,11 +145,12 @@ export async function managedSend(pool: Pool, authority: Authority, target: Dest
 		const payload = encryptPrivate(request, encryptionKey);
 		const stored = (
 			await db.query(
-				`INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation,state,payload,capacity_key,max_attempts)
- VALUES($1,$2,$3,$4,$5,'queued',$6,$7,$8)
- ON CONFLICT(execution_id,operation_id) DO UPDATE SET state='queued',payload=EXCLUDED.payload,capacity_key=EXCLUDED.capacity_key,generation=EXCLUDED.generation,attempts=0,result=NULL,final_reason=NULL,lease_owner=NULL,lease_expiry=NULL
+				`INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation,state,payload,capacity_key,max_attempts,endpoint_id,ordering_key)
+ VALUES($1,$2,$3,$4,$5,'queued',$6,$7,$8,$9,$10)
+ ON CONFLICT(execution_id,operation_id) DO UPDATE SET state='queued',payload=EXCLUDED.payload,capacity_key=EXCLUDED.capacity_key,generation=EXCLUDED.generation,attempts=0,result=NULL,final_reason=NULL,lease_owner=NULL,lease_expiry=NULL,
+ endpoint_id=EXCLUDED.endpoint_id,ordering_key=EXCLUDED.ordering_key,created_at=clock_timestamp()
  RETURNING delivery_id`,
-				[execution.id, input.operationId, digest, JSON.stringify(destination), authority.generation, payload, capacityKey, execution.max_attempts],
+				[execution.id, input.operationId, digest, JSON.stringify(destination), authority.generation, payload, capacityKey, execution.max_attempts, execution.endpoint_id, orderingKey],
 			)
 		).rows[0];
 		await enqueueDelivery(db, stored.delivery_id);
@@ -157,15 +167,78 @@ type ClaimedDelivery = {
 	attempt: number;
 	maxAttempts: number;
 	attemptId: string;
+	orderingKey: string | null;
+	/** Milliseconds until the route's time to live ends, or null when the route has none. */
+	ttlRemainingMs: number | null;
 	request: StoredRequest;
 };
+
+/** Same-key deliveries of a route go out one at a time: the next one is woken when the one before it settles. */
+async function wakeNextInOrder(db: PoolClient, endpointId: string | null, orderingKey: string | null) {
+	if (!endpointId || orderingKey === null) return;
+	const next = (
+		await db.query(
+			`SELECT delivery_id,GREATEST(0,extract(epoch FROM (due_at-clock_timestamp()))*1000)::int AS wait_ms FROM payloadbay.managed_operation
+ WHERE endpoint_id=$1 AND ordering_key=$2 AND state IN ('queued','sending','retry_wait') ORDER BY created_at,delivery_id LIMIT 1`,
+			[endpointId, orderingKey],
+		)
+	).rows[0] as { delivery_id: string; wait_ms: number } | undefined;
+	if (next) await enqueueDelivery(db, next.delivery_id, next.wait_ms);
+}
+
+/** A delivery older than its route's time to live is never sent; it settles as expired. */
+async function expireDelivery(
+	db: PoolClient,
+	operation: {
+		delivery_id: string;
+		execution_id: string;
+		endpoint_id: string | null;
+		ordering_key: string | null;
+	},
+) {
+	await db.query("UPDATE payloadbay.managed_operation SET state='expired',final_reason='expired',payload=NULL,lease_owner=NULL,lease_expiry=NULL,updated_at=clock_timestamp() WHERE delivery_id=$1", [operation.delivery_id]);
+	await settleExecution(db, operation.execution_id);
+	await wakeNextInOrder(db, operation.endpoint_id, operation.ordering_key);
+	const scope = (await db.query("SELECT e.project_id FROM payloadbay.execution x JOIN payloadbay.endpoint e ON e.id=x.endpoint_id WHERE x.id=$1", [operation.execution_id])).rows[0];
+	await appendChange(db, { scope: { type: "project", id: scope.project_id }, kind: "execution.changed", resourceId: operation.execution_id });
+}
 
 /** Take the delivery's lease if it is due and its destination has a free slot; otherwise leave it for a later job. */
 async function claimDelivery(pool: Pool, deliveryId: string, owner: string, leaseMs: number, encryptionKey: string): Promise<ClaimedDelivery | null> {
 	return transaction(pool, async (db) => {
-		const operation = (await db.query("SELECT o.*,x.endpoint_id FROM payloadbay.managed_operation o JOIN payloadbay.execution x ON x.id=o.execution_id WHERE o.delivery_id=$1 FOR UPDATE OF o", [deliveryId])).rows[0];
+		const operation = (
+			await db.query(
+				`SELECT o.*,x.endpoint_id AS execution_endpoint_id,ep.delivery_ttl_seconds,
+ CASE WHEN ep.delivery_ttl_seconds IS NULL THEN NULL ELSE (extract(epoch FROM (e.received_at+make_interval(secs=>ep.delivery_ttl_seconds)-clock_timestamp()))*1000)::float8 END AS ttl_remaining_ms
+ FROM payloadbay.managed_operation o JOIN payloadbay.execution x ON x.id=o.execution_id JOIN payloadbay.event e ON e.id=x.event_id JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id WHERE o.delivery_id=$1 FOR UPDATE OF o`,
+				[deliveryId],
+			)
+		).rows[0];
 		if (!operation || !["queued", "retry_wait"].includes(operation.state) || !operation.payload) return null;
+		operation.endpoint_id = operation.execution_endpoint_id;
+		if (operation.ttl_remaining_ms !== null && operation.ttl_remaining_ms <= 0) {
+			await expireDelivery(db, operation);
+
+			return null;
+		}
+
 		if ((await db.query("SELECT $1::timestamptz>clock_timestamp() AS later", [operation.due_at])).rows[0].later) return null;
+
+		// Same key, same route: wait until every delivery sent before this one has settled. The one before wakes this one.
+		if (operation.ordering_key !== null) {
+			await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["delivery-order:" + operation.endpoint_id + ":" + operation.ordering_key]);
+			const ahead = await db.query(
+				`SELECT 1 FROM payloadbay.managed_operation WHERE endpoint_id=$1 AND ordering_key=$2 AND delivery_id<>$3 AND state IN ('queued','sending','retry_wait')
+ AND (state='sending' OR (created_at,delivery_id)<($4::timestamptz,$3::uuid)) LIMIT 1`,
+				[operation.endpoint_id, operation.ordering_key, deliveryId, operation.created_at],
+			);
+			if (ahead.rowCount) {
+				// Recovery looks again only if the wake-up is lost.
+				await db.query("UPDATE payloadbay.managed_operation SET claim_deadline_at=clock_timestamp()+interval '5 minutes' WHERE delivery_id=$1", [deliveryId]);
+
+				return null;
+			}
+		}
 
 		// A destination's concurrency setting bounds its parallel deliveries across every worker.
 		const snapshot = operation.destination_snapshot as Destination;
@@ -193,6 +266,8 @@ async function claimDelivery(pool: Pool, deliveryId: string, owner: string, leas
 			attempt,
 			maxAttempts: operation.max_attempts,
 			attemptId,
+			orderingKey: operation.ordering_key,
+			ttlRemainingMs: operation.ttl_remaining_ms === null ? null : Math.max(1, Math.floor(operation.ttl_remaining_ms)),
 			request: decryptPrivate<StoredRequest>(operation.payload, encryptionKey),
 		};
 	});
@@ -224,7 +299,8 @@ async function transmit(pool: Pool, claimed: ClaimedDelivery, owner: string, opt
 						if (!live.rowCount) throw new AppError("stale_delivery", 409, "Delivery lease is no longer active");
 					},
 				},
-				options,
+				// A Crane that has not picked the request up when the route's time to live ends must not get it later.
+				{ ...options, pickupMs: claimed.ttlRemainingMs },
 			);
 			if ("networkError" in reported) networkError = "delivery_network_error";
 			else {
@@ -300,7 +376,11 @@ export async function runDelivery(pool: Pool, deliveryId: string, options: { enc
 			[deliveryId, state, result, ok ? claimed.attemptId : null, finalReason],
 		);
 		if (state === "retry_wait") await enqueueDelivery(db, deliveryId, retryDelayMs(claimed.attempt));
-		else await settleExecution(db, claimed.executionId);
+		else {
+			await settleExecution(db, claimed.executionId);
+			await wakeNextInOrder(db, claimed.endpointId, claimed.orderingKey);
+		}
+
 		const scope = (await db.query("SELECT project_id FROM payloadbay.endpoint WHERE id=$1", [claimed.endpointId])).rows[0];
 		await appendChange(db, { scope: { type: "project", id: scope.project_id }, kind: "execution.changed", resourceId: claimed.executionId });
 
@@ -319,7 +399,7 @@ export async function recoverDeliveries(pool: Pool) {
 				`UPDATE payloadbay.managed_operation SET state=CASE WHEN attempts>=max_attempts THEN 'failed' ELSE 'retry_wait' END,final_reason=CASE WHEN attempts>=max_attempts THEN 'attempts_exhausted' END,
  payload=CASE WHEN attempts>=max_attempts THEN NULL ELSE payload END,lease_owner=NULL,lease_expiry=NULL,updated_at=clock_timestamp()
  WHERE delivery_id IN (SELECT delivery_id FROM payloadbay.managed_operation WHERE state='sending' AND lease_expiry IS NOT NULL AND lease_expiry<=clock_timestamp() ORDER BY lease_expiry LIMIT 100 FOR UPDATE SKIP LOCKED)
- RETURNING delivery_id,execution_id,operation_id,state,attempts`,
+ RETURNING delivery_id,execution_id,operation_id,state,attempts,endpoint_id,ordering_key`,
 			)
 		).rows as {
 			delivery_id: string;
@@ -327,11 +407,16 @@ export async function recoverDeliveries(pool: Pool) {
 			operation_id: string;
 			state: string;
 			attempts: number;
+			endpoint_id: string | null;
+			ordering_key: string | null;
 		}[];
 		for (const row of expired) {
 			await db.query("UPDATE payloadbay.delivery_attempt SET ended_at=clock_timestamp(),network_error='delivery_interrupted' WHERE execution_id=$1 AND operation_id=$2 AND ended_at IS NULL", [row.execution_id, row.operation_id]);
 			if (row.state === "retry_wait") await enqueueDelivery(db, row.delivery_id, retryDelayMs(row.attempts));
-			else await settleExecution(db, row.execution_id);
+			else {
+				await settleExecution(db, row.execution_id);
+				await wakeNextInOrder(db, row.endpoint_id, row.ordering_key);
+			}
 		}
 
 		const lost = (await db.query("SELECT delivery_id,GREATEST(0,extract(epoch FROM (due_at-clock_timestamp()))*1000)::int AS wait_ms FROM payloadbay.managed_operation WHERE state IN ('queued','retry_wait') AND claim_deadline_at<=clock_timestamp() ORDER BY claim_deadline_at LIMIT 100 FOR UPDATE SKIP LOCKED")).rows as { delivery_id: string; wait_ms: number }[];
