@@ -2,7 +2,7 @@ import { chooseOption } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
 import { browserOrganization, ensureBrowserInstallation } from "../helpers/browser-auth.ts";
 import { clearLoginCooldown, resetBrowserData } from "../helpers/browser-data.ts";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 test.beforeEach(resetBrowserData);
 // Every test starts from a reset database, so Playwright may split the tests of this file across CI shards.
@@ -18,12 +18,23 @@ async function rowAction(page: Page, menu: string, item: string) {
 async function closeToasts(page: Page) {
 	const toasts = page.getByRole("region", { name: /notifications?\.$/ }).getByRole("alertdialog");
 	// Use the keyboard: the close button can sit under page content while the stack animates.
-	for (let open = await toasts.count(); open > 0; open--) {
-		await toasts.first().getByRole("button", { name: "Close", exact: true }).focus();
-		await page.keyboard.press("Enter");
-	}
+	// Retry, because a toast from the last action can arrive after the first count.
+	await expect(async () => {
+		for (let open = await toasts.count(); open > 0; open--) {
+			await toasts.first().getByRole("button", { name: "Close", exact: true }).focus();
+			await page.keyboard.press("Enter");
+		}
 
-	await expect(toasts).toHaveCount(0);
+		await expect(toasts).toHaveCount(0, { timeout: 1000 });
+	}).toPass();
+}
+
+/** Clicks a button that a toast may cover on a phone, closing toasts that arrive in the meantime. */
+async function clickPastToasts(page: Page, button: Locator) {
+	await expect(async () => {
+		await closeToasts(page);
+		await button.click({ timeout: 2000 });
+	}).toPass();
 }
 
 test("U60 setup explains service errors and retry recovers", async ({ page }) => {
@@ -2699,6 +2710,8 @@ test.describe("mobile request protection", () => {
 		await expect(page).toHaveURL(new RegExp("workspaces/" + workspace.id + "/protection$"));
 	});
 	test("request protection editors validate field-specific conditions and conditional token buckets", async ({ page }) => {
+		// Long flow on a phone viewport: it takes about 30 s, the default limit.
+		test.slow();
 		const { ensureBrowserOwner } = await import("../helpers/browser-auth.ts");
 		await ensureBrowserOwner(page);
 		await page.goto("/organizations/" + (await browserOrganization(page)) + "/protection");
@@ -2766,10 +2779,12 @@ test.describe("mobile request protection", () => {
 		await page.getByRole("grid", { name: "Rate limit rules", exact: true }).getByRole("switch", { name: "Conditional bucket on", exact: true }).press("Space");
 
 		await rowAction(page, "Actions for Header membership", "Delete filter");
-		await page.getByRole("alertdialog", { name: "Delete Header membership?" }).getByRole("button", { name: "Delete filter", exact: true }).click();
+		await clickPastToasts(page, page.getByRole("alertdialog", { name: "Delete Header membership?" }).getByRole("button", { name: "Delete filter", exact: true }));
+		// The toast arrives once the delete is saved; close it only after that, or it covers the next dialog.
+		await expect(page.getByRole("alertdialog", { name: "Deleted Header membership" })).toBeVisible();
 		await closeToasts(page);
 		await rowAction(page, "Actions for Conditional bucket", "Delete rate limit");
-		await page.getByRole("alertdialog", { name: "Delete Conditional bucket?" }).getByRole("button", { name: "Delete rate limit", exact: true }).click();
+		await clickPastToasts(page, page.getByRole("alertdialog", { name: "Delete Conditional bucket?" }).getByRole("button", { name: "Delete rate limit", exact: true }));
 		await expect(page.getByRole("grid", { name: "Request filter rules", exact: true })).toHaveCount(0);
 		await expect(page.getByRole("grid", { name: "Rate limit rules", exact: true })).toHaveCount(0);
 	});
