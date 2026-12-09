@@ -354,6 +354,11 @@ test("a route sets and clears its time to live and retries a failed save", async
 	await page.getByRole("button", { name: "Change time to live", exact: true }).click();
 	const dialog = page.getByRole("dialog", { name: "Delivery options", exact: true });
 	await dialog.getByText("Expire undelivered events", { exact: true }).click();
+	await page.keyboard.press("Escape");
+	await expect(dialog).toHaveCount(0);
+	await expect(ttlRow).toContainText("Events never expire");
+	await page.getByRole("button", { name: "Change time to live", exact: true }).click();
+	await dialog.getByText("Expire undelivered events", { exact: true }).click();
 	await dialog.getByRole("textbox", { name: "Time to live", exact: true }).fill("2");
 	await failOnce(page, "**/api/v1/endpoints/" + demo.route.id, "PATCH");
 	await dialog.getByRole("button", { name: "Save", exact: true }).click();
