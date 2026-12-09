@@ -467,6 +467,8 @@ type ForwardContext = {
 	expired: boolean;
 	/** The route's time to live ended (as opposed to the group's delivery time limit). */
 	ttl_expired: boolean;
+	/** When the route's time to live ends, on this process's monotonic clock, or null when the route has none. */
+	ttlDeadline: number | null;
 	group_id: string;
 	mode: GroupMode;
 	role: "primary" | "copy";
@@ -508,6 +510,7 @@ async function deliverOnce(pool: Pool, options: ForwardOptions, context: Forward
 		headers,
 		body,
 		encryptionKey: options.encryptionKey,
+		ttlRemainingMs: context.ttlDeadline === null ? null : Math.max(1, Math.ceil(context.ttlDeadline - performance.now())),
 		signal: options.signal,
 	});
 	const { status, networkError } = delivered;
@@ -538,13 +541,15 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 		await pool.query(
 			`SELECT x.id AS execution_id,x.attempt_number,x.max_attempts,e.id AS event_id,e.original_body,e.headers,e.request_method,e.endpoint_id,x.role,COALESCE(x.routing_decision,e.routing_decision) AS routing_decision,
  COALESCE((clock_timestamp()-e.received_at)>make_interval(secs=>ep.delivery_ttl_seconds),false) AS ttl_expired,
+ (extract(epoch FROM (e.received_at+make_interval(secs=>ep.delivery_ttl_seconds)-clock_timestamp()))*1000)::float8 AS ttl_remaining_ms,
  (clock_timestamp()-e.received_at)>make_interval(secs=>LEAST(g.max_wait_seconds,COALESCE(ep.delivery_ttl_seconds,g.max_wait_seconds))) AS expired,g.id AS group_id,
  CASE WHEN g.mode='broadcast' OR EXISTS(SELECT 1 FROM payloadbay.execution_target et WHERE et.execution_id=x.id) THEN 'broadcast' ELSE 'single' END AS mode
  FROM payloadbay.execution x JOIN payloadbay.event e ON e.id=x.event_id JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.target_group g ON g.id=ep.forward_group_id WHERE x.id=$1`,
 			[authority.executionId],
 		)
-	).rows[0] as (ForwardContext & { endpoint_id: string }) | undefined;
+	).rows[0] as (ForwardContext & { endpoint_id: string; ttl_remaining_ms: number | null }) | undefined;
 	if (!context) return { kind: "fail", reason: "forward_group_unavailable" };
+	context.ttlDeadline = context.ttl_remaining_ms === null ? null : performance.now() + context.ttl_remaining_ms;
 	// An execution without a stored decision (created before routing existed) follows the group mode, as it always did.
 	let decision = context.routing_decision;
 	if (decision?.unresolved) {
@@ -566,6 +571,8 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 	if (decision?.preferKind) targets.sort((a, b) => Number(b.kind === decision.preferKind) - Number(a.kind === decision.preferKind) || a.position - b.position);
 
 	for (const target of targets.filter((t) => t.healthy)) {
+		// An earlier target may have used up the rest of the time to live.
+		if (ttlEnded(context)) return { kind: "fail", reason: "expired" };
 		const { outcome, status, networkError } = await deliverOnce(pool, options, context, target, context.attempt_number);
 		const kind = targetKinds[target.kind];
 		if (outcome === "delivered") {
@@ -575,10 +582,22 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 		}
 
 		if (outcome === "rejected") return { kind: "fail", reason: "target_rejected_" + status };
-		await kind.failed(pool, target, status, networkError ?? "http_" + status);
+		if (!cutShort(context, networkError)) await kind.failed(pool, target, status, networkError ?? "http_" + status);
 	}
 
+	if (ttlEnded(context)) return { kind: "fail", reason: "expired" };
+
 	return { kind: "defer", delayMs: deferDelay(options, targets) };
+}
+
+/** Whether the route's time to live ended while this execution was running. */
+function ttlEnded(context: Pick<ForwardContext, "ttlDeadline">) {
+	return context.ttlDeadline !== null && performance.now() >= context.ttlDeadline;
+}
+
+/** The time to live ended before a Crane took the request, which says nothing about the target's health. */
+function cutShort(context: Pick<ForwardContext, "ttlDeadline">, networkError: string | undefined) {
+	return ttlEnded(context) && networkError === "crane_unclaimed";
 }
 
 /** An event past its route's time to live is shown as expired; past the group's delivery time limit it keeps that reason. */
@@ -646,7 +665,7 @@ async function broadcastEvent(pool: Pool, options: ForwardOptions, context: Forw
 				return;
 			}
 
-			await kind.failed(pool, target, status, error!);
+			if (!cutShort(context, networkError)) await kind.failed(pool, target, status, error!);
 			if (blocked) {
 				// The address policy refuses this target, so retrying cannot help: fail it for good under a plain reason.
 				await pool.query("UPDATE payloadbay.execution_target SET state='failed',attempts=$3,last_status=NULL,last_error=$4,final_reason='target_unavailable',updated_at=clock_timestamp() WHERE execution_id=$1 AND target_id=$2", [id, target.id, attempt, error]);
@@ -654,11 +673,11 @@ async function broadcastEvent(pool: Pool, options: ForwardOptions, context: Forw
 				return;
 			}
 
-			const exhausted = attempt >= context.max_attempts;
+			const finalReason = ttlEnded(context) ? "expired" : attempt >= context.max_attempts ? "attempts_exhausted" : null;
 			await pool.query(
-				`UPDATE payloadbay.execution_target SET state=CASE WHEN $6 THEN 'failed' ELSE 'retry_wait' END,attempts=$3,last_status=$4,last_error=$5,final_reason=CASE WHEN $6 THEN 'attempts_exhausted' END,
+				`UPDATE payloadbay.execution_target SET state=CASE WHEN $6::text IS NULL THEN 'retry_wait' ELSE 'failed' END,attempts=$3,last_status=$4,last_error=$5,final_reason=$6,
  due_at=clock_timestamp()+make_interval(secs=>$7::int/1000.0),updated_at=clock_timestamp() WHERE execution_id=$1 AND target_id=$2`,
-				[id, target.id, attempt, status ?? null, error, exhausted, Math.min(60000, 1000 * 2 ** (attempt - 1))],
+				[id, target.id, attempt, status ?? null, error, finalReason, Math.min(60000, 1000 * 2 ** (attempt - 1))],
 			);
 		}),
 	);

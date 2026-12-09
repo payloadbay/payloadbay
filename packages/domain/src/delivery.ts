@@ -300,7 +300,7 @@ async function transmit(pool: Pool, claimed: ClaimedDelivery, owner: string, opt
 					},
 				},
 				// A Crane that has not picked the request up when the route's time to live ends must not get it later.
-				{ ...options, timeoutMs: claimed.ttlRemainingMs === null ? options.timeoutMs : Math.min(options.timeoutMs, claimed.ttlRemainingMs) },
+				{ ...options, pickupMs: claimed.ttlRemainingMs },
 			);
 			if ("networkError" in reported) networkError = "delivery_network_error";
 			else {

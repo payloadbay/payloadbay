@@ -1067,6 +1067,7 @@ export const craneDelivery = domain.table(
 		targetId: uuid("target_id").references((): AnyPgColumn => target.id, { onDelete: "cascade" }),
 		payload: bytes("payload"),
 		expiresAt: time("expires_at").notNull(),
+		pickupUntil: time("pickup_until"),
 		leaseDigest: text("lease_digest"),
 		result: jsonb("result"),
 	},
