@@ -377,6 +377,16 @@ test("DT09 Crane targets get a local URL in the dashboard and share one Crane to
 		},
 	});
 	expect(second.status()).toBe(200);
+	const third = await page.request.post("/api/v1/target-groups/" + seeded.groupId + "/targets", {
+		headers,
+		data: {
+			kind: "crane",
+			name: "Twitch box",
+			deliveryUrl: "http://app:3000/twitch/eventsub",
+			position: 4,
+		},
+	});
+	expect(third.status()).toBe(200);
 	await page.goto("/projects/" + projectId + "/targets");
 
 	await page.getByRole("button", { name: "Share one Crane" }).click();
@@ -411,6 +421,26 @@ test("DT09 Crane targets get a local URL in the dashboard and share one Crane to
 	expect(credentials.credentials).toHaveLength(1);
 	expect(credentials.credentials[0].targets.map((target: { deliveryUrl: string }) => target.deliveryUrl).sort()).toEqual(["http://app:3000/payment/creem", "http://app:3000/payment/stripe"]);
 
+	// The token gains and loses targets without a new token; cancelling or keeping it changes nothing.
+	await page.getByRole("button", { name: "Share one Crane" }).click();
+	const manage = page.getByRole("dialog", { name: "Share one Crane" });
+	const shared = manage.getByRole("region", { name: "Crane token" });
+	await shared.getByRole("button", { name: "Add targets" }).click();
+	await shared.getByText("Twitch box", { exact: true }).click();
+	await shared.getByRole("button", { name: "Add to token" }).click();
+	await expect(shared.getByRole("button", { name: "Remove Twitch box from this token" })).toBeVisible();
+	await expect(manage).toContainText("Every Crane target already has a token.");
+	await shared.getByRole("button", { name: "Remove Twitch box from this token" }).click();
+	await expect(shared.getByRole("button", { name: "Remove Twitch box from this token" })).toHaveCount(0);
+	await shared.getByRole("button", { name: "Add targets" }).click();
+	await shared.getByRole("button", { name: "Cancel" }).click();
+	await shared.getByRole("button", { name: "Revoke token" }).click();
+	await expect(shared.getByText("Revoke this token?")).toBeVisible();
+	await shared.getByRole("button", { name: "Keep it" }).click();
+	await expect(shared.getByText("Revoke this token?")).toHaveCount(0);
+	await manage.getByRole("button", { name: "Close", exact: true }).last().click();
+	await expect(manage).toHaveCount(0);
+
 	await chooseAction(page, "Office laptop", /^Connection steps/);
 	const steps = page.getByRole("dialog", { name: "Crane for Office laptop" });
 	await expect(steps).toContainText("shares its Crane with Payments box");
@@ -418,4 +448,10 @@ test("DT09 Crane targets get a local URL in the dashboard and share one Crane to
 	await steps.getByRole("button", { name: "Disconnect this target" }).click();
 	await page.getByRole("alertdialog", { name: "Disconnect Office laptop from its Crane?" }).getByRole("button", { name: "Disconnect target" }).click();
 	await expect.poll(async () => (await (await page.request.get("/api/v1/projects/" + projectId + "/crane-credentials")).json()).credentials[0].targets.length).toBe(1);
+
+	await page.getByRole("button", { name: "Share one Crane" }).click();
+	const last = page.getByRole("dialog", { name: "Share one Crane" }).getByRole("region", { name: "Crane token" });
+	await last.getByRole("button", { name: "Revoke token" }).click();
+	await last.getByRole("button", { name: "Revoke token" }).click();
+	await expect.poll(async () => (await (await page.request.get("/api/v1/projects/" + projectId + "/crane-credentials")).json()).credentials.length).toBe(0);
 });
