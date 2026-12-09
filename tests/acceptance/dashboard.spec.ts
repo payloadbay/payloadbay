@@ -2094,6 +2094,10 @@ test("UX60 destination edits preserve delivery configuration and reject stale sa
 	await expect(page.getByRole("alertdialog", { name: "Couldn't save Stale local edit" })).toContainText("Someone changed it meanwhile");
 	await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Stale local edit");
 	expect((await (await page.request.get("/api/v1/destinations/" + destination.id)).json()).name).toBe("Concurrent edit");
+	// On this viewport the toast sits over the dialog footer, so close it before using the footer.
+	const staleToast = page.getByRole("alertdialog", { name: "Couldn't save Stale local edit" });
+	await staleToast.getByRole("button", { name: "Close", exact: true }).click();
+	await expect(staleToast).toHaveCount(0);
 	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
