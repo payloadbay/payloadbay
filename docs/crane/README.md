@@ -15,8 +15,8 @@ agent lives in [payloadbay/crane](https://github.com/payloadbay/crane).
 | Guide     | [Outbound private receiver Crane](outbound-delivery.md)                 | [Crane as a forwarding target](forwarding-target.md)                                                    |
 
 Both use the same agent, the same two endpoints and the same token format; the
-agent cannot tell them apart. A credential is scoped to exactly one destination or
-one Crane target.
+agent cannot tell them apart. A credential is scoped to one destination, or to one
+or more Crane targets of one project.
 
 ## Run the agent
 
@@ -27,7 +27,8 @@ or in logs.
 | Variable                             | Required | Default | Meaning                                                                                            |
 | ------------------------------------ | -------- | ------- | -------------------------------------------------------------------------------------------------- |
 | `PAYLOADBAY_URL`                     | yes      |         | Core HTTPS origin, no path. Plain HTTP is accepted only on loopback.                               |
-| `PAYLOADBAY_CRANE_TARGET`            | yes      |         | The local HTTP(S) URL requests are sent to. The server can never change it.                        |
+| `PAYLOADBAY_CRANE_TARGET`            | for a destination, or a target without a local URL | | The local HTTP(S) URL used when a request brings none.                  |
+| `PAYLOADBAY_CRANE_ALLOW`             | no       |         | Comma separated origins a local URL from Core may use, for example `http://app:3000`. Unset: any origin except cloud metadata addresses. |
 | `PAYLOADBAY_CRANE_TOKEN`             | yes      |         | The `pabc_...` credential from Core.                                                               |
 | `PAYLOADBAY_CRANE_RETRY_INTERVAL_MS` | no       | 1000    | First reconnect delay after the tunnel drops (250 to 10000); it doubles with every failed attempt. |
 | `PAYLOADBAY_CRANE_TIMEOUT_MS`        | no       | 15000   | Longest wait for the local receiver (1000 to 60000), also bounded by the lease.                    |
@@ -40,6 +41,12 @@ export PAYLOADBAY_CRANE_TARGET=http://localhost:3000/webhooks
 export PAYLOADBAY_CRANE_TOKEN=...   # from your secret store
 crane
 ```
+
+A [Crane target](forwarding-target.md) can carry its own **local URL**, set in the
+dashboard or as `deliveryUrl` in the API. Core sends it with each request, so one
+agent serves every target its token is bound to and a new route needs no change on
+the agent's host. `PAYLOADBAY_CRANE_TARGET` is then only the fallback for a target
+without one.
 
 The agent fails at start-up for a malformed configuration and exits with code 1. Out-of-range values are rejected, not clamped.
 
@@ -60,6 +67,7 @@ The protocol is two bearer-authenticated endpoints. Only the Crane token is acce
 | Field                             | Meaning                                                                                    |
 | --------------------------------- | ------------------------------------------------------------------------------------------ |
 | `id`                              | The delivery (attempt) identifier.                                                         |
+| `url`                             | The target's local URL as set right now, when it has one. Absent for a destination and for a target without one. |
 | `leaseToken`                      | Secret proof of the lease, needed to acknowledge.                                          |
 | `leaseExpiresAt`                  | When the lease ends. The agent refuses a delivery with under a second left.                |
 | `method`, `headers`, `bodyBase64` | The request to replay. `GET` and `HEAD` carry no body.                                     |
@@ -68,23 +76,37 @@ The protocol is two bearer-authenticated endpoints. Only the Crane token is acce
 `POST /api/v1/crane/deliveries/{id}/complete` takes
 `{"leaseToken": "...", "result": ...}` where `result` is
 `{"status": 200, "bodyBase64": "...", "contentType": "..."}` (at most 64 KiB of
-response) or `{"networkError": "local_delivery_failed"}`, and returns `204`. A
+response; for a Crane target Core keeps only the status) or `{"networkError": "local_delivery_failed"}`, and returns `204`. A
 second identical report is accepted; a different one, or an expired, superseded,
 foreign or revoked lease, gets `409 stale_delivery` or `409
 delivery_result_changed` and cannot finalize anything.
 
-The agent sends the bytes to its fixed local URL, drops `host` and hop-by-hop
-headers, never follows redirects, and treats a larger response as a failed
-delivery.
+The agent sends the bytes to the local URL, drops `host` and hop-by-hop headers and
+never follows redirects. For a URL from Core it reports only the status; for
+`PAYLOADBAY_CRANE_TARGET` it reports up to 64 KiB of the response and treats a
+larger one as a failed delivery.
+
+A credential bound to several Crane targets gets the requests of all of them on one
+tunnel. Each heartbeat refreshes the presence of every bound target, and a target
+bound or unbound while the tunnel is open is served, or no longer served, from the
+next heartbeat on.
 
 ## Security
 
-- Credentials are random, hashed at rest, scoped to one destination or target and
-  revocable. The creator's permissions and any parent API-key limits are checked
-  again on every use.
+- Credentials are random, hashed at rest, scoped to one destination or to bound
+  Crane targets of one project, and revocable. The tunnel and acknowledgements only
+  reach targets the credential is bound to at that moment. The creator's
+  permissions and any parent API-key limits are checked again on every use.
 - Queued request bytes and headers are encrypted with the instance encryption key
   and cleared once the delivery ends or expires.
-- Core never supplies the local URL, so a compromised server envelope cannot make
-  the agent call another address.
+- Whoever may edit Crane targets (`destinations.configure`) chooses where the agent
+  sends, within what the agent's host can reach. The same permission can already
+  send events to any public address with an HTTP target. To keep this from reaching
+  internal services: the response body of a Crane target is never reported or
+  stored, only its status, so a target URL cannot be used to read a private
+  service; the agent refuses cloud metadata addresses (`169.254.0.0/16`,
+  `fe80::/10`, `fd00:ec2::254`, also when a name resolves to one); and
+  `PAYLOADBAY_CRANE_ALLOW` limits the origins Core may name. Every target change
+  is recorded in the audit log as `target.updated`.
 - Delivery is at least once. If the receiver acted but the acknowledgement was lost,
   the event can arrive again; deduplicate on `x-payloadbay-delivery-id`.

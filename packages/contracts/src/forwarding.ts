@@ -57,21 +57,24 @@ export const httpTargetInput = z
 	.strict();
 
 /**
- * A private receiver reached through a Crane. It has no URL: the Crane holds the local address, and the target is
- * healthy while that Crane is connected. `healthIntervalSeconds` is how long the target is held out of rotation after
+ * A private receiver reached through a Crane. `deliveryUrl` is the local address the Crane sends to, as the Crane
+ * sees it (for example `http://app:3000/webhooks/stripe` inside a compose network); without one the Crane uses its own
+ * `PAYLOADBAY_CRANE_TARGET`. There is no health URL: the target is healthy while its Crane is connected.
+ * `healthIntervalSeconds` is how long the target is held out of rotation after
  * a failed delivery.
  */
 export const craneTargetInput = z
 	.object({
 		...targetCommon,
 		kind: z.literal("crane"),
+		deliveryUrl: url.nullable().optional(),
 	})
 	.strict();
 
 export const targetInput = z.union([httpTargetInput, craneTargetInput]);
 
-/** The kind of a target cannot change; a Crane target accepts only the fields it has. */
-export const targetUpdateInput = httpTargetInput.omit({ kind: true }).partial();
+/** The kind of a target cannot change; a Crane target accepts only the fields it has, and `null` clears its local URL. */
+export const targetUpdateInput = httpTargetInput.omit({ kind: true }).extend({ deliveryUrl: url.nullable() }).partial();
 
 export const forwardEndpointInput = z
 	.object({

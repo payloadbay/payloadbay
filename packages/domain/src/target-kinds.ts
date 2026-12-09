@@ -142,7 +142,8 @@ const crane: TargetKind = {
 			);
 			if ("networkError" in reported) return { networkError: "crane_local_delivery_failed", response: Buffer.alloc(0) };
 
-			return { status: reported.status, response: Buffer.from(reported.bodyBase64, "base64") };
+			// Only the status counts. A Crane target's response is never kept, so a target URL cannot be used to read a private service.
+			return { status: reported.status, response: Buffer.alloc(0) };
 		} catch (error) {
 			if (request.signal?.aborted) return { networkError: "delivery_aborted", response: Buffer.alloc(0) };
 			if (error instanceof AppError) return { networkError: error.code, response: Buffer.alloc(0) };

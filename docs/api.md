@@ -170,15 +170,17 @@ choosing the group under "Deliver events to"; a group that a route uses lists th
 route. `GET /api/v1/projects/{projectId}/endpoints` and `GET /api/v1/endpoints/{endpointId}`
 carry `forward_group_id` / `forwardGroupId` (and the group name) for such routes.
 
-| Operation                                              | Purpose                                                                                                                                                                                                       |
-| ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /api/v1/projects/{projectId}/target-groups`      | Create a group with an optional `maxWaitSeconds` (60 to 2,592,000, default 86,400), `mode` (`single`, the default, or `broadcast`), `routingRules` and `defaultAction` (see [Routing rules](#routing-rules)). |
-| `GET /api/v1/projects/{projectId}/target-groups`       | List groups with their targets and health state.                                                                                                                                                              |
-| `GET`/`PATCH`/`DELETE /api/v1/target-groups/{groupId}` | Read, rename or change the time limit, `mode`, `routingRules` or `defaultAction` of, and delete a group. A group that a route uses cannot be deleted.                                                         |
-| `POST /api/v1/target-groups/{groupId}/targets`         | Add a target. `kind` is `http` (the default) or `crane`.                                                                                                                                                      |
-| `PATCH`/`DELETE /api/v1/targets/{targetId}`            | Change or remove a target. A target's kind cannot change. A target that a routing rule names cannot be removed (`409 target_in_routing`).                                                                     |
-| `POST`/`DELETE /api/v1/targets/{targetId}/crane`       | Create (or rotate) and revoke the credential of a Crane target. The token is returned once.                                                                                                                   |
-| `POST /api/v1/projects/{projectId}/forward-endpoints`  | Create a route that forwards to a group. The response carries `ingressKey`, the stable ingress URL segment.                                                                                                   |
+| Operation | Purpose |
+| --- | --- |
+| `POST /api/v1/projects/{projectId}/target-groups` | Create a group with an optional `maxWaitSeconds` (60 to 2,592,000, default 86,400), `mode` (`single`, the default, or `broadcast`), `routingRules` and `defaultAction` (see [Routing rules](#routing-rules)). |
+| `GET /api/v1/projects/{projectId}/target-groups` | List groups with their targets and health state. |
+| `GET`/`PATCH`/`DELETE /api/v1/target-groups/{groupId}` | Read, rename or change the time limit, `mode`, `routingRules` or `defaultAction` of, and delete a group. A group that a route uses cannot be deleted. |
+| `POST /api/v1/target-groups/{groupId}/targets` | Add a target. `kind` is `http` (the default) or `crane`. |
+| `PATCH`/`DELETE /api/v1/targets/{targetId}` | Change or remove a target. A target's kind cannot change. A target that a routing rule names cannot be removed (`409 target_in_routing`). |
+| `POST`/`DELETE /api/v1/targets/{targetId}/crane` | Create (or rotate) and revoke the credential of a Crane target. The token is returned once. |
+| `GET`/`POST /api/v1/projects/{projectId}/crane-credentials` | List, or create one credential for several Crane targets of the project. See [One Crane for several targets](crane/forwarding-target.md#one-crane-for-several-targets). |
+| `POST /api/v1/crane-credentials/{credentialId}/targets`, `DELETE .../targets/{targetId}`, `DELETE /api/v1/crane-credentials/{credentialId}` | Add or remove targets of a credential without a new token, or revoke it. |
+| `POST /api/v1/projects/{projectId}/forward-endpoints` | Create a route that forwards to a group. The response carries `ingressKey`, the stable ingress URL segment. |
 
 An HTTP target has a `deliveryUrl` (where events are sent), a `healthUrl` (checked with
 `GET`), optional `deliveryHeaders` and `healthHeaders` (for example an
@@ -187,12 +189,15 @@ authorization header), `position` (priority, lowest first), `healthIntervalSecon
 are encrypted at rest and never returned; responses only say whether headers
 exist. Changing a health check marks the target unhealthy until it passes again.
 
-A Crane target (`"kind": "crane"`) has no URLs and no health check to configure.
-It takes `name`, `position`, `enabled`, `deliveryHeaders`, `deliveryTimeoutMs` and
-`healthIntervalSeconds`, which for this kind is how long the target stays out of
+A Crane target (`"kind": "crane"`) has no health check to configure. It takes
+`name`, `position`, `enabled`, an optional `deliveryUrl` (its local URL, the address
+its Crane sends to as the Crane's host sees it; `null` removes it),
+`deliveryHeaders`, `deliveryTimeoutMs` and `healthIntervalSeconds`, which for this kind is how long the target stays out of
 rotation after a failed delivery. Its health is derived from whether its Crane is
 connected; every target in `GET` responses carries its `kind`, and a Crane target
-adds `crane.state`, `crane.lastSeenAt` and `crane.hasCredential`. See
+adds `crane.state`, `crane.lastSeenAt`, `crane.hasCredential` and
+`crane.credentialId`. Only the status of a Crane target's response is kept, never
+its body. See
 [Crane as a forwarding target](crane/forwarding-target.md).
 
 **Ingress.** The request body bytes and headers are stored in one transaction

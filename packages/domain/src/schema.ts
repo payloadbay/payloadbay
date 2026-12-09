@@ -326,7 +326,8 @@ export const targetGroup = domain.table(
 
 /**
  * One delivery destination of a target group. An HTTP target carries delivery and health URLs and is probed by the
- * prober. A Crane target has no URL: the Crane is the connection, and its health is derived from Crane polling.
+ * prober. A Crane target may carry a delivery URL, the local address its Crane sends to, and has no health URL: the
+ * Crane is the connection, and its health is derived from its Crane's stream.
  * Headers are encrypted with the instance key.
  */
 export const target = domain.table(
@@ -1004,20 +1005,47 @@ export const organizationSecurity = domain.table("organization_security", {
 	version: integer("version").notNull().default(1),
 });
 
-/** A Crane credential is scoped to exactly one destination or one Crane target. */
+/**
+ * A Crane credential is scoped to one destination of the managed broker, or to one project whose Crane targets it
+ * reaches through `runner_credential_target`. `target_id` is the legacy single-target scope: the runtime backfill moves
+ * it into a binding and clears it, so no current code path reads it.
+ */
 export const craneCredential = domain.table(
 	"runner_credential",
 	{
 		id: id(),
 		destinationId: uuid("destination_id").references(() => destination.id, { onDelete: "cascade" }),
 		targetId: uuid("target_id").references((): AnyPgColumn => target.id, { onDelete: "cascade" }),
+		projectId: uuid("project_id").references((): AnyPgColumn => project.id, { onDelete: "cascade" }),
 		tokenDigest: text("token_digest").notNull().unique(),
 		parentToken: jsonb("parent_token"),
 		createdBy: text("created_by").notNull(),
 		createdAt: time("created_at").notNull().defaultNow(),
 		revokedAt: time("revoked_at"),
 	},
-	(t) => [check("runner_credential_scope", sql`num_nonnulls(${t.destinationId},${t.targetId})=1`)],
+	(t) => [check("runner_credential_scope", sql`num_nonnulls(${t.destinationId},COALESCE(${t.targetId},${t.projectId}))=1`), index("runner_credential_project").on(t.projectId)],
+);
+
+/**
+ * The Crane targets one active project credential streams for. A target has at most one binding, so at most one
+ * active credential; revoking a credential removes its bindings. The project is repeated so a binding can never cross
+ * projects: the service checks it against the target's group when the binding is written.
+ */
+export const craneCredentialTarget = domain.table(
+	"runner_credential_target",
+	{
+		credentialId: uuid("credential_id")
+			.notNull()
+			.references((): AnyPgColumn => craneCredential.id, { onDelete: "cascade" }),
+		targetId: uuid("target_id")
+			.notNull()
+			.references((): AnyPgColumn => target.id, { onDelete: "cascade" }),
+		projectId: uuid("project_id")
+			.notNull()
+			.references((): AnyPgColumn => project.id, { onDelete: "cascade" }),
+		createdAt: time("created_at").notNull().defaultNow(),
+	},
+	(t) => [primaryKey({ columns: [t.credentialId, t.targetId] }), unique("runner_credential_target_once").on(t.targetId)],
 );
 
 export const craneDelivery = domain.table(

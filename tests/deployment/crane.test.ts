@@ -217,7 +217,7 @@ test("Crane target real Next APIs issue a target credential, show connectivity a
 		const target = await created.json();
 		assert.equal(target.kind, "crane");
 		assert.equal(target.crane.state, "never_connected");
-		assert.equal((await fetch(f.url + "/api/v1/target-groups/" + group.id + "/targets", { method: "POST", headers: json, body: JSON.stringify({ kind: "crane", name: "bad", deliveryUrl: "http://127.0.0.1/hook" }) })).status, 400);
+		assert.equal((await fetch(f.url + "/api/v1/target-groups/" + group.id + "/targets", { method: "POST", headers: json, body: JSON.stringify({ kind: "crane", name: "bad", healthUrl: "http://127.0.0.1/health" }) })).status, 400);
 
 		const setup = f.url + "/api/v1/targets/" + target.id + "/crane";
 		const issued = await fetch(setup, { method: "POST", headers: { authorization } });
@@ -234,5 +234,85 @@ test("Crane target real Next APIs issue a target credential, show connectivity a
 		tunnel.abort();
 		assert.equal((await fetch(setup, { method: "DELETE", headers: { authorization } })).status, 200);
 		assert.equal((await fetch(f.url + "/api/v1/crane/connect", { headers: crane })).status, 401);
+	});
+});
+
+test("Crane targets real Next APIs: one credential for several targets with local URLs, provisioned with an API token", async () => {
+	await nextFixture(async (f) => {
+		const scope = await seedScope(f.db);
+		await f.db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		await f.db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','organization',$1,'owner',$2)", [scope.organization, permissions]);
+		const key = await createToken(
+			f.pool,
+			{ userId: "fixture-owner" },
+			{
+				scope: { type: "project", id: scope.project },
+				name: "Crane provisioning",
+				permissions: ["destinations.configure", "payload.read", "metadata.read"],
+				expiresAt: new Date(Date.now() + 60000),
+			},
+		);
+		const authorization = "Bearer " + key.secret;
+		const json = { authorization, "content-type": "application/json" };
+
+		const post = (path: string, body: unknown) => fetch(f.url + "/api/v1" + path, { method: "POST", headers: json, body: JSON.stringify(body) });
+
+		const targets: Record<string, { id: string; deliveryUrl: string | null }> = {};
+		for (const name of ["creem", "stripe", "eventsub"]) {
+			const group = await (await post("/projects/" + scope.project + "/target-groups", { name: "group-" + name })).json();
+			const created = await post("/target-groups/" + group.id + "/targets", { kind: "crane", name, deliveryUrl: "http://app:3000/webhooks/" + name });
+			assert.equal(created.status, 200);
+			targets[name] = await created.json();
+			assert.equal(targets[name].deliveryUrl, "http://app:3000/webhooks/" + name);
+		}
+
+		const bare = await (await post("/target-groups/" + (await (await post("/projects/" + scope.project + "/target-groups", { name: "bare" })).json()).id + "/targets", { kind: "crane", name: "bare" })).json();
+		const refused = await post("/projects/" + scope.project + "/crane-credentials", { targetIds: [targets.creem.id, bare.id] });
+		assert.equal(refused.status, 409);
+		assert.equal((await refused.json()).error.code, "crane_url_required");
+
+		const issued = await post("/projects/" + scope.project + "/crane-credentials", { targetIds: [targets.creem.id, targets.stripe.id] });
+		assert.equal(issued.status, 200);
+		assert.equal(issued.headers.get("cache-control"), "no-store");
+		const credential = await issued.json();
+		assert.match(credential.token, /^pabc_[a-f0-9]{64}$/);
+
+		const seen = async () => Object.fromEntries((await f.db.query("SELECT name,runner_seen_at IS NOT NULL AS seen FROM payloadbay.target WHERE kind='crane'")).rows.map((row) => [row.name, row.seen]));
+
+		await f.db.query("UPDATE payloadbay.target SET runner_seen_at=NULL");
+		const tunnel = new AbortController();
+		await openTunnel(f.url, credential.token, tunnel.signal);
+		assert.deepEqual(
+			await seen(),
+			{
+				creem: true,
+				stripe: true,
+				eventsub: false,
+				bare: false,
+			},
+			"opening the tunnel refreshes every bound target",
+		);
+		tunnel.abort();
+
+		// Adding a target keeps the token; changing a local URL needs no Crane change.
+		assert.equal((await post("/crane-credentials/" + credential.id + "/targets", { targetIds: [targets.eventsub.id] })).status, 200);
+		const moved = await fetch(f.url + "/api/v1/targets/" + targets.eventsub.id, { method: "PATCH", headers: json, body: JSON.stringify({ deliveryUrl: "http://payments:8080/eventsub" }) });
+		assert.equal((await moved.json()).deliveryUrl, "http://payments:8080/eventsub");
+		const cleared = await fetch(f.url + "/api/v1/targets/" + targets.eventsub.id, { method: "PATCH", headers: json, body: JSON.stringify({ deliveryUrl: null }) });
+		assert.equal(cleared.status, 409);
+		const listed = await (await fetch(f.url + "/api/v1/projects/" + scope.project + "/crane-credentials", { headers: { authorization } })).json();
+		assert.equal(listed.credentials.length, 1);
+		assert.equal(listed.credentials[0].targets.length, 3);
+		assert.equal(JSON.stringify(listed).includes("pabc_"), false);
+
+		assert.equal((await fetch(f.url + "/api/v1/crane-credentials/" + credential.id + "/targets/" + targets.creem.id, { method: "DELETE", headers: { authorization } })).status, 200);
+		assert.equal((await fetch(f.url + "/api/v1/crane-credentials/" + credential.id, { method: "DELETE", headers: { authorization } })).status, 200);
+		assert.equal((await fetch(f.url + "/api/v1/crane/connect", { headers: { authorization: "Bearer " + credential.token } })).status, 401);
+
+		// The released target can still get a single-target credential of its own.
+		const single = await (await fetch(f.url + "/api/v1/targets/" + targets.creem.id + "/crane", { method: "POST", headers: { authorization } })).json();
+		const again = new AbortController();
+		await openTunnel(f.url, single.token, again.signal);
+		again.abort();
 	});
 });

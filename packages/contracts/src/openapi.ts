@@ -29,6 +29,7 @@ type Operation = {
 
 const names: Record<string, string> = {
 	crane: "Private delivery Crane",
+	"crane-credentials": "Private delivery Crane",
 	bootstrap: "Installation setup",
 	changes: "Live updates",
 	"delivery-attempts": "Delivery attempts",
@@ -161,7 +162,7 @@ export function openApiDocument({ includeInternal = false }: { includeInternal?:
 		servers: [{ url: "/" }],
 		components: {
 			securitySchemes: {
-				craneToken: { type: "http", scheme: "bearer", description: "A revocable destination-scoped Crane credential; session cookies and ordinary API keys are not accepted on Crane claim/complete endpoints." },
+				craneToken: { type: "http", scheme: "bearer", description: "A revocable Crane credential, scoped to one destination or to a set of Crane targets in one project; session cookies and ordinary API keys are not accepted on Crane stream and acknowledgement endpoints." },
 				apiToken: { type: "http", scheme: "bearer", description: "A scoped Payload Bay API token. Permissions are intersected with the current user grants." },
 				session: {
 					type: "apiKey",

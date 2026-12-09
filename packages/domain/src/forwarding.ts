@@ -34,7 +34,7 @@ export type HttpTargetInput = CommonTargetInput & {
 	healthTimeoutMs?: number;
 };
 
-export type CraneTargetInput = CommonTargetInput & { kind: "crane" };
+export type CraneTargetInput = CommonTargetInput & { kind: "crane"; deliveryUrl?: string | null };
 
 export type TargetInput = HttpTargetInput | CraneTargetInput;
 
@@ -128,7 +128,7 @@ function bounded(value: number | undefined, fallback: number, min: number, max: 
 
 /** Columns for a target as clients see it: the stored row plus health as it is right now, which for a Crane target is derived. */
 const targetColumns = `t.*,${healthSql("t")} AS effective_healthy,${craneStateSql("t")} AS crane_state,
- EXISTS(SELECT 1 FROM payloadbay.runner_credential c WHERE c.target_id=t.id AND c.revoked_at IS NULL) AS has_runner_credential`;
+ (SELECT b.credential_id FROM payloadbay.runner_credential_target b WHERE b.target_id=t.id) AS crane_credential_id`;
 
 function targetView(row: Record<string, unknown>) {
 	const crane = row.kind === "crane";
@@ -148,7 +148,16 @@ function targetView(row: Record<string, unknown>) {
 		healthIntervalSeconds: row.health_interval_seconds as number,
 		healthTimeoutMs: row.health_timeout_ms as number,
 		deliveryTimeoutMs: row.delivery_timeout_ms as number,
-		...(crane ? { crane: { hasCredential: row.has_runner_credential as boolean, state: state as "never_connected" | "connected" | "disconnected" | "delivery_failed", lastSeenAt: (row.runner_seen_at as Date | null)?.toISOString() ?? null } } : {}),
+		...(crane
+			? {
+					crane: {
+						hasCredential: row.crane_credential_id !== null,
+						credentialId: (row.crane_credential_id as string | null) ?? null,
+						state: state as "never_connected" | "connected" | "disconnected" | "delivery_failed",
+						lastSeenAt: (row.runner_seen_at as Date | null)?.toISOString() ?? null,
+					},
+				}
+			: {}),
 		health: {
 			healthy: row.effective_healthy as boolean,
 			lastCheckedAt: ((crane ? row.runner_seen_at : row.last_checked_at) as Date | null)?.toISOString() ?? null,
@@ -278,8 +287,9 @@ export async function addTarget(pool: Pool, actor: Actor, encryptionKey: string,
 	const kind = input.kind ?? "http";
 	if (kind !== "http" && kind !== "crane") throw new AppError("invalid_target", 400, "Provide a supported target kind");
 	const http = kind === "http" ? (input as HttpTargetInput) : undefined;
-	if (kind === "crane" && ["deliveryUrl", "healthUrl", "healthHeaders", "healthTimeoutMs"].some((field) => field in input)) throw new AppError("invalid_target", 400, "A Crane target has no URLs; the Crane chooses the local address");
-	const deliveryUrl = http ? httpUrl(http.deliveryUrl, "delivery") : null;
+	if (kind === "crane" && ["healthUrl", "healthHeaders", "healthTimeoutMs"].some((field) => field in input)) throw new AppError("invalid_target", 400, "A Crane target has no health check; it is healthy while its Crane is connected");
+	const craneUrl = kind === "crane" ? (input as CraneTargetInput).deliveryUrl : undefined;
+	const deliveryUrl = http ? httpUrl(http.deliveryUrl, "delivery") : craneUrl ? httpUrl(craneUrl, "local") : null;
 	const healthUrl = http ? httpUrl(http.healthUrl, "health check") : null;
 	const delivery = headerMap(input.deliveryHeaders);
 	const health = headerMap(http?.healthHeaders);
@@ -308,15 +318,18 @@ export async function addTarget(pool: Pool, actor: Actor, encryptionKey: string,
 	});
 }
 
-export async function updateTarget(pool: Pool, actor: Actor, encryptionKey: string, targetId: string, input: Partial<Omit<HttpTargetInput, "kind">>) {
+export async function updateTarget(pool: Pool, actor: Actor, encryptionKey: string, targetId: string, input: Partial<Omit<HttpTargetInput, "kind" | "deliveryUrl">> & { deliveryUrl?: string | null }) {
 	return transaction(pool, async (db) => {
 		const current = (await db.query("SELECT * FROM payloadbay.target WHERE id=$1 FOR UPDATE", [targetId])).rows[0];
 		if (!current) throw new AppError("not_found", 404, "Target unavailable");
 		const group = await groupFor(db, actor, current.group_id, "destinations.configure");
 		const name = input.name === undefined ? current.name : input.name.trim();
 		if (!name || name.length > 100) throw new AppError("invalid_input", 400, "Provide a target name");
-		if (current.kind === "crane" && ["deliveryUrl", "healthUrl", "healthHeaders", "healthTimeoutMs"].some((field) => input[field as keyof typeof input] !== undefined)) throw new AppError("invalid_target", 400, "A Crane target has no URLs; the Crane chooses the local address");
-		const deliveryUrl = input.deliveryUrl === undefined ? current.delivery_url : httpUrl(input.deliveryUrl, "delivery");
+		if (current.kind === "crane" && ["healthUrl", "healthHeaders", "healthTimeoutMs"].some((field) => input[field as keyof typeof input] !== undefined)) throw new AppError("invalid_target", 400, "A Crane target has no health check; it is healthy while its Crane is connected");
+		if (current.kind === "http" && input.deliveryUrl === null) throw new AppError("invalid_target", 400, "Provide an HTTP or HTTPS delivery URL");
+		const deliveryUrl = input.deliveryUrl === undefined ? current.delivery_url : input.deliveryUrl === null ? null : httpUrl(input.deliveryUrl, current.kind === "crane" ? "local" : "delivery");
+		// A Crane shared by several targets learns each target's address from its URL, so a shared target keeps one.
+		if (current.kind === "crane" && deliveryUrl === null && current.delivery_url !== null && (await db.query("SELECT 1 FROM payloadbay.runner_credential_target b WHERE b.credential_id=(SELECT credential_id FROM payloadbay.runner_credential_target WHERE target_id=$1) HAVING count(*)>1", [targetId])).rowCount) throw new AppError("crane_url_required", 409, "This target shares a Crane with other targets, so it needs a local URL");
 		const healthUrl = input.healthUrl === undefined ? current.health_url : httpUrl(input.healthUrl, "health check");
 		// Supplying headers replaces them; an empty object removes them.
 		const deliveryHeaders = input.deliveryHeaders === undefined ? current.delivery_headers : ((headers) => headers && encryptPrivate(headers, encryptionKey))(headerMap(input.deliveryHeaders));

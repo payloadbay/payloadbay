@@ -159,6 +159,7 @@
 		"tests/integration/request-contracts.test.ts": 0.2,
 		"tests/integration/retention.test.ts": 13.7,
 		"tests/integration/routing.test.ts": 13.3,
+		"tests/integration/crane-multi-target.test.ts": 30,
 		"tests/integration/crane-target.test.ts": 16.3,
 		"tests/integration/crane.test.ts": 9.2,
 		"tests/integration/runtime-logins.test.ts": 4,

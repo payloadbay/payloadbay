@@ -526,9 +526,9 @@ test("RT08 a target credential reaches only its own target, and revoked, foreign
 	await local.close();
 });
 
-test("RT09 Crane target input has no URLs, cannot change kind, and the contracts accept both kinds", async () => {
+test("RT09 Crane target input has a local URL but no health check, cannot change kind, and the contracts accept both kinds", async () => {
 	await fixture(async ({ pool, groupId }) => {
-		await assert.rejects(addTarget(pool, owner, key, groupId, { kind: "crane", name: "bad", deliveryUrl: "http://127.0.0.1/hook" } as never), { code: "invalid_target" });
+		await assert.rejects(addTarget(pool, owner, key, groupId, { kind: "crane", name: "bad", healthUrl: "http://127.0.0.1/health" } as never), { code: "invalid_target" });
 		await assert.rejects(addTarget(pool, owner, key, groupId, { kind: "ssh", name: "bad" } as never), { code: "invalid_target" });
 		const target = await addTarget(pool, owner, key, groupId, {
 			kind: "crane",
@@ -537,7 +537,8 @@ test("RT09 Crane target input has no URLs, cannot change kind, and the contracts
 			deliveryTimeoutMs: 4000,
 		});
 		assert.equal(target.hasDeliveryHeaders, true);
-		await assert.rejects(updateTarget(pool, owner, key, target.id, { deliveryUrl: "http://127.0.0.1/hook" }), { code: "invalid_target" });
+		await assert.rejects(updateTarget(pool, owner, key, target.id, { healthUrl: "http://127.0.0.1/health" }), { code: "invalid_target" });
+		assert.equal((await updateTarget(pool, owner, key, target.id, { deliveryUrl: "http://127.0.0.1/hook" })).deliveryUrl, "http://127.0.0.1/hook", "a Crane target may name a private local URL");
 		const renamed = await updateTarget(pool, owner, key, target.id, { name: "desk", position: 5, enabled: false });
 		assert.deepEqual([renamed.name, renamed.position, renamed.enabled, renamed.kind], ["desk", 5, false, "crane"]);
 	});
@@ -553,7 +554,8 @@ test("RT09 Crane target input has no URLs, cannot change kind, and the contracts
 			healthUrl: "https://app.example.test/health",
 		}).success,
 	);
-	assert.ok(!targetInput.safeParse({ kind: "crane", name: "laptop", deliveryUrl: "https://app.example.test/hook" }).success);
+	assert.ok(targetInput.safeParse({ kind: "crane", name: "laptop", deliveryUrl: "http://localhost:3000/hook" }).success);
+	assert.ok(!targetInput.safeParse({ kind: "crane", name: "laptop", healthUrl: "http://localhost:3000/health" }).success);
 	assert.ok(!targetInput.safeParse({ name: "app" }).success);
 	assert.ok(!targetUpdateInput.safeParse({ kind: "crane" }).success);
 });

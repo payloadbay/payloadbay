@@ -11,29 +11,125 @@ Crane itself is unreleased.
 ## Set up
 
 In the dashboard, open **Delivery targets** in the project, add a target to a group
-and choose "Application on a private computer". The token is shown once with a copy
-button; use the key button on the target to replace or revoke it later. The target
-shows Connected while its Crane is connected. The API steps are:
+and choose "Crane". Set its **Local URL**, the address the Crane sends to as the
+Crane's host sees it, for example `http://localhost:3000/webhooks` on a laptop or
+`http://app:3000/payment/stripe` inside a compose network. The token is shown once
+with a copy button; use the key button on the target to replace or revoke it later.
+The target shows Connected while its Crane is connected. The API steps are:
 
 1. Create a target group and a forwarding route as usual.
 2. Add a target with `"kind": "crane"`:
 
    ```http
    POST /api/v1/target-groups/{groupId}/targets
-   {"kind": "crane", "name": "laptop", "position": 1}
+   {"kind": "crane", "name": "laptop", "position": 1, "deliveryUrl": "http://localhost:3000/webhooks"}
    ```
 
-   A Crane target has no `deliveryUrl` or `healthUrl`: the local address belongs to
-   the Crane's operator and the server never sends one.
+   `deliveryUrl` is the local URL: any `http` or `https` URL without credentials,
+   private and container hostnames included, because only the Crane's host has to
+   reach it. Core sends it with each request, so changing it applies to the next
+   request without touching the Crane. Without one, the Crane uses its own
+   `PAYLOADBAY_CRANE_TARGET`. A Crane target has no `healthUrl`.
 
 3. Create its credential with `POST /api/v1/targets/{targetId}/crane`. The
    `pabc_...` token is returned once and only its hash is stored. Posting again
-   rotates it and revokes the previous token; `DELETE` revokes it. The caller needs
+   rotates it and revokes the previous token; `DELETE` revokes it. To serve several
+   targets from one Crane, see [One Crane for several targets](#one-crane-for-several-targets). The caller needs
    `destinations.configure` and `payload.read`, and those permissions of the
    credential's creator, including any API-key restriction, are checked again on
    every heartbeat and acknowledgement.
-4. Start the Crane with the token, the Core origin and the local target URL. See
-   the [Crane guide](README.md).
+4. Start the Crane with the token and the Core origin. See the
+   [Crane guide](README.md).
+
+## One Crane for several targets
+
+One Crane process with one token can serve several Crane targets of a project,
+for example a container next to an application that receives Creem, Stripe and
+Twitch EventSub webhooks on different routes. Each target names its own local URL,
+so the Crane needs no per-route setting: adding a route or moving it happens in
+the dashboard only.
+
+1. Give each Crane target its local URL, for example
+   `http://app:3000/payment/creem/webhook`, `http://app:3000/payment/stripe/webhook`
+   and `http://app:3000/twitch/eventsub`.
+2. Create one credential for the targets:
+
+   ```http
+   POST /api/v1/projects/{projectId}/crane-credentials
+   {"targetIds": ["<creem target>", "<stripe target>", "<eventsub target>"]}
+   ```
+
+   The response has `id`, `projectId`, `createdAt`, `targets` (each with `id`,
+   `name` and `deliveryUrl`) and the `pabc_...` `token`, shown once. In the
+   dashboard, use **Share one Crane** on the destinations page.
+
+3. Start one Crane with that token. It needs no target variables.
+
+Manage the credential without a new token:
+
+| Request | Effect |
+| --- | --- |
+| `GET /api/v1/projects/{projectId}/crane-credentials` | The project's active credentials and the targets each serves. Tokens are never returned again. |
+| `POST /api/v1/crane-credentials/{credentialId}/targets` with `{"targetIds": [...]}` | Bind more targets. The running Crane picks them up at its next heartbeat. |
+| `DELETE /api/v1/crane-credentials/{credentialId}/targets/{targetId}` | Unbind one target. The last target cannot be removed (`409 crane_credential_last_target`); revoke instead. |
+| `DELETE /api/v1/crane-credentials/{credentialId}` | Revoke the token: the tunnel closes at its next heartbeat and every target stops. |
+
+All of these work with an API token, so a deployment can be provisioned by a script.
+They need `destinations.configure` and `payload.read` on the project.
+
+Rules:
+
+- A credential belongs to one project and binds only that project's Crane targets.
+  A target in another project is reported as `404`, like a missing one.
+- A target has at most one active credential (`409 crane_target_bound`). Unbind it
+  from its current credential first.
+- A credential that serves more than one target needs a local URL on every target
+  (`409 crane_url_required`), and the URL cannot be removed while the target shares
+  a credential.
+- At most 64 targets per credential.
+- `POST /api/v1/targets/{targetId}/crane` still issues a single-target credential.
+  For a target that shared a credential, it takes that target out of the shared one
+  and the others keep working; `DELETE` on the same path does the same without a new
+  token. A credential that served only that target is revoked.
+
+**One tunnel.** The tunnel of a shared credential carries the requests of all its
+targets, each with its own `url`, and every heartbeat refreshes the presence of all
+of them. The Crane delivers each request in parallel, so a slow receiver does not
+hold up the other targets, and the limit of 256 unacknowledged requests covers all
+targets of the credential together. A target whose receiver fails is held out of
+rotation on its own, as below.
+
+### Docker Compose example
+
+```yaml
+services:
+  app:
+    image: example/app
+    # Receives /payment/creem/webhook, /payment/stripe/webhook and /twitch/eventsub.
+  crane:
+    image: ghcr.io/payloadbay/crane
+    environment:
+      PAYLOADBAY_URL: https://payloadbay.example.test
+      PAYLOADBAY_CRANE_TOKEN: ${PAYLOADBAY_CRANE_TOKEN}
+      # Optional: only these origins may be named by a target's local URL.
+      PAYLOADBAY_CRANE_ALLOW: http://app:3000
+```
+
+### Who decides where a delivery goes
+
+Whoever may edit Crane targets (`destinations.configure`) picks the local URL, so
+they choose what the Crane calls within what its host can reach. That permission
+can already send events to any public address with an HTTP target. What is new is
+the inward direction, and it is bounded:
+
+- Only the status of a Crane target's response is kept; the Crane reports no
+  body for a local URL from Core, and Core stores none. A target URL cannot be used
+  to read a private service through the event inspector.
+- The Crane refuses cloud metadata addresses (`169.254.0.0/16`, `fe80::/10`,
+  `fd00:ec2::254`), also when a hostname resolves to one, and never follows
+  redirects.
+- `PAYLOADBAY_CRANE_ALLOW` on the Crane's host limits the origins a target may name.
+- Every target change is recorded in the audit log as `target.updated`.
 
 ## Health
 
@@ -67,11 +163,11 @@ For a Crane target the stored request is encrypted with the instance encryption 
 of the body are the same as for an HTTP target: the provider's headers and
 signature unchanged, hop-by-hop headers dropped, plus `x-payloadbay-event-id`,
 `x-payloadbay-attempt` and the delivery identity header. The Crane sends the
-request to its fixed local URL, never following redirects, and reports back at
-most 64 KiB of the response.
+request to the target's local URL (or its own `PAYLOADBAY_CRANE_TARGET`), never
+following redirects, and only the response status is kept.
 
 **Lease.** Pushing a delivery takes a lease on it. The lease expires with the target's `deliveryTimeoutMs` (default 15 seconds, at least 1 second must remain for a push). A Crane acknowledges with the lease token; an acknowledgement that
-is late, replayed, for another target or after revocation is rejected with
+is late, replayed, for a target the credential is not bound to or after revocation is rejected with
 `stale_delivery` and changes nothing.
 
 **Outcome.** The Crane's report is classified exactly like an HTTP response:
@@ -124,12 +220,12 @@ attempts show the reason above in `network_error`.
 
 ## Limits
 
-- One Crane credential and connection per target. Several Cranes behind one
-  target are not supported. Fan-out to several targets, copies, conditional
+- At most one active Crane credential per target. One Crane may serve several
+  targets (see above); several Cranes with the same credential share its requests,
+  but load balancing beyond that is not a goal. Fan-out to several targets, copies, conditional
   routing and a random healthy target are group settings; see
   [Routing rules](../api.md#routing-rules).
-- Request and response bodies for Crane targets are bounded by the Crane
-  protocol (the stored request up to the ingress limit, the reported response up to
-  64 KiB).
+- The request body of a Crane target is bounded by the ingress limit. Its response
+  body is never kept, only the status.
 - Crane targets are created in the dashboard under **Delivery targets** or through
   the API.

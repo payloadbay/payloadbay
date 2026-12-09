@@ -25,8 +25,8 @@ ngrok reverse proxy: provider challenges are answered by the Core ingress script
    transport. Existing publications deliberately keep their previous transport.
 4. Start the separately installed Crane with `PAYLOADBAY_URL` set to the Core
    HTTPS origin, `PAYLOADBAY_CRANE_TARGET` set to the local receiver URL and
-   `PAYLOADBAY_CRANE_TOKEN` set through local secret storage. The agent never
-   takes its local URL from a server delivery envelope.
+   `PAYLOADBAY_CRANE_TOKEN` set through local secret storage. Deliveries to a
+   destination never carry a local URL, so the agent always uses its own.
 5. DELETE `/api/v1/destinations/:id/crane` to revoke credentials. Rotation,
    creator membership removal, parent API-key expiry/revocation and organization
    passkey policy are rechecked on every heartbeat and acknowledgement.

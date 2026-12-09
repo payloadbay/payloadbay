@@ -362,3 +362,96 @@ test("DT08 the event inspector shows which rule matched and which targets were c
 	const replay = page.getByRole("dialog", { name: "Replay event" });
 	await expect(replay.getByRole("switch", { name: /Pick targets again with current routing rules/ })).not.toBeChecked();
 });
+
+test("DT09 Crane targets get a local URL in the dashboard and share one Crane token without target variables", async ({ page }) => {
+	const projectId = await seedProject(page);
+	const seeded = await seedGroup(page, projectId);
+	const headers = commandHeaders();
+	const second = await page.request.post("/api/v1/target-groups/" + seeded.groupId + "/targets", {
+		headers,
+		data: {
+			kind: "crane",
+			name: "Payments box",
+			deliveryUrl: "http://app:3000/payment/creem",
+			position: 3,
+		},
+	});
+	expect(second.status()).toBe(200);
+	const third = await page.request.post("/api/v1/target-groups/" + seeded.groupId + "/targets", {
+		headers,
+		data: {
+			kind: "crane",
+			name: "Twitch box",
+			deliveryUrl: "http://app:3000/twitch/eventsub",
+			position: 4,
+		},
+	});
+	expect(third.status()).toBe(200);
+	await page.goto("/projects/" + projectId + "/targets");
+
+	await page.getByRole("button", { name: "Share one Crane" }).click();
+	const before = page.getByRole("dialog", { name: "Share one Crane" });
+	await expect(before.getByText("Give this target a local URL first.")).toBeVisible();
+	await expect(before.getByRole("checkbox", { name: /Office laptop/ })).toBeDisabled();
+	await before.getByRole("button", { name: "Close", exact: true }).last().click();
+	await expect(before).toHaveCount(0);
+
+	await chooseAction(page, "Office laptop", /^Edit target/);
+	const edit = page.getByRole("dialog", { name: "Edit target" });
+	await edit.getByLabel("Local URL").fill("ftp://app/hook");
+	await edit.getByRole("button", { name: "Save target" }).click();
+	await expect(edit.getByText("Enter a URL that starts with http:// or https://.")).toBeVisible();
+	await edit.getByLabel("Local URL").fill("http://app:3000/payment/stripe");
+	await edit.getByRole("button", { name: "Save target" }).click();
+	await expect(edit).toHaveCount(0);
+
+	await page.getByRole("button", { name: "Share one Crane" }).click();
+	const share = page.getByRole("dialog", { name: "Share one Crane" });
+	await share.getByText("Office laptop", { exact: true }).click();
+	await expect(share.getByRole("checkbox", { name: /Office laptop/ })).toBeChecked();
+	await share.getByText("Payments box", { exact: true }).click();
+	await expect(share.getByRole("checkbox", { name: /Payments box/ })).toBeChecked();
+	await share.getByRole("button", { name: "Create token" }).click();
+	const token = page.getByRole("dialog", { name: "Connect your Crane" });
+	await expect(token).toContainText("PAYLOADBAY_CRANE_TOKEN");
+	await expect(token).not.toContainText("PAYLOADBAY_CRANE_TARGET");
+	await token.getByRole("button", { name: "I saved this crane token", exact: true }).click();
+
+	const credentials = await (await page.request.get("/api/v1/projects/" + projectId + "/crane-credentials")).json();
+	expect(credentials.credentials).toHaveLength(1);
+	expect(credentials.credentials[0].targets.map((target: { deliveryUrl: string }) => target.deliveryUrl).sort()).toEqual(["http://app:3000/payment/creem", "http://app:3000/payment/stripe"]);
+
+	// The token gains and loses targets without a new token; cancelling or keeping it changes nothing.
+	await page.getByRole("button", { name: "Share one Crane" }).click();
+	const manage = page.getByRole("dialog", { name: "Share one Crane" });
+	const shared = manage.getByRole("region", { name: "Crane token" });
+	await shared.getByRole("button", { name: "Add targets" }).click();
+	await shared.getByText("Twitch box", { exact: true }).click();
+	await shared.getByRole("button", { name: "Add to token" }).click();
+	await expect(shared.getByRole("button", { name: "Remove Twitch box from this token" })).toBeVisible();
+	await expect(manage).toContainText("Every Crane target already has a token.");
+	await shared.getByRole("button", { name: "Remove Twitch box from this token" }).click();
+	await expect(shared.getByRole("button", { name: "Remove Twitch box from this token" })).toHaveCount(0);
+	await shared.getByRole("button", { name: "Add targets" }).click();
+	await shared.getByRole("button", { name: "Cancel" }).click();
+	await shared.getByRole("button", { name: "Revoke token" }).click();
+	await expect(shared.getByText("Revoke this token?")).toBeVisible();
+	await shared.getByRole("button", { name: "Keep it" }).click();
+	await expect(shared.getByText("Revoke this token?")).toHaveCount(0);
+	await manage.getByRole("button", { name: "Close", exact: true }).last().click();
+	await expect(manage).toHaveCount(0);
+
+	await chooseAction(page, "Office laptop", /^Connection steps/);
+	const steps = page.getByRole("dialog", { name: "Crane for Office laptop" });
+	await expect(steps).toContainText("shares its Crane with Payments box");
+	await expect(steps).toContainText("http://app:3000/payment/stripe");
+	await steps.getByRole("button", { name: "Disconnect this target" }).click();
+	await page.getByRole("alertdialog", { name: "Disconnect Office laptop from its Crane?" }).getByRole("button", { name: "Disconnect target" }).click();
+	await expect.poll(async () => (await (await page.request.get("/api/v1/projects/" + projectId + "/crane-credentials")).json()).credentials[0].targets.length).toBe(1);
+
+	await page.getByRole("button", { name: "Share one Crane" }).click();
+	const last = page.getByRole("dialog", { name: "Share one Crane" }).getByRole("region", { name: "Crane token" });
+	await last.getByRole("button", { name: "Revoke token" }).click();
+	await last.getByRole("button", { name: "Revoke token" }).click();
+	await expect.poll(async () => (await (await page.request.get("/api/v1/projects/" + projectId + "/crane-credentials")).json()).credentials.length).toBe(0);
+});

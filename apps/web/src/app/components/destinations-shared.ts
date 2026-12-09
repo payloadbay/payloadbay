@@ -24,7 +24,13 @@ export type Target = {
 	healthIntervalSeconds: number;
 	healthTimeoutMs: number;
 	deliveryTimeoutMs: number;
-	crane?: { hasCredential: boolean; state: CraneState; lastSeenAt: string | null };
+	crane?: {
+		hasCredential: boolean;
+		/** The token's credential; targets sharing one Crane share it. */
+		credentialId: string | null;
+		state: CraneState;
+		lastSeenAt: string | null;
+	};
 	health: {
 		healthy: boolean;
 		lastCheckedAt: string | null;

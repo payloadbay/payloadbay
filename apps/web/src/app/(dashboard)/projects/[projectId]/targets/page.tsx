@@ -24,7 +24,7 @@ import { notify } from "@lib/feedback";
 import { pluralize } from "@lib/format";
 import { resolveStatus } from "@lib/status";
 import type { ProjectSummary } from "@types";
-import { applyOrder, DestinationDialog, failureMessage, RoutingDialog, RoutingOverview, CraneDialog, CraneTokenDialog, TargetDialog } from "./destination-dialogs";
+import { applyOrder, DestinationDialog, failureMessage, RoutingDialog, RoutingOverview, CraneDialog, CraneTokenDialog, SharedCraneDialog, TargetDialog } from "./destination-dialogs";
 import { ScriptDestinations, type ScriptDestination } from "./script-destinations";
 
 type RouteSummary = { id: string; name: string; forward_group_id: string | null };
@@ -62,6 +62,7 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 	const [targetForm, setTargetForm] = useState<{ destination: Destination; target?: Target; kind?: TargetKind } | null>(null);
 	const [craneFor, setCraneFor] = useState<Target | null>(null);
 	const [tokenFor, setTokenFor] = useState<{ target: Target; token: string } | null>(null);
+	const [sharing, setSharing] = useState(false);
 	const [confirming, setConfirming] = useState<Confirmation | null>(null);
 
 	const { refresh: refreshProject } = projectResource;
@@ -74,6 +75,10 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 	}, [refreshProject, refreshDestinations, refreshRoutes, refreshScripts]);
 
 	const loadedDestinations = destinationsResource.data;
+
+	const craneTargets = destinations.flatMap((destination) => destination.targets).filter((target) => target.kind === "crane");
+
+	const sharedWith = (target: Target) => (target.crane?.credentialId ? craneTargets.filter((other) => other.id !== target.id && other.crane?.credentialId === target.crane?.credentialId) : []);
 
 	const [handledQuery, setHandledQuery] = useState(false);
 
@@ -167,6 +172,17 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 
 	function revokeToken(target: Target) {
 		setCraneFor(null);
+		if (sharedWith(target).length) {
+			setConfirming({
+				title: `Disconnect ${target.name} from its Crane?`,
+				body: "This target stops receiving events until it gets a token again. The other targets on that Crane keep working.",
+				label: "Disconnect target",
+				run: () => api("/targets/" + target.id + "/crane", { method: "DELETE" }),
+			});
+
+			return;
+		}
+
 		setConfirming({
 			title: `Revoke the token for ${target.name}?`,
 			body: "The Crane using it disconnects, and this target stops receiving events until you create a new token.",
@@ -194,6 +210,12 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 			actions={
 				<>
 					<RefreshHint isRefreshing={refreshing} />
+					{canEdit && craneTargets.length > 1 && (
+						<Button variant='secondary' onPress={() => setSharing(true)}>
+							<IconPlugConnected size={18} aria-hidden='true' />
+							Share one Crane
+						</Button>
+					)}
 					{canEdit && (
 						<Button variant='primary' onPress={() => setDestinationForm({})}>
 							<IconPlus size={18} aria-hidden='true' />
@@ -289,6 +311,7 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 				<CraneDialog
 					key={craneFor.id}
 					target={craneFor}
+					sharedWith={sharedWith(craneFor)}
 					onClose={() => setCraneFor(null)}
 					onToken={(token) => {
 						setTokenFor({ target: craneFor, token });
@@ -309,6 +332,7 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 					}}
 				/>
 			)}
+			{sharing && <SharedCraneDialog projectId={projectId} targets={craneTargets} onClose={() => setSharing(false)} onChanged={() => void load()} />}
 			<ConfirmDialog isOpen={confirming !== null} onClose={() => setConfirming(null)} title={confirming?.title ?? ""} confirmLabel={confirming?.label ?? ""} onConfirm={confirm}>
 				{confirming?.body}
 			</ConfirmDialog>
@@ -646,7 +670,14 @@ function TargetIdentity({ target, receiving }: { target: Target; receiving: bool
 			<span className='text-muted flex min-w-0 items-center gap-1.5 text-xs'>
 				{target.kind === "crane" ? <IconPlugConnected size={14} aria-hidden='true' className='shrink-0' /> : <IconWorld size={14} aria-hidden='true' className='shrink-0' />}
 				{target.kind === "crane" ? (
-					<span className='truncate'>Crane · forwards to localhost on that machine</span>
+					target.deliveryUrl ? (
+						<>
+							<span className='shrink-0'>Crane ·</span>
+							<CopyableValue value={target.deliveryUrl} label='Local URL' tail={16} className='flex-1' />
+						</>
+					) : (
+						<span className='truncate'>Crane · forwards to localhost on that machine</span>
+					)
 				) : (
 					<>
 						<span className='shrink-0'>HTTP ·</span>
