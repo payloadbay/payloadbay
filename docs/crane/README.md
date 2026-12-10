@@ -2,8 +2,7 @@
 
 Crane delivers webhooks to an application that is not reachable from the internet, such as one on a laptop or a private network. Payload Bay stays the public receiving endpoint; a small agent next to your application keeps one permanent outbound HTTPS connection to Payload Bay, like a tunnel, and replays every request pushed down it to a local URL. This is durable webhook delivery, not a general reverse proxy: nothing from the internet can reach your application except the requests Payload Bay has accepted and queued.
 
-Both the Core transport and the agent are unreleased development software. The
-agent lives in [payloadbay/crane](https://github.com/payloadbay/crane).
+The agent lives in [payloadbay/crane](https://github.com/payloadbay/crane) and has its own [releases](https://github.com/payloadbay/crane/releases). Its README names the Payload Bay version it needs.
 
 ## Two ways to use it
 

@@ -4,9 +4,7 @@ A [target group](../api.md#forwarding-to-healthy-targets) can contain Crane
 targets next to plain HTTP targets. A Crane target delivers events to a private
 receiver (a localhost or LAN application) through the outbound-only
 [Crane](README.md), so the application needs no public port, tunnel or health
-endpoint. Core issue
-[#30](https://github.com/payloadbay/payloadbay/issues/30) tracks this feature; the
-Crane itself is unreleased.
+endpoint.
 
 ## Set up
 

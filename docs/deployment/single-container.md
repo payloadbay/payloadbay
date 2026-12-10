@@ -17,7 +17,7 @@ Read the limits below before using it.
 | Forwarding to health-checked targets, failover, queueing, replay | Yes, see [forwarding](../api.md) |
 | Attempt inspection and manual replay | Yes |
 | Scripted ingress and processing (sandboxed executor) | No. The executor is not part of this image |
-| Outbound crane and fan-out | Not available yet |
+| [Crane](../crane/README.md) targets, fan-out to every target, routing rules | Yes |
 
 Scripted endpoints need the full [operator installation](README.md), which adds
 the executor. Forwarding endpoints do not use it. Because no executor runs here,
@@ -99,24 +99,17 @@ license `AGPL-3.0-only`). See
 [single-container image publication](../releases/single-container-image.md) for the
 naming scheme, tags and the maintainer procedure.
 
-Set the reference to a released version. The default points at the first alpha and
-is never `latest`:
-
-| Variable | Default |
-| --- | --- |
-| `PAYLOADBAY_IMAGE` | `ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1` |
+Set `PAYLOADBAY_IMAGE` to a version from the [releases page](https://github.com/payloadbay/payloadbay/releases), without the leading `v`. There is no default: the stack refuses to start without it, so an installation never runs a version nobody chose.
 
 Pin by version, or better by digest (the digests are in the release's workflow run
 summary and in `docker buildx imagetools inspect`):
 
 ```sh
-PAYLOADBAY_IMAGE=ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1@sha256:<digest> \
+PAYLOADBAY_IMAGE=ghcr.io/payloadbay/payloadbay:<version>@sha256:<digest> \
 docker compose --env-file /secure/payloadbay.env -f deploy/compose.single.image.yml up -d
 ```
 
 On Coolify, select `deploy/compose.single.image.yml` instead and set the
 variable. To upgrade, back up, change the reference and redeploy; the container
 migrates the database before it starts. To roll back, see
-[rollback](../releases/single-container-image.md#rollback). Until the first
-release is published and its packages are public, the pull fails: build from
-source as described above.
+[rollback](../releases/single-container-image.md#rollback).

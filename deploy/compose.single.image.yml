@@ -3,8 +3,7 @@
 # version (for example the hosted instance on Coolify). No repository checkout is needed beyond this file.
 #
 # Pin PAYLOADBAY_IMAGE to a released version, ideally by digest (ghcr.io/payloadbay/payloadbay:<version>@sha256:<digest>).
-# The default below is a placeholder for the first alpha, never `latest`; set the variable explicitly. See
-# docs/deployment/single-container.md.
+# There is no default, so a release never needs a change here. See docs/deployment/single-container.md.
 #
 # The application container applies the reviewed release migrations on every start and refuses a database that is newer
 # than the image. Back up before upgrading; see docs/deployment/upgrades.md.
@@ -62,7 +61,7 @@ services:
     restart: unless-stopped
   payload-bay:
     <<: *restricted
-    image: ${PAYLOADBAY_IMAGE:-ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1}
+    image: ${PAYLOADBAY_IMAGE:?Set the published application image of a release}
     environment: *runtime
     expose: ["3000"]
     depends_on:
