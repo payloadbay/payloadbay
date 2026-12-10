@@ -1,10 +1,6 @@
 # Release policy
 
-Payload Bay publishes coordinated, versioned releases of the app, worker,
-executor, migrator and operator Compose definition (the single-container image
-has no separate migrator; it migrates on start). The landing website and
-[Crane](https://github.com/payloadbay/crane) are separate release boundaries. A preview deployment is not a
-release.
+Payload Bay publishes two container images from one GitHub Release, at the same version: the application (web server, worker and migrations) and the script executor. The landing website and [Crane](https://github.com/payloadbay/crane) are released separately. A preview deployment is not a release.
 
 ## Versions and support
 
@@ -38,74 +34,29 @@ out of PR workflows. Revoke the repository key and replace the environment secre
 together when rotating credentials or investigating compromise; private keys do
 not belong in source, workflow artifacts or release assets.
 
-The generated migration commit must complete its own full CI run. Candidate
-publication requires that exact immutable master SHA, current real SQL and a
-successful complete CI result. A green feature branch is insufficient.
+The generated migration commit must complete its own full CI run. A release tag must
+point to a commit on `master` with successful CI. A green feature branch is insufficient.
 
 ## Build and publish
 
-Run **Build Release Candidate** from `master` for the eligible full SHA. Build
-all four Linux amd64 images before publishing any; verify their non-root runtime
-identity and apply the packaged release SQL twice to disposable PostgreSQL17.
-ARM images are not supported until separately built and certified.
-
-Candidate tags are unique to source SHA, workflow run and attempt. Record all
-four immutable image digests from `candidate/images.env`; never combine images
-from different candidates. The GitHub Actions run and source SHA establish build
-provenance. The current pipeline does not sign images or issue provenance/SBOM
-attestations; do not claim cryptographic verification until it is implemented
-and verified.
-
-Before promoting a candidate, complete independent acceptance against its exact
-published digests:
-
-1. Install on an empty persistent PostgreSQL17 database using the operator
-   Compose definition and restricted app/worker logins.
-2. Complete one-time owner bootstrap through real SMTP, sign in, publish a route
-   and verify a real accepted event reaches a controlled HTTP receiver.
-3. Verify failed delivery, retry and inspection, including immutable publication
-   references. Upgrade with pending jobs and retained code pins when a previous
-   release exists. For the first release, record first-install/idempotent-restart
-   evidence and the historical upgrade mechanism evidence separately; do not
-   claim an upgrade from a public version that never existed.
-4. Back up database and cluster roles, restore to a separate fresh PostgreSQL17
-   target with the original encryption key and ownership/ACLs, and verify a
-   controlled pending delivery. Preserve the original database until acceptance.
-5. Record source, real schema migration, SDK/protocol/date, Docker runtime,
-   published digests and observed results in a release-specific manifest.
-
-The candidate also exports a compressed archive of these same four image tags,
-its checksum, immutable local image IDs and a no-pull Compose override. Verify
-archive installation independently; never replace published-image acceptance with
-a local source rebuild. This distribution path needs no GHCR credentials.
-
-Create the version tag on the accepted source SHA, then a GitHub prerelease with
-release notes, operator Compose, immutable `images.env`, the image archive/local
-coordinates/checksum/override, and the completed
-manifest. Include setup, changes, known limitations, required migrations,
-recovery guidance and the supported architecture. Versioned image aliases may
-point to the accepted digests; operator instructions must retain digest pins.
-Do not rewrite an existing version tag or silently replace its release assets.
-If a candidate fails, fix source and publish a new candidate/version.
-
-## Single-container image releases
-
-The single-container application image is published from a GitHub
-Release, not from the release-candidate workflow. Tags are `v<semver>` with an
+Both images are built and published when a maintainer publishes a GitHub
+Release. Tags are `v<semver>` with an
 `alpha`, `beta` or `rc` suffix for prereleases; a
 suffix requires the prerelease flag, and a prerelease never moves `latest`. The
 workflow validates the tag, requires its commit to be on `master` with successful
 CI, and waits for approval of the protected `release` environment before pushing.
 See [single-container image publication](single-container-image.md) for the
-procedure, tags and rollback. This does not replace the candidate acceptance above
-for the operator Compose images.
+procedure, tags and rollback.
+
+Do not rewrite an existing version tag or silently replace its release assets. If a
+release is faulty, fix the source and publish a new version.
 
 ## Operator upgrades and recovery
 
-Follow [operator installation](../deployment/README.md) and
+Follow [upgrading an existing installation](../deployment/upgrades.md) and
 [database recovery](../deployment/backup.md). Take a complete backup before a
-schema/image transition, pause ingress and job consumption, run the coordinated
-migrator and verify readiness before resuming traffic. List supported upgrade
+schema/image transition, stop the application, start the new images, which migrate the
+database first, and verify readiness before resuming traffic. List supported upgrade
 origins explicitly in each release. Release history is append-only.
 
 A prior image is not automatically compatible with a newer schema. Roll back
@@ -118,9 +69,9 @@ requires receiver deduplication, including after retry, replay and recovery.
 
 Start invitation-only with trusted script publishers and operational backups.
 Platform administration must not grant access to customer project contents;
-customer membership remains explicit. Ordinary restricted Docker is the approved
-trusted-publisher runtime. Optional gVisor/runsc and hostile public multi-tenant
-execution are separate validation gates. Do not advertise unrestricted public
+customer membership remains explicit. Scripts on the hosted instance run
+under gVisor (`runsc`). Hostile public multi-tenant execution is a separate validation
+gate. Do not advertise unrestricted public
 registration, paid plans, enterprise activation or an enterprise-grade sandbox
 until those systems and operational checks are complete.
 

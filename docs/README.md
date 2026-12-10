@@ -11,8 +11,8 @@ This directory is the single source of truth for Payload Bay documentation. The 
 ## Self-hosting
 
 - [Self-hosting Payload Bay](self-hosting.md): the steps in order, from choosing a setup to backups and upgrades
-- [Operator installation](deployment/README.md)
 - [Single-container deployment](deployment/single-container.md)
+- [Configuration and operation](deployment/README.md)
 - [Public instance checklist](deployment/public-instance.md)
 - [Authentication](deployment/authentication.md)
 - [Backup and database recovery](deployment/backup.md)
@@ -40,8 +40,7 @@ This directory is the single source of truth for Payload Bay documentation. The 
 ## Releases
 
 - [Release policy](releases/policy.md)
-- [Release readiness](releases/readiness.md)
-- [Release acceptance](releases/acceptance.md)
+- [Image publication](releases/single-container-image.md)
 
 ## Project
 

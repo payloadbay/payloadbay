@@ -59,7 +59,7 @@ Usage facts are local operational measurements, not a selected pricing model.
 
 ## Runtime and UI packages
 
-Published images are the intended operator installation interface. Source builds
+Published images are the intended way to install. Source builds
 install locked public dependencies with Bun. They do not require HeroUI Pro,
 a commercial UI license, or an installer token. The shared UI catalog is under
 `apps/web/src/app/components/ui/`; its local gallery runs independently on port 4173.
@@ -121,25 +121,17 @@ this does not introduce a replacement deployment pipeline.
 CI caches public dependency downloads. No licensed installation step or UI
 credential is used. Test runners receive no production credentials.
 
-## Release migration container
+## Release migrations
 
-`deploy/Dockerfile.migrator` builds a separate non-root, one-shot migration
-image without HeroUI credentials or a host Node/Bun requirement. It includes the
-CI-generated `packages/domain/drizzle` directory and runs the existing locked,
-digest-checked release migrator. `MIGRATION_DATABASE_URL` is supplied only to
-that privileged one-shot service, not to the executor. A branch with no generated
-release SQL fails safely; it never substitutes development schema push.
-
-The registered migration-container test uses an explicitly mounted synthetic
-historical fixture directory. It proves packaging, auth/queue initialization and
-idempotence, not installation of a published release. The production Compose and
-published coordinated image gates remain open. See [database recovery](backup.md)
-for the data, role, encryption-key and rollback boundaries.
+The application image (`deploy/Dockerfile.single`) contains the CI-generated
+`packages/domain/drizzle` directory and runs the locked, digest-checked migrator before it
+starts. There is no separate migration image. A branch with no generated release SQL fails
+safely; it never substitutes the development schema push. See
+[database recovery](backup.md) for the data, role, encryption-key and rollback boundaries.
 
 ### CI approval environment
 
-Trusted CI and candidate-image builds do not reference a GitHub environment.
-Neither requires a UI installer secret.
+Trusted CI does not reference a GitHub environment and requires no UI installer secret.
 External-source approval uses `ci-external-review` with `deployment: false`,
 which preserves required reviewers without creating a deployment record.
 Its repository-specific settings are declared in

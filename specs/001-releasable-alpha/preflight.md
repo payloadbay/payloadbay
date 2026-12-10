@@ -1,8 +1,7 @@
 # Alpha implementation preflight
 
-Current merge/release status and the latest verified source checkpoint are in
-[release readiness](../../docs/releases/readiness.md). PR #13 remains unmerged
-at the maintainer's request. The older checkpoints below are historical evidence;
+The alpha is released; see the
+[releases page](https://github.com/payloadbay/payloadbay/releases) for its status. The older checkpoints below are historical evidence;
 they do not override later CI results or certify published-image installation.
 
 ## Historical complete verification (2026-10-17)

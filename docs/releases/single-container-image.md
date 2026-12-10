@@ -6,8 +6,7 @@ publishes it to the public GitHub Container Registry when a GitHub Release is
 published. There is no separate migrator image. The same workflow also publishes the
 script executor image (`deploy/Dockerfile.executor`, target `runner`) at the same
 version, which the [hosted stack](../deployment/executor.md#hosted-stack-with-gvisor-published-images)
-runs under gVisor. It is separate from the [release-candidate workflow](policy.md) and
-does not change its gates.
+runs under gVisor. The [release policy](policy.md) describes what a release promises.
 
 ## Naming
 

@@ -15,11 +15,9 @@ Every release image contains the complete, ordered set of
 migrations up to that release. The migrator is the only supported way to change an
 operator database:
 
-- the [operator stack](README.md) runs it as the one-shot `migrator` service,
-- the [single-container stack](single-container.md) runs the same migrator inside the
-  application image, from its entrypoint, before it starts the web server and worker,
-- both start the application only after the migrator exits successfully; the
-  single-container image exits non-zero instead of serving when it fails.
+- the application image runs it from its entrypoint, before it starts the web server and
+  worker,
+- if it fails, the container exits non-zero instead of serving.
 
 `bun run db:push` and `PAYLOADBAY_SCHEMA_MODE=initialize-only` are development and
 disposable-preview tools. `initialize-only` initializes an empty database and now
@@ -58,16 +56,15 @@ Migrations are **forward-only**. There are no down migrations.
    --format=custom` archive of the database, role definitions, the encryption key
    and the current image digests. Verify the archive is readable
    (`pg_restore --list`). Do not proceed without it.
-3. Stop ingress and worker consumption (stop `app`/`payload-bay` and `worker`), so
+3. Stop ingress and worker consumption (stop `payload-bay`), so
    nothing writes while the schema changes. Accepted requests are already durable.
-4. Update the image references (operator stack: the coordinated app, worker,
-   executor and migrator digests; single container: the target `PAYLOADBAY_IMAGE`, or
-   check out the target version and rebuild).
-5. Run the migrator: `docker compose ... run --rm migrator` (operator). The
-   single-container image runs it when the container starts (`docker compose ... up -d`).
-   The log ends with
+4. Update the image references: the target `PAYLOADBAY_IMAGE` and, for the hosted stack,
+   `PAYLOADBAY_EXECUTOR_IMAGE` of the same release. For a source build, check out the
+   target version and rebuild.
+5. Start the containers (`docker compose ... up -d`). The application container runs the
+   migrator first. The log ends with
    `Payload Bay migrations complete: N applied, database at <migration>`.
-6. Start the services and check readiness. Verify a recent event, its attempts and
+6. Check readiness. Verify a recent event, its attempts and
    a controlled delivery before reopening traffic.
 
 Re-running step 5 is always safe.
@@ -94,10 +91,10 @@ and import the rows you need. Remove the variable after the first successful run
 
 Because migrations are forward-only, rollback means **restore**, not downgrade:
 
-1. Stop the application, worker and migrator.
+1. Stop the application.
 2. Restore the pre-upgrade archive into an empty PostgreSQL 17 target as described
    in [backup](backup.md), keeping the failed database for diagnosis.
-3. Start the previous release's images (including its migrator) against the restored
+3. Start the previous release's images against the restored
    database. The restored history matches that release, so the migrator is a no-op.
 
 Do not start an older image against an upgraded database: the migrator will refuse
@@ -116,4 +113,4 @@ foreign keys, no orphaned rows and that the application's own event and attempt
 reads work. It also covers the no-op re-run, empty-database initialization,
 newer-than-image refusal, missing/unlisted/gapped/changed migrations, failed
 migration rollback and the baseline path. `tests/deployment/migrator.test.ts`
-runs the packaged migrator image.
+covers backup archives and their restore.

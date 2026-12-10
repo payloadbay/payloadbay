@@ -6,15 +6,15 @@ Payload Bay runs on your own server. Standard operation needs no cloud account, 
 
 ## 1. Choose a setup
 
-|                    | Single container                                                  | Operator installation                                     |
-| ------------------ | ----------------------------------------------------------------- | --------------------------------------------------------- |
-| Definition         | `deploy/compose.single.yml`                                       | `deploy/compose.yml`                                      |
-| Runs               | One application container (web server and worker) plus PostgreSQL | PostgreSQL, app, worker, executor and a one-shot migrator |
-| Source             | Builds from source with public dependencies                       | Prebuilt images from one coordinated release              |
-| Scripted endpoints | No, the executor is not part of this image                        | Yes                                                       |
-| Guide              | [Single-container deployment](deployment/single-container.md)     | [Operator installation](deployment/README.md)             |
+|                    | Single container                                                  | Hosted stack with gVisor                                                                  |
+| ------------------ | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Definition         | `deploy/compose.single.image.yml`                                 | `deploy/compose.hosted.image.yml`                                                         |
+| Runs               | One application container (web server and worker) plus PostgreSQL  | The same, plus the script executor                                                        |
+| Scripted endpoints | No, the executor is not part of this image                        | Yes                                                                                       |
+| Needs              | Docker with Compose                                               | Docker with Compose and gVisor (`runsc`) installed on the host                            |
+| Guide              | [Single-container deployment](deployment/single-container.md)     | [Hosted stack with gVisor](deployment/executor.md#hosted-stack-with-gvisor-published-images) |
 
-The single container is the quickest way to try Payload Bay and is enough when you only forward requests to your applications. Choose the operator installation when you need scripted endpoints. Operator images are published with each GitHub Release and pinned by version; the [release policy](releases/policy.md) describes what each release does and does not promise.
+The single container is the quickest way to run Payload Bay and is enough when you only forward requests to your applications. Choose the hosted stack when you need scripted endpoints. It runs in hosted mode, so the instance owner does not automatically see the content of other organizations, see [permissions](permissions.md). Both use the images published with each GitHub Release; the [release policy](releases/policy.md) describes what a release does and does not promise.
 
 ## 2. Install and start
 

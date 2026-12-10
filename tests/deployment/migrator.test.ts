@@ -2,60 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { resolve } from "node:path";
 import { Client } from "pg";
 import { withFixtures } from "../../scripts/tests/fixtures.ts";
 
-const image = "payloadbay-test/migrator:" + randomUUID().slice(0, 8);
 const restricted = ["--rm", "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true", "--tmpfs", "/tmp:size=16777216"];
-
-test("RI01 packaged migrator refuses absent release SQL and applies explicit historical fixtures without host tooling", async () => {
-	execFileSync("docker", ["build", "-f", "deploy/Dockerfile.migrator", "-t", image, "."], { stdio: ["ignore", "pipe", "pipe"] });
-	try {
-		const missing = spawnSync("docker", ["run", ...restricted, "--env", "MIGRATION_DATABASE_URL=postgres://unused.invalid/unused", image], { encoding: "utf8" });
-		assert.equal(missing.status, 1);
-		assert.match(missing.stderr, /Payload Bay migration failed/);
-		assert.doesNotMatch(missing.stderr, /ERR_MODULE_NOT_FOUND|unused.invalid/);
-		await withFixtures(async (fixture) => {
-			const migrate = () => spawnSync("docker", ["run", ...restricted, "--network", fixture.network, "--env", "MIGRATION_DATABASE_URL=" + fixture.containerDatabaseUrl, "--env", "PAYLOADBAY_APP_DATABASE_PASSWORD=fixture-image-app-password-32-characters", "--env", "PAYLOADBAY_WORKER_DATABASE_PASSWORD=fixture-image-worker-password-32-characters", "--mount", `type=bind,src=${resolve("tests/fixtures/schema-history")},dst=/fixtures,readonly`, image, "--directory", "/fixtures"], { encoding: "utf8" });
-
-			const first = migrate();
-			assert.equal(first.status, 0, first.stderr);
-			assert.match(first.stdout, /Payload Bay migrations complete/);
-			const db = new Client({ connectionString: fixture.databaseUrl });
-			await db.connect();
-			try {
-				assert.ok((await db.query("SELECT to_regclass('payloadbay.event') AS name")).rows[0].name);
-				assert.ok((await db.query("SELECT to_regclass('auth.user') AS name")).rows[0].name);
-				assert.ok((await db.query("SELECT to_regnamespace('graphile_worker') AS name")).rows[0].name);
-				const roles = (await db.query("SELECT rolname,rolsuper,rolcreatedb,rolcreaterole FROM pg_roles WHERE rolname IN ('payloadbay_web','payloadbay_jobs') ORDER BY rolname")).rows;
-				assert.deepEqual(roles, [
-					{
-						rolname: "payloadbay_jobs",
-						rolsuper: false,
-						rolcreatedb: false,
-						rolcreaterole: false,
-					},
-					{
-						rolname: "payloadbay_web",
-						rolsuper: false,
-						rolcreatedb: false,
-						rolcreaterole: false,
-					},
-				]);
-				const before = (await db.query("SELECT name,digest FROM payloadbay.schema_migration ORDER BY name")).rows;
-				assert.ok(before.length);
-				const second = migrate();
-				assert.equal(second.status, 0, second.stderr);
-				assert.deepEqual((await db.query("SELECT name,digest FROM payloadbay.schema_migration ORDER BY name")).rows, before);
-			} finally {
-				await db.end();
-			}
-		});
-	} finally {
-		execFileSync("docker", ["image", "rm", image], { stdio: ["ignore", "pipe", "pipe"] });
-	}
-});
 
 test("RI02 PostgreSQL archive restores binary events, pinned code, encrypted secrets and pending jobs", async () => {
 	const { prepareDevelopmentDatabase } = await import("../../packages/domain/src/development.ts");
@@ -153,58 +103,4 @@ test("RI03 fresh PostgreSQL cluster restores original roles before owned databas
 			await db.end();
 		}
 	});
-});
-
-test("RI06 operator Compose uses prebuilt images and separates migration, app and worker credentials", async () => {
-	const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
-	const { tmpdir } = await import("node:os");
-	const { join } = await import("node:path");
-	const folder = await mkdtemp(join(tmpdir(), "pab-compose-"));
-	const empty = join(folder, "empty.env");
-	await writeFile(empty, "");
-	try {
-		const env = {
-			...process.env,
-			PUBLIC_URL: "https://payloadbay.example.test",
-			PAYLOADBAY_EXECUTOR_RUNTIME: "runc",
-			POSTGRES_PASSWORD: "fixture-admin-database-password-32-characters",
-			PAYLOADBAY_APP_DATABASE_PASSWORD: "fixture-app-database-password-32-characters",
-			PAYLOADBAY_WORKER_DATABASE_PASSWORD: "fixture-worker-database-password-32-characters",
-			BETTER_AUTH_SECRET: "fixture-auth-secret-32-characters",
-			PAYLOADBAY_ENCRYPTION_KEY: "fixture-encryption-key-32-characters",
-			PAYLOADBAY_BOOTSTRAP_SECRET: "fixture-bootstrap-key-32-characters",
-			PAYLOADBAY_EXECUTOR_TOKEN: "fixture-executor-token-32-characters",
-			PAYLOADBAY_BROKER_SECRET: "fixture-broker-secret-32-characters",
-			SMTP_HOST: "smtp.example.test",
-			SMTP_FROM: "fixture@example.test",
-			...Object.fromEntries(["APP", "WORKER", "EXECUTOR", "MIGRATOR"].map((name) => ["PAYLOADBAY_" + name + "_IMAGE", "ghcr.io/payloadbay/" + name.toLowerCase() + "@sha256:" + "0".repeat(64)])),
-		};
-		const config = JSON.parse(execFileSync("docker", ["compose", "--env-file", empty, "-f", "deploy/compose.yml", "config", "--format=json"], { env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
-		assert.deepEqual(Object.keys(config.services).sort(), ["app", "executor", "migrator", "postgres", "worker"]);
-		for (const service of Object.values(config.services) as Record<string, any>[]) assert.equal(service.build, undefined);
-		assert.equal(config.services.app.environment.PGPASSWORD, env.PAYLOADBAY_APP_DATABASE_PASSWORD);
-		assert.equal(config.services.worker.environment.PGPASSWORD, env.PAYLOADBAY_WORKER_DATABASE_PASSWORD);
-		assert.equal(config.services.migrator.environment.PGPASSWORD, env.POSTGRES_PASSWORD);
-		assert.equal(config.services.app.environment.MIGRATION_DATABASE_URL, undefined);
-		assert.equal(config.services.worker.environment.MIGRATION_DATABASE_URL, undefined);
-		assert.equal(config.services.executor.environment.DATABASE_URL, undefined);
-		assert.equal(config.services.executor.environment.PGPASSWORD, undefined);
-		assert.equal(config.services.executor.environment.BETTER_AUTH_SECRET, undefined);
-		assert.equal(config.services.executor.runtime, "runc");
-		assert.equal(config.services.executor.environment.PAYLOADBAY_DEPLOYMENT_MODE, config.services.worker.environment.PAYLOADBAY_DEPLOYMENT_MODE, "executor and worker must agree on the deployment mode");
-		assert.equal(config.services.executor.environment.PAYLOADBAY_EXECUTOR_RUNTIME, config.services.executor.runtime);
-		assert.equal(config.services.worker.depends_on.migrator.condition, "service_completed_successfully");
-		assert.equal(config.services.app.depends_on.migrator.condition, "service_completed_successfully");
-		assert.equal(config.services.app.depends_on.worker.condition, "service_healthy");
-		assert.ok(config.services.worker.healthcheck);
-		assert.match(config.services.postgres.healthcheck.test.join(" "), /-h 127\.0\.0\.1/);
-		assert.equal(config.services.postgres.volumes[0].type, "volume");
-		for (const name of ["app", "worker", "executor", "migrator"]) {
-			assert.equal(config.services[name].read_only, true);
-			assert.deepEqual(config.services[name].cap_drop, ["ALL"]);
-			assert.equal(config.services[name].volumes, undefined);
-		}
-	} finally {
-		await rm(folder, { recursive: true, force: true });
-	}
 });

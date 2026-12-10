@@ -144,7 +144,7 @@ test("CI08 skipped or failed external approval cannot authorize source checks", 
 });
 
 test("CI09 source builds use public dependencies without a UI installer credential", async () => {
-	const paths = [".github/workflows/ci.yml", ".github/workflows/release-candidate.yml", "deploy/Dockerfile.app", "deploy/compose.preview.yml"];
+	const paths = [".github/workflows/ci.yml", "deploy/Dockerfile.app", "deploy/compose.preview.yml"];
 	for (const path of paths) assert.doesNotMatch(await readFile(path, "utf8"), /HEROUI_AUTH_TOKEN|heroui_auth_token|bun x heroui-pro/);
 	const web = JSON.parse(await readFile("apps/web/package.json", "utf8"));
 	assert.equal(web.dependencies["@heroui-pro/react"], undefined);

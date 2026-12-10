@@ -69,7 +69,7 @@ key-count cap while retaining256 KiB source and8 KiB value limits. These items
 are no longer unfinished work. There are no remaining local Docker/cache drafts.
 
 Full CI coverage and published-image install/upgrade/restore gates remain
-independent. See `docs/releases/readiness.md` and the current CI run for actual status.
+independent. See the current CI run for actual status.
 
 ## Validation
 
