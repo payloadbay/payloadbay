@@ -58,7 +58,7 @@ Migrations are **forward-only**. There are no down migrations.
    (`pg_restore --list`). Do not proceed without it.
 3. Stop ingress and worker consumption (stop `payload-bay`), so
    nothing writes while the schema changes. Accepted requests are already durable.
-4. Update the image references: the target `PAYLOADBAY_IMAGE` and, for the hosted stack,
+4. Update the image references: the target `PAYLOADBAY_IMAGE` and, for a stack with scripts,
    `PAYLOADBAY_EXECUTOR_IMAGE` of the same release. For a source build, check out the
    target version and rebuild.
 5. Start the containers (`docker compose ... up -d`). The application container runs the

@@ -3,7 +3,8 @@
 Settings and behavior that apply to every Payload Bay installation. To install, start with one of these:
 
 - [Single container](single-container.md): the web server and worker in one container plus PostgreSQL. Forwards requests to your applications, without scripts.
-- [Hosted stack with gVisor](executor.md#hosted-stack-with-gvisor-published-images): the same application container plus the script executor, which runs under gVisor. Needed for scripted endpoints.
+- [Self-hosted stack with scripts](executor.md#self-hosted-stack-with-scripts-published-images): the same application container plus the script executor, on ordinary Docker. gVisor is optional.
+- [Hosted stack with gVisor](executor.md#hosted-stack-with-gvisor-published-images): for a service with several customers. Scripts always run under gVisor.
 
 Images are published with each GitHub Release. Pin the version, ideally by digest, and use the same release for the application and the executor. The migrations in the application image are the only supported way to change an installation's database; do not use the development schema push for it.
 
@@ -18,11 +19,11 @@ Store it outside Git with permissions limited to the operator. Configure:
 | Setting | Purpose |
 | --- | --- |
 | `PAYLOADBAY_IMAGE` | Application image of one release |
-| `PAYLOADBAY_EXECUTOR_IMAGE` | Executor image of the same release; only for the hosted stack |
+| `PAYLOADBAY_EXECUTOR_IMAGE` | Executor image of the same release; only for the stacks with scripts |
 | `PUBLIC_URL` | The externally reachable HTTPS origin used for links and sign-in |
 | `POSTGRES_PASSWORD` | Database credential of the application container |
 | `BETTER_AUTH_SECRET`, `PAYLOADBAY_ENCRYPTION_KEY`, `PAYLOADBAY_BOOTSTRAP_SECRET` | Independent secrets of at least 32 characters; keep the encryption key with your recovery configuration |
-| `PAYLOADBAY_EXECUTOR_TOKEN`, `PAYLOADBAY_BROKER_SECRET` | Independent internal credentials of at least 32 characters; only for the hosted stack |
+| `PAYLOADBAY_EXECUTOR_TOKEN`, `PAYLOADBAY_BROKER_SECRET` | Independent internal credentials of at least 32 characters; only for the stacks with scripts |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | SMTP transport for sign-in codes and notification email. For useSend instead, see [single container](single-container.md#configure) |
 | `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE` | Optional SMTP authentication and implicit TLS selection |
 
@@ -54,14 +55,14 @@ label to the stored value and what it controls.
 | Service health: Email delivery  | SMTP connection check                                   | Working means the SMTP server accepted a connection; it does not prove a message was delivered |
 
 SMTP, database connections, encryption/signing keys, service credentials and
-runtime selection remain deployment environment settings. `PAYLOADBAY_DEPLOYMENT_MODE` (`hosted` or `self-hosted`) decides whether the instance owner can see customer organizations; the single-container file sets `self-hosted`, the hosted stack sets `hosted`, and an unset value means `hosted` (see `docs/permissions.md`). `PAYLOADBAY_LOGIN_HINT`
+runtime selection remain deployment environment settings. `PAYLOADBAY_DEPLOYMENT_MODE` (`hosted` or `self-hosted`) decides whether the instance owner can see customer organizations; the single-container file and the self-hosted stack with scripts set `self-hosted`, the hosted stack sets `hosted`, and an unset value means `hosted` (see `docs/permissions.md`). `PAYLOADBAY_LOGIN_HINT`
 is optional plain sign-in information and grants no privileges or bypass.
 
 ## Startup and access
 
 The application container waits for PostgreSQL, applies its migrations and then starts
 the web server and the worker. A failed migration stops the container instead of serving
-an unsupported state. With the hosted stack, the worker also checks that the executor is
+an unsupported state. With scripts, the worker also checks that the executor is
 compatible and ready before it starts jobs.
 
 Port 3000 binds to loopback by default for a local reverse proxy. Set

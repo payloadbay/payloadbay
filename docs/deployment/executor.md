@@ -25,9 +25,9 @@ process (a V8 isolate runtime). Layers, from the inside out:
 | Isolate and no ambient network | `apps/executor/src/workerd-config.ts`, `supervisor.ts` | `globalOutbound` is `deny`. The only way out is a loopback bridge run by the supervisor. Direct `fetch` is refused outside the notification stage; notification fetches pin DNS and block private, link-local and special addresses |
 | Per-execution limits | `supervisor.ts` | Deadline (100 ms to 60 s), memory watchdog (256 MiB default), request, response, log and result byte limits, fetch quota, concurrency of 2 for ingress and for processing |
 | Non-root user | `deploy/Dockerfile.executor` | Runs as `node` |
-| Container hardening | `x-restricted` in `deploy/compose.hosted.image.yml` | Read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`, 128 MiB tmpfs, `pids_limit: 256`, `mem_limit: 1g`. Docker's default seccomp and AppArmor profiles apply; no custom profile is shipped |
-| No secrets or mounts | `compose.hosted.image.yml` | No host mounts and no Docker socket. The executor holds only its own bearer token; the broker token is supplied per request |
-| Service boundary | `compose.hosted.image.yml` | Separate service, not published on a host port. It shares a network only with `payload-bay` and has no route to PostgreSQL |
+| Container hardening | `x-restricted` in `deploy/compose.scripts.image.yml` and `deploy/compose.hosted.image.yml` | Read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`, 128 MiB tmpfs, `pids_limit: 256`, `mem_limit: 1g`. Docker's default seccomp and AppArmor profiles apply; no custom profile is shipped |
+| No secrets or mounts | The same files | No host mounts and no Docker socket. The executor holds only its own bearer token; the broker token is supplied per request |
+| Service boundary | The same files | Separate service, not published on a host port. It shares a network only with `payload-bay` and has no route to PostgreSQL |
 
 The container runtime (`runc` unless changed) is the last layer. With `runc`, a V8
 or `workerd` escape reaches the host kernel through the syscall interface. gVisor
@@ -154,6 +154,31 @@ Expect extra CPU cost on syscall-heavy work, and load test before opening a host
 instance. Real behavior under gVisor (the `workerd` run, resource limits,
 performance) is verified only by running the stack on a host with `runsc`; the
 repository's automated tests run under ordinary Docker.
+
+## Self-hosted stack with scripts (published images)
+
+`deploy/compose.scripts.image.yml` runs the application, the script executor and
+PostgreSQL from released images on ordinary Docker. The host needs nothing besides
+Docker. Set the two image variables to the same release, together with the secrets used
+by the single-container stack plus `PAYLOADBAY_EXECUTOR_TOKEN` and
+`PAYLOADBAY_BROKER_SECRET` (`openssl rand -hex 24`):
+
+```sh
+PAYLOADBAY_IMAGE=ghcr.io/payloadbay/payloadbay:<version>@sha256:<digest> \
+PAYLOADBAY_EXECUTOR_IMAGE=ghcr.io/payloadbay/payloadbay-executor:<version>@sha256:<digest> \
+docker compose --env-file /secure/payloadbay.env -f deploy/compose.scripts.image.yml up -d
+```
+
+Instance administrators see a warning notice that scripts use ordinary Docker. It can be
+dismissed and blocks nothing. Run only scripts of people you trust in this setup.
+
+gVisor is optional here. To use it, [install it on the host](#installing-gvisor-on-a-docker-host),
+set `PAYLOADBAY_EXECUTOR_RUNTIME=runsc` and run the command again. If Docker does not know
+`runsc`, the executor is not created.
+
+The file always runs in self-hosted mode. The containers, networks and restrictions are
+otherwise the same as in the hosted stack below. For a service with customers you do not
+know, use the hosted stack.
 
 ## Hosted stack with gVisor (published images)
 

@@ -19,9 +19,9 @@ Read the limits below before using it.
 | Scripted ingress and processing (sandboxed executor) | No. The executor is not part of this image |
 | [Crane](../crane/README.md) targets, fan-out to every target, routing rules | Yes |
 
-Scripted endpoints need the executor, which runs in the
-[hosted stack](executor.md#hosted-stack-with-gvisor-published-images)
-(`deploy/compose.hosted.image.yml`) under gVisor. Forwarding endpoints do not use it.
+Scripted endpoints need the executor. Use the
+[self-hosted stack with scripts](executor.md#self-hosted-stack-with-scripts-published-images)
+(`deploy/compose.scripts.image.yml`), which runs on ordinary Docker. Forwarding endpoints do not use it.
 
 ## Configure
 

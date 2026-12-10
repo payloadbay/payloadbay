@@ -4,7 +4,7 @@ name: Single-container image
 # publishing a release (not a draft) for a `v<semver>` tag validates the tag, the target commit and its CI result, then
 # the `publish` job waits for a required reviewer to approve the protected `release` environment. A pull request, a tag
 # push or a manual run never publishes. A release publishes two images of the same version: the application and the script
-# executor that a hosted instance runs under gVisor.
+# executor.
 on:
   pull_request:
     paths:
@@ -14,6 +14,7 @@ on:
       - deploy/compose.single.yml
       - deploy/compose.single.image.yml
       - deploy/compose.hosted.image.yml
+      - deploy/compose.scripts.image.yml
       - deploy/Dockerfile.executor
       - deploy/single/**
       - apps/executor/**
@@ -189,6 +190,29 @@ jobs:
           user=$(docker image inspect --format '{{.Config.User}}' payloadbay-executor:ci)
           if [[ "$user" != 'node' ]]; then echo 'The executor must use the non-root node identity.' >&2; exit 1; fi
           scripts/release/smoke-executor.sh payloadbay-executor:ci
+      - name: Start the self-hosted stack with scripts on ordinary Docker
+        env:
+          COMPOSE_PROJECT_NAME: pab-scripts-${{ github.run_id }}-${{ github.run_attempt }}
+          PAYLOADBAY_IMAGE: payloadbay-single:ci
+          PAYLOADBAY_EXECUTOR_IMAGE: payloadbay-executor:ci
+          PUBLIC_URL: http://127.0.0.1:3000
+          # Mail configuration is required at startup. Nothing is sent: the smoke test never signs in.
+          EMAIL_FROM: noreply@example.test
+          SMTP_HOST: mail.example.test
+        run: |
+          set -euo pipefail
+          for name in POSTGRES_PASSWORD BETTER_AUTH_SECRET PAYLOADBAY_ENCRYPTION_KEY PAYLOADBAY_BOOTSTRAP_SECRET PAYLOADBAY_EXECUTOR_TOKEN PAYLOADBAY_BROKER_SECRET; do
+            export "$name=$(openssl rand -hex 24)"
+          done
+          cat > "$RUNNER_TEMP/compose.scripts.ci.yml" <<'YAML'
+          services:
+            payload-bay:
+              ports: ["127.0.0.1:3000:3000"]
+          YAML
+          compose=(docker compose -f deploy/compose.scripts.image.yml -f "$RUNNER_TEMP/compose.scripts.ci.yml")
+          trap '"${compose[@]}" down --volumes --remove-orphans' EXIT
+          if ! "${compose[@]}" up -d --pull never --wait --wait-timeout 180; then "${compose[@]}" logs --no-color >&2; exit 1; fi
+          scripts/release/smoke-single.sh http://127.0.0.1:3000 60
 
   publish:
     name: Publish to GHCR (release, protected)

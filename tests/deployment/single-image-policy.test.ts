@@ -227,6 +227,37 @@ test("SI20 the hosted compose file pins the isolation properties and reaches the
 	assert.match(JSON.stringify((executor as { healthcheck?: unknown }).healthcheck), /observedRuntime==='gvisor'/);
 });
 
+test("SI23 the self-hosted scripts file runs on ordinary Docker by default and otherwise matches the hosted stack", () => {
+	type Service = { runtime?: string; environment?: Record<string, string>; healthcheck?: { test: string[] } };
+
+	type Compose = { services: Record<string, Service>; networks: unknown; volumes: unknown };
+
+	const scripts = yaml("deploy/compose.scripts.image.yml") as Compose;
+	const hosted = yaml("deploy/compose.hosted.image.yml") as Compose;
+	const runtime = "${PAYLOADBAY_EXECUTOR_RUNTIME:-runc}";
+	assert.equal(scripts.services.executor.runtime, runtime);
+	assert.equal(scripts.services["payload-bay"].runtime, undefined, "only the executor uses the selected runtime");
+	for (const name of ["executor", "payload-bay"]) {
+		assert.equal(scripts.services[name].environment?.PAYLOADBAY_EXECUTOR_RUNTIME, runtime);
+		assert.equal(scripts.services[name].environment?.PAYLOADBAY_DEPLOYMENT_MODE, "self-hosted");
+	}
+
+	// Everything else, above all the container restrictions and the network split, must stay the same as in the hosted stack.
+	const common = (compose: Compose) => {
+		const copy = structuredClone(compose);
+		delete copy.services.executor.runtime;
+		for (const name of ["executor", "payload-bay"]) for (const key of ["PAYLOADBAY_EXECUTOR_RUNTIME", "PAYLOADBAY_DEPLOYMENT_MODE", "PAYLOADBAY_ALLOW_PRIVATE_TARGETS", "PAYLOADBAY_ALLOWED_TARGET_HOSTS"]) delete copy.services[name].environment?.[key];
+		const probe = copy.services.executor.healthcheck!.test;
+		probe[probe.length - 1] = probe.at(-1)!.replace("&&h.observedRuntime==='gvisor'", "");
+
+		return { services: copy.services, networks: copy.networks, volumes: copy.volumes };
+	};
+
+	assert.deepEqual(common(scripts), common(hosted));
+	assert.ok(workflow.on.pull_request.paths.includes("deploy/compose.scripts.image.yml"));
+	assert.match(build.steps.map((step) => step.run ?? "").join("\n"), /deploy\/compose\.scripts\.image\.yml/);
+});
+
 test("SI21 the executor smoke script proves that hosted mode refuses runc and a runsc label without gVisor", () => {
 	const script = readFileSync("scripts/release/smoke-executor.sh", "utf8");
 	assert.match(script, /PAYLOADBAY_DEPLOYMENT_MODE=hosted/);

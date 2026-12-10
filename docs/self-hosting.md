@@ -6,15 +6,16 @@ Payload Bay runs on your own server. Standard operation needs no cloud account, 
 
 ## 1. Choose a setup
 
-|                    | Single container                                                  | Hosted stack with gVisor                                                                  |
-| ------------------ | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| Definition         | `deploy/compose.single.image.yml`                                 | `deploy/compose.hosted.image.yml`                                                         |
-| Runs               | One application container (web server and worker) plus PostgreSQL  | The same, plus the script executor                                                        |
-| Scripted endpoints | No, the executor is not part of this image                        | Yes                                                                                       |
-| Needs              | Docker with Compose                                               | Docker with Compose and gVisor (`runsc`) installed on the host                            |
-| Guide              | [Single-container deployment](deployment/single-container.md)     | [Hosted stack with gVisor](deployment/executor.md#hosted-stack-with-gvisor-published-images) |
+|                    | Single container                                              | Self-hosted stack with scripts                                       | Hosted stack with gVisor                                                                     |
+| ------------------ | ------------------------------------------------------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| Definition         | `deploy/compose.single.image.yml`                             | `deploy/compose.scripts.image.yml`                                   | `deploy/compose.hosted.image.yml`                                                            |
+| Runs               | Application container and PostgreSQL                          | The same plus the script executor                                    | The same plus the script executor                                                            |
+| Scripted endpoints | No                                                            | Yes                                                                  | Yes                                                                                          |
+| Needs              | Docker with Compose                                           | Docker with Compose, gVisor optional                                 | Docker with Compose and gVisor (`runsc`)                                                     |
+| Meant for          | Forwarding requests to your applications                      | Your own instance and people you trust                               | A service with several customers                                                             |
+| Guide              | [Single-container deployment](deployment/single-container.md) | [Scripts stack](deployment/executor.md#self-hosted-stack-with-scripts-published-images) | [Hosted stack](deployment/executor.md#hosted-stack-with-gvisor-published-images) |
 
-The single container is the quickest way to run Payload Bay and is enough when you only forward requests to your applications. Choose the hosted stack when you need scripted endpoints. It runs in hosted mode, so the instance owner does not automatically see the content of other organizations, see [permissions](permissions.md). Both use the images published with each GitHub Release; the [release policy](releases/policy.md) describes what a release does and does not promise.
+Start with the single container when you only forward requests. Choose the self-hosted stack with scripts when you need scripted endpoints. It shows administrators a warning while scripts run on ordinary Docker, and nothing is blocked. In the hosted stack the instance owner does not automatically see the content of other organizations, see [permissions](permissions.md). All three use the images published with each GitHub Release; the [release policy](releases/policy.md) describes what a release does and does not promise.
 
 ## 2. Install and start
 
