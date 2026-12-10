@@ -143,7 +143,8 @@ valid target, so keep internal services off public addresses or behind authentic
 ### Reaching private receivers
 
 [Crane](../crane/README.md) is the preferred way to deliver to a private receiver: it
-needs no inbound access and no allowance on the instance.
+needs no inbound access and no allowance on the instance. The local URL of a Crane target
+may be private by default, because only the Crane's host connects to it.
 
 If the instance itself runs next to a few local applications, list just those with
 `PAYLOADBAY_ALLOWED_TARGET_HOSTS` instead of turning on every private address. It is a

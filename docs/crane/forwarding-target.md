@@ -27,9 +27,11 @@ The target shows Connected while its Crane is connected. The API steps are:
 
    `deliveryUrl` is the local URL: any `http` or `https` URL without credentials,
    private and container hostnames included, because only the Crane's host has to
-   reach it. Core sends it with each request, so changing it applies to the next
-   request without touching the Crane. Without one, the Crane uses its own
-   `PAYLOADBAY_CRANE_TARGET`. A Crane target has no `healthUrl`.
+   reach it. `PAYLOADBAY_ALLOW_PRIVATE_TARGETS` is not needed. Only cloud metadata,
+   link-local, multicast and reserved addresses are refused. Core sends the URL with
+   each request, so changing it applies to the next request without touching the
+   Crane. Without one, the Crane uses its own `PAYLOADBAY_CRANE_TARGET`. A Crane
+   target has no `healthUrl`.
 
 3. Create its credential with `POST /api/v1/targets/{targetId}/crane`. The
    `pabc_...` token is returned once and only its hash is stored. Posting again
@@ -125,9 +127,9 @@ the inward direction, and it is bounded:
 - Only the status of a Crane target's response is kept; the Crane reports no
   body for a local URL from Core, and Core stores none. A target URL cannot be used
   to read a private service through the event inspector.
-- The Crane refuses cloud metadata addresses (`169.254.0.0/16`, `fe80::/10`,
-  `fd00:ec2::254`), also when a hostname resolves to one, and never follows
-  redirects.
+- Core does not save a local URL that names a cloud metadata address. The Crane
+  refuses these addresses too (`169.254.0.0/16`, `fe80::/10`, `fd00:ec2::254`), also
+  when a hostname resolves to one, and never follows redirects.
 - `PAYLOADBAY_CRANE_ALLOW` on the Crane's host limits the origins a target may name.
 - Every target change is recorded in the audit log as `target.updated`.
 

@@ -4,6 +4,7 @@ import { withFixtures } from "../../scripts/tests/fixtures.ts";
 import { prepareDevelopmentDatabase as migrate } from "../../packages/domain/src/development.ts";
 import { database } from "../../packages/domain/src/db.ts";
 import { seedScope, seedEvent } from "../helpers/domain-fixtures.ts";
+import { withTargetEnv } from "../helpers/target-env.ts";
 import { claimExecution, type Authority } from "../../packages/domain/src/execution-lease.ts";
 import { managedSend, recoverDeliveries, runDelivery } from "../../packages/domain/src/delivery.ts";
 import type { Pool, PoolClient } from "pg";
@@ -96,20 +97,6 @@ test("U96 managed configured destination returns real HTTP success", async () =>
 		assert.ok(attempt.ended_at);
 	});
 });
-
-async function withTargetEnv(values: Record<string, string>, run: () => Promise<void>) {
-	const env = globalThis.process.env;
-	const previous = Object.fromEntries(Object.keys(values).map((key) => [key, env[key]]));
-	Object.assign(env, values);
-	try {
-		await run();
-	} finally {
-		for (const [key, value] of Object.entries(previous)) {
-			if (value === undefined) delete env[key];
-			else env[key] = value;
-		}
-	}
-}
 
 test("U96b an allowlisted loopback receiver is delivered to while other private targets stay blocked", async () => {
 	await deliveryFixture(async ({ pool, db, authority, httpUrl }) => {
