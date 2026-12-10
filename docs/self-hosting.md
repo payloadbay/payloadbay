@@ -34,6 +34,8 @@ Create a project, a destination and a route, then send a test request: see [Send
 
 ## 6. Keep it running
 
+If a worker crashes or its container disappears, accepted events are not lost. Once the database, the executor and a worker are healthy again, unfinished events are picked up within 60 seconds. Paused routes wait until you resume them. An event that was being sent at that moment can arrive twice, so your application should ignore duplicates.
+
 - [Backup and database recovery](deployment/backup.md): what to back up, including the encryption key, and how to restore.
 - [Upgrading an existing installation](deployment/upgrades.md): the release migrator, the upgrade procedure and rollback.
 - [Event retention](deployment/retention.md): how long completed events are kept.

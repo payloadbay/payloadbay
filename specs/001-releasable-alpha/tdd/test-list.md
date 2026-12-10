@@ -279,12 +279,12 @@ Boundary examples sample invariants; no property-based tool is installed. Timers
 
 | id | behavior | traces | kind | state | test |
 |---|---|---|---|---|---|
-| U134 | Whole-container loss leaves acknowledged work recoverable | FR-008, FR-009, FR-016 | example | PENDING | |
-| U135 | Crash after Graphile claim before domain claim recovers the offer | FR-008, FR-009, FR-016 | example | PENDING | |
-| U136 | A suspended old process cannot send after its generation is fenced | FR-008, FR-009, FR-016 | example | PENDING | |
-| U137 | A DB partition cannot authorize stale results on reconnect | FR-008, FR-009, FR-016 | example | PENDING | |
-| U138 | A healthy replacement makes orphan work claimable within60s | FR-008, FR-009, FR-016 | example | PENDING | |
-| U139 | A missing heartbeat never proves the old process dead | FR-008, FR-009, FR-016 | example | PENDING | |
+| U134 | Whole-container loss leaves acknowledged work recoverable | FR-008, FR-009, FR-016 | example | DONE | `tests/integration/worker-crash.test.ts::U134 U138 work of a worker lost mid-delivery is delivered by a replacement within 60 seconds` |
+| U135 | Crash after Graphile claim before domain claim recovers the offer | FR-008, FR-009, FR-016 | example | DONE | `tests/integration/worker-crash.test.ts::U135 a worker lost after taking the queue job but before claiming the execution does not strand it` |
+| U136 | A suspended old process cannot send after its generation is fenced | FR-008, FR-009, FR-016 | example | DONE | `tests/integration/worker-crash.test.ts::U136 U139 a suspended worker keeps its lease until it expires and cannot send once it was replaced` |
+| U137 | A DB partition cannot authorize stale results on reconnect | FR-008, FR-009, FR-016 | example | DONE | `tests/integration/worker-crash.test.ts::U137 a worker cut off from the database cannot record its result after it reconnects` |
+| U138 | A healthy replacement makes orphan work claimable within60s | FR-008, FR-009, FR-016 | example | DONE | `tests/integration/worker-crash.test.ts::U134 U138 work of a worker lost mid-delivery is delivered by a replacement within 60 seconds` |
+| U139 | A missing heartbeat never proves the old process dead | FR-008, FR-009, FR-016 | example | DONE | `tests/integration/worker-crash.test.ts::U136 U139 a suspended worker keeps its lease until it expires and cannot send once it was replaced` |
 
 ### `packages/domain/src/replay.ts`
 

@@ -4,6 +4,7 @@
 		"tests/integration/crane.test.ts": "node",
 		"tests/integration/crane-target.test.ts": "node",
 		"tests/integration/crane-multi-target.test.ts": "node",
+		"tests/integration/worker-crash.test.ts": "node",
 		"tests/integration/worker-entry.test.ts": "node",
 		"tests/acceptance/account-sign-in.spec.ts": "browser",
 		"tests/integration/security-boundaries.test.ts": "node",
