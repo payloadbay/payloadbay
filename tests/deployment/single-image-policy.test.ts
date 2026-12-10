@@ -200,8 +200,8 @@ test("SI20 the hosted compose file pins the isolation properties and reaches the
 	assert.equal(app.environment?.PAYLOADBAY_DEPLOYMENT_MODE, "hosted");
 	assert.equal(app.environment?.PAYLOADBAY_EXECUTOR, "enabled");
 	assert.equal(app.runtime, undefined, "only the executor uses the hardened runtime");
-	assert.match(executor.image!, /^\$\{PAYLOADBAY_EXECUTOR_IMAGE:-ghcr\.io\/payloadbay\/payloadbay-executor:\d+\.\d+\.\d+(-[a-z]+\.\d+)?\}$/);
-	assert.match(app.image!, /^\$\{PAYLOADBAY_IMAGE:-ghcr\.io\/payloadbay\/payloadbay:\d+\.\d+\.\d+(-[a-z]+\.\d+)?\}$/);
+	assert.match(executor.image!, /^\$\{PAYLOADBAY_EXECUTOR_IMAGE:\?[^}]+\}$/, "the operator names the release; a default would go stale");
+	assert.match(app.image!, /^\$\{PAYLOADBAY_IMAGE:\?[^}]+\}$/, "the operator names the release; a default would go stale");
 	assert.match(postgres.image!, /@sha256:[0-9a-f]{64}$/);
 	assert.doesNotMatch(text.replace(/^\s*#.*$/gm, ""), /latest|docker\.sock|privileged|network_mode|pid: host|\/var\/run/);
 	for (const service of [executor, app]) {
@@ -354,7 +354,7 @@ test("SI15 the published-image compose file mirrors compose.single.yml and pins 
 	}
 
 	const text = readFileSync("deploy/compose.single.image.yml", "utf8");
-	assert.match(image.services["payload-bay"].image!, /^\$\{PAYLOADBAY_IMAGE:-ghcr\.io\/payloadbay\/payloadbay:\d+\.\d+\.\d+(-[a-z]+\.\d+)?\}$/);
+	assert.match(image.services["payload-bay"].image!, /^\$\{PAYLOADBAY_IMAGE:\?[^}]+\}$/, "the operator names the release; a default would go stale");
 	assert.match(image.services.postgres.image!, /@sha256:[0-9a-f]{64}$/);
 	assert.doesNotMatch(text.replace(/^#.*$/gm, ""), /:latest|latest/);
 	assert.deepEqual(Object.keys(image.services), ["postgres", "payload-bay"]);

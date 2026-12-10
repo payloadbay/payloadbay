@@ -2,14 +2,13 @@
 
 Payload Bay publishes coordinated, versioned releases of the app, worker,
 executor, migrator and operator Compose definition (the single-container image
-has no separate migrator; it migrates on start). The landing website and the
-future Crane are separate release boundaries. A preview deployment is not a
+has no separate migrator; it migrates on start). The landing website and
+[Crane](https://github.com/payloadbay/crane) are separate release boundaries. A preview deployment is not a
 release.
 
 ## Versions and support
 
-Use Semantic Versioning with Git tags: the first public prerelease is
-`v0.1.0-alpha.1`. Increment the alpha suffix for another candidate in the same
+Use Semantic Versioning with Git tags, for example `v0.1.0-alpha.1`. Increment the alpha suffix for another candidate in the same
 release series. Publish alpha versions as GitHub **prereleases**, never as a
 stable release or an unqualified `latest` image. Release notes must identify
 breaking changes even before 1.0; alpha APIs, configuration and schemas can change.
@@ -93,7 +92,7 @@ If a candidate fails, fix source and publish a new candidate/version.
 
 The single-container application image is published from a GitHub
 Release, not from the release-candidate workflow. Tags are `v<semver>` with an
-`alpha`, `beta` or `rc` suffix for prereleases, starting at `v0.1.0-alpha.1`; a
+`alpha`, `beta` or `rc` suffix for prereleases; a
 suffix requires the prerelease flag, and a prerelease never moves `latest`. The
 workflow validates the tag, requires its commit to be on `master` with successful
 CI, and waits for approval of the protected `release` environment before pushing.

@@ -1,8 +1,8 @@
 # Development bootstrap and verification
 
 The repository contains the Next.js dashboard/API, Better Auth, PostgreSQL,
-Graphile Worker and a workerd executor. It is still unreleased; a working
-preview and scoped tests do not complete the published-image/upgrade gates.
+Graphile Worker and a workerd executor. This page is for working on the source; to
+run a released version, see the [single-container guide](single-container.md).
 
 Use Bun from the repository root:
 

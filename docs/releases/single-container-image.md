@@ -21,7 +21,7 @@ suffix, and images carry the exact version, a major tag and a channel tag.
 | Image tag                 | the tag without `v`                                                                                     | `0.1.0-alpha.1`                    |
 | GitHub release            | prerelease if and only if the tag has a suffix                                                          | alpha, beta and rc are prereleases |
 
-The first release is `v0.1.0-alpha.1`. The workflow accepts only
+The workflow accepts only
 `^v\d+\.\d+\.\d+(-[a-z]+\.\d+)?$` with the channel restricted to `alpha`, `beta`
 and `rc`, and refuses a release whose prerelease flag disagrees with the suffix.
 
@@ -82,11 +82,11 @@ A pull request, a tag push or a manual run never publishes.
    Confirm the changelog, known limitations and any breaking change.
 2. Create the release from a new tag on that commit: in GitHub, Releases, "Draft
    a new release", choose "Create new tag on publish" with target `master` (or a
-   tag you already created on the commit), tag `v0.1.0-alpha.1`, title equal to
+   tag you already created on the commit), tag `v<version>`, title equal to
    the tag, "Generate release notes" (categories come from `.github/release.yml`),
    edit the notes, and tick "Set as a pre-release" for any tag with a suffix.
    With the CLI:
-   `gh release create v0.1.0-alpha.1 --target <full-sha> --title v0.1.0-alpha.1 --generate-notes --prerelease`
+   `gh release create v<version> --target <full-sha> --title v<version> --generate-notes --prerelease`
    (leave out `--prerelease` for a stable version).
 3. Publishing the release starts the workflow. The `validate` job requires the
    tag format, a matching prerelease flag, a tagged commit that is on `master`,
@@ -122,10 +122,10 @@ upload assets.
 ## Verify
 
 ```sh
-gh attestation verify oci://ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1 --repo payloadbay/payloadbay
-gh attestation verify oci://ghcr.io/payloadbay/payloadbay-executor:0.1.0-alpha.1 --repo payloadbay/payloadbay
-docker buildx imagetools inspect ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1
-docker buildx imagetools inspect ghcr.io/payloadbay/payloadbay-executor:0.1.0-alpha.1
+gh attestation verify oci://ghcr.io/payloadbay/payloadbay:<version> --repo payloadbay/payloadbay
+gh attestation verify oci://ghcr.io/payloadbay/payloadbay-executor:<version> --repo payloadbay/payloadbay
+docker buildx imagetools inspect ghcr.io/payloadbay/payloadbay:<version>
+docker buildx imagetools inspect ghcr.io/payloadbay/payloadbay-executor:<version>
 ```
 
 The image labels carry the source repository, version, revision and the license
@@ -138,8 +138,8 @@ Operators set `PAYLOADBAY_IMAGE` for
 version and digest:
 
 ```text
-ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1
-ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1@sha256:<digest>
+ghcr.io/payloadbay/payloadbay:<version>
+ghcr.io/payloadbay/payloadbay:<version>@sha256:<digest>
 ```
 
 The digest form cannot change under a running installation, even if a tag were

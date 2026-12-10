@@ -8,7 +8,7 @@
 # Pin both images to the same release, ideally by digest:
 #   PAYLOADBAY_IMAGE=ghcr.io/payloadbay/payloadbay:<version>@sha256:<digest>
 #   PAYLOADBAY_EXECUTOR_IMAGE=ghcr.io/payloadbay/payloadbay-executor:<version>@sha256:<digest>
-# The defaults are the first alpha and are never `latest`.
+# There is no default: both variables are required, so a release never needs a change here.
 #
 # Isolation properties are fixed here, not operator settings: hosted mode, the runsc runtime, no Docker socket, no host mounts,
 # no published executor port, and an executor that has no database credential and shares no network with PostgreSQL. The
@@ -65,7 +65,7 @@ services:
     restart: unless-stopped
   executor:
     <<: *restricted
-    image: ${PAYLOADBAY_EXECUTOR_IMAGE:-ghcr.io/payloadbay/payloadbay-executor:0.1.0-alpha.1}
+    image: ${PAYLOADBAY_EXECUTOR_IMAGE:?Set the published executor image of the same release}
     runtime: runsc
     environment:
       PAYLOADBAY_EXECUTOR_TOKEN: ${PAYLOADBAY_EXECUTOR_TOKEN:?}
@@ -81,7 +81,7 @@ services:
       retries: 30
   payload-bay:
     <<: *restricted
-    image: ${PAYLOADBAY_IMAGE:-ghcr.io/payloadbay/payloadbay:0.1.0-alpha.1}
+    image: ${PAYLOADBAY_IMAGE:?Set the published application image of a release}
     environment: *runtime
     expose: ["3000"]
     networks: [data, scripts]

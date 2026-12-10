@@ -15,6 +15,8 @@
 <p align="center">
   <a href="https://payloadbay.dev">Website</a>
   ·
+  <a href="https://docs.payloadbay.dev">Documentation</a>
+  ·
   <a href="https://github.com/orgs/payloadbay/discussions">Discussions</a>
   ·
   <a href="https://github.com/payloadbay">GitHub organization</a>
@@ -79,17 +81,13 @@ Donations and sponsorship are optional ways to support the project.
 
 ## Project status
 
-Payload Bay has an implemented, unreleased foundation, reviewed in [PR #13](https://github.com/payloadbay/payloadbay/pull/13).
-The dashboard and API support organization/workspace/project setup, passwordless
-sign-in, editable ingress/processing, helpers, middleware, secrets, publication,
-queued HTTP delivery, retries/replay, live inspection and opt-in notifications.
-Self-hosted usage is locally measured without default commercial quotas. A released
-Crane, payments and enterprise activation remain later work.
+Payload Bay is in public alpha. The [releases page](https://github.com/payloadbay/payloadbay/releases) has the current version, its changes and known limitations. APIs, configuration and the database schema can still change between alpha versions, so read the release notes and take a backup before upgrading.
 
-This is not a published operator release. Coordinated release images, clean
-operator installation, upgrade and backup/restore gates remain open. See
-[preflight](specs/001-releasable-alpha/preflight.md) for exact evidence rather than
-treating the product direction above as a list of shipped guarantees.
+- **Self-hosted:** the [self-hosting guide](https://docs.payloadbay.dev/self-hosting) covers installation from the published container images.
+- **Hosted:** [app.payloadbay.dev](https://app.payloadbay.dev) is open by invitation.
+- **Private receivers:** [Crane](https://github.com/payloadbay/crane) delivers to applications without a public address and has its own releases.
+
+Self-hosted usage is measured locally without default commercial quotas. Payments and enterprise activation are later work. The multi-service operator stack (`deploy/compose.yml`) has not been released yet; its open gates are in [release readiness](docs/releases/readiness.md).
 
 ## Development workflow
 
@@ -151,18 +149,17 @@ deploy/                    Self-hosting and deployment material
 scripts/                   Product build and release tooling
 ```
 
-Crane, the future pulling agent, remains a separate repository and release boundary;
-this version does not ship that product or claim tested server compatibility.
+[Crane](https://github.com/payloadbay/crane), the outbound delivery agent, is a separate repository with its own releases. Its README names the Payload Bay version it needs.
 
 ## Related resources
 
+- [Website](https://payloadbay.dev)
+- [Documentation](https://docs.payloadbay.dev)
+- [Crane](https://github.com/payloadbay/crane)
 - [Payload Bay organization](https://github.com/payloadbay)
 - [Payload Bay Discussions](https://github.com/orgs/payloadbay/discussions)
 - [Brand guide](https://github.com/payloadbay/brand/blob/master/BRAND.md)
 - [Organization standards](https://github.com/payloadbay/.github)
-
-Public documentation, website, and Crane repositories will be linked here when
-they are activated.
 
 ## License
 
