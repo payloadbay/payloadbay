@@ -126,6 +126,11 @@ jobs:
           set -euo pipefail
           user=$(docker image inspect --format '{{.Config.User}}' payloadbay-single:ci)
           if [[ "$user" != 'node' ]]; then echo 'The runtime must use the non-root node identity.' >&2; exit 1; fi
+      - name: Verify that no build tools are in the image
+        run: |
+          set -euo pipefail
+          found=$(docker run --rm --network none --entrypoint find payloadbay-single:ci /app /opt/payloadbay -name '*esbuild*' -o -name 'drizzle-kit*')
+          if [[ -n "$found" ]]; then echo "Build tools must not be in the runtime image: $found" >&2; exit 1; fi
       - name: Start the image with a throwaway PostgreSQL
         env:
           COMPOSE_PROJECT_NAME: pab-single-${{ github.run_id }}-${{ github.run_attempt }}
