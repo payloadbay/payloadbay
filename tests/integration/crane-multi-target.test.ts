@@ -5,13 +5,14 @@ import { readFile } from "node:fs/promises";
 import type { Pool, PoolClient } from "pg";
 import { authFixture, fixtureConfig } from "../helpers/auth-fixtures.ts";
 import { seedScope } from "../helpers/domain-fixtures.ts";
+import { withTargetEnv } from "../helpers/target-env.ts";
 import { permissions } from "../../packages/contracts/src/permissions.ts";
 import { craneCredentialTargetsInput } from "../../packages/contracts/src/crane.ts";
 import { craneTargetInput, targetUpdateInput } from "../../packages/contracts/src/forwarding.ts";
 import { openApiDocument } from "../../packages/contracts/src/openapi.ts";
 import { receiveIngress } from "../../packages/domain/src/ingress.ts";
 import { processEventTask } from "../../apps/worker/src/tasks/process-event.ts";
-import { addTarget, createForwardEndpoint, createTargetGroup, listTargetGroups, updateTarget } from "../../packages/domain/src/forwarding.ts";
+import { addTarget, createForwardEndpoint, createTargetGroup, listTargetGroups, probeDueTargets, updateTarget } from "../../packages/domain/src/forwarding.ts";
 import { addCraneCredentialTargets, claimCraneDelivery, completeCraneDelivery, createProjectCraneCredential, createTargetCraneCredential, listProjectCraneCredentials, removeCraneCredentialTarget, revokeProjectCraneCredential, revokeTargetCraneCredential } from "../../packages/domain/src/crane.ts";
 import { openCraneStream } from "../../packages/domain/src/crane-stream.ts";
 
@@ -461,6 +462,34 @@ test("MT11 a binding added or removed while the tunnel is open applies from the 
 		await receive(pool, creem.endpoint.ingressKey);
 		assert.equal((await process(pool, config, creem.endpoint.id)).state, "succeeded");
 		assert.equal(crane.delivered.length, 2, "the remaining target keeps delivering after the other was removed");
+	});
+});
+
+test("MT12 a Crane target takes a private local URL while private targets are not allowed, and an HTTP target does not", async () => {
+	await fixture(async ({ pool, scope }) => {
+		const group = await createTargetGroup(pool, owner, { projectId: scope.project, name: "default-policy" });
+		await withTargetEnv({ PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "", PAYLOADBAY_ALLOWED_TARGET_HOSTS: "" }, async () => {
+			const crane = await addTarget(pool, owner, key, group.id, { kind: "crane", name: "laptop", deliveryUrl: "http://localhost:3000/webhooks" });
+			assert.equal(crane.deliveryUrl, "http://localhost:3000/webhooks");
+			for (const url of ["http://receiver:9000/a", "http://192.168.1.20:8080/hook", "http://127.0.0.1:3000/hook", "http://[::1]:3000/hook", "https://billing.internal/hook"]) {
+				assert.equal((await updateTarget(pool, owner, key, crane.id, { deliveryUrl: url })).deliveryUrl, url);
+			}
+
+			// The Crane never connects to these, so they are refused when saved instead of failing on every delivery.
+			for (const url of ["http://169.254.169.254/latest/meta-data", "http://[fe80::1]/hook", "http://metadata.google.internal/"]) {
+				await rejects(addTarget(pool, owner, key, group.id, { kind: "crane", name: "metadata", deliveryUrl: url }), "invalid_target", 400);
+				await rejects(updateTarget(pool, owner, key, crane.id, { deliveryUrl: url }), "invalid_target", 400);
+			}
+
+			assert.equal(await probeDueTargets(pool, key), 0, "the server never probes a Crane target");
+
+			const web = await addTarget(pool, owner, key, group.id, { name: "web", deliveryUrl: "https://example.test/hook", healthUrl: "https://example.test/health" });
+			for (const url of ["http://localhost:3000/webhooks", "http://receiver:9000/a"]) {
+				await rejects(addTarget(pool, owner, key, group.id, { name: "private", deliveryUrl: url, healthUrl: "https://example.test/health" }), "invalid_target", 400);
+				await rejects(updateTarget(pool, owner, key, web.id, { deliveryUrl: url }), "invalid_target", 400);
+				await rejects(updateTarget(pool, owner, key, web.id, { healthUrl: url }), "invalid_target", 400);
+			}
+		});
 	});
 });
 

@@ -38,7 +38,11 @@ export type CraneTargetInput = CommonTargetInput & { kind: "crane"; deliveryUrl?
 
 export type TargetInput = HttpTargetInput | CraneTargetInput;
 
-function httpUrl(value: string, label: string) {
+/**
+ * A stored target URL. The deployment's address policy covers the URLs this server connects to. A Crane target's local URL is only
+ * reached by the Crane, from its own host, so private addresses are fine there; metadata and reserved ranges stay refused.
+ */
+function httpUrl(value: string, label: "delivery" | "health check" | "local") {
 	let url: URL;
 	try {
 		url = new URL(value);
@@ -48,7 +52,8 @@ function httpUrl(value: string, label: string) {
 
 	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new AppError("invalid_target", 400, `Provide an HTTP or HTTPS ${label} URL without embedded credentials`);
 
-	assertTargetUrl(url, label);
+	if (label === "local") assertTargetUrl(url, label, true);
+	else assertTargetUrl(url, label);
 
 	return url.toString();
 }

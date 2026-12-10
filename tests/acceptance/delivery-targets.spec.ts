@@ -118,6 +118,7 @@ test("DT02 a broadcast group with an HTTP target and a Crane target is created f
 	await expect(crane.getByRole("radio", { name: /^Crane/ })).toBeChecked();
 	await expect(crane.getByLabel("Delivery URL")).toHaveCount(0);
 	await crane.getByLabel("Name", { exact: true }).fill("Laptop");
+	await crane.getByLabel("Local URL").fill("http://localhost:3000/webhooks");
 	await crane.getByRole("button", { name: "Add and get token" }).click();
 
 	const token = page.getByRole("dialog", { name: "Connect Laptop" });
@@ -141,11 +142,24 @@ test("DT02 a broadcast group with an HTTP target and a Crane target is created f
 	expect(rotated).not.toBe(value);
 	await closeToken(page, "Laptop");
 
+	await chooseAction(page, "Laptop", /^Edit target/);
+	const edit = page.getByRole("dialog", { name: "Edit target" });
+	await expect(edit.getByLabel("Local URL")).toHaveValue("http://localhost:3000/webhooks");
+	await edit.getByLabel("Local URL").fill("http://receiver:9000/a");
+	await edit.getByRole("button", { name: "Save target" }).click();
+	await expect(edit).toHaveCount(0);
+
 	const groups = await (await page.request.get("/api/v1/projects/" + projectId + "/target-groups")).json();
 	expect(groups[0].mode).toBe("broadcast");
-	expect(groups[0].targets.map((item: { name: string; kind: string; hasDeliveryHeaders: boolean }) => [item.name, item.kind, item.hasDeliveryHeaders])).toEqual([
-		["Web app", "http", true],
-		["Laptop", "crane", false],
+	expect(groups[0].targets).toHaveLength(2);
+	expect(groups[0].targets).toMatchObject([
+		{ name: "Web app", kind: "http", hasDeliveryHeaders: true },
+		{
+			name: "Laptop",
+			kind: "crane",
+			deliveryUrl: "http://receiver:9000/a",
+			hasDeliveryHeaders: false,
+		},
 	]);
 });
 
