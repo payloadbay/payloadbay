@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 
 interface Step {
 	uses?: string;
@@ -414,6 +416,49 @@ test("SI17 the application image bundles the committed migrations and its entryp
 	assert.ok(migrate > 0 && servers > 0 && migrate < entry.indexOf("spawn(process.execPath, [entry.file]"), "migrations run before the servers are spawned");
 	assert.match(entry, /--directory", "\/opt\/payloadbay\/migrations"/);
 	assert.match(entry, /if \(migrated !== 0\) \{[\s\S]*process\.exit\(migrated\)/);
+});
+
+test("SI24 the image keeps exactly the packages the worker and migrator bundles leave external", () => {
+	const dockerfile = readFileSync("deploy/Dockerfile.single", "utf8");
+	const external = new Set([...dockerfile.matchAll(/--external=(\S+)/g)].map((match) => match[1]));
+	const kept = dockerfile.match(/^RUN bun \/keep-runtime-modules\.mjs \/source apps\/worker (.+)$/m)?.[1].split(" ");
+	assert.deepEqual(kept?.sort(), [...external].sort());
+	assert.match(build.steps.map((step) => step.run ?? "").join("\n"), /Build tools must not be in the runtime image/);
+});
+
+test("SI25 trimming keeps transitive packages, removes the rest and fails on a missing runtime package", () => {
+	const root = mkdtempSync(join(tmpdir(), "pab-modules-"));
+	try {
+		const store = join(root, "node_modules/.bun");
+		const direct = join(root, "apps/worker/node_modules");
+		mkdirSync(direct, { recursive: true });
+		for (const name of ["pg", "@scope/types", "pg-pool", "esbuild"]) mkdirSync(join(store, name.replace("/", "+"), "node_modules", name), { recursive: true });
+
+		const link = (from: string, name: string, at: string) => {
+			mkdirSync(dirname(join(at, from)), { recursive: true });
+			symlinkSync(join(store, name.replace("/", "+"), "node_modules", name), join(at, from));
+		};
+
+		link("pg", "pg", direct);
+		link("esbuild", "esbuild", direct);
+		link("pg-pool", "pg-pool", join(store, "pg/node_modules"));
+		link("@scope/types", "@scope/types", join(store, "pg-pool/node_modules"));
+		// A cycle, as pg-pool and pg have in reality, must not loop forever.
+		link("pg", "pg", join(store, "pg-pool/node_modules"));
+
+		const run = (...packages: string[]) => spawnSync("bun", ["deploy/single/keep-runtime-modules.mjs", root, "apps/worker", ...packages], { encoding: "utf8" });
+
+		const missing = run("pg", "nodemailer");
+		assert.notEqual(missing.status, 0);
+		assert.match(missing.stderr, /not installed/);
+		assert.equal(readdirSync(store).length, 4, "a failed run removes nothing");
+		const trimmed = run("pg");
+		assert.equal(trimmed.status, 0, trimmed.stderr);
+		assert.deepEqual(readdirSync(store).sort(), ["@scope+types", "pg", "pg-pool"]);
+		assert.deepEqual(readdirSync(direct), ["pg"]);
+	} finally {
+		rmSync(root, { recursive: true, force: true });
+	}
 });
 
 test("SI18 the entrypoint exits non-zero without starting a server when the migrations cannot run", () => {
