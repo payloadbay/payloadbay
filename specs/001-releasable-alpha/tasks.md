@@ -227,9 +227,9 @@ actual editor is `components/code-editor.tsx`, scoped code is under
 
 ### Whole-worker/executor recovery
 
-- [ ] T067 [US5] Red: Extend tests/integration/recovery.test.ts with whole-container death, pre-domain-claim crash, concurrent sweepers, DB partition, suspended live worker, stale reconnect and HTTP/local-commit-loss scenarios; trace US5.1–2/4/FR008/009/016. Behavior markers: [U134] [U135] [U136] [U137] [U138] [U139].
-- [ ] T068 [US5] Green: Complete apps/worker/src/supervisor.ts and packages/domain/src/recovery.ts using foundation fences; fresh dispatch on expired running/offer lease, exclude paused scopes, supported cleanup APIs only, trusted OTP jobs equivalent expiry-aware generation recovery. (after T067). Behavior markers: [U134] [U135] [U136] [U137] [U138] [U139].
-- [ ] T069 [US5] Refactor/verify: Prove orphan work claimable≤60s after replacement services healthy in tests/integration/recovery.test.ts; successful managed effects reused, uncertain effects may duplicate; never unlock suspected-live workers or promise JS instruction continuation. (after T068). Behavior markers: [U134] [U135] [U136] [U137] [U138] [U139].
+- [x] T067 [US5] Red: Extend tests/integration/recovery.test.ts with whole-container death, pre-domain-claim crash, concurrent sweepers, DB partition, suspended live worker, stale reconnect and HTTP/local-commit-loss scenarios; trace US5.1–2/4/FR008/009/016. Behavior markers: [U134] [U135] [U136] [U137] [U138] [U139].
+- [x] T068 [US5] Green: Complete apps/worker/src/supervisor.ts and packages/domain/src/recovery.ts using foundation fences; fresh dispatch on expired running/offer lease, exclude paused scopes, supported cleanup APIs only, trusted OTP jobs equivalent expiry-aware generation recovery. (after T067). Behavior markers: [U134] [U135] [U136] [U137] [U138] [U139].
+- [x] T069 [US5] Refactor/verify: Prove orphan work claimable≤60s after replacement services healthy in tests/integration/recovery.test.ts; successful managed effects reused, uncertain effects may duplicate; never unlock suspected-live workers or promise JS instruction continuation. (after T068). Behavior markers: [U134] [U135] [U136] [U137] [U138] [U139].
 
 ### Pause, retries, replay and retention
 
@@ -459,6 +459,11 @@ do not establish it. Retain the independent alpha release gates.
 - [x] R08 Audit bounded create/edit/confirmation overlays: centered desktop dialogs,
   deliberate mobile presentation, viewport-bound scrolling and reachable actions.
   Newly delivered clarification 2026-10-17; verify real desktop/mobile geometry.
+
+Crash recovery checkpoint: T067–T069 are verified by `tests/integration/worker-crash.test.ts` (U134–U139), which runs the
+real worker entrypoint as separate processes: SIGKILL during a delivery and before the execution claim, a suspended worker,
+a worker cut off from PostgreSQL, and a queue notification that never arrives. The tests were written after the recovery
+code, so there is no historical Red; U136 was checked by removing the authority check, which makes it fail.
 
 Job administration checkpoint: U159/U160 now verified through the instance-protected
 `GET /api/v1/jobs` and `/admin/jobs` screen, with real scoped metadata and queue-age
