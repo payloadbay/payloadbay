@@ -87,7 +87,7 @@ Payload Bay is in public alpha. The [releases page](https://github.com/payloadba
 - **Hosted:** [app.payloadbay.dev](https://app.payloadbay.dev) is open by invitation.
 - **Private receivers:** [Crane](https://github.com/payloadbay/crane) delivers to applications without a public address and has its own releases.
 
-Self-hosted usage is measured locally without default commercial quotas. Payments and enterprise activation are later work. The multi-service operator stack (`deploy/compose.yml`) has not been released yet; its open gates are in [release readiness](docs/releases/readiness.md).
+Self-hosted usage is measured locally without default commercial quotas. Payments and enterprise activation are later work.
 
 ## Development workflow
 
@@ -106,9 +106,7 @@ Use [development bootstrap](docs/deployment/bootstrap.md) for prerequisites and
 isolated test owners. `bun run web:dev` starts the web development server;
 `bun run test:file <registered-file>` and `bun run test:affected <changed-path>`
 provide scoped feedback. Static checks are `bun run typecheck`, `bun run lint`
-and `bun run format:check`. The verified full CI/coverage checkpoint and remaining
-publication gates are recorded in [release readiness](docs/releases/readiness.md).
-Passing scoped tests alone is not coverage certification. No Supabase tooling is needed.
+and `bun run format:check`. Passing scoped tests alone is not coverage certification. No Supabase tooling is needed.
 
 Published Docker images are the intended operator interface. Source-built
 [Coolify previews](docs/internal/coolify-previews.md) already exercise the app, worker,

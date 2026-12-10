@@ -25,9 +25,9 @@ process (a V8 isolate runtime). Layers, from the inside out:
 | Isolate and no ambient network | `apps/executor/src/workerd-config.ts`, `supervisor.ts` | `globalOutbound` is `deny`. The only way out is a loopback bridge run by the supervisor. Direct `fetch` is refused outside the notification stage; notification fetches pin DNS and block private, link-local and special addresses |
 | Per-execution limits | `supervisor.ts` | Deadline (100 ms to 60 s), memory watchdog (256 MiB default), request, response, log and result byte limits, fetch quota, concurrency of 2 for ingress and for processing |
 | Non-root user | `deploy/Dockerfile.executor` | Runs as `node` |
-| Container hardening | `x-restricted` in `deploy/compose.yml` | Read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`, 128 MiB tmpfs, `pids_limit: 128`, `mem_limit: 1g`. Docker's default seccomp and AppArmor profiles apply; no custom profile is shipped |
-| No secrets or mounts | `compose.yml` | No host mounts and no Docker socket. The executor holds only its own bearer token; the broker token is supplied per request |
-| Service boundary | `compose.yml` | Separate service, not published on a host port. It shares the default Compose network with `postgres` and `worker` (no dedicated network is defined), so database access is gated by credentials, not by the network |
+| Container hardening | `x-restricted` in `deploy/compose.scripts.image.yml` and `deploy/compose.hosted.image.yml` | Read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`, 128 MiB tmpfs, `pids_limit: 256`, `mem_limit: 1g`. Docker's default seccomp and AppArmor profiles apply; no custom profile is shipped |
+| No secrets or mounts | The same files | No host mounts and no Docker socket. The executor holds only its own bearer token; the broker token is supplied per request |
+| Service boundary | The same files | Separate service, not published on a host port. It shares a network only with `payload-bay` and has no route to PostgreSQL |
 
 The container runtime (`runc` unless changed) is the last layer. With `runc`, a V8
 or `workerd` escape reaches the host kernel through the syscall interface. gVisor
@@ -155,6 +155,31 @@ instance. Real behavior under gVisor (the `workerd` run, resource limits,
 performance) is verified only by running the stack on a host with `runsc`; the
 repository's automated tests run under ordinary Docker.
 
+## Self-hosted stack with scripts (published images)
+
+`deploy/compose.scripts.image.yml` runs the application, the script executor and
+PostgreSQL from released images on ordinary Docker. The host needs nothing besides
+Docker. Set the two image variables to the same release, together with the secrets used
+by the single-container stack plus `PAYLOADBAY_EXECUTOR_TOKEN` and
+`PAYLOADBAY_BROKER_SECRET` (`openssl rand -hex 24`):
+
+```sh
+PAYLOADBAY_IMAGE=ghcr.io/payloadbay/payloadbay:<version>@sha256:<digest> \
+PAYLOADBAY_EXECUTOR_IMAGE=ghcr.io/payloadbay/payloadbay-executor:<version>@sha256:<digest> \
+docker compose --env-file /secure/payloadbay.env -f deploy/compose.scripts.image.yml up -d
+```
+
+Instance administrators see a warning notice that scripts use ordinary Docker. It can be
+dismissed and blocks nothing. Run only scripts of people you trust in this setup.
+
+gVisor is optional here. To use it, [install it on the host](#installing-gvisor-on-a-docker-host),
+set `PAYLOADBAY_EXECUTOR_RUNTIME=runsc` and run the command again. If Docker does not know
+`runsc`, the executor is not created.
+
+The file always runs in self-hosted mode. The containers, networks and restrictions are
+otherwise the same as in the hosted stack below. For a service with customers you do not
+know, use the hosted stack.
+
 ## Hosted stack with gVisor (published images)
 
 `deploy/compose.hosted.image.yml` runs three containers from released images:
@@ -231,18 +256,14 @@ What the shipped Compose files do:
   single-container instance therefore runs no user scripts: forwarding endpoints
   work and scripted endpoints return `executor_disabled`. That is safe, and the
   containment advice does not apply.
-- `deploy/compose.yml`, and the source-build `deploy/compose.preview.yml`, run the
-  executor as its own service whose `runtime:` comes from
-  `PAYLOADBAY_EXECUTOR_RUNTIME`. This is the only supported place for hardened
-  isolation, and a hosted instance that offers scripts must use it.
+- `deploy/compose.preview.yml` builds disposable previews from source and takes the
+  executor's `runtime:` from `PAYLOADBAY_EXECUTOR_RUNTIME`. It is not for installations.
 
 Realistic options for a Coolify-hosted instance that must run customer scripts:
 
 1. **Executor on the same Coolify server.** Install gVisor on that server (above),
-   deploy `deploy/compose.hosted.image.yml` (or, for a full multi-service stack,
-   `deploy/compose.yml`) as a Docker Compose resource, and set
-   `PAYLOADBAY_DEPLOYMENT_MODE=hosted` and `PAYLOADBAY_EXECUTOR_RUNTIME=runsc` on
-   the resource. Coolify runs the stack with that host's Docker, so the `runtime:`
+   deploy `deploy/compose.hosted.image.yml` as a Docker Compose resource. Hosted mode and
+   the `runsc` runtime are fixed in the file. Coolify runs the stack with that host's Docker, so the `runtime:`
    key applies to the executor container only. Registering the runtime needs only a
    Docker reload; if a restart is needed it restarts everything on that server, so
    schedule it. Confirm on a
@@ -253,7 +274,7 @@ Realistic options for a Coolify-hosted instance that must run customer scripts:
    executor on a separate Docker host that has `runsc`, and point the app and
    worker at it with `EXECUTOR_URL`. The repository does not ship this today. It
    needs (a) a Compose file with only the `executor` service (copy the block from
-   `deploy/compose.yml`) on a TLS-protected port, and (b) the executor reaching the
+   `deploy/compose.hosted.image.yml`) on a TLS-protected port, and (b) the executor reaching the
    worker broker (`PAYLOADBAY_BROKER_URL`) across the network. Both directions use
    bearer tokens, but the broker is plain HTTP, so use a private network
    (WireGuard or the provider's private network), not the public internet. Set

@@ -10,7 +10,7 @@ Payload Bay keeps domain records, authentication, immutable code/publications an
 Graphile jobs in PostgreSQL. A backup must retain all of these schemas together.
 Backing up event rows alone cannot recover accepted deliveries.
 
-The migration-image and archive tests are registered in
+The archive tests are registered in
 `tests/deployment/migrator.test.ts`. They exercise a real PostgreSQL 17 custom
 archive, including binary request bytes, original publication references, queued
 jobs, encrypted secrets, immutable-code triggers and the restricted retention
@@ -51,8 +51,8 @@ that can broaden SECURITY DEFINER authority or remove access restrictions.
 2. Provision a separate empty PostgreSQL 17 target with the matching roles.
 3. Restore the archive using `pg_restore --dbname <target> --exit-on-error
    --single-transaction`, retaining object ownership and ACLs.
-4. Restore the matching encryption/configuration secrets and coordinated app,
-   worker and executor versions. Check migration history and readiness before
+4. Restore the matching encryption/configuration secrets and the matching application
+   and executor versions. Check migration history and readiness before
    reopening ingress or allowing workers to claim pending jobs.
 5. Inspect a queued event, its pinned publication and encrypted credentials, then
    verify controlled delivery before switching traffic.

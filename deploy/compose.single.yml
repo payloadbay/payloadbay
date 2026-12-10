@@ -26,7 +26,7 @@ x-runtime: &runtime
   PAYLOADBAY_EXECUTOR: disabled
   # Only for a database that an earlier build initialized without migration history; see docs/deployment/upgrades.md.
   PAYLOADBAY_MIGRATION_BASELINE: ${PAYLOADBAY_MIGRATION_BASELINE:-}
-  # Operator stack defaults to self-hosted (the instance owner manages every organization). Set hosted for a multi-customer service.
+  # Defaults to self-hosted (the instance owner manages every organization). Set hosted for a multi-customer service.
   PAYLOADBAY_DEPLOYMENT_MODE: ${PAYLOADBAY_DEPLOYMENT_MODE:-self-hosted}
   # Destinations and targets on private-network addresses are refused unless this is true. Link-local and metadata addresses are always refused.
   PAYLOADBAY_ALLOW_PRIVATE_TARGETS: ${PAYLOADBAY_ALLOW_PRIVATE_TARGETS:-}

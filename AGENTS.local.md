@@ -5,10 +5,10 @@ Core product guidance.
 
 ## Current repository state
 
-Payload Bay is implemented but has not been released. The README distinguishes
+Payload Bay is in public alpha. The README distinguishes
 product direction from current behavior; use the preflight and test ledger for
-verified evidence. Published operator installation, upgrade/restore and complete
-coverage remain independent release gates.
+verified evidence. Complete coverage remains an independent
+release gate.
 
 Use the current code, the scoped GitHub issue when one exists, and relevant
 repository documentation as the source of truth for the task at hand. Do not

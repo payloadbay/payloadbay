@@ -2,8 +2,8 @@
 
 This checklist is for operators who expose a Payload Bay instance on the
 internet and want sign-up limited to people they invite. It builds on the
-[single-container deployment](single-container.md) or the full
-[operator installation](README.md). Nothing here needs a licence or a cloud
+[single-container deployment](single-container.md) or the
+[hosted stack with gVisor](executor.md#hosted-stack-with-gvisor-published-images). Nothing here needs a licence or a cloud
 account.
 
 ## Before you start
@@ -57,8 +57,8 @@ way when someone leaves.
   [backup](backup.md). Store the encryption key with the backups: stored target
   headers and secrets cannot be read without it.
 - **Upgrades.** Take a backup first, then follow
-  [upgrading an existing installation](upgrades.md). The one-shot `schema` service
-  applies the reviewed release migrations before the application starts.
+  [upgrading an existing installation](upgrades.md). The application container applies the
+  reviewed release migrations before it starts serving.
 - **Updates to secrets.** Rotating `PAYLOADBAY_ENCRYPTION_KEY` makes stored
   header values unreadable. Re-enter them afterwards.
 - **Scripted endpoints** need the executor and are not part of the single

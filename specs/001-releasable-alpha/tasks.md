@@ -473,3 +473,8 @@ T076 historical Red sequencing and T078 combined verification remain open until
 the remaining original acceptance evidence is reconciled; no retroactive Red is
 invented. Latest local complete backend272/browser57and retention13checks are
 recorded in the cycle log. Published release gates remain separate.
+
+Deployment decision (2026-12-10, maintainer): the multi-service operator stack (`deploy/compose.yml` with separate app,
+worker and migrator images, the release-candidate workflow and its acceptance runner) was removed before it was ever
+released. Installations use the single container, the self-hosted stack with scripts (ordinary Docker, gVisor optional) or the
+hosted stack with gVisor. Tasks that name those files describe the earlier plan.

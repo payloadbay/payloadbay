@@ -5,9 +5,7 @@
 publishes it to the public GitHub Container Registry when a GitHub Release is
 published. There is no separate migrator image. The same workflow also publishes the
 script executor image (`deploy/Dockerfile.executor`, target `runner`) at the same
-version, which the [hosted stack](../deployment/executor.md#hosted-stack-with-gvisor-published-images)
-runs under gVisor. It is separate from the [release-candidate workflow](policy.md) and
-does not change its gates.
+version, which the [stacks with scripts](../deployment/executor.md#self-hosted-stack-with-scripts-published-images) use. The [release policy](policy.md) describes what a release promises.
 
 ## Naming
 
@@ -60,7 +58,8 @@ release or a manual run, with no emulation). Each run:
    it builds the executor image the same way and runs
    `scripts/release/smoke-executor.sh` against it under ordinary Docker: the executor
    must start in self-hosted mode, and in hosted mode it must refuse to start on
-   `runc` and when `runsc` is configured but gVisor is not observed;
+   `runc` and when `runsc` is configured but gVisor is not observed. It then starts
+   `deploy/compose.scripts.image.yml` with both images and waits until all services are healthy;
 2. starts it with `deploy/compose.single.yml` and a throwaway PostgreSQL with
    generated secrets, and waits for the container to report healthy;
 3. runs `scripts/release/smoke-single.sh`, which requires the setup page to
