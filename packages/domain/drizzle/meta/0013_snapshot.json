@@ -1,0 +1,6284 @@
+{
+  "id": "182b26fc-6150-46b9-a50e-55f60298fcf6",
+  "prevId": "bd531030-e25c-413c-aee0-bec5f985e0c8",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "payloadbay.admission": {
+      "name": "admission",
+      "schema": "payloadbay",
+      "columns": {
+        "installation_id": {
+          "name": "installation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "active": {
+          "name": "active",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "admission_installation_id_installation_id_fk": {
+          "name": "admission_installation_id_installation_id_fk",
+          "tableFrom": "admission",
+          "tableTo": "installation",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "installation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "admission_installation_id_user_id_pk": {
+          "name": "admission_installation_id_user_id_pk",
+          "columns": [
+            "installation_id",
+            "user_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.admission_window_counter": {
+      "name": "admission_window_counter",
+      "schema": "payloadbay",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "window_start": {
+          "name": "window_start",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "window_end": {
+          "name": "window_end",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quantity": {
+          "name": "quantity",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "admission_window_counter_organization_id_organization_id_fk": {
+          "name": "admission_window_counter_organization_id_organization_id_fk",
+          "tableFrom": "admission_window_counter",
+          "tableTo": "organization",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "admission_window_counter_organization_id_window_start_window_end_pk": {
+          "name": "admission_window_counter_organization_id_window_start_window_end_pk",
+          "columns": [
+            "organization_id",
+            "window_start",
+            "window_end"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "admission_window_range": {
+          "name": "admission_window_range",
+          "value": "\"payloadbay\".\"admission_window_counter\".\"window_start\" < \"payloadbay\".\"admission_window_counter\".\"window_end\""
+        },
+        "admission_window_nonnegative": {
+          "name": "admission_window_nonnegative",
+          "value": "\"payloadbay\".\"admission_window_counter\".\"quantity\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.api_token": {
+      "name": "api_token",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_type": {
+          "name": "scope_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_id": {
+          "name": "scope_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "permissions": {
+          "name": "permissions",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "workspace_ids": {
+          "name": "workspace_ids",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "personal": {
+          "name": "personal",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "hash": {
+          "name": "hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "api_token_hash": {
+          "name": "api_token_hash",
+          "nullsNotDistinct": false,
+          "columns": [
+            "hash"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.audit": {
+      "name": "audit",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_type": {
+          "name": "scope_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_id": {
+          "name": "scope_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "operation": {
+          "name": "operation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "resource_id": {
+          "name": "resource_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "redacted_diff": {
+          "name": "redacted_diff",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.auth_request_window": {
+      "name": "auth_request_window",
+      "schema": "payloadbay",
+      "columns": {
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "window_started_at": {
+          "name": "window_started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "count": {
+          "name": "count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "auth_request_window_expiry": {
+          "name": "auth_request_window_expiry",
+          "columns": [
+            {
+              "expression": "window_started_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "auth_request_window_count": {
+          "name": "auth_request_window_count",
+          "value": "\"payloadbay\".\"auth_request_window\".\"count\">=0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.change_record": {
+      "name": "change_record",
+      "schema": "payloadbay",
+      "columns": {
+        "cursor": {
+          "name": "cursor",
+          "type": "bigint",
+          "primaryKey": true,
+          "notNull": true,
+          "identity": {
+            "type": "always",
+            "name": "change_record_cursor_seq",
+            "schema": "payloadbay",
+            "increment": "1",
+            "startWith": "1",
+            "minValue": "1",
+            "maxValue": "9223372036854775807",
+            "cache": "1",
+            "cycle": false
+          }
+        },
+        "scope_type": {
+          "name": "scope_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_id": {
+          "name": "scope_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "resource_id": {
+          "name": "resource_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "metadata": {
+          "name": "metadata",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.runner_credential": {
+      "name": "runner_credential",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "destination_id": {
+          "name": "destination_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "target_id": {
+          "name": "target_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "token_digest": {
+          "name": "token_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "parent_token": {
+          "name": "parent_token",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "runner_credential_project": {
+          "name": "runner_credential_project",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "runner_credential_destination_id_destination_id_fk": {
+          "name": "runner_credential_destination_id_destination_id_fk",
+          "tableFrom": "runner_credential",
+          "tableTo": "destination",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "destination_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "runner_credential_target_id_target_id_fk": {
+          "name": "runner_credential_target_id_target_id_fk",
+          "tableFrom": "runner_credential",
+          "tableTo": "target",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "target_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "runner_credential_project_id_project_id_fk": {
+          "name": "runner_credential_project_id_project_id_fk",
+          "tableFrom": "runner_credential",
+          "tableTo": "project",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "runner_credential_token_digest_unique": {
+          "name": "runner_credential_token_digest_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token_digest"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "runner_credential_scope": {
+          "name": "runner_credential_scope",
+          "value": "num_nonnulls(\"payloadbay\".\"runner_credential\".\"destination_id\",COALESCE(\"payloadbay\".\"runner_credential\".\"target_id\",\"payloadbay\".\"runner_credential\".\"project_id\"))=1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.runner_credential_target": {
+      "name": "runner_credential_target",
+      "schema": "payloadbay",
+      "columns": {
+        "credential_id": {
+          "name": "credential_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_id": {
+          "name": "target_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "runner_credential_target_credential_id_runner_credential_id_fk": {
+          "name": "runner_credential_target_credential_id_runner_credential_id_fk",
+          "tableFrom": "runner_credential_target",
+          "tableTo": "runner_credential",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "credential_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "runner_credential_target_target_id_target_id_fk": {
+          "name": "runner_credential_target_target_id_target_id_fk",
+          "tableFrom": "runner_credential_target",
+          "tableTo": "target",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "target_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "runner_credential_target_project_id_project_id_fk": {
+          "name": "runner_credential_target_project_id_project_id_fk",
+          "tableFrom": "runner_credential_target",
+          "tableTo": "project",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "runner_credential_target_credential_id_target_id_pk": {
+          "name": "runner_credential_target_credential_id_target_id_pk",
+          "columns": [
+            "credential_id",
+            "target_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "runner_credential_target_once": {
+          "name": "runner_credential_target_once",
+          "nullsNotDistinct": false,
+          "columns": [
+            "target_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.runner_delivery": {
+      "name": "runner_delivery",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "destination_id": {
+          "name": "destination_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "target_id": {
+          "name": "target_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "payload": {
+          "name": "payload",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "pickup_until": {
+          "name": "pickup_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lease_digest": {
+          "name": "lease_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "result": {
+          "name": "result",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "runner_delivery_destination": {
+          "name": "runner_delivery_destination",
+          "columns": [
+            {
+              "expression": "destination_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "runner_delivery_target": {
+          "name": "runner_delivery_target",
+          "columns": [
+            {
+              "expression": "target_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "runner_delivery_expiry": {
+          "name": "runner_delivery_expiry",
+          "columns": [
+            {
+              "expression": "expires_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"payloadbay\".\"runner_delivery\".\"payload\" IS NOT NULL OR \"payloadbay\".\"runner_delivery\".\"result\" IS NOT NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "runner_delivery_id_delivery_attempt_id_fk": {
+          "name": "runner_delivery_id_delivery_attempt_id_fk",
+          "tableFrom": "runner_delivery",
+          "tableTo": "delivery_attempt",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "runner_delivery_destination_id_destination_id_fk": {
+          "name": "runner_delivery_destination_id_destination_id_fk",
+          "tableFrom": "runner_delivery",
+          "tableTo": "destination",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "destination_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "runner_delivery_target_id_target_id_fk": {
+          "name": "runner_delivery_target_id_target_id_fk",
+          "tableFrom": "runner_delivery",
+          "tableTo": "target",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "target_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "runner_delivery_scope": {
+          "name": "runner_delivery_scope",
+          "value": "num_nonnulls(\"payloadbay\".\"runner_delivery\".\"destination_id\",\"payloadbay\".\"runner_delivery\".\"target_id\")=1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.customer_onboarding": {
+      "name": "customer_onboarding",
+      "schema": "payloadbay",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "customer_onboarding_organization_id_organization_id_fk": {
+          "name": "customer_onboarding_organization_id_organization_id_fk",
+          "tableFrom": "customer_onboarding",
+          "tableTo": "organization",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "customer_onboarding_workspace_id_workspace_id_fk": {
+          "name": "customer_onboarding_workspace_id_workspace_id_fk",
+          "tableFrom": "customer_onboarding",
+          "tableTo": "workspace",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.delivery_attempt": {
+      "name": "delivery_attempt",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "execution_id": {
+          "name": "execution_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "operation_id": {
+          "name": "operation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "execution_attempt": {
+          "name": "execution_attempt",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "capacity_key": {
+          "name": "capacity_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "ended_at": {
+          "name": "ended_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status_code": {
+          "name": "status_code",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "network_error": {
+          "name": "network_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "response_digest": {
+          "name": "response_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "response_body": {
+          "name": "response_body",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "duration_ms": {
+          "name": "duration_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "target_id": {
+          "name": "target_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "target_name": {
+          "name": "target_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "target_kind": {
+          "name": "target_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "delivery_execution_history": {
+          "name": "delivery_execution_history",
+          "columns": [
+            {
+              "expression": "execution_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "started_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "delivery_live_capacity": {
+          "name": "delivery_live_capacity",
+          "columns": [
+            {
+              "expression": "capacity_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"payloadbay\".\"delivery_attempt\".\"ended_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "delivery_operation": {
+          "name": "delivery_operation",
+          "tableFrom": "delivery_attempt",
+          "tableTo": "managed_operation",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "execution_id",
+            "operation_id"
+          ],
+          "columnsTo": [
+            "execution_id",
+            "operation_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.destination": {
+      "name": "destination",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "is_default": {
+          "name": "is_default",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "http_config": {
+          "name": "http_config",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "secret_refs": {
+          "name": "secret_refs",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "concurrency": {
+          "name": "concurrency",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 4
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {
+        "destination_one_default": {
+          "name": "destination_one_default",
+          "columns": [
+            {
+              "expression": "project_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"payloadbay\".\"destination\".\"is_default\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "destination_project_id_project_id_fk": {
+          "name": "destination_project_id_project_id_fk",
+          "tableFrom": "destination",
+          "tableTo": "project",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "destination_project_name": {
+          "name": "destination_project_name",
+          "nullsNotDistinct": false,
+          "columns": [
+            "project_id",
+            "name"
+          ]
+        },
+        "destination_id_project": {
+          "name": "destination_id_project",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "project_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "destination_concurrency": {
+          "name": "destination_concurrency",
+          "value": "\"payloadbay\".\"destination\".\"concurrency\" BETWEEN 1 AND 64"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.dispatch": {
+      "name": "dispatch",
+      "schema": "payloadbay",
+      "columns": {
+        "execution_id": {
+          "name": "execution_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "endpoint_id": {
+          "name": "endpoint_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "graphile_job_id": {
+          "name": "graphile_job_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "job_key": {
+          "name": "job_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scheduled_at": {
+          "name": "scheduled_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "claim_deadline_at": {
+          "name": "claim_deadline_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "dispatch_execution_endpoint": {
+          "name": "dispatch_execution_endpoint",
+          "tableFrom": "dispatch",
+          "tableTo": "execution",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "execution_id",
+            "endpoint_id"
+          ],
+          "columnsTo": [
+            "id",
+            "endpoint_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "dispatch_execution_id_generation_pk": {
+          "name": "dispatch_execution_id_generation_pk",
+          "columns": [
+            "execution_id",
+            "generation"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "dispatch_job_key": {
+          "name": "dispatch_job_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "job_key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "dispatch_generation": {
+          "name": "dispatch_generation",
+          "value": "\"payloadbay\".\"dispatch\".\"generation\">0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.draft": {
+      "name": "draft",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "endpoint_id": {
+          "name": "endpoint_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stage": {
+          "name": "stage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body": {
+          "name": "body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "shared_bindings": {
+          "name": "shared_bindings",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "secret_bindings": {
+          "name": "secret_bindings",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "draft_endpoint_id_endpoint_id_fk": {
+          "name": "draft_endpoint_id_endpoint_id_fk",
+          "tableFrom": "draft",
+          "tableTo": "endpoint",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "endpoint_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "draft_endpoint_stage": {
+          "name": "draft_endpoint_stage",
+          "nullsNotDistinct": false,
+          "columns": [
+            "endpoint_id",
+            "stage"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "draft_stage": {
+          "name": "draft_stage",
+          "value": "\"payloadbay\".\"draft\".\"stage\" IN ('ingress','processing')"
+        },
+        "draft_secret_bindings_object": {
+          "name": "draft_secret_bindings_object",
+          "value": "jsonb_typeof(\"payloadbay\".\"draft\".\"secret_bindings\")='object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.email_settings": {
+      "name": "email_settings",
+      "schema": "payloadbay",
+      "columns": {
+        "installation_id": {
+          "name": "installation_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "channel_id": {
+          "name": "channel_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "branding": {
+          "name": "branding",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "email_settings_installation_id_installation_id_fk": {
+          "name": "email_settings_installation_id_installation_id_fk",
+          "tableFrom": "email_settings",
+          "tableTo": "installation",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "installation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "email_settings_channel_id_notification_channel_id_fk": {
+          "name": "email_settings_channel_id_notification_channel_id_fk",
+          "tableFrom": "email_settings",
+          "tableTo": "notification_channel",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "channel_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.endpoint": {
+      "name": "endpoint",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ingress_key": {
+          "name": "ingress_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "active_publication_id": {
+          "name": "active_publication_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "paused": {
+          "name": "paused",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "priority": {
+          "name": "priority",
+          "type": "smallint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "config_version": {
+          "name": "config_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "deployment_mode": {
+          "name": "deployment_mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'self_hosted'"
+        },
+        "forward_group_id": {
+          "name": "forward_group_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "delivery_ttl_seconds": {
+          "name": "delivery_ttl_seconds",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "endpoint_project_id_project_id_fk": {
+          "name": "endpoint_project_id_project_id_fk",
+          "tableFrom": "endpoint",
+          "tableTo": "project",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "endpoint_forward_group_id_target_group_id_fk": {
+          "name": "endpoint_forward_group_id_target_group_id_fk",
+          "tableFrom": "endpoint",
+          "tableTo": "target_group",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "forward_group_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "endpoint_active_publication": {
+          "name": "endpoint_active_publication",
+          "tableFrom": "endpoint",
+          "tableTo": "publication",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "active_publication_id",
+            "id"
+          ],
+          "columnsTo": [
+            "id",
+            "endpoint_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "endpoint_ingress_key": {
+          "name": "endpoint_ingress_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "ingress_key"
+          ]
+        },
+        "endpoint_project_slug": {
+          "name": "endpoint_project_slug",
+          "nullsNotDistinct": false,
+          "columns": [
+            "project_id",
+            "slug"
+          ]
+        },
+        "endpoint_id_project": {
+          "name": "endpoint_id_project",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "project_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "endpoint_delivery_ttl": {
+          "name": "endpoint_delivery_ttl",
+          "value": "\"payloadbay\".\"endpoint\".\"delivery_ttl_seconds\" BETWEEN 1 AND 2592000"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.event": {
+      "name": "event",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "endpoint_id": {
+          "name": "endpoint_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "publication_id": {
+          "name": "publication_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "received_at": {
+          "name": "received_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "original_body": {
+          "name": "original_body",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ingress_outcome": {
+          "name": "ingress_outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'accept'"
+        },
+        "request_method": {
+          "name": "request_method",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'POST'"
+        },
+        "response_status": {
+          "name": "response_status",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "headers": {
+          "name": "headers",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "content_type": {
+          "name": "content_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "accepted_body": {
+          "name": "accepted_body",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "metadata": {
+          "name": "metadata",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "routing_decision": {
+          "name": "routing_decision",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "derived_from_event_id": {
+          "name": "derived_from_event_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "event_endpoint_time": {
+          "name": "event_endpoint_time",
+          "columns": [
+            {
+              "expression": "endpoint_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "received_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "event_global_history": {
+          "name": "event_global_history",
+          "columns": [
+            {
+              "expression": "received_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "event_derived_parent": {
+          "name": "event_derived_parent",
+          "columns": [
+            {
+              "expression": "derived_from_event_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "event_endpoint_id_endpoint_id_fk": {
+          "name": "event_endpoint_id_endpoint_id_fk",
+          "tableFrom": "event",
+          "tableTo": "endpoint",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "endpoint_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "event_derived_from_event_id_event_id_fk": {
+          "name": "event_derived_from_event_id_event_id_fk",
+          "tableFrom": "event",
+          "tableTo": "event",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "derived_from_event_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "event_publication_endpoint": {
+          "name": "event_publication_endpoint",
+          "tableFrom": "event",
+          "tableTo": "publication",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "publication_id",
+            "endpoint_id"
+          ],
+          "columnsTo": [
+            "id",
+            "endpoint_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "event_id_endpoint": {
+          "name": "event_id_endpoint",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "endpoint_id"
+          ]
+        },
+        "event_id_publication": {
+          "name": "event_id_publication",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "publication_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "event_ingress_outcome": {
+          "name": "event_ingress_outcome",
+          "value": "\"payloadbay\".\"event\".\"ingress_outcome\" IN ('accept','reject','respondOnly','error')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.execution": {
+      "name": "execution",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "endpoint_id": {
+          "name": "endpoint_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "publication_id": {
+          "name": "publication_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "replay_of_id": {
+          "name": "replay_of_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'primary'"
+        },
+        "copy_of_id": {
+          "name": "copy_of_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "routing_decision": {
+          "name": "routing_decision",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'queued'"
+        },
+        "attempt_number": {
+          "name": "attempt_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "max_attempts": {
+          "name": "max_attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 5
+        },
+        "dispatch_generation": {
+          "name": "dispatch_generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "due_at": {
+          "name": "due_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "lease_owner": {
+          "name": "lease_owner",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lease_expiry": {
+          "name": "lease_expiry",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "final_result": {
+          "name": "final_result",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "processed_at": {
+          "name": "processed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "processed_body": {
+          "name": "processed_body",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "processed_content_type": {
+          "name": "processed_content_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "execution_recovery": {
+          "name": "execution_recovery",
+          "columns": [
+            {
+              "expression": "state",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "due_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lease_expiry",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "execution_event_history": {
+          "name": "execution_event_history",
+          "columns": [
+            {
+              "expression": "event_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "execution_replay_parent": {
+          "name": "execution_replay_parent",
+          "columns": [
+            {
+              "expression": "replay_of_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "execution_replay_of_id_execution_id_fk": {
+          "name": "execution_replay_of_id_execution_id_fk",
+          "tableFrom": "execution",
+          "tableTo": "execution",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "replay_of_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "execution_event_endpoint": {
+          "name": "execution_event_endpoint",
+          "tableFrom": "execution",
+          "tableTo": "event",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "event_id",
+            "endpoint_id"
+          ],
+          "columnsTo": [
+            "id",
+            "endpoint_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "execution_publication_endpoint": {
+          "name": "execution_publication_endpoint",
+          "tableFrom": "execution",
+          "tableTo": "publication",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "publication_id",
+            "endpoint_id"
+          ],
+          "columnsTo": [
+            "id",
+            "endpoint_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "execution_id_endpoint": {
+          "name": "execution_id_endpoint",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "endpoint_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "execution_role": {
+          "name": "execution_role",
+          "value": "\"payloadbay\".\"execution\".\"role\" IN ('primary','copy')"
+        },
+        "execution_state": {
+          "name": "execution_state",
+          "value": "\"payloadbay\".\"execution\".\"state\" IN ('queued','running','delivering','succeeded','retry_wait','failed_terminal')"
+        },
+        "execution_generation": {
+          "name": "execution_generation",
+          "value": "\"payloadbay\".\"execution\".\"dispatch_generation\">0"
+        },
+        "execution_max_attempts": {
+          "name": "execution_max_attempts",
+          "value": "\"payloadbay\".\"execution\".\"max_attempts\" BETWEEN 1 AND 20"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.execution_target": {
+      "name": "execution_target",
+      "schema": "payloadbay",
+      "columns": {
+        "execution_id": {
+          "name": "execution_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_id": {
+          "name": "target_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_name": {
+          "name": "target_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target_kind": {
+          "name": "target_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "due_at": {
+          "name": "due_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_status": {
+          "name": "last_status",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "final_reason": {
+          "name": "final_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "execution_target_execution_id_execution_id_fk": {
+          "name": "execution_target_execution_id_execution_id_fk",
+          "tableFrom": "execution_target",
+          "tableTo": "execution",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "execution_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "execution_target_execution_id_target_id_pk": {
+          "name": "execution_target_execution_id_target_id_pk",
+          "columns": [
+            "execution_id",
+            "target_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "execution_target_state": {
+          "name": "execution_target_state",
+          "value": "\"payloadbay\".\"execution_target\".\"state\" IN ('pending','retry_wait','delivered','failed')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.grant_record": {
+      "name": "grant_record",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_type": {
+          "name": "scope_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_id": {
+          "name": "scope_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role_preset": {
+          "name": "role_preset",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "permissions": {
+          "name": "permissions",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {
+        "grants_by_scope": {
+          "name": "grants_by_scope",
+          "columns": [
+            {
+              "expression": "scope_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "scope_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "grant_user_scope": {
+          "name": "grant_user_scope",
+          "nullsNotDistinct": false,
+          "columns": [
+            "user_id",
+            "scope_type",
+            "scope_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "grant_scope_type": {
+          "name": "grant_scope_type",
+          "value": "\"payloadbay\".\"grant_record\".\"scope_type\" IN ('instance','organization','workspace','project')"
+        },
+        "grant_role": {
+          "name": "grant_role",
+          "value": "\"payloadbay\".\"grant_record\".\"role_preset\" IN ('owner','admin','operator','viewer','custom')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.ingress_diagnostic_budget": {
+      "name": "ingress_diagnostic_budget",
+      "schema": "payloadbay",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "record_count": {
+          "name": "record_count",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "byte_count": {
+          "name": "byte_count",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "omitted_count": {
+          "name": "omitted_count",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "ingress_diagnostic_budget_organization_id_organization_id_fk": {
+          "name": "ingress_diagnostic_budget_organization_id_organization_id_fk",
+          "tableFrom": "ingress_diagnostic_budget",
+          "tableTo": "organization",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.ingress_policy": {
+      "name": "ingress_policy",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "endpoint_id": {
+          "name": "endpoint_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "encrypted_policy": {
+          "name": "encrypted_policy",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "ingress_policy_organization_id_organization_id_fk": {
+          "name": "ingress_policy_organization_id_organization_id_fk",
+          "tableFrom": "ingress_policy",
+          "tableTo": "organization",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "ingress_policy_workspace_id_workspace_id_fk": {
+          "name": "ingress_policy_workspace_id_workspace_id_fk",
+          "tableFrom": "ingress_policy",
+          "tableTo": "workspace",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "ingress_policy_project_id_project_id_fk": {
+          "name": "ingress_policy_project_id_project_id_fk",
+          "tableFrom": "ingress_policy",
+          "tableTo": "project",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "ingress_policy_endpoint_id_endpoint_id_fk": {
+          "name": "ingress_policy_endpoint_id_endpoint_id_fk",
+          "tableFrom": "ingress_policy",
+          "tableTo": "endpoint",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "endpoint_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "ingress_policy_organization": {
+          "name": "ingress_policy_organization",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id"
+          ]
+        },
+        "ingress_policy_workspace": {
+          "name": "ingress_policy_workspace",
+          "nullsNotDistinct": false,
+          "columns": [
+            "workspace_id"
+          ]
+        },
+        "ingress_policy_project": {
+          "name": "ingress_policy_project",
+          "nullsNotDistinct": false,
+          "columns": [
+            "project_id"
+          ]
+        },
+        "ingress_policy_endpoint": {
+          "name": "ingress_policy_endpoint",
+          "nullsNotDistinct": false,
+          "columns": [
+            "endpoint_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "ingress_policy_one_owner": {
+          "name": "ingress_policy_one_owner",
+          "value": "num_nonnulls(\"payloadbay\".\"ingress_policy\".\"organization_id\",\"payloadbay\".\"ingress_policy\".\"workspace_id\",\"payloadbay\".\"ingress_policy\".\"project_id\",\"payloadbay\".\"ingress_policy\".\"endpoint_id\")=1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.ingress_rate_bucket": {
+      "name": "ingress_rate_bucket",
+      "schema": "payloadbay",
+      "columns": {
+        "policy_id": {
+          "name": "policy_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "rule_id": {
+          "name": "rule_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "counter_key": {
+          "name": "counter_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "endpoint_id": {
+          "name": "endpoint_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "policy_version": {
+          "name": "policy_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "ingress_rate_bucket_policy_id_ingress_policy_id_fk": {
+          "name": "ingress_rate_bucket_policy_id_ingress_policy_id_fk",
+          "tableFrom": "ingress_rate_bucket",
+          "tableTo": "ingress_policy",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "policy_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "ingress_rate_bucket_endpoint_id_endpoint_id_fk": {
+          "name": "ingress_rate_bucket_endpoint_id_endpoint_id_fk",
+          "tableFrom": "ingress_rate_bucket",
+          "tableTo": "endpoint",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "endpoint_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "ingress_rate_bucket_policy_id_rule_id_counter_key_pk": {
+          "name": "ingress_rate_bucket_policy_id_rule_id_counter_key_pk",
+          "columns": [
+            "policy_id",
+            "rule_id",
+            "counter_key"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.installation": {
+      "name": "installation",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "singleton": {
+          "name": "singleton",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "bootstrap_state": {
+          "name": "bootstrap_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "config_version": {
+          "name": "config_version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "deployment_mode": {
+          "name": "deployment_mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'self_hosted'"
+        },
+        "worker_seen_at": {
+          "name": "worker_seen_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "installation_singleton": {
+          "name": "installation_singleton",
+          "nullsNotDistinct": false,
+          "columns": [
+            "singleton"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "installation_deployment_mode": {
+          "name": "installation_deployment_mode",
+          "value": "\"payloadbay\".\"installation\".\"deployment_mode\" IN ('self_hosted','hosted')"
+        },
+        "installation_singleton_true": {
+          "name": "installation_singleton_true",
+          "value": "\"payloadbay\".\"installation\".\"singleton\""
+        },
+        "installation_bootstrap_state": {
+          "name": "installation_bootstrap_state",
+          "value": "\"payloadbay\".\"installation\".\"bootstrap_state\" IN ('pending','complete')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.installation_configuration": {
+      "name": "installation_configuration",
+      "schema": "payloadbay",
+      "columns": {
+        "installation_id": {
+          "name": "installation_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "encrypted_settings": {
+          "name": "encrypted_settings",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "oauth_authorities": {
+          "name": "oauth_authorities",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "installation_configuration_installation_id_installation_id_fk": {
+          "name": "installation_configuration_installation_id_installation_id_fk",
+          "tableFrom": "installation_configuration",
+          "tableTo": "installation",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "installation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.invitation": {
+      "name": "invitation",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "installation_id": {
+          "name": "installation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_type": {
+          "name": "scope_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_id": {
+          "name": "scope_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_digest": {
+          "name": "token_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "grants": {
+          "name": "grants",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "accepted_by": {
+          "name": "accepted_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "newly_admitted": {
+          "name": "newly_admitted",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending'"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now() + interval '7 days'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "invitation_by_scope": {
+          "name": "invitation_by_scope",
+          "columns": [
+            {
+              "expression": "scope_type",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "scope_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "state",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "invitation_installation_id_installation_id_fk": {
+          "name": "invitation_installation_id_installation_id_fk",
+          "tableFrom": "invitation",
+          "tableTo": "installation",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "installation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "invitation_token_digest_unique": {
+          "name": "invitation_token_digest_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "token_digest"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "invitation_state": {
+          "name": "invitation_state",
+          "value": "\"payloadbay\".\"invitation\".\"state\" IN ('pending','accepted','cancelled')"
+        },
+        "invitation_scope": {
+          "name": "invitation_scope",
+          "value": "\"payloadbay\".\"invitation\".\"scope_type\" IN ('instance','organization','workspace','project')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.managed_operation": {
+      "name": "managed_operation",
+      "schema": "payloadbay",
+      "columns": {
+        "execution_id": {
+          "name": "execution_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "operation_id": {
+          "name": "operation_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "delivery_id": {
+          "name": "delivery_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "input_digest": {
+          "name": "input_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "destination_snapshot": {
+          "name": "destination_snapshot",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'ready'"
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "successful_attempt_id": {
+          "name": "successful_attempt_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "result": {
+          "name": "result",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "payload": {
+          "name": "payload",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "capacity_key": {
+          "name": "capacity_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "max_attempts": {
+          "name": "max_attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 5
+        },
+        "due_at": {
+          "name": "due_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "claim_deadline_at": {
+          "name": "claim_deadline_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lease_owner": {
+          "name": "lease_owner",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lease_expiry": {
+          "name": "lease_expiry",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "final_reason": {
+          "name": "final_reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ordering_key": {
+          "name": "ordering_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "endpoint_id": {
+          "name": "endpoint_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "managed_operation_open": {
+          "name": "managed_operation_open",
+          "columns": [
+            {
+              "expression": "state",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "due_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"payloadbay\".\"managed_operation\".\"state\" IN ('queued','sending','retry_wait')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "managed_operation_ordering": {
+          "name": "managed_operation_ordering",
+          "columns": [
+            {
+              "expression": "endpoint_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "ordering_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"payloadbay\".\"managed_operation\".\"ordering_key\" IS NOT NULL AND \"payloadbay\".\"managed_operation\".\"state\" IN ('queued','sending','retry_wait')",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "managed_operation_capacity": {
+          "name": "managed_operation_capacity",
+          "columns": [
+            {
+              "expression": "capacity_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"payloadbay\".\"managed_operation\".\"state\"='sending'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "managed_operation_execution_id_execution_id_fk": {
+          "name": "managed_operation_execution_id_execution_id_fk",
+          "tableFrom": "managed_operation",
+          "tableTo": "execution",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "execution_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "managed_operation_successful_attempt_id_delivery_attempt_id_fk": {
+          "name": "managed_operation_successful_attempt_id_delivery_attempt_id_fk",
+          "tableFrom": "managed_operation",
+          "tableTo": "delivery_attempt",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "successful_attempt_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "managed_operation_endpoint_id_endpoint_id_fk": {
+          "name": "managed_operation_endpoint_id_endpoint_id_fk",
+          "tableFrom": "managed_operation",
+          "tableTo": "endpoint",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "endpoint_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "managed_operation_execution_id_operation_id_pk": {
+          "name": "managed_operation_execution_id_operation_id_pk",
+          "columns": [
+            "execution_id",
+            "operation_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "managed_operation_delivery": {
+          "name": "managed_operation_delivery",
+          "nullsNotDistinct": false,
+          "columns": [
+            "delivery_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "managed_operation_state": {
+          "name": "managed_operation_state",
+          "value": "\"payloadbay\".\"managed_operation\".\"state\" IN ('ready','queued','sending','retry_wait','succeeded','failed','expired','uncertain')"
+        },
+        "managed_operation_ordering_key": {
+          "name": "managed_operation_ordering_key",
+          "value": "\"payloadbay\".\"managed_operation\".\"ordering_key\" IS NULL OR (\"payloadbay\".\"managed_operation\".\"endpoint_id\" IS NOT NULL AND length(\"payloadbay\".\"managed_operation\".\"ordering_key\") BETWEEN 1 AND 200)"
+        },
+        "managed_operation_attempts": {
+          "name": "managed_operation_attempts",
+          "value": "\"payloadbay\".\"managed_operation\".\"max_attempts\" BETWEEN 1 AND 20"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.middleware_binding": {
+      "name": "middleware_binding",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "scope_type": {
+          "name": "scope_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_id": {
+          "name": "scope_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code_revision_id": {
+          "name": "code_revision_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stage": {
+          "name": "stage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "failure_policy": {
+          "name": "failure_policy",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "override_policy": {
+          "name": "override_policy",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_binding_id": {
+          "name": "origin_binding_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'Middleware'"
+        },
+        "required_action": {
+          "name": "required_action",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'retry'"
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "compiled_manifest": {
+          "name": "compiled_manifest",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "shared_bindings": {
+          "name": "shared_bindings",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "secret_bindings": {
+          "name": "secret_bindings",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "middleware_binding_code_revision_id_stage_revision_id_fk": {
+          "name": "middleware_binding_code_revision_id_stage_revision_id_fk",
+          "tableFrom": "middleware_binding",
+          "tableTo": "stage_revision",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "code_revision_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "middleware_binding_origin_binding_id_middleware_binding_id_fk": {
+          "name": "middleware_binding_origin_binding_id_middleware_binding_id_fk",
+          "tableFrom": "middleware_binding",
+          "tableTo": "middleware_binding",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "origin_binding_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "middleware_required_action": {
+          "name": "middleware_required_action",
+          "value": "\"payloadbay\".\"middleware_binding\".\"required_action\" IN ('retry','fail')"
+        },
+        "middleware_stage": {
+          "name": "middleware_stage",
+          "value": "\"payloadbay\".\"middleware_binding\".\"stage\" IN ('ingress','processing')"
+        },
+        "middleware_failure_policy": {
+          "name": "middleware_failure_policy",
+          "value": "\"payloadbay\".\"middleware_binding\".\"failure_policy\" IN ('required','optional')"
+        },
+        "middleware_override_policy": {
+          "name": "middleware_override_policy",
+          "value": "\"payloadbay\".\"middleware_binding\".\"override_policy\" IN ('allowed','forbidden')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.notification_channel": {
+      "name": "notification_channel",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "installation_id": {
+          "name": "installation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "active_revision_id": {
+          "name": "active_revision_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "origin_key": {
+          "name": "origin_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "notification_channel_installation_id_installation_id_fk": {
+          "name": "notification_channel_installation_id_installation_id_fk",
+          "tableFrom": "notification_channel",
+          "tableTo": "installation",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "installation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "notification_channel_active_revision": {
+          "name": "notification_channel_active_revision",
+          "tableFrom": "notification_channel",
+          "tableTo": "notification_channel_revision",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "id",
+            "active_revision_id"
+          ],
+          "columnsTo": [
+            "channel_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "notification_channel_kind": {
+          "name": "notification_channel_kind",
+          "value": "\"payloadbay\".\"notification_channel\".\"kind\" IN ('email','webhook')"
+        },
+        "notification_channel_version": {
+          "name": "notification_channel_version",
+          "value": "\"payloadbay\".\"notification_channel\".\"version\">0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.notification_channel_revision": {
+      "name": "notification_channel_revision",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "channel_id": {
+          "name": "channel_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "compiled": {
+          "name": "compiled",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "shared_bindings": {
+          "name": "shared_bindings",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "secret_bindings": {
+          "name": "secret_bindings",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "notification_channel_revision_channel_id_notification_channel_id_fk": {
+          "name": "notification_channel_revision_channel_id_notification_channel_id_fk",
+          "tableFrom": "notification_channel_revision",
+          "tableTo": "notification_channel",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "channel_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "notification_channel_revision_version": {
+          "name": "notification_channel_revision_version",
+          "nullsNotDistinct": false,
+          "columns": [
+            "channel_id",
+            "version"
+          ]
+        },
+        "notification_channel_revision_identity": {
+          "name": "notification_channel_revision_identity",
+          "nullsNotDistinct": false,
+          "columns": [
+            "channel_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "notification_channel_revision_positive": {
+          "name": "notification_channel_revision_positive",
+          "value": "\"payloadbay\".\"notification_channel_revision\".\"version\">0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.notification_dispatch": {
+      "name": "notification_dispatch",
+      "schema": "payloadbay",
+      "columns": {
+        "incident_id": {
+          "name": "incident_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "channel": {
+          "name": "channel",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'queued'"
+        },
+        "platform_job_id": {
+          "name": "platform_job_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "notification_dispatch_incident_id_notification_incident_id_fk": {
+          "name": "notification_dispatch_incident_id_notification_incident_id_fk",
+          "tableFrom": "notification_dispatch",
+          "tableTo": "notification_incident",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "incident_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "notification_dispatch_platform_job_id_platform_job_id_fk": {
+          "name": "notification_dispatch_platform_job_id_platform_job_id_fk",
+          "tableFrom": "notification_dispatch",
+          "tableTo": "platform_job",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "platform_job_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "notification_dispatch_incident_id_generation_user_id_channel_pk": {
+          "name": "notification_dispatch_incident_id_generation_user_id_channel_pk",
+          "columns": [
+            "incident_id",
+            "generation",
+            "user_id",
+            "channel"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "notification_dispatch_channel": {
+          "name": "notification_dispatch_channel",
+          "value": "(\"payloadbay\".\"notification_dispatch\".\"channel\" IN ('inbox','smtp') OR \"payloadbay\".\"notification_dispatch\".\"channel\" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.notification_incident": {
+      "name": "notification_incident",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "condition_key": {
+          "name": "condition_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revision": {
+          "name": "revision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_type": {
+          "name": "scope_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_id": {
+          "name": "scope_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "subject": {
+          "name": "subject",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "severity": {
+          "name": "severity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "first_seen": {
+          "name": "first_seen",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_seen": {
+          "name": "last_seen",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "resolved_at": {
+          "name": "resolved_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "redacted_data": {
+          "name": "redacted_data",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        }
+      },
+      "indexes": {
+        "active_notification_condition": {
+          "name": "active_notification_condition",
+          "columns": [
+            {
+              "expression": "condition_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "revision",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"payloadbay\".\"notification_incident\".\"status\"='active'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "notification_incident_status": {
+          "name": "notification_incident_status",
+          "value": "\"payloadbay\".\"notification_incident\".\"status\" IN ('active','resolved')"
+        },
+        "notification_incident_severity": {
+          "name": "notification_incident_severity",
+          "value": "\"payloadbay\".\"notification_incident\".\"severity\" IN ('info','warning','critical')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.notification_recipient_state": {
+      "name": "notification_recipient_state",
+      "schema": "payloadbay",
+      "columns": {
+        "incident_id": {
+          "name": "incident_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "read_at": {
+          "name": "read_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "dismissed_at": {
+          "name": "dismissed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "snoozed_until": {
+          "name": "snoozed_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "notification_recipient_state_incident_id_notification_incident_id_fk": {
+          "name": "notification_recipient_state_incident_id_notification_incident_id_fk",
+          "tableFrom": "notification_recipient_state",
+          "tableTo": "notification_incident",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "incident_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "notification_recipient_state_incident_id_user_id_pk": {
+          "name": "notification_recipient_state_incident_id_user_id_pk",
+          "columns": [
+            "incident_id",
+            "user_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.notification_rule": {
+      "name": "notification_rule",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "endpoint_id": {
+          "name": "endpoint_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "destination_id": {
+          "name": "destination_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "signal": {
+          "name": "signal",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "count": {
+          "name": "count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "window_seconds": {
+          "name": "window_seconds",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "severity": {
+          "name": "severity",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "recovery_policy": {
+          "name": "recovery_policy",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'manual'"
+        },
+        "cooldown_seconds": {
+          "name": "cooldown_seconds",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "notification_rule_project_id_project_id_fk": {
+          "name": "notification_rule_project_id_project_id_fk",
+          "tableFrom": "notification_rule",
+          "tableTo": "project",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "notification_rule_workspace_id_workspace_id_fk": {
+          "name": "notification_rule_workspace_id_workspace_id_fk",
+          "tableFrom": "notification_rule",
+          "tableTo": "workspace",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "notification_rule_endpoint": {
+          "name": "notification_rule_endpoint",
+          "tableFrom": "notification_rule",
+          "tableTo": "endpoint",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "endpoint_id",
+            "project_id"
+          ],
+          "columnsTo": [
+            "id",
+            "project_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "notification_rule_destination": {
+          "name": "notification_rule_destination",
+          "tableFrom": "notification_rule",
+          "tableTo": "destination",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "destination_id",
+            "project_id"
+          ],
+          "columnsTo": [
+            "id",
+            "project_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "notification_rule_scope": {
+          "name": "notification_rule_scope",
+          "value": "num_nonnulls(\"payloadbay\".\"notification_rule\".\"project_id\",\"payloadbay\".\"notification_rule\".\"workspace_id\")=1 AND (\"payloadbay\".\"notification_rule\".\"workspace_id\" IS NULL OR (\"payloadbay\".\"notification_rule\".\"endpoint_id\" IS NULL AND \"payloadbay\".\"notification_rule\".\"destination_id\" IS NULL))"
+        },
+        "notification_rule_signal": {
+          "name": "notification_rule_signal",
+          "value": "\"payloadbay\".\"notification_rule\".\"signal\" IN ('failed_operation','terminal_execution')"
+        },
+        "notification_rule_count": {
+          "name": "notification_rule_count",
+          "value": "\"payloadbay\".\"notification_rule\".\"count\">0"
+        },
+        "notification_rule_window": {
+          "name": "notification_rule_window",
+          "value": "\"payloadbay\".\"notification_rule\".\"window_seconds\">0"
+        },
+        "notification_rule_severity": {
+          "name": "notification_rule_severity",
+          "value": "\"payloadbay\".\"notification_rule\".\"severity\" IN ('info','warning','critical')"
+        },
+        "notification_rule_cooldown": {
+          "name": "notification_rule_cooldown",
+          "value": "\"payloadbay\".\"notification_rule\".\"cooldown_seconds\">=0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.notification_subscription": {
+      "name": "notification_subscription",
+      "schema": "payloadbay",
+      "columns": {
+        "rule_id": {
+          "name": "rule_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "channel": {
+          "name": "channel",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "channel_revision_id": {
+          "name": "channel_revision_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "notification_subscription_rule_id_notification_rule_id_fk": {
+          "name": "notification_subscription_rule_id_notification_rule_id_fk",
+          "tableFrom": "notification_subscription",
+          "tableTo": "notification_rule",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "rule_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "notification_subscription_channel_revision_id_notification_channel_revision_id_fk": {
+          "name": "notification_subscription_channel_revision_id_notification_channel_revision_id_fk",
+          "tableFrom": "notification_subscription",
+          "tableTo": "notification_channel_revision",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "channel_revision_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "notification_subscription_rule_id_user_id_channel_pk": {
+          "name": "notification_subscription_rule_id_user_id_channel_pk",
+          "columns": [
+            "rule_id",
+            "user_id",
+            "channel"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "notification_subscription_channel": {
+          "name": "notification_subscription_channel",
+          "value": "(\"payloadbay\".\"notification_subscription\".\"channel\" IN ('inbox','smtp') OR \"payloadbay\".\"notification_subscription\".\"channel\" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.organization": {
+      "name": "organization",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "installation_id": {
+          "name": "installation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "owner_user_id": {
+          "name": "owner_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "organization_live_slug": {
+          "name": "organization_live_slug",
+          "columns": [
+            {
+              "expression": "installation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "slug",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"payloadbay\".\"organization\".\"archived_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "organization_installation_id_installation_id_fk": {
+          "name": "organization_installation_id_installation_id_fk",
+          "tableFrom": "organization",
+          "tableTo": "installation",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "installation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "organization_owner_admission": {
+          "name": "organization_owner_admission",
+          "tableFrom": "organization",
+          "tableTo": "admission",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "installation_id",
+            "owner_user_id"
+          ],
+          "columnsTo": [
+            "installation_id",
+            "user_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "organization_id_installation": {
+          "name": "organization_id_installation",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "installation_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.organization_dispatch_turn": {
+      "name": "organization_dispatch_turn",
+      "schema": "payloadbay",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lane": {
+          "name": "lane",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_selected_at": {
+          "name": "last_selected_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'epoch'::timestamptz"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "organization_dispatch_turn_organization_id_organization_id_fk": {
+          "name": "organization_dispatch_turn_organization_id_organization_id_fk",
+          "tableFrom": "organization_dispatch_turn",
+          "tableTo": "organization",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "organization_dispatch_turn_organization_id_lane_pk": {
+          "name": "organization_dispatch_turn_organization_id_lane_pk",
+          "columns": [
+            "organization_id",
+            "lane"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "organization_dispatch_lane": {
+          "name": "organization_dispatch_lane",
+          "value": "\"payloadbay\".\"organization_dispatch_turn\".\"lane\" IN ('critical','bulk')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.organization_policy": {
+      "name": "organization_policy",
+      "schema": "payloadbay",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "limits": {
+          "name": "limits",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "processing_concurrency": {
+          "name": "processing_concurrency",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 4
+        },
+        "updated_by": {
+          "name": "updated_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "organization_policy_organization_id_organization_id_fk": {
+          "name": "organization_policy_organization_id_organization_id_fk",
+          "tableFrom": "organization_policy",
+          "tableTo": "organization",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "organization_policy_version": {
+          "name": "organization_policy_version",
+          "value": "\"payloadbay\".\"organization_policy\".\"version\" > 0"
+        },
+        "organization_policy_capacity": {
+          "name": "organization_policy_capacity",
+          "value": "\"payloadbay\".\"organization_policy\".\"processing_concurrency\" BETWEEN 0 AND 128"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.organization_policy_revision": {
+      "name": "organization_policy_revision",
+      "schema": "payloadbay",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "snapshot": {
+          "name": "snapshot",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "organization_policy_revision_organization_id_organization_id_fk": {
+          "name": "organization_policy_revision_organization_id_organization_id_fk",
+          "tableFrom": "organization_policy_revision",
+          "tableTo": "organization",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "organization_policy_revision_organization_id_version_pk": {
+          "name": "organization_policy_revision_organization_id_version_pk",
+          "columns": [
+            "organization_id",
+            "version"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.organization_security": {
+      "name": "organization_security",
+      "schema": "payloadbay",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "require_passkey": {
+          "name": "require_passkey",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "organization_security_organization_id_organization_id_fk": {
+          "name": "organization_security_organization_id_organization_id_fk",
+          "tableFrom": "organization_security",
+          "tableTo": "organization",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.platform_job": {
+      "name": "platform_job",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'queued'"
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "due_at": {
+          "name": "due_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expiry": {
+          "name": "expiry",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lease_owner": {
+          "name": "lease_owner",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lease_expiry": {
+          "name": "lease_expiry",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "encrypted_payload": {
+          "name": "encrypted_payload",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "job_key": {
+          "name": "job_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "claim_deadline_at": {
+          "name": "claim_deadline_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()+interval '30 seconds'"
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "attempt_number": {
+          "name": "attempt_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "max_attempts": {
+          "name": "max_attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 5
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "platform_job_key": {
+          "name": "platform_job_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "job_key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "platform_job_state": {
+          "name": "platform_job_state",
+          "value": "\"payloadbay\".\"platform_job\".\"state\" IN ('queued','running','succeeded','failed','expired')"
+        },
+        "platform_job_max_attempts": {
+          "name": "platform_job_max_attempts",
+          "value": "\"payloadbay\".\"platform_job\".\"max_attempts\" BETWEEN 1 AND 20"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.processing_attempt": {
+      "name": "processing_attempt",
+      "schema": "payloadbay",
+      "columns": {
+        "execution_id": {
+          "name": "execution_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "attempt_number": {
+          "name": "attempt_number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "generation": {
+          "name": "generation",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'running'"
+        },
+        "started_at": {
+          "name": "started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "ended_at": {
+          "name": "ended_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "result": {
+          "name": "result",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "processing_attempt_execution_id_execution_id_fk": {
+          "name": "processing_attempt_execution_id_execution_id_fk",
+          "tableFrom": "processing_attempt",
+          "tableTo": "execution",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "execution_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "processing_attempt_execution_id_attempt_number_pk": {
+          "name": "processing_attempt_execution_id_attempt_number_pk",
+          "columns": [
+            "execution_id",
+            "attempt_number"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "processing_attempt_state": {
+          "name": "processing_attempt_state",
+          "value": "\"payloadbay\".\"processing_attempt\".\"state\" IN ('running','succeeded','retry_wait','failed_terminal','interrupted')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.project": {
+      "name": "project",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "owner_user_id": {
+          "name": "owner_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "project_live_slug": {
+          "name": "project_live_slug",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "slug",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"payloadbay\".\"project\".\"archived_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "project_workspace_id_workspace_id_fk": {
+          "name": "project_workspace_id_workspace_id_fk",
+          "tableFrom": "project",
+          "tableTo": "workspace",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "project_id_workspace": {
+          "name": "project_id_workspace",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "workspace_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.publication": {
+      "name": "publication",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "endpoint_id": {
+          "name": "endpoint_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ingress_revision_id": {
+          "name": "ingress_revision_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "processing_revision_id": {
+          "name": "processing_revision_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "effective_bindings": {
+          "name": "effective_bindings",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "shared_versions": {
+          "name": "shared_versions",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "destination_snapshot": {
+          "name": "destination_snapshot",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "dependency_digest": {
+          "name": "dependency_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "publication_endpoint_id_endpoint_id_fk": {
+          "name": "publication_endpoint_id_endpoint_id_fk",
+          "tableFrom": "publication",
+          "tableTo": "endpoint",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "endpoint_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "publication_ingress_revision_id_stage_revision_id_fk": {
+          "name": "publication_ingress_revision_id_stage_revision_id_fk",
+          "tableFrom": "publication",
+          "tableTo": "stage_revision",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "ingress_revision_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "publication_processing_revision_id_stage_revision_id_fk": {
+          "name": "publication_processing_revision_id_stage_revision_id_fk",
+          "tableFrom": "publication",
+          "tableTo": "stage_revision",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "processing_revision_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "publication_id_endpoint": {
+          "name": "publication_id_endpoint",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "endpoint_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.publication_archive": {
+      "name": "publication_archive",
+      "schema": "payloadbay",
+      "columns": {
+        "publication_id": {
+          "name": "publication_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "archived_by": {
+          "name": "archived_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "publication_archive_publication_id_publication_id_fk": {
+          "name": "publication_archive_publication_id_publication_id_fk",
+          "tableFrom": "publication_archive",
+          "tableTo": "publication",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "publication_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.receipt": {
+      "name": "receipt",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ack_response_digest": {
+          "name": "ack_response_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "accepted_at": {
+          "name": "accepted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "receipt_event_id_event_id_fk": {
+          "name": "receipt_event_id_event_id_fk",
+          "tableFrom": "receipt",
+          "tableTo": "event",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "event_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "receipt_event": {
+          "name": "receipt_event",
+          "nullsNotDistinct": false,
+          "columns": [
+            "event_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.replay_key": {
+      "name": "replay_key",
+      "schema": "payloadbay",
+      "columns": {
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key": {
+          "name": "key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input_digest": {
+          "name": "input_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "execution_id": {
+          "name": "execution_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "replay_key_event": {
+          "name": "replay_key_event",
+          "columns": [
+            {
+              "expression": "event_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "replay_key_execution": {
+          "name": "replay_key_execution",
+          "columns": [
+            {
+              "expression": "execution_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "replay_key_event_id_event_id_fk": {
+          "name": "replay_key_event_id_event_id_fk",
+          "tableFrom": "replay_key",
+          "tableTo": "event",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "event_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "replay_key_execution_id_execution_id_fk": {
+          "name": "replay_key_execution_id_execution_id_fk",
+          "tableFrom": "replay_key",
+          "tableTo": "execution",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "execution_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "replay_key_actor_event_id_key_pk": {
+          "name": "replay_key_actor_event_id_key_pk",
+          "columns": [
+            "actor",
+            "event_id",
+            "key"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.saved_script_test": {
+      "name": "saved_script_test",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "endpoint_id": {
+          "name": "endpoint_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "encrypted_definition": {
+          "name": "encrypted_definition",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "saved_script_test_endpoint_id_endpoint_id_fk": {
+          "name": "saved_script_test_endpoint_id_endpoint_id_fk",
+          "tableFrom": "saved_script_test",
+          "tableTo": "endpoint",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "endpoint_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.secret_version": {
+      "name": "secret_version",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "scope_type": {
+          "name": "scope_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_id": {
+          "name": "scope_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "encrypted_value": {
+          "name": "encrypted_value",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "key_id": {
+          "name": "key_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "revoked_at": {
+          "name": "revoked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "secret_scope_name_version": {
+          "name": "secret_scope_name_version",
+          "nullsNotDistinct": false,
+          "columns": [
+            "scope_type",
+            "scope_id",
+            "name",
+            "version"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.shared_module_revision": {
+      "name": "shared_module_revision",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "scope_type": {
+          "name": "scope_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "scope_id": {
+          "name": "scope_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_digest": {
+          "name": "source_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bundle_digest": {
+          "name": "bundle_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "origin_revision_id": {
+          "name": "origin_revision_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "shared_module_revision_origin_revision_id_shared_module_revision_id_fk": {
+          "name": "shared_module_revision_origin_revision_id_shared_module_revision_id_fk",
+          "tableFrom": "shared_module_revision",
+          "tableTo": "shared_module_revision",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "origin_revision_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "payloadbay.stage_revision": {
+      "name": "stage_revision",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "stage": {
+          "name": "stage",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body": {
+          "name": "body",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "body_digest": {
+          "name": "body_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sdk_version": {
+          "name": "sdk_version",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bundle": {
+          "name": "bundle",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bundle_digest": {
+          "name": "bundle_digest",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_map": {
+          "name": "source_map",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "stage_revision_stage": {
+          "name": "stage_revision_stage",
+          "value": "\"payloadbay\".\"stage_revision\".\"stage\" IN ('ingress','processing','ingress_middleware','processing_middleware')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.target": {
+      "name": "target",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "group_id": {
+          "name": "group_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "position": {
+          "name": "position",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "enabled": {
+          "name": "enabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'http'"
+        },
+        "delivery_url": {
+          "name": "delivery_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "delivery_headers": {
+          "name": "delivery_headers",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "health_url": {
+          "name": "health_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "health_headers": {
+          "name": "health_headers",
+          "type": "bytea",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "runner_seen_at": {
+          "name": "runner_seen_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "runner_hold_until": {
+          "name": "runner_hold_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "health_interval_seconds": {
+          "name": "health_interval_seconds",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 15
+        },
+        "health_timeout_ms": {
+          "name": "health_timeout_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 5000
+        },
+        "delivery_timeout_ms": {
+          "name": "delivery_timeout_ms",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 15000
+        },
+        "healthy": {
+          "name": "healthy",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "last_checked_at": {
+          "name": "last_checked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "next_check_at": {
+          "name": "next_check_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_status": {
+          "name": "last_status",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "consecutive_failures": {
+          "name": "consecutive_failures",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "health_changed_at": {
+          "name": "health_changed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        }
+      },
+      "indexes": {
+        "target_group_position": {
+          "name": "target_group_position",
+          "columns": [
+            {
+              "expression": "group_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "position",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "target_due_check": {
+          "name": "target_due_check",
+          "columns": [
+            {
+              "expression": "next_check_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"payloadbay\".\"target\".\"enabled\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "target_group_id_target_group_id_fk": {
+          "name": "target_group_id_target_group_id_fk",
+          "tableFrom": "target",
+          "tableTo": "target_group",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "group_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "target_group_name": {
+          "name": "target_group_name",
+          "nullsNotDistinct": false,
+          "columns": [
+            "group_id",
+            "name"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "target_kind": {
+          "name": "target_kind",
+          "value": "\"payloadbay\".\"target\".\"kind\" IN ('http','crane')"
+        },
+        "target_urls": {
+          "name": "target_urls",
+          "value": "\"payloadbay\".\"target\".\"kind\"='crane' OR (\"payloadbay\".\"target\".\"delivery_url\" IS NOT NULL AND \"payloadbay\".\"target\".\"health_url\" IS NOT NULL)"
+        },
+        "target_interval": {
+          "name": "target_interval",
+          "value": "\"payloadbay\".\"target\".\"health_interval_seconds\" BETWEEN 2 AND 3600"
+        },
+        "target_health_timeout": {
+          "name": "target_health_timeout",
+          "value": "\"payloadbay\".\"target\".\"health_timeout_ms\" BETWEEN 200 AND 30000"
+        },
+        "target_delivery_timeout": {
+          "name": "target_delivery_timeout",
+          "value": "\"payloadbay\".\"target\".\"delivery_timeout_ms\" BETWEEN 1000 AND 60000"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.target_group": {
+      "name": "target_group",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "max_wait_seconds": {
+          "name": "max_wait_seconds",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 86400
+        },
+        "mode": {
+          "name": "mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'single'"
+        },
+        "routing_rules": {
+          "name": "routing_rules",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "default_action": {
+          "name": "default_action",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "version": {
+          "name": "version",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "target_group_project_id_project_id_fk": {
+          "name": "target_group_project_id_project_id_fk",
+          "tableFrom": "target_group",
+          "tableTo": "project",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "target_group_project_name": {
+          "name": "target_group_project_name",
+          "nullsNotDistinct": false,
+          "columns": [
+            "project_id",
+            "name"
+          ]
+        },
+        "target_group_id_project": {
+          "name": "target_group_id_project",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "project_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "target_group_wait": {
+          "name": "target_group_wait",
+          "value": "\"payloadbay\".\"target_group\".\"max_wait_seconds\" BETWEEN 60 AND 2592000"
+        },
+        "target_group_mode": {
+          "name": "target_group_mode",
+          "value": "\"payloadbay\".\"target_group\".\"mode\" IN ('single','broadcast')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.usage_counter": {
+      "name": "usage_counter",
+      "schema": "payloadbay",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "metric": {
+          "name": "metric",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quantity": {
+          "name": "quantity",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "usage_counter_organization_id_organization_id_fk": {
+          "name": "usage_counter_organization_id_organization_id_fk",
+          "tableFrom": "usage_counter",
+          "tableTo": "organization",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "usage_counter_organization_id_metric_pk": {
+          "name": "usage_counter_organization_id_metric_pk",
+          "columns": [
+            "organization_id",
+            "metric"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "usage_counter_nonnegative": {
+          "name": "usage_counter_nonnegative",
+          "value": "\"payloadbay\".\"usage_counter\".\"quantity\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.usage_fact": {
+      "name": "usage_fact",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "metric": {
+          "name": "metric",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source_key": {
+          "name": "source_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quantity": {
+          "name": "quantity",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "1"
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "clock_timestamp()"
+        }
+      },
+      "indexes": {
+        "usage_fact_by_organization_time": {
+          "name": "usage_fact_by_organization_time",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "occurred_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "metric",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "usage_fact_organization_id_organization_id_fk": {
+          "name": "usage_fact_organization_id_organization_id_fk",
+          "tableFrom": "usage_fact",
+          "tableTo": "organization",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "usage_fact_workspace_organization": {
+          "name": "usage_fact_workspace_organization",
+          "tableFrom": "usage_fact",
+          "tableTo": "workspace",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "workspace_id",
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id",
+            "organization_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "usage_fact_project_workspace": {
+          "name": "usage_fact_project_workspace",
+          "tableFrom": "usage_fact",
+          "tableTo": "project",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "project_id",
+            "workspace_id"
+          ],
+          "columnsTo": [
+            "id",
+            "workspace_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "usage_fact_source": {
+          "name": "usage_fact_source",
+          "nullsNotDistinct": false,
+          "columns": [
+            "organization_id",
+            "metric",
+            "source_key"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "usage_fact_project_parent": {
+          "name": "usage_fact_project_parent",
+          "value": "\"payloadbay\".\"usage_fact\".\"project_id\" IS NULL OR \"payloadbay\".\"usage_fact\".\"workspace_id\" IS NOT NULL"
+        },
+        "usage_fact_positive": {
+          "name": "usage_fact_positive",
+          "value": "\"payloadbay\".\"usage_fact\".\"quantity\" > 0"
+        },
+        "usage_fact_key_length": {
+          "name": "usage_fact_key_length",
+          "value": "octet_length(\"payloadbay\".\"usage_fact\".\"source_key\") BETWEEN 1 AND 256"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.usage_hour": {
+      "name": "usage_hour",
+      "schema": "payloadbay",
+      "columns": {
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "metric": {
+          "name": "metric",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "window_start": {
+          "name": "window_start",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "quantity": {
+          "name": "quantity",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "0"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "usage_hour_organization_id_organization_id_fk": {
+          "name": "usage_hour_organization_id_organization_id_fk",
+          "tableFrom": "usage_hour",
+          "tableTo": "organization",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "organization_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "usage_hour_organization_id_metric_window_start_pk": {
+          "name": "usage_hour_organization_id_metric_window_start_pk",
+          "columns": [
+            "organization_id",
+            "metric",
+            "window_start"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "usage_hour_nonnegative": {
+          "name": "usage_hour_nonnegative",
+          "value": "\"payloadbay\".\"usage_hour\".\"quantity\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "payloadbay.workspace": {
+      "name": "workspace",
+      "schema": "payloadbay",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "installation_id": {
+          "name": "installation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "slug": {
+          "name": "slug",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "owner_user_id": {
+          "name": "owner_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "archived_at": {
+          "name": "archived_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "workspace_live_slug": {
+          "name": "workspace_live_slug",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "slug",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"payloadbay\".\"workspace\".\"archived_at\" IS NULL",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "workspace_installation_id_installation_id_fk": {
+          "name": "workspace_installation_id_installation_id_fk",
+          "tableFrom": "workspace",
+          "tableTo": "installation",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "installation_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "workspace_organization_installation": {
+          "name": "workspace_organization_installation",
+          "tableFrom": "workspace",
+          "tableTo": "organization",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "organization_id",
+            "installation_id"
+          ],
+          "columnsTo": [
+            "id",
+            "installation_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "workspace_owner_admission": {
+          "name": "workspace_owner_admission",
+          "tableFrom": "workspace",
+          "tableTo": "admission",
+          "schemaTo": "payloadbay",
+          "columnsFrom": [
+            "installation_id",
+            "owner_user_id"
+          ],
+          "columnsTo": [
+            "installation_id",
+            "user_id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "workspace_id_organization": {
+          "name": "workspace_id_organization",
+          "nullsNotDistinct": false,
+          "columns": [
+            "id",
+            "organization_id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}
