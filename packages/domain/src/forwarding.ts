@@ -468,6 +468,8 @@ type ForwardContext = {
 	event_id: string;
 	original_body: Buffer;
 	headers: Record<string, string>;
+	/** Set when the processing script handed delivery a different content type than the request's. */
+	processed_content_type: string | null;
 	request_method: string;
 	expired: boolean;
 	/** The route's time to live ended (as opposed to the group's delivery time limit). */
@@ -494,7 +496,8 @@ async function deliverOnce(pool: Pool, options: ForwardOptions, context: Forward
 	const method = forwardMethods.has(String(context.request_method).toUpperCase()) ? String(context.request_method).toUpperCase() : "POST";
 	const operationId = "target:" + target.id + ":" + randomUUID();
 	const attemptId = randomUUID();
-	const headers = forwardedHeaders(context.headers, storedDeliveryHeaders(target, options.encryptionKey), {
+	const received = context.processed_content_type ? { ...Object.fromEntries(Object.entries(context.headers).filter(([name]) => name.toLowerCase() !== "content-type")), "content-type": context.processed_content_type } : context.headers;
+	const headers = forwardedHeaders(received, storedDeliveryHeaders(target, options.encryptionKey), {
 		eventId: context.event_id,
 		executionId: context.execution_id,
 		attempt: attemptNumber,
@@ -544,7 +547,7 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 	const { authority } = options;
 	const context = (
 		await pool.query(
-			`SELECT x.id AS execution_id,x.attempt_number,x.max_attempts,e.id AS event_id,e.accepted_body AS original_body,e.headers,e.request_method,e.endpoint_id,x.role,COALESCE(x.routing_decision,e.routing_decision) AS routing_decision,
+			`SELECT x.id AS execution_id,x.attempt_number,x.max_attempts,e.id AS event_id,COALESCE(x.processed_body,e.accepted_body) AS original_body,x.processed_content_type,e.headers,e.request_method,e.endpoint_id,x.role,COALESCE(x.routing_decision,e.routing_decision) AS routing_decision,
  COALESCE((clock_timestamp()-e.received_at)>make_interval(secs=>ep.delivery_ttl_seconds),false) AS ttl_expired,
  (extract(epoch FROM (e.received_at+make_interval(secs=>ep.delivery_ttl_seconds)-clock_timestamp()))*1000)::float8 AS ttl_remaining_ms,
  (clock_timestamp()-e.received_at)>make_interval(secs=>LEAST(g.max_wait_seconds,COALESCE(ep.delivery_ttl_seconds,g.max_wait_seconds))) AS expired,g.id AS group_id,

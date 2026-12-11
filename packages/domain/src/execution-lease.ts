@@ -15,8 +15,9 @@ export async function scheduleDispatch(
 	priority: number,
 ) {
 	const key = `execution:${execution.id}:${execution.dispatch_generation}`;
-	// Forwarding runs no script, so it gets the wide delivery lane instead of a processing slot.
-	const forwards = Boolean((await client.query("SELECT forward_group_id FROM payloadbay.endpoint WHERE id=$1", [execution.endpoint_id])).rows[0]?.forward_group_id);
+	// Delivering to a target group runs no script, so it gets the wide delivery lane instead of a processing slot. An
+	// execution whose processing script still has to run takes a processing slot like any other script.
+	const forwards = Boolean((await client.query("SELECT 1 FROM payloadbay.execution x JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.publication p ON p.id=x.publication_id JOIN payloadbay.stage_revision r ON r.id=p.processing_revision_id WHERE x.id=$1 AND ep.forward_group_id IS NOT NULL AND (r.sdk_version='native' OR x.processed_at IS NOT NULL)", [execution.id])).rowCount);
 	const job = (await client.query("SELECT payloadbay.enqueue($5,$1::json,$2,$3,$4::smallint) AS id", [JSON.stringify({ executionId: execution.id, generation: execution.dispatch_generation, endpointId: execution.endpoint_id }), execution.due_at, key, priority, forwards ? "forward_event" : "process_event"])).rows[0].id;
 	await client.query(`INSERT INTO payloadbay.dispatch(execution_id,endpoint_id,generation,graphile_job_id,job_key,claim_deadline_at) VALUES($1,$2,$3,$4,$5,GREATEST($6::timestamptz,clock_timestamp())+interval '30 seconds')`, [execution.id, execution.endpoint_id, execution.dispatch_generation, job, key, execution.due_at]);
 }

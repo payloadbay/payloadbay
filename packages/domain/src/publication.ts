@@ -52,7 +52,6 @@ export async function saveDraft(
 		const endpoint = await endpointScope(db, input.endpointId);
 		await requirePermission(db, actor, { type: "project", id: endpoint.project_id }, "code.edit");
 		await db.query("SELECT id FROM payloadbay.endpoint WHERE id=$1 FOR UPDATE", [endpoint.id]);
-		if (endpoint.forward_group_id && input.stage === "processing" && input.body.trim()) throw new AppError("processing_unavailable", 409, "A route that delivers to a target group can't have a processing script yet");
 		await ensureGroupDrafts(db, endpoint);
 		const current = (await db.query("SELECT * FROM payloadbay.draft WHERE endpoint_id=$1 AND stage=$2", [endpoint.id, input.stage])).rows[0];
 		if (!current || current.version !== input.expectedVersion) throw new AppError("version_conflict", 409, "Draft changed; reload before saving");
@@ -97,9 +96,8 @@ export async function publish(
 		const native: Stage[] = [];
 		const secretBindings: Record<string, Record<string, string>> = {};
 		for (const draft of drafts) {
-			// A group route keeps the built-in behavior for an empty ingress draft and, for now, always for processing.
-			if (locked.forward_group_id && (draft.stage === "processing" || !String(draft.body).trim())) {
-				if (draft.stage === "processing" && String(draft.body).trim()) throw new AppError("processing_unavailable", 409, "A route that delivers to a target group can't have a processing script yet");
+			// An empty draft on a group route keeps the built-in stage: accept every request, or pass the event on unchanged.
+			if (locked.forward_group_id && !String(draft.body).trim()) {
 				native.push(draft.stage);
 				continue;
 			}

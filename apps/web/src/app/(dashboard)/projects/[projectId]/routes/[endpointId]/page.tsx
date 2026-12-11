@@ -96,8 +96,8 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 
 		const display: Drafts = {
 			ingress: { ...ingress, body: await formatScriptForDisplay(ingress.body) },
-			// A target group route has no processing script yet; its empty draft stays empty.
-			processing: next.forwardGroupId ? processing : { ...processing, body: await formatScriptForDisplay(scriptDocument(processing.body, "processing", processing.shared_bindings)) },
+			// An empty processing draft on a target group route means "pass the event on unchanged", so it stays empty.
+			processing: next.forwardGroupId && !processing.body.trim() ? processing : { ...processing, body: await formatScriptForDisplay(scriptDocument(processing.body, "processing", processing.shared_bindings)) },
 		};
 
 		return {
@@ -174,8 +174,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		if (!drafts) return null;
 		let saved: Drafts = { ...drafts };
 
-		// A target group route only has an ingress script for now; its processing draft is never written.
-		for (const slot of route?.forwardGroupId ? slots.filter((slot) => slot === "ingress") : slots) {
+		for (const slot of slots) {
 			const sent = draftsRef.current?.[slot] ?? drafts[slot];
 			const formatted = await formatScript(sent.body, slot === "ingress" ? undefined : slot, sent.shared_bindings);
 			const value = await api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot, { method: "PATCH", version: sent.version, json: { body: formatted, sharedBindings: sent.shared_bindings, secretBindings: sent.secret_bindings } });
