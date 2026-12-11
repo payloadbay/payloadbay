@@ -55,9 +55,8 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 
 	const editable = can("code.edit");
 	const groupName = route.forwardGroupName ?? "its target group";
-	const description = route.forwardGroupId ? `An optional ingress script checks each request before it's delivered to ${groupName}.` : "Code that runs for every event this route receives.";
-	// A route that delivers to a target group has an ingress script only, for now.
-	const shown = route.forwardGroupId ? (["ingress"] as Stage[]) : stages;
+	const description = route.forwardGroupId ? `Optional scripts that check each request and prepare each event before it's delivered to ${groupName}.` : "Code that runs for every event this route receives.";
+	const shown = stages;
 
 	if (!drafts || !savedDrafts)
 		return (
@@ -134,16 +133,21 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 					<Tabs.Panel key={stage} id={stage} className='flex min-w-0 flex-col gap-3 pt-4'>
 						<div className='flex min-w-0 flex-wrap items-end justify-between gap-3'>
 							<p className='text-muted min-w-0 flex-[1_1_16rem] text-sm'>
-								{route.forwardGroupId ? (
+								{route.forwardGroupId && stage === "ingress" ? (
 									<>
 										Leave it empty to accept every request and deliver it to {groupName}. Call <code className='font-mono text-xs'>ctx.setTarget(&quot;name&quot;)</code> to choose the target yourself.
+									</>
+								) : route.forwardGroupId ? (
+									<>
+										Leave it empty to deliver each event unchanged. Return <code className='font-mono text-xs'>ctx.complete()</code> to deliver it to {groupName}, optionally with a new body, or call <code className='font-mono text-xs'>ctx.setTarget(&quot;name&quot;)</code> first.
 									</>
 								) : (
 									stageDescriptions[stage]
 								)}
 							</p>
 							<div className='flex min-w-0 flex-wrap items-end gap-2'>
-								{editable && (
+								{/* The processing templates send to destinations, which a target group route doesn't use. */}
+								{editable && !(route.forwardGroupId && stage === "processing") && (
 									<Select className='w-full min-w-0 sm:w-56' variant='secondary' aria-label={stage === "ingress" ? "Ingress template" : "Processing template"} value={templates[stage] ?? ""} onChange={(key) => void applyTemplate(stage, String(key ?? ""))}>
 										<Label>Start from a template</Label>
 										<Select.Trigger>

@@ -604,7 +604,7 @@ function ConfigurationCard({ workspace }: { workspace: RouteWorkspace }) {
 			label: "Scripts",
 			href: "?section=code",
 			visible: can("code.read"),
-			value: <span className='truncate'>{route.forwardGroupId ? (workspace.current?.ingress_body ? "Ingress" : "None · requests are delivered as received") : "Ingress + Processing"}</span>,
+			value: <span className='truncate'>{route.forwardGroupId ? [workspace.current?.ingress_body && "Ingress", workspace.current?.processing_body && "Processing"].filter(Boolean).join(" + ") || "None · requests are delivered as received" : "Ingress + Processing"}</span>,
 		},
 		{
 			id: "protection",

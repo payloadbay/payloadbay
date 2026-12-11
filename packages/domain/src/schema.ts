@@ -604,6 +604,11 @@ export const execution = domain.table(
 		leaseOwner: text("lease_owner"),
 		leaseExpiry: time("lease_expiry"),
 		finalResult: jsonb("final_result"),
+		/** When the processing script of a target group route finished; later delivery attempts do not run it again. */
+		processedAt: time("processed_at"),
+		/** The body and content type the processing script handed to delivery, or null to deliver the stored event. */
+		processedBody: bytes("processed_body"),
+		processedContentType: text("processed_content_type"),
 		createdAt: time("created_at").notNull().defaultNow(),
 	},
 	(t) => [

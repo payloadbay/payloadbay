@@ -155,7 +155,7 @@ export async function execute(options: ExecuteOptions): Promise<ExecutionResult>
    input.accept=value=>({kind:'accept',...value,...(targets?{targets}:{})});input.reject=response=>({kind:'reject',response});input.respondOnly=response=>({kind:'respondOnly',response});
    input.continue=patch=>({kind:'continue',...(patch===undefined?{}:{patch})});
    input.email=message=>({kind:'email',message});
-   input.complete=()=>({kind:'complete'});input.retry=value=>({kind:'retry',...value});input.fail=value=>({kind:'fail',...value});
+   input.complete=value=>({kind:'complete',...(value?.event?{event:value.event}:{}),...(targets?{targets}:{})});input.retry=value=>({kind:'retry',...value});input.fail=value=>({kind:'fail',...value});
    input.destinations={send:(target,value)=>{if(typeof target!=='string'){if(value!==undefined)throw Error('configured_destination_required');value=target;target='default';}value=value??{};return bridge('/managed',{target,input:{...value,body:value.body??'',operationId:value.operationId??('destination:'+target+':'+(value.method??'configured'))}});}};
    for(const method of ['GET','POST','PUT','PATCH','DELETE','HEAD','OPTIONS'])input.destinations[method.toLowerCase()]=(target,value)=>typeof target==='string'?input.destinations.send(target,{...value,method}):input.destinations.send({...target,method});
    console.log=input.log.info;console.info=input.log.info;console.warn=input.log.warn;console.error=input.log.error;

@@ -43,7 +43,10 @@ export const ingressDecision = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("respondOnly"), response }).strict(),
 ]);
 
-export const processingDecision = z.discriminatedUnion("kind", [z.object({ kind: z.literal("complete") }).strict(), z.object({ kind: z.literal("retry"), reason: z.string().max(256), delayMs: z.number().int().min(0).max(3600000).optional() }).strict(), z.object({ kind: z.literal("fail"), reason: z.string().max(256) }).strict()]);
+/** What a processing script hands to delivery instead of the stored event. */
+const deliveredEvent = z.object({ body: bytes, contentType: z.string().min(1).max(255) }).strict();
+
+export const processingDecision = z.discriminatedUnion("kind", [z.object({ kind: z.literal("complete"), event: deliveredEvent.optional(), targets: scriptTargets.optional() }).strict(), z.object({ kind: z.literal("retry"), reason: z.string().max(256), delayMs: z.number().int().min(0).max(3600000).optional() }).strict(), z.object({ kind: z.literal("fail"), reason: z.string().max(256) }).strict()]);
 
 export const notificationDecision = z.union([z.object({ kind: z.literal("email"), message: emailContent }).strict(), processingDecision]);
 

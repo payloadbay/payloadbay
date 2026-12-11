@@ -2,6 +2,9 @@ export type Body = string | Uint8Array;
 
 export type ProviderResponse = { status: number; headers?: Record<string, string>; body: Body };
 
+/** The event delivery sends instead of the stored one: its body and content type. */
+export type DeliveredEvent = { body: Body; contentType: string };
+
 export type EventInput = { body: Body; contentType: string; metadata?: Record<string, unknown> };
 
 export type IngressDecision =
@@ -14,7 +17,7 @@ export type IngressDecision =
 	  }
 	| { kind: "reject" | "respondOnly"; response: ProviderResponse };
 
-export type ProcessingDecision = { kind: "complete" } | { kind: "retry"; reason: string; delayMs?: number } | { kind: "fail"; reason: string };
+export type ProcessingDecision = { kind: "complete"; event?: DeliveredEvent; targets?: string[] } | { kind: "retry"; reason: string; delayMs?: number } | { kind: "fail"; reason: string };
 
 export type Log = { info(message: string, data?: Record<string, unknown>): void; warn(message: string, data?: Record<string, unknown>): void; error(message: string, data?: Record<string, unknown>): void };
 
@@ -90,7 +93,17 @@ export type ProcessingContext = {
 	secrets: Readonly<Record<string, string>>;
 	log: Log;
 	destinations: DestinationClient;
-	complete(): ProcessingDecision;
+	/**
+	 * Finish processing. On a route that delivers to a target group, the event then goes to the group; pass `event` to
+	 * deliver a different body or content type than the stored event.
+	 */
+	complete(value?: { event?: DeliveredEvent }): ProcessingDecision;
+	/**
+	 * On a route that delivers to a target group: deliver the event only to these targets of the group, by name,
+	 * instead of the group's routing rules or a target the ingress script chose. Failover and retries still apply among
+	 * them. A named target that does not exist or is not healthy makes the event wait; it never goes to another target.
+	 */
+	setTarget(...names: (string | string[])[]): void;
 	retry(input: { reason: string; delayMs?: number }): ProcessingDecision;
 	fail(input: { reason: string }): ProcessingDecision;
 };

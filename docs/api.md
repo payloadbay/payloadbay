@@ -164,17 +164,29 @@ other route. It checks each request before anything is delivered: verify a
 signature, answer a provider's challenge with `ctx.respondOnly(...)`, or refuse it
 with `ctx.reject(...)`. Only what the script accepts is delivered to the group, and
 the target receives the event the script accepted. Publishing an empty ingress
-script returns the route to the built-in behavior. Processing scripts are not
-available on forwarding routes yet.
+script returns the route to the built-in behavior.
+
+Every forwarding route runs the same stages in order: ingress, store, processing,
+delivery to the group. Nothing skips a stage; an empty script only means the stage
+passes the request or event on unchanged. A **processing script** runs once per
+execution after the event is stored. `ctx.complete()` hands the event to the group;
+`ctx.complete({ event: { body, contentType } })` delivers that body and content
+type instead of the stored event. `ctx.retry(...)` and `ctx.fail(...)` deliver
+nothing. Delivery retries and failover reuse the processing result and do not run
+the script again; a replay runs it again. A forwarding route has no destinations, so
+`ctx.destinations` fails there.
 
 By default the group's routing rules decide where an accepted event goes, evaluated
-on the request as received. The ingress script can choose instead: calling
-`ctx.setTarget("name")` before `ctx.accept(...)` delivers the event only to the
+on the request as received. A script can choose instead: calling
+`ctx.setTarget("name")` before `ctx.accept(...)` in the ingress script, or before
+`ctx.complete()` in the processing script (which wins over the ingress script's
+choice), delivers the event only to the
 group's targets with that name (several names are tried in the given order, like
 failover). The stored routing decision then has `source` `script`. A named target
 that is unhealthy or does not exist yet makes the event wait and retry until the
 group's time limit; it is never sent to another target. On a route without a target
-group, `ctx.setTarget` makes the request fail.
+group, `ctx.setTarget` makes the request fail, and in a processing script the
+execution fails with reason `set_target_needs_target_group`.
 
 Configuration uses the `destinations.configure` permission; reading uses
 `metadata.read`.

@@ -707,15 +707,6 @@ test("RT13 a target group route starts with empty drafts and keeps working witho
 		const id = await ingest(pool, endpoint.ingressKey, json({ n: 1 }));
 		await runAll(pool, config, id);
 		assert.deepEqual(received(app), [1], "no script: the request is delivered as received");
-		await assert.rejects(
-			saveDraft(pool, owner, {
-				endpointId: endpoint.id,
-				stage: "processing",
-				body: "return ctx.complete();",
-				expectedVersion: 1,
-			}),
-			/processing script/,
-		);
 	});
 	await app.close();
 });
@@ -817,6 +808,95 @@ test("RT16 setTarget sends to the named target only, waits while it is away and 
 		await send(pool, endpoint.ingressKey, json({}));
 		await runAll(pool, config, (await newest(pool))!);
 		assert.deepEqual(received(first), [1], "without setTarget the group rules decide");
+	});
+	await Promise.all([first.close(), second.close()]);
+});
+
+/** Publish a processing script (and keep the ingress draft) on the fixture's target group route. */
+async function publishProcessing(pool: Pool, endpointId: string, body: string) {
+	const processing = await getDraft(pool, owner, endpointId, "processing");
+	const saved = await saveDraft(pool, owner, {
+		endpointId,
+		stage: "processing",
+		body,
+		expectedVersion: processing.version,
+	});
+	const ingress = await getDraft(pool, owner, endpointId, "ingress");
+	const version = (await pool.query("SELECT config_version FROM payloadbay.endpoint WHERE id=$1", [endpointId])).rows[0].config_version;
+
+	return publish(pool, owner, {
+		endpointId,
+		expectedVersion: version,
+		draftVersions: { ingress: ingress.version, processing: saved.version },
+		compile,
+	});
+}
+
+/** Run every waiting execution of one event once, with the processing script in the real executor. */
+async function processAll(pool: Pool, config: ReturnType<typeof fixtureConfig>, eventId: string) {
+	for (const execution of (await pool.query("SELECT id,endpoint_id,dispatch_generation FROM payloadbay.execution WHERE event_id=$1 AND state IN ('queued','retry_wait') ORDER BY role DESC,created_at", [eventId])).rows) await processEventTask(pool, config, execute)({ executionId: execution.id, endpointId: execution.endpoint_id, generation: execution.dispatch_generation });
+}
+
+const processingAttempts = async (pool: Pool, eventId: string) => Number((await pool.query("SELECT count(*) FROM payloadbay.processing_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id WHERE x.event_id=$1", [eventId])).rows[0].count);
+
+test("RT17 a processing script on a target group route runs once, then the group delivers what it handed over", async () => {
+	const app = await application();
+	await fixture(async ({ pool, config, groupId, endpoint, db }) => {
+		await http(pool, groupId, "app", app, 1);
+		await probeDueTargets(pool, key);
+		await publishProcessing(pool, endpoint.id, 'const input = JSON.parse(new TextDecoder().decode(ctx.event.body)); return ctx.complete({ event: { body: "number=" + input.n, contentType: "text/plain" } });');
+
+		app.state.delivery = 503;
+		const id = await ingest(pool, endpoint.ingressKey, json({ n: 7 }));
+		await processAll(pool, config, id);
+		assert.deepEqual(received(app), [1]);
+		assert.equal((await executions(pool))[0].state, "retry_wait", "a failing target is retried");
+
+		app.state.delivery = 200;
+		await db.query("UPDATE payloadbay.execution SET due_at=clock_timestamp()");
+		await db.query("UPDATE payloadbay.target SET next_check_at=clock_timestamp()");
+		await probeDueTargets(pool, key);
+		await processAll(pool, config, id);
+		assert.equal((await executions(pool))[0].state, "succeeded");
+		assert.deepEqual(received(app), [2]);
+		assert.equal(app.state.received[1].body.toString(), "number=7", "the target receives the body the script handed over");
+		assert.equal(app.state.received[1].headers["content-type"], "text/plain");
+		assert.equal((await pool.query("SELECT count(*) FROM payloadbay.execution WHERE event_id=$1 AND processed_at IS NOT NULL", [id])).rows[0].count, "1");
+		assert.equal(await processingAttempts(pool, id), 1, "the script ran once although delivery was attempted twice");
+
+		const passthrough = await ingest(pool, endpoint.ingressKey, json({ n: 8 }));
+		await publishProcessing(pool, endpoint.id, "return ctx.complete();");
+		const unchanged = await ingest(pool, endpoint.ingressKey, json({ n: 9 }));
+		await processAll(pool, config, unchanged);
+		assert.equal(app.state.received.at(-1)!.body.toString(), JSON.stringify({ n: 9 }), "complete() without an event delivers the stored event");
+		assert.ok(passthrough);
+	});
+	await app.close();
+});
+
+test("RT18 processing can choose the target, ask for a retry, and has no destinations on a target group route", async () => {
+	const first = await application();
+	const second = await application();
+	await fixture(async ({ pool, config, groupId, endpoint }) => {
+		await http(pool, groupId, "first", first, 1);
+		await http(pool, groupId, "second", second, 2);
+		await probeDueTargets(pool, key);
+		await publishProcessing(pool, endpoint.id, 'const input = JSON.parse(new TextDecoder().decode(ctx.event.body)); if (input.wait) return ctx.retry({ reason: "not yet" }); if (input.send) await ctx.destinations.send({ body: "x" }); if (input.target) ctx.setTarget(input.target); return ctx.complete();');
+
+		const chosen = await ingest(pool, endpoint.ingressKey, json({ target: "second" }));
+		await processAll(pool, config, chosen);
+		assert.deepEqual(received(first, second), [0, 1], "the processing script's target wins over the group rules");
+		assert.equal((await pool.query("SELECT routing_decision FROM payloadbay.execution WHERE event_id=$1", [chosen])).rows[0].routing_decision.source, "script");
+
+		const waiting = await ingest(pool, endpoint.ingressKey, json({ wait: true }));
+		await processAll(pool, config, waiting);
+		assert.equal((await pool.query("SELECT state,processed_at FROM payloadbay.execution WHERE event_id=$1", [waiting])).rows[0].state, "retry_wait");
+		assert.deepEqual(received(first, second), [0, 1], "a retry from processing delivers nothing");
+
+		const sending = await ingest(pool, endpoint.ingressKey, json({ send: true }));
+		await processAll(pool, config, sending);
+		assert.notEqual((await pool.query("SELECT state FROM payloadbay.execution WHERE event_id=$1", [sending])).rows[0].state, "succeeded", "destinations are not available on a target group route");
+		assert.deepEqual(received(first, second), [0, 1]);
 	});
 	await Promise.all([first.close(), second.close()]);
 });
