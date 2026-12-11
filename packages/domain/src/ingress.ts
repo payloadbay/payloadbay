@@ -9,7 +9,7 @@ import { appendChange } from "./changes.ts";
 import type { Pool } from "pg";
 import { createHash } from "node:crypto";
 import { transaction } from "./db.ts";
-import { createExecutions, decideRouting } from "./routing.ts";
+import { createExecutions, decideRouting, scriptDecision } from "./routing.ts";
 import { resolvePinnedSecrets } from "./secrets.ts";
 import { ingressDecision } from "../../contracts/src/lifecycle.ts";
 import { AppError } from "../../contracts/src/errors.ts";
@@ -49,7 +49,7 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 	if (/^Bearer pb_[A-Za-z0-9_-]{43}$/i.test(headers.authorization ?? "")) delete headers.authorization;
 	const route = (
 		await pool.query(
-			`SELECT e.id,e.slug,e.project_id,e.priority,e.forward_group_id,w.organization_id,p.id AS publication_id,p.shared_versions,p.effective_bindings,r.bundle FROM payloadbay.endpoint e JOIN payloadbay.project pr ON pr.id=e.project_id JOIN payloadbay.workspace w ON w.id=pr.workspace_id JOIN payloadbay.organization o ON o.id=w.organization_id AND o.installation_id=w.installation_id JOIN payloadbay.publication p ON p.id=e.active_publication_id JOIN payloadbay.stage_revision r ON r.id=p.ingress_revision_id WHERE e.ingress_key=$1 AND pr.archived_at IS NULL AND w.archived_at IS NULL AND o.archived_at IS NULL`,
+			`SELECT e.id,e.slug,e.project_id,e.priority,e.forward_group_id,w.organization_id,p.id AS publication_id,p.shared_versions,p.effective_bindings,r.bundle,r.sdk_version AS ingress_sdk FROM payloadbay.endpoint e JOIN payloadbay.project pr ON pr.id=e.project_id JOIN payloadbay.workspace w ON w.id=pr.workspace_id JOIN payloadbay.organization o ON o.id=w.organization_id AND o.installation_id=w.installation_id JOIN payloadbay.publication p ON p.id=e.active_publication_id JOIN payloadbay.stage_revision r ON r.id=p.ingress_revision_id WHERE e.ingress_key=$1 AND pr.archived_at IS NULL AND w.archived_at IS NULL AND o.archived_at IS NULL`,
 			[input.key],
 		)
 	).rows[0];
@@ -71,8 +71,8 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 		if (protection) {
 			protectionReason = protection.reason;
 			decision = { kind: "reject", response: { status: protection.status, body: protection.status === 429 ? "Too many requests" : "Request blocked", headers: { "content-type": "text/plain", ...(protection.retryAfter ? { "retry-after": String(protection.retryAfter) } : {}) } } };
-		} else if (route.forward_group_id) {
-			// Forwarding endpoints store the request untouched and acknowledge it without running a script.
+		} else if (route.forward_group_id && route.ingress_sdk === "native") {
+			// A target group route without an ingress script stores the request untouched and acknowledges it.
 			decision = ingressDecision.parse({
 				kind: "accept",
 				event: { body: input.body, contentType: headers["content-type"] ?? "application/octet-stream" },
@@ -104,6 +104,7 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 			const parsed = ingressDecision.safeParse(execution.decision);
 			if (!parsed.success) throw new AppError("invalid_ingress_outcome", 502, "Ingress handler returned an invalid outcome");
 			decision = parsed.data;
+			if (decision.kind === "accept" && decision.targets && !route.forward_group_id) throw new AppError("invalid_ingress_outcome", 502, "setTarget needs a route that delivers to a target group");
 			if (decision.kind === "accept" && Buffer.from(decision.event.body).byteLength > (options.bodyLimit ?? 1048576)) throw new AppError("body_too_large", 413, "Accepted event exceeds the configured limit");
 			try {
 				validateProviderResponse(decision.response, { bodyBytes: options.bodyLimit ?? 1048576, headerBytes: options.headerLimit ?? 16384 });
@@ -132,7 +133,8 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 		const metadata = decision.kind === "accept" ? (decision.event.metadata ?? {}) : admissionRejected ? { platform: { reason: "organization_admission_limit" } } : protectionReason ? { platform: { protection: protectionReason } } : {};
 		if (decision.kind !== "accept" && !(await reserveIngressDiagnostic(db, route.organization_id, input.body.byteLength, headers, metadata))) return;
 		// A forwarding route decides once, here, where the event goes; the decision is stored with the event.
-		const routing = decision.kind === "accept" && route.forward_group_id ? await decideRouting(db, route.forward_group_id, { headers, route: route.slug, body: Buffer.from(input.body) }) : undefined;
+		// The script may name the targets itself; otherwise the group's rules decide, always on the request as received.
+		const routing = decision.kind === "accept" && route.forward_group_id ? (decision.targets ? await scriptDecision(db, route.forward_group_id, decision.targets) : await decideRouting(db, route.forward_group_id, { headers, route: route.slug, body: Buffer.from(input.body) })) : undefined;
 		const event = (
 			await db.query("INSERT INTO payloadbay.event(endpoint_id,publication_id,original_body,headers,content_type,accepted_body,metadata,ingress_outcome,request_method,response_status,routing_decision) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id", [
 				route.id,

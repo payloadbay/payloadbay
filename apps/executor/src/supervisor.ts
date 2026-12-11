@@ -151,7 +151,8 @@ export async function execute(options: ExecuteOptions): Promise<ExecutionResult>
    const redact=(value,depth=0)=>{if(depth>30)throw Error('log nesting limit');if(typeof value==='string'){for(const secret of secrets)value=value.split(secret).join('[redacted]');return value;}if(Array.isArray(value))return value.map(item=>redact(item,depth+1));if(value&&typeof value==='object')return Object.fromEntries(Object.entries(value).map(([key,item])=>[redact(key),redact(item,depth+1)]));return value;};
    const emit=level=>(message,data)=>{const text=JSON.stringify({level,message:redact(String(message)),data:redact(data)});const size=new TextEncoder().encode(text).length;if(logSize+size>${options.logBytes ?? 16384}){logExceeded=true;throw Error('log quota exceeded');}logSize+=size;logs.push(JSON.parse(text));};
    input.log={info:emit('info'),warn:emit('warn'),error:emit('error')};
-   input.accept=value=>({kind:'accept',...value});input.reject=response=>({kind:'reject',response});input.respondOnly=response=>({kind:'respondOnly',response});
+   let targets;input.setTarget=(...names)=>{const list=names.flat();if(!list.length||list.some(name=>typeof name!=='string'||!name.trim()))throw Error('setTarget needs one or more target names');targets=list;};
+   input.accept=value=>({kind:'accept',...value,...(targets?{targets}:{})});input.reject=response=>({kind:'reject',response});input.respondOnly=response=>({kind:'respondOnly',response});
    input.continue=patch=>({kind:'continue',...(patch===undefined?{}:{patch})});
    input.email=message=>({kind:'email',message});
    input.complete=()=>({kind:'complete'});input.retry=value=>({kind:'retry',...value});input.fail=value=>({kind:'fail',...value});

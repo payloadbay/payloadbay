@@ -163,7 +163,7 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 	const delivered = totals.delivered ?? 0;
 	const failing = failed > 0 && failed * 2 >= deliveries;
 	const troubled = group?.targets.filter((target) => target.enabled).find(isTroubled);
-	const publishable = can("code.publish") && !route.forwardGroupId && (changes?.count ?? 0) > 0;
+	const publishable = can("code.publish") && (changes?.count ?? 0) > 0;
 
 	async function copyCurl() {
 		if (!route.ingressUrl) return;
@@ -604,7 +604,7 @@ function ConfigurationCard({ workspace }: { workspace: RouteWorkspace }) {
 			label: "Scripts",
 			href: "?section=code",
 			visible: can("code.read"),
-			value: <span className='truncate'>{route.forwardGroupId ? "None · requests are forwarded as received" : "Ingress + Processing"}</span>,
+			value: <span className='truncate'>{route.forwardGroupId ? (workspace.current?.ingress_body ? "Ingress" : "None · requests are delivered as received") : "Ingress + Processing"}</span>,
 		},
 		{
 			id: "protection",
@@ -617,7 +617,7 @@ function ConfigurationCard({ workspace }: { workspace: RouteWorkspace }) {
 			id: "secrets",
 			label: "Secrets",
 			href: "?section=secrets",
-			visible: (can("secrets.use") || can("secrets.manage")) && !route.forwardGroupId,
+			visible: can("secrets.use") || can("secrets.manage"),
 			value: <span className='truncate'>{secretCount === null ? "Values your scripts read" : secretCount ? pluralize(secretCount, "secret") : "None"}</span>,
 		},
 	];

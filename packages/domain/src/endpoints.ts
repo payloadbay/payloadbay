@@ -7,6 +7,7 @@ import { appendChange } from "./changes.ts";
 import { requirePermission } from "./membership.ts";
 import type { Actor } from "./authorization.ts";
 import { AppError } from "../../contracts/src/errors.ts";
+import { ensureGroupDrafts } from "./publication.ts";
 
 export async function endpointFor(pool: Pool | PoolClient, actor: Actor, id: string, permission: "metadata.read" | "code.read" | "code.edit" | "code.publish" | "endpoints.configure" = "metadata.read") {
 	const endpoint = (await pool.query("SELECT e.*,g.name AS forward_group_name FROM payloadbay.endpoint e LEFT JOIN payloadbay.target_group g ON g.id=e.forward_group_id WHERE e.id=$1", [id])).rows[0];
@@ -48,7 +49,8 @@ export async function createEndpoint(
 }
 
 export async function getDraft(pool: Pool, actor: Actor, endpointId: string, stage: "ingress" | "processing") {
-	await endpointFor(pool, actor, endpointId, "code.read");
+	const { endpoint } = await endpointFor(pool, actor, endpointId, "code.read");
+	await ensureGroupDrafts(pool, endpoint);
 	const row = (await pool.query("SELECT * FROM payloadbay.draft WHERE endpoint_id=$1 AND stage=$2", [endpointId, stage])).rows[0];
 	if (!row) throw new AppError("not_found", 404, "Draft unavailable");
 

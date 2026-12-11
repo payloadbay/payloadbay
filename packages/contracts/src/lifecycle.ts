@@ -27,7 +27,21 @@ const metadata = z.record(z.string(), z.unknown()).refine((value) => {
 
 const event = z.object({ body: bytes, contentType: z.string().min(1), metadata: metadata.optional() }).strict();
 
-export const ingressDecision = z.discriminatedUnion("kind", [z.object({ kind: z.literal("accept"), event, response }).strict(), z.object({ kind: z.literal("reject"), response }).strict(), z.object({ kind: z.literal("respondOnly"), response }).strict()]);
+/** Target names chosen by `ctx.setTarget`: delivery goes only to these targets of the route's group, skipping its rules. */
+export const scriptTargets = z.array(z.string().trim().min(1).max(100)).min(1).max(20);
+
+export const ingressDecision = z.discriminatedUnion("kind", [
+	z
+		.object({
+			kind: z.literal("accept"),
+			event,
+			response,
+			targets: scriptTargets.optional(),
+		})
+		.strict(),
+	z.object({ kind: z.literal("reject"), response }).strict(),
+	z.object({ kind: z.literal("respondOnly"), response }).strict(),
+]);
 
 export const processingDecision = z.discriminatedUnion("kind", [z.object({ kind: z.literal("complete") }).strict(), z.object({ kind: z.literal("retry"), reason: z.string().max(256), delayMs: z.number().int().min(0).max(3600000).optional() }).strict(), z.object({ kind: z.literal("fail"), reason: z.string().max(256) }).strict()]);
 

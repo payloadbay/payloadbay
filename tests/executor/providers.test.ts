@@ -76,7 +76,7 @@ test("provider Twitch authenticates before returning a plain challenge and prese
 
 	const body = new TextEncoder().encode('{"challenge":"a challenge é"}');
 	const challenge = await run(body, headers(body, "webhook_callback_verification"));
-	assert.deepEqual(challenge, { kind: "respondOnly", response: { status: 200, headers: { "content-type": "text/plain", "content-length": "14" }, body: "a challenge é" } });
+	assert.deepEqual(challenge, { kind: "respondOnly", response: { status: 200, headers: { "content-type": "text/plain" }, body: "a challenge é" } });
 	for (const type of ["notification", "revocation"]) {
 		const accepted = await run(body, headers(body, type));
 		assert.equal(accepted.kind, "accept");

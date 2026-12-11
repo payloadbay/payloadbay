@@ -113,4 +113,4 @@ cannot be withdrawn by a database fence.
 A destination at capacity does not reach the script: the delivery waits in the
 queue and starts as soon as a slot frees. Forwarding routes run in the same
 delivery lane and are not limited by the organization's processing concurrency,
-because they run no script.
+because they run no processing script.

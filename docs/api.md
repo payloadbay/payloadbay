@@ -155,8 +155,26 @@ By default (`mode` `single`) a forwarding route delivers each accepted request t
 exactly one currently healthy target, which is either an HTTP target or a [Crane target](crane/forwarding-target.md)
 for a private receiver. It suits an application that runs as several instances at once, such
 as a developer machine behind a tunnel plus preview deployments sharing one
-database, where instances come and go. Forwarding is native: no ingress or
-processing script runs, so it needs no executor.
+database, where instances come and go. By default no script runs, so a
+forwarding route needs no executor: every request is accepted with `200 ok` and
+delivered as received.
+
+A forwarding route can have an **ingress script**, edited and published like on any
+other route. It checks each request before anything is delivered: verify a
+signature, answer a provider's challenge with `ctx.respondOnly(...)`, or refuse it
+with `ctx.reject(...)`. Only what the script accepts is delivered to the group, and
+the target receives the event the script accepted. Publishing an empty ingress
+script returns the route to the built-in behavior. Processing scripts are not
+available on forwarding routes yet.
+
+By default the group's routing rules decide where an accepted event goes, evaluated
+on the request as received. The ingress script can choose instead: calling
+`ctx.setTarget("name")` before `ctx.accept(...)` delivers the event only to the
+group's targets with that name (several names are tried in the given order, like
+failover). The stored routing decision then has `source` `script`. A named target
+that is unhealthy or does not exist yet makes the event wait and retry until the
+group's time limit; it is never sent to another target. On a route without a target
+group, `ctx.setTarget` makes the request fail.
 
 Configuration uses the `destinations.configure` permission; reading uses
 `metadata.read`.
@@ -371,7 +389,9 @@ the same targets as the original. Send `"reevaluate": true` to apply the group's
 current rules to the stored event instead; the new decision is stored with the new
 execution (the event keeps its original one). `reevaluate` is part of the replay's
 idempotency check, and `409 routing_unavailable` is returned for a route that does
-not forward to a group.
+not forward to a group. The ingress script does not run again on replay, so a
+re-evaluated replay of an event whose target the script chose follows the group's
+rules instead.
 
 **Validation.** Writes are rejected with `400 invalid_routing` or a validation error
 when: there are more than 20 rules; a header name is not a valid HTTP token; a body

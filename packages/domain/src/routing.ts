@@ -22,8 +22,8 @@ export type RoutingDecision = {
 	version: 1;
 	/** The group's version when the decision was made. */
 	groupVersion: number;
-	/** `rule` when a rule matched, `default` for the group's default action, `mode` when the group mode decided. */
-	source: "rule" | "default" | "mode";
+	/** `rule` when a rule matched, `default` for the group's default action, `mode` when the group mode decided, `script` when the ingress script named the targets. */
+	source: "rule" | "default" | "mode" | "script";
 	ruleIndex: number | null;
 	ruleName: string | null;
 	action: RoutingAction["type"] | "copy";
@@ -37,6 +37,8 @@ export type RoutingDecision = {
 	/** A random pick found no healthy target at accept time; the worker picks (once) from `pool` when one is healthy. */
 	unresolved?: true;
 	pool?: string[] | null;
+	/** Target names the script asked for; kept while none of them exists yet, so the worker can look them up again. */
+	names?: string[];
 };
 
 export type RoutingContext = {
@@ -257,6 +259,47 @@ export async function decideRouting(db: Pool | PoolClient, groupId: string, cont
 	const targets = plainFailover(group) ? [] : await loadGroupTargets(db, groupId);
 
 	return evaluateRouting(group, context, targets, pick);
+}
+
+/**
+ * The decision when the ingress script named its targets with `setTarget`: the group's rules are skipped and delivery is
+ * a failover among the named targets that exist. When none exists yet the decision stays unresolved and the worker looks
+ * the names up again, so an event never moves to a target the script did not name.
+ */
+export async function scriptDecision(db: Pool | PoolClient, groupId: string, names: string[]): Promise<RoutingDecision | undefined> {
+	const group = await loadGroupRouting(db, groupId);
+	if (!group) return undefined;
+	const wanted = [...new Set(names.map((name) => name.trim()))];
+	const base = {
+		version: 1 as const,
+		groupVersion: group.version,
+		source: "script" as const,
+		ruleIndex: null,
+		ruleName: null,
+		action: "target" as const,
+		delivery: "failover" as const,
+		copies: [],
+		names: wanted,
+	};
+	const found = namedTargets(await loadGroupTargets(db, groupId), wanted);
+	if (!found.length) return { ...base, targets: [], unresolved: true };
+
+	return { ...base, targets: found };
+}
+
+/** The group's targets with one of these names, in the order the names were given. */
+function namedTargets(targets: GroupTarget[], names: string[]) {
+	return names.flatMap((name) => targets.filter((target) => target.name === name)).map((target) => asTarget(target, "primary"));
+}
+
+/** Look up the named targets of an unresolved script decision again. Undefined while none of them exists. */
+export async function resolveNamed(db: Pool | PoolClient, groupId: string, decision: RoutingDecision): Promise<RoutingDecision | undefined> {
+	const found = namedTargets(await loadGroupTargets(db, groupId), decision.names ?? []);
+	if (!found.length) return undefined;
+	const resolved: RoutingDecision = { ...decision, targets: found };
+	delete resolved.unresolved;
+
+	return resolved;
 }
 
 /** The decision for one copy of a primary decision: a single target, delivered like a failover of one. */

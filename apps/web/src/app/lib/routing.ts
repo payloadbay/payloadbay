@@ -41,17 +41,24 @@ export function describeAction(action: RoutingAction, nameOf: (id: string) => st
 }
 
 type Decision = {
-	source: "rule" | "default" | "mode";
+	source: "rule" | "default" | "mode" | "script";
 	ruleIndex: number | null;
 	ruleName: string | null;
 	action: string;
 	targets: { name: string }[] | null;
 	copies: { name: string }[];
 	unresolved?: true;
+	names?: string[];
 };
 
 /** What the routing decision stored with an event says, as one sentence. */
 export function routingSummary(decision: Decision) {
+	if (decision.source === "script") {
+		if (decision.unresolved) return "The ingress script chose " + (decision.names ?? []).join(", ") + ". It is delivered once one of these targets exists.";
+
+		return "The ingress script chose the target. Sent to " + (decision.targets ?? []).map((target) => target.name).join(", ") + ".";
+	}
+
 	const why = decision.source === "rule" ? "Rule " + ((decision.ruleIndex ?? 0) + 1) + (decision.ruleName ? ' "' + decision.ruleName + '"' : "") + " matched" : decision.source === "default" ? "No rule matched, so the default action applied" : "No rule matched, so the group setting applied";
 	if (decision.unresolved) return why + ". A target will be picked at random once one is healthy.";
 	const targets = decision.targets === null ? (decision.action === "first_healthy" ? "the first healthy target" : "every target") : decision.targets.map((target) => target.name).join(", ") || "no target";

@@ -1,7 +1,7 @@
 "use client";
 
 import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Button, Card, Chip } from "@heroui/react";
+import { Button, Chip } from "@heroui/react";
 import { IconDeviceFloppy, IconFileImport, IconPlus, IconRocket } from "@tabler/icons-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
@@ -89,14 +89,15 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 	const fetchData = useCallback(async (): Promise<Loaded> => {
 		const [next, project] = await Promise.all([api<Route>("/endpoints/" + endpointId), api<ProjectSummary>("/projects/" + projectId).catch(() => null)]);
 		if (next.projectId !== projectId) throw new ApiFailure("not_found", 404, "This route belongs to another project.");
-		if (!next.permissions.includes("code.read") || next.forwardGroupId) return { route: next, projectName: project?.name ?? null, code: null };
+		if (!next.permissions.includes("code.read")) return { route: next, projectName: project?.name ?? null, code: null };
 
 		const [ingress, processing, publications] = await Promise.all([api<Draft>("/endpoints/" + endpointId + "/drafts/ingress"), api<Draft>("/endpoints/" + endpointId + "/drafts/processing"), api<Publication[]>("/endpoints/" + endpointId + "/publications")]);
 		const active = next.activePublicationId ? await api<PublishedSource>("/endpoints/" + endpointId + "/publications?id=" + next.activePublicationId).catch(() => null) : null;
 
 		const display: Drafts = {
 			ingress: { ...ingress, body: await formatScriptForDisplay(ingress.body) },
-			processing: { ...processing, body: await formatScriptForDisplay(scriptDocument(processing.body, "processing", processing.shared_bindings)) },
+			// A target group route has no processing script yet; its empty draft stays empty.
+			processing: next.forwardGroupId ? processing : { ...processing, body: await formatScriptForDisplay(scriptDocument(processing.body, "processing", processing.shared_bindings)) },
 		};
 
 		return {
@@ -156,7 +157,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		};
 	}, [fetchData, receive, loadFailed]);
 
-	const changes = useMemo(() => (savedSource && route && !route.forwardGroupId ? draftChanges(savedSource, current) : null), [savedSource, current, route]);
+	const changes = useMemo(() => (savedSource && route ? draftChanges(savedSource, current) : null), [savedSource, current, route]);
 
 	const setDrafts = useCallback((update: (previous: Drafts) => Drafts) => setDraftsState((previous) => (previous ? update(previous) : previous)), [setDraftsState]);
 
@@ -173,7 +174,8 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		if (!drafts) return null;
 		let saved: Drafts = { ...drafts };
 
-		for (const slot of slots) {
+		// A target group route only has an ingress script for now; its processing draft is never written.
+		for (const slot of route?.forwardGroupId ? slots.filter((slot) => slot === "ingress") : slots) {
 			const sent = draftsRef.current?.[slot] ?? drafts[slot];
 			const formatted = await formatScript(sent.body, slot === "ingress" ? undefined : slot, sent.shared_bindings);
 			const value = await api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot, { method: "PATCH", version: sent.version, json: { body: formatted, sharedBindings: sent.shared_bindings, secretBindings: sent.secret_bindings } });
@@ -344,18 +346,6 @@ function RouteSecrets({ workspace }: { workspace: RouteWorkspace }) {
 			Values this route&apos;s scripts read as <code className='font-mono text-xs'>ctx.secrets.NAME</code>. A value can&apos;t be shown again after it&apos;s saved.
 		</>
 	);
-
-	if (route.forwardGroupId)
-		return (
-			<Page title='Secrets' description={description}>
-				<Card>
-					<Card.Content className='flex flex-col items-start gap-2 py-6'>
-						<p className='font-medium'>This route has no scripts to read secrets</p>
-						<p className='text-muted text-sm'>It forwards every request as received to {route.forwardGroupName ?? "its target group"}.</p>
-					</Card.Content>
-				</Card>
-			</Page>
-		);
 
 	if (!drafts || !(can("secrets.use") || can("secrets.manage")))
 		return (

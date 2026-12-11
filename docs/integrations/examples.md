@@ -28,6 +28,11 @@ challenge. Verified challenges return the exact challenge as plain text, without
 starting a processing execution. Notifications and revocations are accepted as
 original bytes with their message ID attached as metadata.
 
+The template also works on a route that delivers to a target group, for example a
+[Crane target](../crane/forwarding-target.md) on a developer machine: the challenge
+is answered by Payload Bay, and only verified notifications reach the target. Add
+`ctx.setTarget("name")` before `ctx.accept(...)` to pick the target yourself.
+
 The template follows [Twitch's EventSub webhook contract](https://dev.twitch.tv/docs/eventsub/handling-webhook-events/).
 Its freshness policy rejects messages older than ten minutes or more than one
 minute in the future. Deduplicate notifications by message ID downstream.

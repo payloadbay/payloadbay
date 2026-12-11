@@ -39,7 +39,8 @@ export function ScriptingGuide() {
 							<section>
 								<h3 className='font-semibold'>2. Choose what happens</h3>
 								<p className='text-muted mt-1 text-sm'>
-									<code>ctx.accept(...)</code> stores the event and queues processing before sending your response. <code>ctx.respondOnly(...)</code> replies without queueing delivery, useful for verification challenges. <code>ctx.reject(...)</code> rejects the request. Read the raw bytes and headers through <code>ctx.request</code>; verify signatures in your own code.
+									<code>ctx.accept(...)</code> stores the event and queues processing before sending your response. <code>ctx.respondOnly(...)</code> replies without queueing delivery, useful for verification challenges. <code>ctx.reject(...)</code> rejects the request. On a route that delivers to a target group, call <code>ctx.setTarget(&quot;name&quot;)</code> before accepting to choose the target. Read the raw bytes and headers through <code>ctx.request</code>; verify signatures in your own
+									code.
 								</p>
 							</section>
 							<section>
