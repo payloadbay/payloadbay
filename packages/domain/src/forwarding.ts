@@ -10,7 +10,8 @@ import { assertAuthority, type Authority } from "./execution-lease.ts";
 import { appendChange } from "./changes.ts";
 import { assertTargetUrl, isBlockedTarget, logBlockedTarget, targetFetch } from "./target-fetch.ts";
 import { actionProblem, actionTargets, routingAction, routingRules, type RoutingAction, type RoutingRule } from "../../contracts/src/routing.ts";
-import { resolveRandom, type RoutingDecision } from "./routing.ts";
+import { resolveNamed, resolveRandom, type RoutingDecision } from "./routing.ts";
+import { ensureGroupDrafts, insertNativeRevision } from "./publication.ts";
 
 /** Forwarding is native: the stored request is delivered as-is, with no sandbox script in the path. */
 
@@ -394,14 +395,13 @@ export async function createForwardEndpoint(
 		const group = (await db.query("SELECT id FROM payloadbay.target_group WHERE id=$1 AND project_id=$2", [input.groupId, input.projectId])).rows[0];
 		if (!group) throw new AppError("not_found", 404, "Target group unavailable");
 		const endpoint = (await db.query("INSERT INTO payloadbay.endpoint(project_id,name,slug,ingress_key,priority,forward_group_id) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,name,slug,ingress_key", [input.projectId, input.name.trim(), input.slug, randomBytes(24).toString("base64url"), input.priority ?? 0, input.groupId])).rows[0];
-		const body = "native-forward:" + input.groupId;
-		const digest = createHash("sha256").update(body).digest("hex");
-		const revisions: string[] = [];
-		for (const stage of ["ingress", "processing"]) {
-			revisions.push((await db.query("INSERT INTO payloadbay.stage_revision(stage,body,body_digest,sdk_version,bundle,bundle_digest,source_map) VALUES($1,$2,$3,'native',$2,$3,'{}'::jsonb) RETURNING id", [stage, body, digest])).rows[0].id);
-		}
-
-		const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,dependency_digest,created_by) VALUES($1,$2,$3,$4,$5) RETURNING id", [endpoint.id, revisions[0], revisions[1], digest, actor.userId])).rows[0];
+		const digest = createHash("sha256")
+			.update("native-forward:" + input.groupId)
+			.digest("hex");
+		const revisions = [await insertNativeRevision(db, "ingress", input.groupId), await insertNativeRevision(db, "processing", input.groupId)];
+		// Empty drafts: the route runs no script until someone publishes an ingress script for it.
+		await ensureGroupDrafts(db, { id: endpoint.id, forward_group_id: input.groupId });
+		const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,shared_versions,dependency_digest,created_by) VALUES($1,$2,$3,$4,$5,$6) RETURNING id", [endpoint.id, revisions[0], revisions[1], JSON.stringify({ ingress: { sdkVersion: "native" }, processing: { sdkVersion: "native" } }), digest, actor.userId])).rows[0];
 		await db.query("UPDATE payloadbay.endpoint SET active_publication_id=$1,config_version=config_version+1 WHERE id=$2", [publication.id, endpoint.id]);
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'endpoint.created',$3)", [actor.userId, input.projectId, endpoint.id]);
 		await appendChange(db, { scope: { type: "project", id: input.projectId }, kind: "configuration.changed", resourceId: endpoint.id });
@@ -544,7 +544,7 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 	const { authority } = options;
 	const context = (
 		await pool.query(
-			`SELECT x.id AS execution_id,x.attempt_number,x.max_attempts,e.id AS event_id,e.original_body,e.headers,e.request_method,e.endpoint_id,x.role,COALESCE(x.routing_decision,e.routing_decision) AS routing_decision,
+			`SELECT x.id AS execution_id,x.attempt_number,x.max_attempts,e.id AS event_id,e.accepted_body AS original_body,e.headers,e.request_method,e.endpoint_id,x.role,COALESCE(x.routing_decision,e.routing_decision) AS routing_decision,
  COALESCE((clock_timestamp()-e.received_at)>make_interval(secs=>ep.delivery_ttl_seconds),false) AS ttl_expired,
  (extract(epoch FROM (e.received_at+make_interval(secs=>ep.delivery_ttl_seconds)-clock_timestamp()))*1000)::float8 AS ttl_remaining_ms,
  (clock_timestamp()-e.received_at)>make_interval(secs=>LEAST(g.max_wait_seconds,COALESCE(ep.delivery_ttl_seconds,g.max_wait_seconds))) AS expired,g.id AS group_id,
@@ -559,8 +559,9 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 	let decision = context.routing_decision;
 	if (decision?.unresolved) {
 		if (context.expired) return { kind: "fail", reason: expiryReason(context) };
-		// The random pick found no healthy target when the event was accepted; pick once, now, and keep the choice.
-		const resolved = await resolveRandom(pool, context.group_id, decision);
+		// A random pick found no healthy target when the event was accepted, or none of the targets the script named
+		// existed yet: resolve once, now, and keep the result.
+		const resolved = decision.source === "script" ? await resolveNamed(pool, context.group_id, decision) : await resolveRandom(pool, context.group_id, decision);
 		if (!resolved) return { kind: "defer", delayMs: options.defaultDeferMs ?? 5000 };
 		await pool.query("UPDATE payloadbay.execution SET routing_decision=$2 WHERE id=$1", [authority.executionId, JSON.stringify(resolved)]);
 		decision = resolved;

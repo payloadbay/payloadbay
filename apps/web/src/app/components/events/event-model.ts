@@ -61,7 +61,7 @@ export type DeliveryTarget = {
 };
 
 export type RoutingDecision = {
-	source: "rule" | "default" | "mode";
+	source: "rule" | "default" | "mode" | "script";
 	ruleIndex: number | null;
 	ruleName: string | null;
 	action: string;

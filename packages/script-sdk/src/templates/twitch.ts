@@ -32,7 +32,7 @@ export const twitchTemplate = {
 		}
 		if (typeof challenge !== "string") return ctx.reject({ status: 400, body: "Invalid challenge" });
 
-		return ctx.respondOnly({ status: 200, headers: { "content-type": "text/plain", "content-length": String(new TextEncoder().encode(challenge).length) }, body: challenge });
+		return ctx.respondOnly({ status: 200, headers: { "content-type": "text/plain" }, body: challenge });
 	}
 	if (type !== "notification" && type !== "revocation") return ctx.reject({ status: 400, body: "Unknown message type" });
 

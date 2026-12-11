@@ -88,18 +88,6 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 		};
 	}, [selected, compareWith, known, endpointId]);
 
-	if (route.forwardGroupId)
-		return (
-			<Page title='Publications' description={description}>
-				<Card>
-					<Card.Content className='flex flex-col items-start gap-2 py-6'>
-						<p className='font-medium'>This route has no scripts to publish</p>
-						<p className='text-muted text-sm'>It forwards every request as received to {route.forwardGroupName ?? "its target group"}.</p>
-					</Card.Content>
-				</Card>
-			</Page>
-		);
-
 	if (!savedSource)
 		return (
 			<Page title='Publications' description={description}>

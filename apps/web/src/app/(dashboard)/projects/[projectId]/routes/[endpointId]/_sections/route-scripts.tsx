@@ -15,6 +15,8 @@ import { formatScript, scriptDocument } from "@lib/script-document";
 import { pluralize } from "@lib/format";
 import { hmacHttpTemplate } from "@sdk/templates/hmac";
 import { unverifiedHttpTemplate } from "@sdk/templates/unverified";
+import { stripeTemplate } from "@sdk/templates/stripe";
+import { twitchTemplate } from "@sdk/templates/twitch";
 import { deliveryTemplate } from "@sdk/templates/delivery";
 import { RestrictedSection } from "./restricted-section";
 import { stageNames, stages, type RouteWorkspace, type Stage } from "./route-types";
@@ -52,19 +54,10 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 	const [templates, setTemplates] = useState<Partial<Record<Stage, string>>>({});
 
 	const editable = can("code.edit");
-	const description = "Code that runs for every event this route receives.";
-
-	if (route.forwardGroupId)
-		return (
-			<Page title='Scripts' description={description}>
-				<Card>
-					<Card.Content className='flex flex-col items-start gap-2 py-6'>
-						<p className='font-medium'>This route has no scripts</p>
-						<p className='text-muted text-sm'>It forwards every request as received to {route.forwardGroupName ?? "its target group"}.</p>
-					</Card.Content>
-				</Card>
-			</Page>
-		);
+	const groupName = route.forwardGroupName ?? "its target group";
+	const description = route.forwardGroupId ? `An optional ingress script checks each request before it's delivered to ${groupName}.` : "Code that runs for every event this route receives.";
+	// A route that delivers to a target group has an ingress script only, for now.
+	const shown = route.forwardGroupId ? (["ingress"] as Stage[]) : stages;
 
 	if (!drafts || !savedDrafts)
 		return (
@@ -75,7 +68,7 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 
 	async function applyTemplate(stage: Stage, selected: string) {
 		setTemplates((previous) => ({ ...previous, [stage]: selected }));
-		const source = selected === "hmac" ? hmacHttpTemplate.source : selected === "unverified" ? unverifiedHttpTemplate.source : selected === "delivery" ? scriptDocument(deliveryTemplate.body, "processing") : null;
+		const source = selected === "hmac" ? hmacHttpTemplate.source : selected === "unverified" ? unverifiedHttpTemplate.source : selected === "stripe" ? stripeTemplate.source : selected === "twitch" ? twitchTemplate.source : selected === "delivery" ? scriptDocument(deliveryTemplate.body, "processing") : null;
 		if (source === null) return;
 
 		try {
@@ -86,7 +79,7 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 		}
 	}
 
-	const unsaved = stages.some((stage) => JSON.stringify(drafts[stage]) !== JSON.stringify(savedDrafts[stage]));
+	const unsaved = shown.some((stage) => JSON.stringify(drafts[stage]) !== JSON.stringify(savedDrafts[stage]));
 
 	return (
 		<Page
@@ -124,7 +117,7 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 			<Tabs className='min-w-0 w-full' selectedKey={tab} onSelectionChange={(key) => setTab(key as ScriptsTab)}>
 				<Tabs.ListContainer>
 					<Tabs.List aria-label='Lifecycle scripts'>
-						{stages.map((stage) => (
+						{shown.map((stage) => (
 							<Tabs.Tab key={stage} id={stage}>
 								{stageNames[stage]}
 								{JSON.stringify(drafts[stage]) !== JSON.stringify(savedDrafts[stage]) && <span aria-label='Unsaved changes' className='bg-warning ml-1.5 size-1.5 rounded-full' />}
@@ -137,10 +130,18 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 						</Tabs.Tab>
 					</Tabs.List>
 				</Tabs.ListContainer>
-				{stages.map((stage) => (
+				{shown.map((stage) => (
 					<Tabs.Panel key={stage} id={stage} className='flex min-w-0 flex-col gap-3 pt-4'>
 						<div className='flex min-w-0 flex-wrap items-end justify-between gap-3'>
-							<p className='text-muted min-w-0 flex-[1_1_16rem] text-sm'>{stageDescriptions[stage]}</p>
+							<p className='text-muted min-w-0 flex-[1_1_16rem] text-sm'>
+								{route.forwardGroupId ? (
+									<>
+										Leave it empty to accept every request and deliver it to {groupName}. Call <code className='font-mono text-xs'>ctx.setTarget(&quot;name&quot;)</code> to choose the target yourself.
+									</>
+								) : (
+									stageDescriptions[stage]
+								)}
+							</p>
 							<div className='flex min-w-0 flex-wrap items-end gap-2'>
 								{editable && (
 									<Select className='w-full min-w-0 sm:w-56' variant='secondary' aria-label={stage === "ingress" ? "Ingress template" : "Processing template"} value={templates[stage] ?? ""} onChange={(key) => void applyTemplate(stage, String(key ?? ""))}>
@@ -163,6 +164,14 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 														</ListBox.Item>
 														<ListBox.Item id='unverified'>
 															Explicitly unverified
+															<ListBox.ItemIndicator />
+														</ListBox.Item>
+														<ListBox.Item id='stripe'>
+															Stripe
+															<ListBox.ItemIndicator />
+														</ListBox.Item>
+														<ListBox.Item id='twitch'>
+															Twitch EventSub
 															<ListBox.ItemIndicator />
 														</ListBox.Item>
 													</>

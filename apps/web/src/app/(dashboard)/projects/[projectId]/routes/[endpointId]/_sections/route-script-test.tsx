@@ -140,8 +140,8 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 			<Page title='Script test' description={description}>
 				<Card>
 					<Card.Content className='flex flex-col items-start gap-2 py-6'>
-						<p className='font-medium'>This route has no scripts to test</p>
-						<p className='text-muted text-sm'>It forwards every request as received. Use Playground to send a real request.</p>
+						<p className='font-medium'>Script test isn&apos;t available for this route yet</p>
+						<p className='text-muted text-sm'>It delivers to a target group. Use Playground to send a real request.</p>
 					</Card.Content>
 				</Card>
 			</Page>

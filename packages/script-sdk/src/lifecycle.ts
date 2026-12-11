@@ -4,7 +4,15 @@ export type ProviderResponse = { status: number; headers?: Record<string, string
 
 export type EventInput = { body: Body; contentType: string; metadata?: Record<string, unknown> };
 
-export type IngressDecision = { kind: "accept"; event: EventInput; response: ProviderResponse } | { kind: "reject" | "respondOnly"; response: ProviderResponse };
+export type IngressDecision =
+	| {
+			kind: "accept";
+			event: EventInput;
+			response: ProviderResponse;
+			/** Set by `setTarget`. */
+			targets?: string[];
+	  }
+	| { kind: "reject" | "respondOnly"; response: ProviderResponse };
 
 export type ProcessingDecision = { kind: "complete" } | { kind: "retry"; reason: string; delayMs?: number } | { kind: "fail"; reason: string };
 
@@ -25,6 +33,12 @@ export type IngressContext = {
 	accept(value: { event: EventInput; response: ProviderResponse }): IngressDecision;
 	reject(response: ProviderResponse): IngressDecision;
 	respondOnly(response: ProviderResponse): IngressDecision;
+	/**
+	 * On a route that delivers to a target group: deliver the accepted event only to these targets of the group, by name,
+	 * instead of following the group's routing rules. Failover and retries still apply among them. A named target that
+	 * does not exist or is not healthy makes the event wait; it never goes to another target.
+	 */
+	setTarget(...names: (string | string[])[]): void;
 };
 
 export type DestinationTarget = string;

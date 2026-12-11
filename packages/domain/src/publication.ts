@@ -16,6 +16,24 @@ async function endpointScope(db: Pool | PoolClient, id: string) {
 	return row;
 }
 
+/**
+ * A route that delivers to a target group runs no script by default. Its drafts start empty; an empty draft publishes
+ * as the built-in behavior (accept and answer 200 for ingress), so the route needs no executor until a script is added.
+ * Routes created before group routes had drafts get theirs on first use.
+ */
+export async function ensureGroupDrafts(db: Pool | PoolClient, endpoint: { id: string; forward_group_id: string | null }) {
+	if (!endpoint.forward_group_id) return;
+	await db.query("INSERT INTO payloadbay.draft(endpoint_id,stage,body) SELECT $1::uuid,s.stage,'' FROM unnest(ARRAY['ingress','processing']) AS s(stage) WHERE NOT EXISTS (SELECT 1 FROM payloadbay.draft d WHERE d.endpoint_id=$1::uuid AND d.stage=s.stage)", [endpoint.id]);
+}
+
+/** The built-in stage of a target group route: no script runs, the request is accepted and delivered to the group. */
+export async function insertNativeRevision(db: PoolClient, stage: Stage, groupId: string) {
+	const body = "native-forward:" + groupId;
+	const digest = createHash("sha256").update(body).digest("hex");
+
+	return (await db.query("INSERT INTO payloadbay.stage_revision(stage,body,body_digest,sdk_version,bundle,bundle_digest,source_map) VALUES($1,$2,$3,'native',$2,$3,'{}'::jsonb) RETURNING id", [stage, body, digest])).rows[0].id as string;
+}
+
 export async function saveDraft(
 	pool: Pool,
 	actor: Actor,
@@ -34,6 +52,8 @@ export async function saveDraft(
 		const endpoint = await endpointScope(db, input.endpointId);
 		await requirePermission(db, actor, { type: "project", id: endpoint.project_id }, "code.edit");
 		await db.query("SELECT id FROM payloadbay.endpoint WHERE id=$1 FOR UPDATE", [endpoint.id]);
+		if (endpoint.forward_group_id && input.stage === "processing" && input.body.trim()) throw new AppError("processing_unavailable", 409, "A route that delivers to a target group can't have a processing script yet");
+		await ensureGroupDrafts(db, endpoint);
 		const current = (await db.query("SELECT * FROM payloadbay.draft WHERE endpoint_id=$1 AND stage=$2", [endpoint.id, input.stage])).rows[0];
 		if (!current || current.version !== input.expectedVersion) throw new AppError("version_conflict", 409, "Draft changed; reload before saving");
 		const existing = input.sharedBindings ?? current.shared_bindings;
@@ -68,13 +88,22 @@ export async function publish(
 		await db.query("SELECT id FROM payloadbay.project WHERE id=$1 FOR UPDATE", [endpoint.project_id]);
 		const locked = (await db.query("SELECT * FROM payloadbay.endpoint WHERE id=$1 FOR UPDATE", [endpoint.id])).rows[0];
 		if (locked.config_version !== input.expectedVersion) throw new AppError("version_conflict", 409, "Ingress route changed; reload before publishing");
+		await ensureGroupDrafts(db, locked);
 		const drafts = (await db.query("SELECT * FROM payloadbay.draft WHERE endpoint_id=$1 ORDER BY stage FOR UPDATE", [endpoint.id])).rows;
 		if (drafts.length !== 2 || drafts.some((d) => d.version !== input.draftVersions[d.stage as Stage])) throw new AppError("version_conflict", 409, "Draft changed; reload before publishing");
 		const ancestry = await dataAncestry(db, { type: "project", id: endpoint.project_id });
 		const middleware = await middlewareSnapshot(db, endpoint.id);
 		const compiled = [];
+		const native: Stage[] = [];
 		const secretBindings: Record<string, Record<string, string>> = {};
 		for (const draft of drafts) {
+			// A group route keeps the built-in behavior for an empty ingress draft and, for now, always for processing.
+			if (locked.forward_group_id && (draft.stage === "processing" || !String(draft.body).trim())) {
+				if (draft.stage === "processing" && String(draft.body).trim()) throw new AppError("processing_unavailable", 409, "A route that delivers to a target group can't have a processing script yet");
+				native.push(draft.stage);
+				continue;
+			}
+
 			const sharedModules = await resolveSharedModules(db, actor, { type: "project", id: endpoint.project_id }, draft.shared_bindings);
 			const bound: Record<string, string> = Object.create(null);
 			for (const [name, id] of Object.entries(draft.secret_bindings as Record<string, string>)) {
@@ -102,6 +131,8 @@ export async function publish(
 			revisions[result.stage] = revision.id;
 		}
 
+		for (const stage of native) revisions[stage] = await insertNativeRevision(db, stage, locked.forward_group_id);
+
 		const destinations = (await db.query("SELECT * FROM payloadbay.destination WHERE project_id=$1 ORDER BY id", [endpoint.project_id])).rows;
 		const destinationSnapshot = Object.fromEntries(
 			destinations.map((d) => [
@@ -117,8 +148,8 @@ export async function publish(
 				},
 			]),
 		);
-		const sharedVersions = Object.fromEntries(
-			compiled.map((result) => [
+		const sharedVersions = Object.fromEntries([
+			...compiled.map((result) => [
 				result.stage,
 				{
 					modules: result.sharedVersions,
@@ -128,7 +159,8 @@ export async function publish(
 					compatibilityFlags: result.compatibilityFlags,
 				},
 			]),
-		);
+			...native.map((stage) => [stage, { sdkVersion: "native" }]),
+		]);
 		const digest = createHash("sha256")
 			.update(
 				JSON.stringify({
@@ -147,6 +179,11 @@ export async function publish(
 	});
 }
 
+/** Script stages need SDK 1. A group route's built-in stage is "native"; publications made before that was recorded carry no version. */
+function supportedStage(sdkVersion: string | undefined, groupRoute: boolean) {
+	return sdkVersion === "1" || (groupRoute && (sdkVersion === "native" || sdkVersion === undefined));
+}
+
 export async function activatePublication(pool: Pool, actor: Actor, input: { endpointId: string; publicationId: string; expectedVersion: number }) {
 	return transaction(pool, async (db) => {
 		const endpoint = await endpointScope(db, input.endpointId);
@@ -156,7 +193,7 @@ export async function activatePublication(pool: Pool, actor: Actor, input: { end
 		const recorded = (await db.query("SELECT * FROM payloadbay.publication WHERE id=$1 AND endpoint_id=$2", [input.publicationId, endpoint.id])).rows[0];
 		if (!recorded) throw new AppError("not_found", 404, "Publication unavailable");
 		if ((await db.query("SELECT publication_id FROM payloadbay.publication_archive WHERE publication_id=$1", [recorded.id])).rowCount) throw new AppError("publication_archived", 409, "Restore this publication before activating it");
-		for (const stage of ["ingress", "processing"]) if (recorded.shared_versions[stage]?.sdkVersion !== "1") throw new AppError("unsupported_publication", 409, "Publication requires an unsupported script SDK");
+		for (const stage of ["ingress", "processing"]) if (!supportedStage(recorded.shared_versions[stage]?.sdkVersion, Boolean(locked.forward_group_id))) throw new AppError("unsupported_publication", 409, "Publication requires an unsupported script SDK");
 		await db.query("UPDATE payloadbay.endpoint SET active_publication_id=$1,config_version=config_version+1 WHERE id=$2", [recorded.id, endpoint.id]);
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'project',$2,'code.rolled_back',$3,$4)", [actor.userId, endpoint.project_id, recorded.id, JSON.stringify({ from: locked.active_publication_id, to: recorded.id })]);
 

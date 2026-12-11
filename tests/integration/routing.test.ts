@@ -16,6 +16,13 @@ import { eventDetails, listEvents } from "../../packages/domain/src/events.ts";
 import { claimCraneDelivery, completeCraneDelivery, createTargetCraneCredential } from "../../packages/domain/src/crane.ts";
 import { replayEvents } from "../../packages/domain/src/replay.ts";
 import { replayEvent } from "../../packages/domain/src/replay.ts";
+import { createHmac } from "node:crypto";
+import { compile } from "../../apps/executor/src/compiler.ts";
+import { execute } from "../../apps/executor/src/supervisor.ts";
+import { getDraft } from "../../packages/domain/src/endpoints.ts";
+import { publish, saveDraft } from "../../packages/domain/src/publication.ts";
+import { createSecret } from "../../packages/domain/src/secrets.ts";
+import { twitchTemplate } from "../../packages/script-sdk/src/templates/twitch.ts";
 
 const owner = { userId: "fixture-owner" };
 const key = "fixture-encryption-key-32-characters";
@@ -651,4 +658,165 @@ test("RT12 the API contract carries routing fields and rejects unknown ones", ()
 	assert.equal(targetGroupInput.safeParse({ ...valid, routing: {} }).success, false);
 	assert.equal(targetGroupInput.safeParse({ name: "g", defaultAction: { type: "first_healthy", preferKind: "other" } }).success, false);
 	assert.equal(targetGroupInput.safeParse({ name: "g", defaultAction: { type: "primary_copy", primary: "6f1d7a5e-7b0a-4e4d-9a39-111111111111", copies: [] } }).success, false);
+});
+
+/** Publish an ingress script on the fixture's target group route, with optional secret bindings. */
+async function publishIngress(pool: Pool, endpointId: string, body: string, secretBindings?: Record<string, string>) {
+	const ingress = await getDraft(pool, owner, endpointId, "ingress");
+	const saved = await saveDraft(pool, owner, {
+		endpointId,
+		stage: "ingress",
+		body,
+		secretBindings,
+		expectedVersion: ingress.version,
+	});
+	const processing = await getDraft(pool, owner, endpointId, "processing");
+	const version = (await pool.query("SELECT config_version FROM payloadbay.endpoint WHERE id=$1", [endpointId])).rows[0].config_version;
+
+	return publish(pool, owner, {
+		endpointId,
+		expectedVersion: version,
+		draftVersions: { ingress: saved.version, processing: processing.version },
+		compile,
+	});
+}
+
+/** Send one request through the route's ingress script and return the provider's response. */
+const send = (pool: Pool, ingressKey: string, body: Buffer, headers: Record<string, string> = {}) =>
+	receiveIngress(
+		pool,
+		{
+			key: ingressKey,
+			body,
+			headers: { "content-type": "application/json", ...headers },
+			method: "POST",
+			url: "https://payloadbay.test/ingress/" + ingressKey,
+		},
+		{ encryptionKey: key, run: execute },
+	);
+
+const newest = async (pool: Pool) => (await pool.query("SELECT id FROM payloadbay.event ORDER BY received_at DESC,id DESC LIMIT 1")).rows[0]?.id as string | undefined;
+
+test("RT13 a target group route starts with empty drafts and keeps working without a script", async () => {
+	const app = await application();
+	await fixture(async ({ pool, config, groupId, endpoint }) => {
+		await http(pool, groupId, "app", app, 1);
+		await probeDueTargets(pool, key);
+		assert.equal((await getDraft(pool, owner, endpoint.id, "ingress")).body, "");
+		assert.equal((await getDraft(pool, owner, endpoint.id, "processing")).body, "");
+		const id = await ingest(pool, endpoint.ingressKey, json({ n: 1 }));
+		await runAll(pool, config, id);
+		assert.deepEqual(received(app), [1], "no script: the request is delivered as received");
+		await assert.rejects(
+			saveDraft(pool, owner, {
+				endpointId: endpoint.id,
+				stage: "processing",
+				body: "return ctx.complete();",
+				expectedVersion: 1,
+			}),
+			/processing script/,
+		);
+	});
+	await app.close();
+});
+
+test("RT14 an ingress script on a target group route checks the request and delivers what it accepts", async () => {
+	const app = await application();
+	await fixture(async ({ pool, config, groupId, endpoint }) => {
+		await http(pool, groupId, "app", app, 1);
+		await probeDueTargets(pool, key);
+		await publishIngress(pool, endpoint.id, 'if (ctx.request.headers["x-token"] !== "ok") return ctx.reject({status:401,body:"no"}); return ctx.accept({event:{body:new TextEncoder().encode("checked"),contentType:"text/plain"},response:{status:202,body:"yes"}});');
+		const refused = await send(pool, endpoint.ingressKey, json({}));
+		assert.equal(refused.status, 401);
+		assert.equal((await executions(pool)).length, 0, "a rejected request is never delivered");
+		const accepted = await send(pool, endpoint.ingressKey, json({}), { "x-token": "ok" });
+		assert.equal(accepted.status, 202);
+		await runAll(pool, config, (await newest(pool))!);
+		assert.deepEqual(received(app), [1]);
+		assert.equal(app.state.received[0].body.toString(), "checked", "the target receives the event the script accepted");
+	});
+	await app.close();
+});
+
+test("RT15 the Twitch template answers the challenge without delivery and delivers notifications to the group", async () => {
+	const app = await application();
+	await fixture(async ({ pool, config, groupId, endpoint, scope }) => {
+		await http(pool, groupId, "app", app, 1);
+		await probeDueTargets(pool, key);
+		const secret = await createSecret(pool, owner, { scope: { type: "project", id: scope.project }, name: "TWITCH_WEBHOOK_SECRET", value: "twitch-fixture-secret" }, key);
+		await publishIngress(pool, endpoint.id, twitchTemplate.source, { TWITCH_WEBHOOK_SECRET: secret.id });
+
+		const signed = (type: string, body: Buffer) => {
+			const id = "message-" + type;
+			const timestamp = new Date().toISOString();
+			const signature =
+				"sha256=" +
+				createHmac("sha256", "twitch-fixture-secret")
+					.update(id + timestamp)
+					.update(body)
+					.digest("hex");
+
+			return {
+				"twitch-eventsub-message-id": id,
+				"twitch-eventsub-message-timestamp": timestamp,
+				"twitch-eventsub-message-signature": signature,
+				"twitch-eventsub-message-type": type,
+			};
+		};
+
+		const challenge = json({ challenge: "pogchamp" });
+		const verification = await send(pool, endpoint.ingressKey, challenge, signed("webhook_callback_verification", challenge));
+		assert.equal(verification.status, 200);
+		assert.equal(Buffer.from(verification.body).toString(), "pogchamp");
+		assert.equal((await executions(pool)).length, 0, "the challenge is answered, never delivered");
+
+		const notification = json({ subscription: { type: "channel.follow" }, event: { user_name: "viewer" } });
+		const response = await send(pool, endpoint.ingressKey, notification, signed("notification", notification));
+		assert.equal(response.status, 204);
+		await runAll(pool, config, (await newest(pool))!);
+		assert.deepEqual(received(app), [1]);
+		assert.equal(app.state.received[0].body.toString(), notification.toString());
+	});
+	await app.close();
+});
+
+test("RT16 setTarget sends to the named target only, waits while it is away and never moves to another", async () => {
+	const first = await application();
+	const second = await application();
+	await fixture(async ({ pool, config, groupId, endpoint, db }) => {
+		await http(pool, groupId, "first", first, 1);
+		await http(pool, groupId, "second", second, 2);
+		await probeDueTargets(pool, key);
+		await publishIngress(pool, endpoint.id, 'const wanted = ctx.request.headers["x-target"]; if (wanted) ctx.setTarget(wanted); return ctx.accept({event:{body:ctx.request.body,contentType:ctx.request.contentType},response:{status:202,body:"ok"}});');
+
+		await send(pool, endpoint.ingressKey, json({}), { "x-target": "second" });
+		const chosen = (await newest(pool))!;
+		assert.equal(((await eventDetails(pool, owner, chosen)).routing as { source: string }).source, "script");
+		await runAll(pool, config, chosen);
+		assert.deepEqual(received(first, second), [0, 1], "the named target receives it, the first healthy one does not");
+
+		second.state.delivery = 503;
+		await send(pool, endpoint.ingressKey, json({}), { "x-target": "second" });
+		const failing = (await newest(pool))!;
+		await runAll(pool, config, failing);
+		assert.deepEqual(received(first, second), [0, 2], "a failing named target is retried, never replaced by another");
+		assert.equal((await pool.query("SELECT state FROM payloadbay.execution WHERE event_id=$1", [failing])).rows[0].state, "retry_wait");
+
+		await send(pool, endpoint.ingressKey, json({}), { "x-target": "later" });
+		const unknown = (await newest(pool))!;
+		assert.equal(((await eventDetails(pool, owner, unknown)).routing as { unresolved?: boolean }).unresolved, true);
+		await runAll(pool, config, unknown);
+		assert.equal((await pool.query("SELECT state FROM payloadbay.execution WHERE event_id=$1", [unknown])).rows[0].state, "retry_wait", "an unknown name waits instead of failing");
+		const later = await application();
+		await http(pool, groupId, "later", later, 3);
+		await probeDueTargets(pool, key);
+		await db.query("UPDATE payloadbay.execution SET due_at=clock_timestamp() WHERE event_id=$1", [unknown]);
+		await runAll(pool, config, unknown);
+		assert.deepEqual(received(first, later), [0, 1], "once the named target exists, it receives the event");
+
+		await send(pool, endpoint.ingressKey, json({}));
+		await runAll(pool, config, (await newest(pool))!);
+		assert.deepEqual(received(first), [1], "without setTarget the group rules decide");
+	});
+	await Promise.all([first.close(), second.close()]);
 });
