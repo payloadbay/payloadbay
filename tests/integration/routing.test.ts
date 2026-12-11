@@ -848,9 +848,14 @@ test("RT17 a processing script on a target group route runs once, then the group
 
 		app.state.delivery = 503;
 		const id = await ingest(pool, endpoint.ingressKey, json({ n: 7 }));
+
+		const lane = async () => (await pool.query("SELECT j.task_identifier FROM payloadbay.dispatch d JOIN payloadbay.execution x ON x.id=d.execution_id AND x.dispatch_generation=d.generation JOIN graphile_worker.jobs j ON j.id=d.graphile_job_id WHERE x.event_id=$1", [id])).rows[0]?.task_identifier;
+
+		assert.equal(await lane(), "process_event", "a processing script takes a processing slot");
 		await processAll(pool, config, id);
 		assert.deepEqual(received(app), [1]);
 		assert.equal((await executions(pool))[0].state, "retry_wait", "a failing target is retried");
+		assert.equal(await lane(), "forward_event", "once processed, the retry only delivers and takes the delivery lane");
 
 		app.state.delivery = 200;
 		await db.query("UPDATE payloadbay.execution SET due_at=clock_timestamp()");
