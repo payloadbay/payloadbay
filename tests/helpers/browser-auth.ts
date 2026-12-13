@@ -76,3 +76,40 @@ export async function browserOrganization(page: Page) {
 
 	return organizations[0].id as string;
 }
+
+type RouteResult = {
+	id: string;
+	name: string;
+	slug: string;
+	config_version: number;
+	ingress_key: string;
+	groupId: string;
+};
+
+/**
+ * Create a route through the API. Every route delivers to a target group, so this creates the group first; pass
+ * `deliveryUrl` to give it one HTTP target that is also its health check.
+ */
+export async function createRoute(
+	page: Page,
+	projectId: string,
+	data: {
+		name: string;
+		slug: string;
+		deliveryUrl?: string;
+		priority?: 0 | 50;
+	},
+	headers: Record<string, string> = commandHeaders(),
+): Promise<RouteResult> {
+	const { deliveryUrl, ...route } = data;
+	const group = await (await page.request.post("/api/v1/projects/" + projectId + "/target-groups", { headers, data: { name: route.slug + " receivers" } })).json();
+	if (deliveryUrl) {
+		const target = await page.request.post("/api/v1/target-groups/" + group.id + "/targets", { headers, data: { name: route.slug + " receiver", deliveryUrl, healthUrl: deliveryUrl } });
+		expect(target.ok()).toBe(true);
+	}
+
+	const response = await page.request.post("/api/v1/projects/" + projectId + "/endpoints", { headers, data: { ...route, groupId: group.id } });
+	expect(response.ok()).toBe(true);
+
+	return response.json();
+}

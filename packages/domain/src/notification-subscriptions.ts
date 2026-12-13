@@ -40,7 +40,7 @@ export async function listNotificationPreferences(pool: Pool, actor: Actor, proj
 		await pool.query(
 			`
  SELECT rule.id,rule.project_id AS "projectId",rule.workspace_id AS "workspaceId",rule.endpoint_id AS "endpointId",
-        rule.destination_id AS "destinationId",rule.enabled,rule.signal,rule.count,
+        rule.enabled,rule.signal,rule.count,
         rule.window_seconds AS "windowSeconds",rule.severity,rule.recovery_policy AS "recoveryPolicy",
         rule.cooldown_seconds AS "cooldownSeconds",rule.version,
         COALESCE(subscription.enabled,false) AS "smtpEnabled",

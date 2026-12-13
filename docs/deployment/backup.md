@@ -50,7 +50,7 @@ that can broaden SECURITY DEFINER authority or remove access restrictions.
 1. Stop ingress and workers. Keep the previous volume and backup untouched.
 2. Provision a separate empty PostgreSQL 17 target with the matching roles.
 3. Restore the archive using `pg_restore --dbname <target> --exit-on-error
-   --single-transaction`, retaining object ownership and ACLs.
+--single-transaction`, retaining object ownership and ACLs.
 4. Restore the matching encryption/configuration secrets and the matching application
    and executor versions. Check migration history and readiness before
    reopening ingress or allowing workers to claim pending jobs.

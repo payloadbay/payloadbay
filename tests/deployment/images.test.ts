@@ -81,7 +81,7 @@ test("U253 restricted worker image delivers accepted bytes through isolated exec
 		await migrate(f.databaseUrl);
 		const pool = database(f.databaseUrl);
 		const db = await pool.connect();
-		const executor = await executorFixture({ network: f.network, brokerUrl: "http://worker:8081/broker" });
+		const executor = await executorFixture({ network: f.network });
 		const name = "pab-worker-" + randomUUID().slice(0, 8);
 		let started = false;
 		try {
@@ -89,21 +89,15 @@ test("U253 restricted worker image delivers accepted bytes through isolated exec
 			await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
 			const config = { executorUrl: executor.url, executorToken: "fixture-executor-token-32-characters" };
 			const ingress = await compileSource(config, { stage: "ingress", body: 'return ctx.accept({event:{body:ctx.request.body,contentType:ctx.request.contentType},response:{status:202,body:"stored"}});' });
-			const processing = await compileSource(config, { stage: "processing", body: 'const delivery=await ctx.destinations.send("primary",{operationId:"primary",body:ctx.event.body});return delivery.accepted?ctx.complete():ctx.retry({reason:"delivery failed"});' });
+			const processing = await compileSource(config, { stage: "processing", body: "return ctx.complete();" });
 
 			const revision = async (value: typeof ingress) => (await db.query("INSERT INTO payloadbay.stage_revision(stage,body,body_digest,sdk_version,bundle,bundle_digest,source_map) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id", [value.stage, value.body, value.bodyDigest, value.sdkVersion, value.bundle, value.bundleDigest, JSON.stringify(value.sourceMap)])).rows[0].id;
 
-			const snapshot = {
-				"fixture-target": {
-					id: "fixture-target",
-					name: "primary",
-					httpConfig: { url: "http://http:8080/delivery", method: "POST" },
-					secretRefs: [],
-					concurrency: 4,
-					version: 1,
-				},
-			};
-			const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,destination_snapshot,dependency_digest,created_by) VALUES($1,$2,$3,$4,'fixture','fixture-owner') RETURNING id", [scope.endpoint, await revision(ingress), await revision(processing), JSON.stringify(snapshot)])).rows[0].id;
+			// Every route delivers through a target group: one healthy HTTP target on the fixture receiver.
+			const group = (await db.query("INSERT INTO payloadbay.target_group(project_id,name) VALUES($1,'Receivers') RETURNING id", [scope.project])).rows[0].id;
+			await db.query("INSERT INTO payloadbay.target(group_id,name,position,delivery_url,health_url,healthy) VALUES($1,'primary',1,'http://http:8080/delivery','http://http:8080/health',true)", [group]);
+			await db.query("UPDATE payloadbay.endpoint SET forward_group_id=$1 WHERE id=$2", [group, scope.endpoint]);
+			const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,dependency_digest,created_by) VALUES($1,$2,$3,'fixture','fixture-owner') RETURNING id", [scope.endpoint, await revision(ingress), await revision(processing)])).rows[0].id;
 			await db.query("UPDATE payloadbay.endpoint SET active_publication_id=$1 WHERE id=$2", [publication, scope.endpoint]);
 			const key = (await db.query("SELECT ingress_key FROM payloadbay.endpoint")).rows[0].ingress_key;
 			const response = await receiveIngress(
@@ -133,7 +127,7 @@ test("U253 restricted worker image delivers accepted bytes through isolated exec
 				await new Promise((r) => setTimeout(r, 50));
 			}
 
-			assert.equal(state, "succeeded", "worker image must complete real destination delivery");
+			assert.equal(state, "succeeded", "worker image must deliver to the route's target group");
 			const receipts = await (await fetch(f.httpUrl + "/receipts")).json();
 			assert.equal(receipts.length, 1);
 			assert.equal(receipts[0].body, Buffer.from([0, 255, 42]).toString("base64"));

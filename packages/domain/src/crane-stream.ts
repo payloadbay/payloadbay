@@ -62,8 +62,7 @@ export async function openCraneStream(pool: Pool, token: string, encryptionKey: 
 				again = false;
 				while (!closed) {
 					const sent = await transaction(pool, async (db) => {
-						const condition = access.credentialId ? "target_id=ANY($1::uuid[])" : "destination_id=$1";
-						const out = (await db.query(`SELECT count(*)::int AS n FROM payloadbay.runner_delivery WHERE ${condition} AND lease_digest IS NOT NULL AND result IS NULL AND payload IS NOT NULL AND expires_at>clock_timestamp()`, [accessParameter(access)])).rows[0].n as number;
+						const out = (await db.query(`SELECT count(*)::int AS n FROM payloadbay.runner_delivery WHERE target_id=ANY($1::uuid[]) AND lease_digest IS NOT NULL AND result IS NULL AND payload IS NOT NULL AND expires_at>clock_timestamp()`, [accessParameter(access)])).rows[0].n as number;
 						const room = Math.min(32, craneInFlightCeiling - out);
 						if (room <= 0) return 0;
 						const envelopes = await claimForScope(db, access, encryptionKey, room);

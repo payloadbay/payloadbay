@@ -10,44 +10,11 @@ import { subscribe } from "./notifications-hub.ts";
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 
-async function destinationPermission(db: Pool | PoolClient, actor: Actor, destinationId: string) {
-	const destination = (await db.query("SELECT project_id FROM payloadbay.destination WHERE id=$1", [destinationId])).rows[0];
-	if (!destination) throw new AppError("not_found", 404, "Destination unavailable");
-	await requirePermission(db, actor, { type: "project", id: destination.project_id }, "destinations.configure");
-	await requirePermission(db, actor, { type: "project", id: destination.project_id }, "payload.read");
+/** Where a Crane request is queued: one Crane target of a target group. */
+export type CraneScope = { targetId: string };
 
-	return destination.project_id as string;
-}
-
-export async function createCraneCredential(pool: Pool, actor: Actor, destinationId: string) {
-	return transaction(pool, async (db) => {
-		const projectId = await destinationPermission(db, actor, destinationId);
-		await db.query("SELECT id FROM payloadbay.destination WHERE id=$1 FOR UPDATE", [destinationId]);
-		await db.query("UPDATE payloadbay.runner_credential SET revoked_at=clock_timestamp() WHERE destination_id=$1 AND revoked_at IS NULL", [destinationId]);
-		const token = "pabc_" + randomBytes(32).toString("hex");
-		const record = (await db.query("INSERT INTO payloadbay.runner_credential(destination_id,token_digest,created_by,parent_token) VALUES($1,$2,$3,$4) RETURNING id", [destinationId, digest(token), actor.userId, actor.token ? JSON.stringify(actor.token) : null])).rows[0];
-		await db.query('UPDATE payloadbay.destination SET http_config=http_config || \'{"transport":"crane"}\'::jsonb,version=version+1 WHERE id=$1', [destinationId]);
-		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'crane.credential.created',$3)", [actor.userId, projectId, destinationId]);
-
-		return { id: record.id, token, republishRequired: true };
-	});
-}
-
-export async function revokeCraneCredential(pool: Pool, actor: Actor, destinationId: string) {
-	return transaction(pool, async (db) => {
-		const projectId = await destinationPermission(db, actor, destinationId);
-		await db.query("UPDATE payloadbay.runner_credential SET revoked_at=clock_timestamp() WHERE destination_id=$1 AND revoked_at IS NULL", [destinationId]);
-		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'crane.credential.revoked',$3)", [actor.userId, projectId, destinationId]);
-
-		return { revoked: true };
-	});
-}
-
-/** Where a Crane request is queued: a destination of the managed broker, or one Crane target of a forwarding group. */
-export type CraneScope = { destinationId: string; targetId?: undefined } | { targetId: string; destinationId?: undefined };
-
-/** What an authenticated Crane may reach: one destination, or the Crane targets its credential is bound to now. */
-export type CraneAccess = { destinationId: string; credentialId?: undefined; targetIds?: undefined } | { credentialId: string; targetIds: string[]; destinationId?: undefined };
+/** What an authenticated Crane may reach: the Crane targets its credential is bound to now. */
+export type CraneAccess = { credentialId: string; targetIds: string[] };
 
 /** A connected Crane's stream sends a heartbeat this often; each one refreshes presence and re-checks the credential. */
 export const craneHeartbeatMs = 5000;
@@ -58,11 +25,11 @@ export const cranePresenceSeconds = 15;
 /** The most Crane targets one credential may be bound to. */
 export const craneBindingLimit = 64;
 
-/** The notification key that wakes the streams serving one queue scope: `t:<targetId>` or `d:<destinationId>`. */
-export const scopeKey = (scope: CraneScope) => (scope.targetId ? "t:" + scope.targetId : "d:" + scope.destinationId);
+/** The notification key that wakes the streams serving one Crane target: `t:<targetId>`. */
+export const scopeKey = (scope: CraneScope) => "t:" + scope.targetId;
 
-/** The notification keys an authenticated Crane's stream listens on: one per bound target, or its destination. */
-export const accessKeys = (access: CraneAccess) => (access.credentialId ? access.targetIds.map((targetId) => "t:" + targetId) : ["d:" + access.destinationId]);
+/** The notification keys an authenticated Crane's stream listens on: one per bound target. */
+export const accessKeys = (access: CraneAccess) => access.targetIds.map((targetId) => "t:" + targetId);
 
 async function projectPermission(db: Pool | PoolClient, actor: Actor, projectId: string) {
 	await requirePermission(db, actor, { type: "project", id: projectId }, "destinations.configure");
@@ -276,16 +243,10 @@ export async function revokeTargetCraneCredential(pool: Pool, actor: Actor, targ
 
 export async function authenticate(db: PoolClient, token: string): Promise<CraneAccess> {
 	if (!/^pabc_[a-f0-9]{64}$/.test(token)) throw new AppError("unauthenticated", 401, "Crane authentication required");
-	const row = (await db.query("SELECT id,destination_id,project_id,created_by,parent_token FROM payloadbay.runner_credential WHERE token_digest=$1 AND revoked_at IS NULL FOR SHARE", [digest(token)])).rows[0];
+	const row = (await db.query("SELECT id,project_id,created_by,parent_token FROM payloadbay.runner_credential WHERE token_digest=$1 AND revoked_at IS NULL AND project_id IS NOT NULL FOR SHARE", [digest(token)])).rows[0];
 	if (!row) throw new AppError("unauthenticated", 401, "Crane authentication required");
 	// The credential acts with its creator's access as it is now: a creator who lost access takes the credential with them.
 	const actor = { userId: row.created_by, ...(row.parent_token ? { token: row.parent_token } : {}) };
-	if (row.destination_id) {
-		await destinationPermission(db, actor, row.destination_id);
-
-		return { destinationId: row.destination_id };
-	}
-
 	await projectPermission(db, actor, row.project_id);
 	const targets = (await db.query("SELECT t.id FROM payloadbay.runner_credential_target b JOIN payloadbay.target t ON t.id=b.target_id JOIN payloadbay.target_group g ON g.id=t.group_id WHERE b.credential_id=$1 AND g.project_id=$2 ORDER BY t.id", [row.id, row.project_id])).rows as { id: string }[];
 
@@ -298,17 +259,16 @@ export async function recordPresence(db: PoolClient, access: CraneAccess) {
 }
 
 /**
- * Who owns a queued Crane request: a scripted delivery (it has a claim deadline) on its own lease, or a forwarding
- * execution on the execution's lease. The request is live while its owner is; `ownerExpiry` is NULL (never live) once the owner moved on.
+ * Who owns a queued Crane request: the delivering execution, on its lease. The request is live while the execution is;
+ * `ownerExpiry` is NULL (never live) once the execution moved on.
  */
-const ownerJoin = `JOIN payloadbay.delivery_attempt a ON a.id=q.id JOIN payloadbay.execution x ON x.id=a.execution_id
- LEFT JOIN payloadbay.managed_operation o ON o.execution_id=a.execution_id AND o.operation_id=a.operation_id`;
-const ownerExpiry = `(CASE WHEN o.claim_deadline_at IS NOT NULL THEN CASE WHEN o.state='sending' THEN o.lease_expiry END WHEN x.state='running' AND x.dispatch_generation=a.generation THEN x.lease_expiry END)`;
+const ownerJoin = "JOIN payloadbay.delivery_attempt a ON a.id=q.id JOIN payloadbay.execution x ON x.id=a.execution_id";
+const ownerExpiry = "(CASE WHEN x.state='running' AND x.dispatch_generation=a.generation THEN x.lease_expiry END)";
 
 /** The queue rows an authenticated Crane may see, as a condition on `q` and its parameter. */
-const accessCondition = (access: CraneAccess, parameter: number) => (access.credentialId ? `q.target_id=ANY($${parameter}::uuid[])` : `q.destination_id=$${parameter}`);
+const accessCondition = (parameter: number) => `q.target_id=ANY($${parameter}::uuid[])`;
 
-export const accessParameter = (access: CraneAccess) => access.targetIds ?? access.destinationId;
+export const accessParameter = (access: CraneAccess) => access.targetIds;
 
 type CraneEnvelope = {
 	id: string;
@@ -316,7 +276,7 @@ type CraneEnvelope = {
 	headers: Record<string, string>;
 	bodyBase64: string;
 	idempotencyKey: string;
-	/** The target's local delivery URL as it is set right now; absent when the target has none or for a destination. */
+	/** The target's local delivery URL as it is set right now; absent when the target has none. */
 	url?: string;
 	leaseToken: string;
 	leaseExpiresAt: string;
@@ -327,12 +287,12 @@ type CraneEnvelope = {
  * envelope, and the envelope carries the target's local URL as it is now, so a changed URL applies to the next request.
  */
 export async function claimForScope(db: PoolClient, access: CraneAccess, encryptionKey: string, limit: number): Promise<CraneEnvelope[]> {
-	if (access.credentialId && !access.targetIds.length) return [];
+	if (!access.targetIds.length) return [];
 	const rows = (
 		await db.query(
 			`SELECT q.id,q.payload,t.delivery_url,LEAST(q.expires_at,${ownerExpiry}) AS expires_at FROM payloadbay.runner_delivery q
  ${ownerJoin} LEFT JOIN payloadbay.target t ON t.id=q.target_id
- WHERE ${accessCondition(access, 1)} AND q.lease_digest IS NULL AND q.payload IS NOT NULL AND q.expires_at>clock_timestamp()+interval '1 second'
+ WHERE ${accessCondition(1)} AND q.lease_digest IS NULL AND q.payload IS NOT NULL AND q.expires_at>clock_timestamp()+interval '1 second'
  AND (q.pickup_until IS NULL OR q.pickup_until>clock_timestamp())
  AND a.ended_at IS NULL AND ${ownerExpiry}>clock_timestamp()+interval '1 second'
  ORDER BY q.expires_at,q.id LIMIT $2 FOR UPDATE OF q SKIP LOCKED`,
@@ -375,12 +335,12 @@ export async function completeCraneDelivery(pool: Pool, token: string, id: strin
 		const access = await authenticate(db, token);
 		await recordPresence(db, access);
 		// A Crane target's response is never kept, only its status, so a target URL cannot be used to read a private service.
-		const stored = access.credentialId && "status" in result ? { status: result.status, bodyBase64: "", contentType: "" } : result;
+		const stored = "status" in result ? { status: result.status, bodyBase64: "", contentType: "" } : result;
 		const row = (
 			await db.query(
 				`SELECT q.*,q.result=$3::jsonb AS same_result,q.expires_at>clock_timestamp() AND ${ownerExpiry}>clock_timestamp() AS live
  FROM payloadbay.runner_delivery q ${ownerJoin}
- WHERE q.id=$1 AND ${accessCondition(access, 2)} FOR UPDATE OF q`,
+ WHERE q.id=$1 AND ${accessCondition(2)} FOR UPDATE OF q`,
 				[id, accessParameter(access), JSON.stringify(stored)],
 			)
 		).rows[0];
@@ -391,7 +351,7 @@ export async function completeCraneDelivery(pool: Pool, token: string, id: strin
 		} else {
 			await db.query("UPDATE payloadbay.runner_delivery SET result=$2 WHERE id=$1", [id, JSON.stringify(stored)]);
 			// Wake the waiting sender at once, and the request's streams: a settled request frees room under their ceiling.
-			await db.query("SELECT pg_notify('payloadbay_crane_result',$1),pg_notify('payloadbay_crane',$2)", [id, row.target_id ? "t:" + row.target_id : "d:" + row.destination_id]);
+			await db.query("SELECT pg_notify('payloadbay_crane_result',$1),pg_notify('payloadbay_crane',$2)", [id, "t:" + row.target_id]);
 		}
 
 		return { recorded: true };
@@ -399,10 +359,9 @@ export async function completeCraneDelivery(pool: Pool, token: string, id: strin
 }
 
 /**
- * Queue one request for a Crane and wait for it to report. The Crane is addressed by scope: a destination of the
- * managed broker, or a Crane target of a forwarding group. The insert wakes the scope's connected streams in the same
- * transaction, and the Crane's acknowledgement wakes this wait, so nothing polls. `idempotencyKey` lets a caller keep
- * one stable key across attempts; managed sends derive it from the logical operation.
+ * Queue one request for a Crane target and wait for the Crane to report. The insert wakes the target's connected
+ * streams in the same transaction, and the Crane's acknowledgement wakes this wait, so nothing polls. `idempotencyKey`
+ * lets a caller keep one stable key across attempts.
  */
 export async function sendThroughCrane(
 	pool: Pool,
@@ -414,7 +373,7 @@ export async function sendThroughCrane(
 		body: Buffer;
 		/** One stable key for every attempt of the same logical send, so the receiver can recognize a redelivery. */
 		idempotencyKey: string;
-		/** Proves inside the queuing transaction that the caller still owns the send (an execution or a delivery lease). */
+		/** Proves inside the queuing transaction that the caller still owns the send (its execution lease). */
 		fence: (db: PoolClient) => Promise<unknown>;
 	},
 	options: {
@@ -444,7 +403,7 @@ export async function sendThroughCrane(
 	try {
 		await transaction(pool, async (db) => {
 			await input.fence(db);
-			await db.query("INSERT INTO payloadbay.runner_delivery(id,destination_id,target_id,payload,expires_at,pickup_until) VALUES($1,$2,$3,$4,clock_timestamp()+$5*interval '1 millisecond',clock_timestamp()+$6::float8*interval '1 millisecond')", [input.attemptId, input.scope.destinationId ?? null, input.scope.targetId ?? null, payload, timeout, options.pickupMs ?? null]);
+			await db.query("INSERT INTO payloadbay.runner_delivery(id,target_id,payload,expires_at,pickup_until) VALUES($1,$2,$3,clock_timestamp()+$4*interval '1 millisecond',clock_timestamp()+$5::float8*interval '1 millisecond')", [input.attemptId, input.scope.targetId, payload, timeout, options.pickupMs ?? null]);
 			await db.query("SELECT pg_notify('payloadbay_crane',$1)", [scopeKey(input.scope)]);
 		});
 		const deadline = performance.now() + timeout;

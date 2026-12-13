@@ -58,7 +58,7 @@ import { packWire, unpackWire } from "../../contracts/src/wire.ts";
 import type { ExecuteOptions, ExecutionResult } from "../../../apps/executor/src/supervisor.ts";
 import { validateDecision } from "../../contracts/src/lifecycle.ts";
 
-export async function executeSource(config: ExecutorTarget, options: Omit<ExecuteOptions, "broker"> & { brokerToken?: string; dryRun?: boolean }): Promise<ExecutionResult> {
+export async function executeSource(config: ExecutorTarget, options: ExecuteOptions & { dryRun?: boolean }): Promise<ExecutionResult> {
 	requireExecutor(config);
 	const controller = AbortSignal.timeout((options.deadlineMs ?? (options.stage.startsWith("ingress") ? 2000 : 30000)) + 2000);
 	const signal = options.signal ? AbortSignal.any([options.signal, controller]) : controller;
@@ -71,7 +71,6 @@ export async function executeSource(config: ExecutorTarget, options: Omit<Execut
 			bundle: options.bundle,
 			input: packWire(options.input),
 			deadlineMs: options.deadlineMs,
-			brokerToken: options.brokerToken,
 			maxFetches: options.maxFetches,
 			dryRun: options.dryRun,
 		}),

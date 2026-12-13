@@ -1,7 +1,7 @@
 import { chooseOption } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
 import type { Page } from "@playwright/test";
-import { ensureBrowserOwner, signInBrowser } from "../helpers/browser-auth.ts";
+import { createRoute, ensureBrowserOwner, signInBrowser } from "../helpers/browser-auth.ts";
 import { clearLoginCooldown, resetBrowserData } from "../helpers/browser-data.ts";
 
 test.beforeEach(resetBrowserData);
@@ -271,7 +271,6 @@ test("UX50 resource collections create scoped projects and preserve their lists 
 	await page.keyboard.press("Escape");
 	await expect(dialog).toHaveCount(0);
 	expect(await (await page.request.get("/api/v1/projects/" + project.id + "/target-groups")).json()).toEqual([]);
-	expect(await (await page.request.get("/api/v1/projects/" + project.id + "/destinations")).json()).toEqual([]);
 });
 
 test("UX51 notification modules support catalog creation, keyboard publishing, pause and version activation", async ({ page }) => {
@@ -367,12 +366,10 @@ test("UX53 route keyboard saves and publication rollback preserve already queued
 	const projectResponse = await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Version controls", slug: "version-controls" } });
 	expect(projectResponse.status()).toBe(200);
 	const project = await projectResponse.json();
-	const routeResponse = await page.request.post("/api/v1/projects/" + project.id + "/endpoints", { headers, data: { name: "Versioned route", slug: "versioned" } });
-	expect(routeResponse.status()).toBe(200);
-	const route = await routeResponse.json();
+	const route = await createRoute(page, project.id, { name: "Versioned route", slug: "versioned" }, headers);
 	const ingressDraft = await page.request.patch("/api/v1/endpoints/" + route.id + "/drafts/ingress", { headers: { ...headers, "if-match": JSON.stringify("1") }, data: { body: 'export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.accept({event:{body:ctx.request.body,contentType:ctx.request.contentType},response:{status:202,body:"Accepted"}}); }' } });
 	expect(ingressDraft.status()).toBe(200);
-	const firstResponse = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: 1, draftVersions: { ingress: 2, processing: 1 } } });
+	const firstResponse = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 2, processing: 1 } } });
 	expect(firstResponse.status()).toBe(200);
 	const first = await firstResponse.json();
 	await page.goto("/projects/" + project.id + "/routes/" + route.id);
@@ -405,27 +402,28 @@ test("UX53 route keyboard saves and publication rollback preserve already queued
 		return page.getByRole("menu", { name: "Actions for " + version, exact: true });
 	};
 
-	const secondRow = versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v2", exact: true }) });
-	const firstRow = versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v1", exact: true }) });
+	// Creating the route published a native v1, so the two scripted versions are v2 and v3.
+	const secondRow = versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v3", exact: true }) });
+	const firstRow = versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v2", exact: true }) });
 	await expect(secondRow).toContainText("Current");
-	let menu = await versionMenu("v1");
+	let menu = await versionMenu("v2");
 	await expect(menu.getByRole("menuitem", { name: /^Delete/ })).toBeDisabled();
 	await page.keyboard.press("Escape");
 	await expect(menu).toHaveCount(0);
-	menu = await versionMenu("v2");
+	menu = await versionMenu("v3");
 	await expect(menu.getByRole("menuitem", { name: /^Archive/ })).toBeDisabled();
 	await page.keyboard.press("Escape");
 	await expect(menu).toHaveCount(0);
-	menu = await versionMenu("v1");
+	menu = await versionMenu("v2");
 	await menu.getByRole("menuitem", { name: "Archive", exact: true }).click();
 	await expect(firstRow).toContainText("Archived");
-	menu = await versionMenu("v1");
+	menu = await versionMenu("v2");
 	await expect(menu.getByRole("menuitem", { name: /^Make current…/ })).toBeDisabled();
 	await menu.getByRole("menuitem", { name: "Restore", exact: true }).click();
 	await expect(firstRow).not.toContainText("Archived");
-	menu = await versionMenu("v1");
+	menu = await versionMenu("v2");
 	await menu.getByRole("menuitem", { name: "Make current…", exact: true }).click();
-	await page.getByRole("alertdialog", { name: "Make v1 current?" }).getByRole("button", { name: "Make v1 current", exact: true }).click();
+	await page.getByRole("alertdialog", { name: "Make v2 current?" }).getByRole("button", { name: "Make v2 current", exact: true }).click();
 	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id)).json()).activePublicationId).toBe(first.id);
 	const events = await (await page.request.get("/api/v1/projects/" + project.id + "/events")).json();
 	expect(events.items).toHaveLength(1);
@@ -514,7 +512,7 @@ test("UX65 secret rotation pins stages independently and cancelled forms discard
 	await page.setViewportSize({ width: 390, height: 844 });
 	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
 	const project = await (await page.request.post("/api/v1/projects", { headers: commandHeaders(), data: { parentId: workspace.id, name: "Secret rotation", slug: "secret-rotation" } })).json();
-	const endpoint = await (await page.request.post("/api/v1/projects/" + project.id + "/endpoints", { headers: commandHeaders(), data: { name: "Rotation route", slug: "rotation-route" } })).json();
+	const endpoint = await createRoute(page, project.id, { name: "Rotation route", slug: "rotation-route" }, commandHeaders());
 	await page.goto("/projects/" + project.id + "/routes/" + endpoint.id + "?section=secrets");
 	const create = page.getByRole("dialog", { name: "New secret", exact: true });
 	for (const dismiss of ["cancel", "escape"]) {
@@ -591,7 +589,7 @@ test("UX65 secret rotation pins stages independently and cancelled forms discard
 	await expect(add).toHaveCount(0);
 	const legacy = (await (await page.request.get("/api/v1/secrets?scopeType=project&scopeId=" + project.id)).json()).find((item: { name: string }) => item.name === "LEGACY_KEY");
 	await page.getByRole("button", { name: "Save draft", exact: true }).click();
-	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
+	await expect(page.getByText(/unpublished change/)).toBeVisible();
 	const inDraft = await (await page.request.get("/api/v1/endpoints/" + endpoint.id + "/drafts/ingress")).json();
 	const outDraft = await (await page.request.get("/api/v1/endpoints/" + endpoint.id + "/drafts/processing")).json();
 	expect(inDraft.secret_bindings).toEqual({ SHARED_KEY: second.id });
@@ -747,7 +745,7 @@ test("UX85 installation editing persists policy, changes public onboarding and c
 	const headers = commandHeaders();
 	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Live settings", slug: "live-settings" } })).json();
-	const endpoint = await (await page.request.post("/api/v1/projects/" + project.id + "/endpoints", { headers, data: { name: "Bounded route", slug: "bounded-route" } })).json();
+	const endpoint = await createRoute(page, project.id, { name: "Bounded route", slug: "bounded-route" }, headers);
 	expect(endpoint.ingress_key).toBeTruthy();
 	const oversized = await page.request.post("/ingress/" + endpoint.ingress_key, { data: "x".repeat(600) });
 	expect(oversized.status()).toBe(413);

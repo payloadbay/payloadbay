@@ -33,7 +33,6 @@ const names: Record<string, string> = {
 	bootstrap: "Installation setup",
 	changes: "Live updates",
 	"delivery-attempts": "Delivery attempts",
-	destinations: "Destinations",
 	"email-settings": "Email settings",
 	endpoints: "Ingress routes",
 	events: "Events and replay",

@@ -8,7 +8,7 @@ Verified 2026-10-14: default `bun run sandbox:check` starts the runtime image as
 
 Instance settings expose executor readiness separately from configured mode. The notification inbox provides a dismissible standard-mode notice for instance administrators. Configured runsc is not host attestation and does not produce a verified-security badge. Additional gVisor isolation remains optional.
 
-The executor image contains the supervisor, bounded compiler and workerd. Approved scripts can use bounded ordinary fetch, including after successful managed destination.send. Managed sends are journaled; direct calls are unjournaled and may repeat on script retry. User code controls complete/retry/fail.
+The executor image contains the supervisor, bounded compiler and workerd. Route scripts cannot fetch; a route delivers only through its target group, after its processing script returns. Notification modules use a separate restricted HTTP transport. User code controls complete/retry/fail.
 
 Default executor protections remain non-root/read-only base filesystem, dropped capabilities, no-new-privileges, bounded resources/scratch, no host mounts or app credentials, separate executor process/container and scoped broker access. All publishers must be trusted by the instance operator; standard Docker is not advertised for hostile tenants, and a hosted instance refuses to run scripts on it. Hardened runtimes need their own deployment/compatibility tests on the real host.
 
@@ -20,14 +20,14 @@ User scripts do not get a container each. The executor is one long-lived service
 container; inside it, every execution runs in its own short-lived `workerd`
 process (a V8 isolate runtime). Layers, from the inside out:
 
-| Layer | Where it is set | What it does |
-| --- | --- | --- |
-| Isolate and no ambient network | `apps/executor/src/workerd-config.ts`, `supervisor.ts` | `globalOutbound` is `deny`. The only way out is a loopback bridge run by the supervisor. Direct `fetch` is refused outside the notification stage; notification fetches pin DNS and block private, link-local and special addresses |
-| Per-execution limits | `supervisor.ts` | Deadline (100 ms to 60 s), memory watchdog (256 MiB default), request, response, log and result byte limits, fetch quota, concurrency of 2 for ingress and for processing |
-| Non-root user | `deploy/Dockerfile.executor` | Runs as `node` |
-| Container hardening | `x-restricted` in `deploy/compose.scripts.image.yml` and `deploy/compose.hosted.image.yml` | Read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`, 128 MiB tmpfs, `pids_limit: 256`, `mem_limit: 1g`. Docker's default seccomp and AppArmor profiles apply; no custom profile is shipped |
-| No secrets or mounts | The same files | No host mounts and no Docker socket. The executor holds only its own bearer token; the broker token is supplied per request |
-| Service boundary | The same files | Separate service, not published on a host port. It shares a network only with `payload-bay` and has no route to PostgreSQL |
+| Layer                          | Where it is set                                                                            | What it does                                                                                                                                                                                                                        |
+| ------------------------------ | ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Isolate and no ambient network | `apps/executor/src/workerd-config.ts`, `supervisor.ts`                                     | `globalOutbound` is `deny`. The only way out is a loopback bridge run by the supervisor. Direct `fetch` is refused outside the notification stage; notification fetches pin DNS and block private, link-local and special addresses |
+| Per-execution limits           | `supervisor.ts`                                                                            | Deadline (100 ms to 60 s), memory watchdog (256 MiB default), request, response, log and result byte limits, fetch quota, concurrency of 2 for ingress and for processing                                                           |
+| Non-root user                  | `deploy/Dockerfile.executor`                                                               | Runs as `node`                                                                                                                                                                                                                      |
+| Container hardening            | `x-restricted` in `deploy/compose.scripts.image.yml` and `deploy/compose.hosted.image.yml` | Read-only root filesystem, `cap_drop: ALL`, `no-new-privileges`, 128 MiB tmpfs, `pids_limit: 256`, `mem_limit: 1g`. Docker's default seccomp and AppArmor profiles apply; no custom profile is shipped                              |
+| No secrets or mounts           | The same files                                                                             | No host mounts and no Docker socket. The executor holds only its own bearer token; the broker token is supplied per request                                                                                                         |
+| Service boundary               | The same files                                                                             | Separate service, not published on a host port. It shares a network only with `payload-bay` and has no route to PostgreSQL                                                                                                          |
 
 The container runtime (`runc` unless changed) is the last layer. With `runc`, a V8
 or `workerd` escape reaches the host kernel through the syscall interface. gVisor
@@ -39,11 +39,11 @@ hardened runtimes.
 `PAYLOADBAY_EXECUTOR_RUNTIME` selects the Docker runtime the executor container
 starts with. These are the only accepted values:
 
-| Value | Meaning |
-| --- | --- |
+| Value            | Meaning                     |
+| ---------------- | --------------------------- |
 | `runc` (default) | Ordinary Docker containment |
-| `runsc` | gVisor |
-| `kata` | Kata Containers |
+| `runsc`          | gVisor                      |
+| `kata`           | Kata Containers             |
 
 The app, worker and executor all validate the value, and an unknown value stops
 startup; it is never passed through to Docker. The same variable feeds the Compose
@@ -53,9 +53,9 @@ name `kata`. This reports configuration, not attestation.
 
 `PAYLOADBAY_DEPLOYMENT_MODE` decides whether `runc` is acceptable:
 
-| Mode | `runc` | `runsc` or `kata` |
-| --- | --- | --- |
-| `self-hosted` | Allowed. Warning notice, health `standard` | Allowed. Informational notice, health `hardened` |
+| Mode                                 | `runc`                                      | `runsc` or `kata`                                |
+| ------------------------------------ | ------------------------------------------- | ------------------------------------------------ |
+| `self-hosted`                        | Allowed. Warning notice, health `standard`  | Allowed. Informational notice, health `hardened` |
 | `hosted` (also the value when unset) | Refused. Critical notice, health `degraded` | Allowed. Informational notice, health `hardened` |
 
 A hosted instance without a hardened runtime fails closed. The worker refuses to
@@ -184,16 +184,15 @@ know, use the hosted stack.
 
 `deploy/compose.hosted.image.yml` runs three containers from released images:
 
-| Service | Image | Runtime | Networks |
-| --- | --- | --- | --- |
-| `postgres` | pinned PostgreSQL | default | `data` |
+| Service       | Image                                                                                | Runtime | Networks          |
+| ------------- | ------------------------------------------------------------------------------------ | ------- | ----------------- |
+| `postgres`    | pinned PostgreSQL                                                                    | default | `data`            |
 | `payload-bay` | `ghcr.io/payloadbay/payloadbay` (web server and worker, applies migrations on start) | default | `data`, `scripts` |
-| `executor` | `ghcr.io/payloadbay/payloadbay-executor` | `runsc` | `scripts` |
+| `executor`    | `ghcr.io/payloadbay/payloadbay-executor`                                             | `runsc` | `scripts`         |
 
 How the parts reach each other: the app and worker call `http://executor:8080`
-with the bearer token `PAYLOADBAY_EXECUTOR_TOKEN`; the executor calls the worker
-broker at `http://payload-bay:8081/broker` with a per-request token derived from
-`PAYLOADBAY_BROKER_SECRET`. The `scripts` network joins only those two containers,
+with the bearer token `PAYLOADBAY_EXECUTOR_TOKEN`; the executor makes no calls back into the app
+(`PAYLOADBAY_BROKER_SECRET` is still required but no longer used). The `scripts` network joins only those two containers,
 so the executor has no route to PostgreSQL and holds no database or auth secret.
 Neither port is published on the host. The executor keeps outbound internet access
 for script and notification fetches (the executor itself refuses private,
@@ -274,10 +273,9 @@ Realistic options for a Coolify-hosted instance that must run customer scripts:
    executor on a separate Docker host that has `runsc`, and point the app and
    worker at it with `EXECUTOR_URL`. The repository does not ship this today. It
    needs (a) a Compose file with only the `executor` service (copy the block from
-   `deploy/compose.hosted.image.yml`) on a TLS-protected port, and (b) the executor reaching the
-   worker broker (`PAYLOADBAY_BROKER_URL`) across the network. Both directions use
-   bearer tokens, but the broker is plain HTTP, so use a private network
-   (WireGuard or the provider's private network), not the public internet. Set
+   `deploy/compose.hosted.image.yml`) on a TLS-protected port, and (b) a private
+   network (WireGuard or the provider's private network) between the app and the
+   executor, not the public internet. Set
    `PAYLOADBAY_EXECUTOR_RUNTIME=runsc` on app, worker and executor so all three
    agree. This split is a proposal and has not been built or tested.
 3. **Do not offer scripts.** Keep the single-container stack. This needs no new

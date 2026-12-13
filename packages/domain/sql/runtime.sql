@@ -49,6 +49,15 @@ BEGIN
     AND TG_TABLE_SCHEMA='payloadbay' AND TG_TABLE_NAME IN ('event','receipt') THEN
   RETURN OLD;
  END IF;
+ -- Deleting an unused route removes its native publications: they run no code and nothing refers to them (events
+ -- and executions keep a publication through foreign keys), so they are configuration, not history.
+ -- Nested so the publication columns are only read when the trigger fires on publication.
+ IF TG_OP='DELETE' AND TG_TABLE_SCHEMA='payloadbay' AND TG_TABLE_NAME='publication' THEN
+  IF NOT EXISTS(SELECT 1 FROM payloadbay.stage_revision r WHERE r.id IN(OLD.ingress_revision_id,OLD.processing_revision_id) AND r.sdk_version<>'native')
+     AND NOT EXISTS(SELECT 1 FROM payloadbay.publication_archive a WHERE a.publication_id=OLD.id) THEN
+   RETURN OLD;
+  END IF;
+ END IF;
  RAISE EXCEPTION 'immutable history';
 END $$;
 DROP TRIGGER IF EXISTS immutable_stage ON payloadbay.stage_revision;
@@ -277,7 +286,7 @@ REVOKE CREATE ON SCHEMA payloadbay FROM payloadbay_retention;
 REVOKE ALL ON FUNCTION payloadbay.prune_expired_events(timestamptz,integer) FROM PUBLIC,payloadbay_app;
 GRANT EXECUTE ON FUNCTION payloadbay.prune_expired_events(timestamptz,integer) TO payloadbay_worker;
 
-GRANT DELETE ON payloadbay.endpoint,payloadbay.draft,payloadbay.destination TO payloadbay_app;
+GRANT DELETE ON payloadbay.endpoint,payloadbay.draft,payloadbay.publication TO payloadbay_app;
 
 GRANT DELETE ON payloadbay.saved_script_test TO payloadbay_app;
 
@@ -318,3 +327,20 @@ INSERT INTO payloadbay.runner_credential_target(credential_id,target_id,project_
  ON CONFLICT DO NOTHING;
 UPDATE payloadbay.runner_credential SET target_id=NULL WHERE target_id IS NOT NULL AND project_id IS NOT NULL;
 GRANT DELETE ON payloadbay.runner_credential_target TO payloadbay_app;
+
+-- Script destinations were removed: every route delivers through a target group (issue #161). Drop what still
+-- points at one, finish executions that waited for scripted deliveries, and remove their queued delivery jobs.
+DELETE FROM payloadbay.runner_delivery WHERE destination_id IS NOT NULL;
+DELETE FROM payloadbay.runner_credential WHERE destination_id IS NOT NULL;
+DELETE FROM payloadbay.notification_rule WHERE destination_id IS NOT NULL;
+DELETE FROM payloadbay.destination;
+UPDATE payloadbay.managed_operation SET state='failed' WHERE state IN ('ready','queued','retry_wait')
+ AND execution_id IN(SELECT id FROM payloadbay.execution WHERE state='delivering');
+UPDATE payloadbay.execution SET state='failed_terminal',final_result='{"kind":"fail","reason":"script_destinations_removed"}'::jsonb
+ WHERE state='delivering';
+DO $$
+BEGIN
+ IF to_regclass('graphile_worker._private_jobs') IS NOT NULL THEN
+  DELETE FROM graphile_worker._private_jobs j USING graphile_worker._private_tasks t WHERE t.id=j.task_id AND t.identifier='deliver';
+ END IF;
+END $$;

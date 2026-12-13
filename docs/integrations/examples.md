@@ -43,10 +43,9 @@ Use [generic HMAC ingress](../../packages/script-sdk/src/templates/hmac.ts), bin
 `SIGNING_SECRET`, and have the producer send `x-payloadbay-signature` containing
 the hexadecimal HMAC-SHA256 of the raw body. This generic protocol has no timestamp
 or replay protection; choose provider-specific verification where available.
-Use the [delivery template](../../packages/script-sdk/src/templates/delivery.ts)
-for processing and configure a default destination. It forwards accepted bytes
-with their content type through the tracked broker and retries non-success.
-It does not forward provider authentication headers automatically. Configure
+Choose the target group the route delivers to; no processing script is needed.
+The group forwards the accepted bytes with their content type and retries
+non-success. It does not forward provider authentication headers automatically. Configure
 receiver authentication separately rather than copying arbitrary request headers.
 
 ## Repeatable checks

@@ -10,8 +10,6 @@ import { api, ApiFailure } from "@lib/api-client";
 import { notify } from "@lib/feedback";
 import { cn } from "@lib/cn";
 
-const scriptsOption = "scripts";
-
 type NewRouteDialogProps = {
 	projectId: string;
 	destinations: Destination[];
@@ -24,8 +22,8 @@ export function NewRouteDialog({ projectId, destinations, onClose, onCreated }: 
 	const [name, setName] = useState("");
 	const [slug, setSlug] = useState("");
 	const [editingSlug, setEditingSlug] = useState(false);
-	const [forwardTo, setForwardTo] = useState(destinations[0]?.id ?? scriptsOption);
-	const [errors, setErrors] = useState<{ name?: string; slug?: string }>({});
+	const [forwardTo, setForwardTo] = useState(destinations[0]?.id ?? "");
+	const [errors, setErrors] = useState<{ name?: string; slug?: string; group?: string }>({});
 	const [busy, setBusy] = useState(false);
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
@@ -34,13 +32,14 @@ export function NewRouteDialog({ projectId, destinations, onClose, onCreated }: 
 		const next: typeof errors = {};
 		if (!name.trim()) next.name = "Enter a name.";
 		if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug)) next.slug = "Use lowercase letters, numbers and dashes.";
+		if (!forwardTo) next.group = "Choose the target group this route delivers to.";
 		setErrors(next);
 		if (next.slug) setEditingSlug(true);
 		if (Object.keys(next).length) return;
 
 		setBusy(true);
 		try {
-			const created = forwardTo === scriptsOption ? await api<{ id: string }>("/projects/" + projectId + "/endpoints", { method: "POST", json: { name: name.trim(), slug } }) : await api<{ id: string }>("/projects/" + projectId + "/forward-endpoints", { method: "POST", json: { name: name.trim(), slug, groupId: forwardTo } });
+			const created = await api<{ id: string }>("/projects/" + projectId + "/endpoints", { method: "POST", json: { name: name.trim(), slug, groupId: forwardTo } });
 			onCreated(created.id);
 		} catch (cause) {
 			if (cause instanceof ApiFailure && cause.code === "slug_conflict") {
@@ -106,7 +105,17 @@ export function NewRouteDialog({ projectId, destinations, onClose, onCreated }: 
 										</Button>
 									</p>
 								)}
-								<Select fullWidth variant='secondary' value={forwardTo} onChange={(key) => setForwardTo(String(key))}>
+								<Select
+									fullWidth
+									variant='secondary'
+									value={forwardTo || null}
+									isInvalid={Boolean(errors.group)}
+									placeholder='Choose a target group'
+									onChange={(key) => {
+										setForwardTo(String(key ?? ""));
+										setErrors((current) => ({ ...current, group: undefined }));
+									}}
+								>
 									<Label>Forwards to</Label>
 									<Select.Trigger>
 										<Select.Value />
@@ -123,12 +132,9 @@ export function NewRouteDialog({ projectId, destinations, onClose, onCreated }: 
 													<ListBox.ItemIndicator />
 												</ListBox.Item>
 											))}
-											<ListBox.Item id={scriptsOption} textValue='My scripts decide'>
-												<span>My scripts decide</span>
-												<ListBox.ItemIndicator />
-											</ListBox.Item>
 										</ListBox>
 									</Select.Popover>
+									<FieldError>{errors.group}</FieldError>
 								</Select>
 							</Form>
 						</Modal.Body>

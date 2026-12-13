@@ -93,34 +93,12 @@ const server = createServer(async (request, response) => {
 			return;
 		}
 
-		const broker =
-			payload.dryRun === true
-				? async (_target: unknown, input: unknown) => {
-						const operation = input as { operationId?: unknown };
-						if (typeof operation?.operationId !== "string" || !operation.operationId || operation.operationId.length > 128) throw new ExecutionError("invalid_operation");
-
-						return { accepted: true, deliveryId: "dry-run:" + operation.operationId };
-					}
-				: process.env.PAYLOADBAY_BROKER_URL && payload.brokerToken
-					? async (target: unknown, input: unknown) => {
-							const reply = await fetch(process.env.PAYLOADBAY_BROKER_URL!, {
-								method: "POST",
-								headers: { authorization: "Bearer " + payload.brokerToken, "content-type": "application/json" },
-								body: JSON.stringify(packWire({ target, input })),
-								signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10000)]),
-							});
-							if (!reply.ok) throw new ExecutionError("broker_rejected");
-
-							return unpackWire(await reply.json());
-						}
-					: undefined;
 		const result = await executor.run({
 			bundle: payload.bundle,
 			stage: payload.stage,
 			input: payload.input,
 			deadlineMs: typeof payload.deadlineMs === "number" && payload.deadlineMs >= 100 && payload.deadlineMs <= 60000 ? payload.deadlineMs : undefined,
 			signal: controller.signal,
-			broker,
 			maxFetches: payload.dryRun === true ? 0 : payload.maxFetches === undefined ? undefined : payload.maxFetches,
 		});
 		response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(payload.wire === 1 ? packWire(result) : result));

@@ -24,12 +24,11 @@ test("U320 preview seed provisions a repeatable admitted demo owner and project"
 			assert.equal((await f.db.query("SELECT count(*)::int AS count FROM payloadbay.workspace")).rows[0].count, 2);
 			assert.equal((await f.db.query("SELECT count(*)::int AS count FROM payloadbay.project")).rows[0].count, 3);
 			assert.equal((await f.db.query("SELECT count(*)::int AS count FROM payloadbay.endpoint")).rows[0].count, 2);
-			const destinations = (await f.db.query("SELECT name,http_config,is_default FROM payloadbay.destination")).rows;
-			assert.equal(destinations.length, 2, "Repeated seeding must not duplicate either organization target");
-			const primaryDestination = destinations.find((destination) => destination.name === "Demo receiver")!;
-			assert.equal(primaryDestination.name, "Demo receiver");
-			assert.equal(primaryDestination.http_config.url, "http://localhost:3000/api/preview/receiver");
-			assert.equal(primaryDestination.is_default, true);
+			const groups = (await f.db.query("SELECT g.id,g.name,t.delivery_url FROM payloadbay.target_group g JOIN payloadbay.target t ON t.group_id=g.id")).rows;
+			assert.equal(groups.length, 2, "Repeated seeding must not duplicate either organization target");
+			const primary = groups.find((group) => group.name === "Demo receiver")!;
+			assert.equal(primary.delivery_url, "http://localhost:3000/api/preview/receiver");
+			assert.equal((await f.db.query("SELECT count(*)::int AS count FROM payloadbay.endpoint WHERE forward_group_id IS NULL")).rows[0].count, 0, "Every demo route delivers to its target group");
 			assert.equal((await f.db.query("SELECT count(*)::int AS count FROM payloadbay.shared_module_revision WHERE name='DemoHelpers'")).rows[0].count, 1);
 			assert.equal((await f.db.query("SELECT count(*)::int AS count FROM payloadbay.event")).rows[0].count, 4);
 			assert.equal((await f.db.query("SELECT count(*)::int AS count FROM payloadbay.receipt")).rows[0].count, 4);

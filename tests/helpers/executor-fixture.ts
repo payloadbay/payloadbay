@@ -60,7 +60,6 @@ processCleanup.register(() => {
 export async function executorFixture(
 	options: {
 		network?: string;
-		brokerUrl?: string;
 		dockerfile?: string;
 		notificationHosts?: string[];
 		/** Label reported by the fixture executor; the fixture container itself runs under the default Docker runtime. */
@@ -96,7 +95,6 @@ export async function executorFixture(
 		...(options.network ? ["--network", options.network, "--network-alias", "executor"] : []),
 		...(options.notificationHosts ? ["-e", "PAYLOADBAY_NOTIFICATION_ALLOWED_HOSTS=" + options.notificationHosts.join(",")] : []),
 		...(options.runtime ? ["-e", "PAYLOADBAY_EXECUTOR_RUNTIME=" + options.runtime] : []),
-		...(options.brokerUrl ? ["-e", "PAYLOADBAY_BROKER_URL=" + options.brokerUrl] : []),
 		"-e",
 		"PAYLOADBAY_EXECUTOR_TOKEN=" + token,
 		"-p",

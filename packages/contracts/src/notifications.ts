@@ -9,7 +9,6 @@ export const notificationRuleOutput = z
 		projectId: z.uuid().nullable(),
 		workspaceId: z.uuid().nullable().default(null),
 		endpointId: z.uuid().nullable(),
-		destinationId: z.uuid().nullable(),
 		enabled: z.boolean(),
 		signal: z.enum(["failed_operation", "terminal_execution"]),
 		count: z.number().int().positive(),
@@ -26,7 +25,6 @@ export const notificationPreferenceOutput = notificationRuleOutput.extend({ smtp
 export const notificationRuleInput = z
 	.object({
 		endpointId: z.uuid().nullable().optional(),
-		destinationId: z.uuid().nullable().optional(),
 		enabled: z.boolean().default(false),
 		signal: z.literal("failed_operation").default("failed_operation"),
 		count: z.number().int().min(1).max(1000000),

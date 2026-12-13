@@ -82,7 +82,7 @@ test("new route dialog derives the URL name, accepts an edited one and creates t
 	}) as unknown as typeof fetch;
 	try {
 		const created: string[] = [];
-		await render(<NewRouteDialog projectId='project-1' destinations={[]} onClose={() => undefined} onCreated={(id) => created.push(id)} />);
+		await render(<NewRouteDialog projectId='project-1' destinations={[{ id: "group-1", name: "Production", mode: "single" } as unknown as Destination]} onClose={() => undefined} onCreated={(id) => created.push(id)} />);
 		const dialog = document.querySelector("[role='dialog']");
 		assert.ok(dialog);
 		const name = dialog.querySelector<HTMLInputElement>("input");
@@ -103,6 +103,31 @@ test("new route dialog derives the URL name, accepts an edited one and creates t
 		await act(async () => create.click());
 		assert.deepEqual(created, ["route-1"]);
 		assert.ok(requests.some((url) => url.endsWith("/projects/project-1/endpoints")));
+	} finally {
+		globalThis.fetch = original;
+	}
+});
+
+test("new route dialog refuses a route without a target group and sends nothing", async () => {
+	const original = globalThis.fetch;
+	let requests = 0;
+	globalThis.fetch = (async () => {
+		requests++;
+
+		return new Response("{}", { status: 200, headers: { "content-type": "application/json" } });
+	}) as unknown as typeof fetch;
+	try {
+		await render(<NewRouteDialog projectId='project-1' destinations={[]} onClose={() => undefined} onCreated={() => undefined} />);
+		const dialog = document.querySelector("[role='dialog']");
+		assert.ok(dialog);
+		const name = dialog.querySelector<HTMLInputElement>("input");
+		assert.ok(name);
+		await type(name, "Orders");
+		const create = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Create route");
+		assert.ok(create);
+		await act(async () => create.click());
+		assert.match(dialog.textContent ?? "", /Choose the target group this route delivers to/);
+		assert.equal(requests, 0);
 	} finally {
 		globalThis.fetch = original;
 	}

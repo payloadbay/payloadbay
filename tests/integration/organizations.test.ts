@@ -644,14 +644,34 @@ test("FT03h publications inherit only their organization middleware and reject f
 			);
 		}
 
-		const endpointA = await createEndpoint(pool, { userId: "customer-a" }, { projectId: projectA.id, name: "A", slug: "a" });
-		const endpointB = await createEndpoint(pool, { userId: "customer-b" }, { projectId: projectB.id, name: "B", slug: "b" });
+		const groupA = (await db.query("INSERT INTO payloadbay.target_group(project_id,name) VALUES($1,'A') RETURNING id", [projectA.id])).rows[0];
+		const groupB = (await db.query("INSERT INTO payloadbay.target_group(project_id,name) VALUES($1,'B') RETURNING id", [projectB.id])).rows[0];
+		const endpointA = await createEndpoint(
+			pool,
+			{ userId: "customer-a" },
+			{
+				projectId: projectA.id,
+				name: "A",
+				slug: "a",
+				groupId: groupA.id,
+			},
+		);
+		const endpointB = await createEndpoint(
+			pool,
+			{ userId: "customer-b" },
+			{
+				projectId: projectB.id,
+				name: "B",
+				slug: "b",
+				groupId: groupB.id,
+			},
+		);
 		const published = await publish(
 			pool,
 			{ userId: "customer-a" },
 			{
 				endpointId: endpointA.id,
-				expectedVersion: 1,
+				expectedVersion: endpointA.config_version,
 				draftVersions: { ingress: 1, processing: 1 },
 				compile,
 			},
@@ -667,7 +687,7 @@ test("FT03h publications inherit only their organization middleware and reject f
 				{ userId: "customer-b" },
 				{
 					endpointId: endpointA.id,
-					expectedVersion: 2,
+					expectedVersion: endpointA.config_version + 1,
 					draftVersions: { ingress: 1, processing: 1 },
 					compile,
 				},
@@ -711,14 +731,14 @@ test("FT03h publications inherit only their organization middleware and reject f
 				{ userId: "customer-b" },
 				{
 					endpointId: endpointB.id,
-					expectedVersion: 1,
+					expectedVersion: endpointB.config_version,
 					draftVersions: { ingress: 1, processing: 2 },
 					compile,
 				},
 			),
 			{ code: "invalid_secret_binding" },
 		);
-		assert.equal((await db.query("SELECT active_publication_id FROM payloadbay.endpoint WHERE id=$1", [endpointB.id])).rows[0].active_publication_id, null);
+		assert.equal((await db.query("SELECT active_publication_id FROM payloadbay.endpoint WHERE id=$1", [endpointB.id])).rows[0].active_publication_id, endpointB.publicationId, "the rejected publish leaves the route's first publication live");
 	});
 });
 

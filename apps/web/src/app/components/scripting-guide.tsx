@@ -46,8 +46,7 @@ export function ScriptingGuide() {
 							<section>
 								<h3 className='font-semibold'>3. Process the stored event</h3>
 								<p className='text-muted mt-1 text-sm'>
-									The separate processing script runs from the queue. Use <code>ctx.destinations.send({"{ body: ctx.event.body }"})</code> to queue a delivery, then return <code>ctx.complete()</code>, <code>ctx.retry(...)</code> or <code>ctx.fail(...)</code>. The send returns right away: Payload Bay delivers it afterwards and retries failed attempts, and the event shows as delivered once every send arrived. Omitting the destination uses the configured default. Use ctx.destinations.get(), post(),
-									put(), patch(), delete(), head() or options() to choose a method. Direct fetch is disabled. The default send has a stable operation ID. For extra receivers, use <code>{'ctx.destinations.send("destination name", { operationId: "stable-name", body: ... })'}</code>.
+									The separate processing script runs from the queue after the event is stored. Return <code>ctx.complete()</code> to hand the event to the route&apos;s target group, <code>ctx.complete({"{ event: { body, contentType } }"})</code> to deliver a different body, or <code>ctx.retry(...)</code> or <code>ctx.fail(...)</code> to deliver nothing. Payload Bay delivers to the group afterwards and retries failed attempts without running the script again. Direct fetch is disabled.
 								</p>
 							</section>
 							<section>

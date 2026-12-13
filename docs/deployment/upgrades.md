@@ -30,15 +30,15 @@ digest of the SQL, timestamp). On every run, under a PostgreSQL advisory lock so
 that concurrent runs serialize, the migrator checks the history **before changing
 anything** and refuses with a specific error when:
 
-| Error code | Situation | Meaning |
-| --- | --- | --- |
-| `migration_database_newer` | The database recorded a migration this image does not ship | The image is older than the database. Deploy the matching or a newer image. Never run an older image against a newer schema |
-| `migration_history_gap` | A migration that precedes a recorded one is not recorded | The history was edited or partially restored. Restore a consistent backup |
-| `migration_digest_mismatch` | A recorded migration's SQL differs from the image's copy | The reviewed SQL was changed after it was applied. Use the exact release image |
-| `migration_missing` | The image's journal lists a migration whose file is absent | Damaged or truncated image. Pull the image again |
-| `migration_unlisted` | A migration file is not in the journal | Unreviewed SQL in the image |
-| `migration_untracked_database` | A Payload Bay schema exists but no migration is recorded | Database initialized by the development push. See [baseline](#databases-created-before-migration-tracking) |
-| `migration_unknown`, `migration_baseline_rejected` | Invalid `--through` or baseline request | Operator input error |
+| Error code                                         | Situation                                                  | Meaning                                                                                                                     |
+| -------------------------------------------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `migration_database_newer`                         | The database recorded a migration this image does not ship | The image is older than the database. Deploy the matching or a newer image. Never run an older image against a newer schema |
+| `migration_history_gap`                            | A migration that precedes a recorded one is not recorded   | The history was edited or partially restored. Restore a consistent backup                                                   |
+| `migration_digest_mismatch`                        | A recorded migration's SQL differs from the image's copy   | The reviewed SQL was changed after it was applied. Use the exact release image                                              |
+| `migration_missing`                                | The image's journal lists a migration whose file is absent | Damaged or truncated image. Pull the image again                                                                            |
+| `migration_unlisted`                               | A migration file is not in the journal                     | Unreviewed SQL in the image                                                                                                 |
+| `migration_untracked_database`                     | A Payload Bay schema exists but no migration is recorded   | Database initialized by the development push. See [baseline](#databases-created-before-migration-tracking)                  |
+| `migration_unknown`, `migration_baseline_rejected` | Invalid `--through` or baseline request                    | Operator input error                                                                                                        |
 
 Otherwise it applies each pending migration in order, each in its own transaction.
 A failing migration rolls back completely, leaves nothing recorded, and the
@@ -53,7 +53,7 @@ Migrations are **forward-only**. There are no down migrations.
 1. Read the release notes for the target version (required configuration,
    breaking changes, data mapping).
 2. **Back up first.** Follow [backup](backup.md): a complete `pg_dump
-   --format=custom` archive of the database, role definitions, the encryption key
+--format=custom` archive of the database, role definitions, the encryption key
    and the current image digests. Verify the archive is readable
    (`pg_restore --list`). Do not proceed without it.
 3. Stop ingress and worker consumption (stop `payload-bay`), so

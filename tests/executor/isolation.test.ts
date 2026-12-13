@@ -205,50 +205,14 @@ test("U26 explicitly unavailable runsc fails at deployment", () => {
 	else assert.match(docker(["run", "--rm", "--runtime", "runsc", "--entrypoint", "workerd", "payloadbay-bootstrap/executor-runner:local", "--version"]), /2026-10-13/);
 });
 
-test("U249 script SDK helpers preserve bytes and invoke managed destination", async () => {
+test("U249 script SDK helpers preserve bytes through ingress and processing", async () => {
 	const ingress = await compile({ stage: "ingress", body: 'if(!(ctx.request.body instanceof Uint8Array))throw Error("bytes unavailable");return ctx.accept({event:{body:ctx.request.body,contentType:"application/octet-stream",metadata:{literal:["b","not-base64"]}},response:{status:202,body:"stored"}});' });
 	const bytes = new Uint8Array([0, 255, 42]);
 	const accepted = await execute({ stage: "ingress", bundle: ingress.bundle, input: { request: { body: bytes } } });
 	assert.deepEqual(accepted.decision, { kind: "accept", event: { body: bytes, contentType: "application/octet-stream", metadata: { literal: ["b", "not-base64"] } }, response: { status: 202, body: "stored" } });
-	const processing = await compile({ stage: "processing", body: 'const result=await ctx.destinations.send("default",{operationId:"primary",body:ctx.event.body});return result.accepted?ctx.complete():ctx.retry({reason:"delivery failed"});' });
-	const sent: unknown[] = [];
-	const result = await execute({
-		stage: "processing",
-		bundle: processing.bundle,
-		input: { event: { body: bytes } },
-		broker: async (target, input) => {
-			sent.push({ target, input });
-
-			return { accepted: true, deliveryId: "fixture" };
-		},
-	});
-	assert.deepEqual(result.decision, { kind: "complete" });
-	assert.deepEqual(sent, [{ target: "default", input: { operationId: "primary", body: bytes } }]);
-});
-
-test("U252 tracked destination bridge preserves a large binary request body", async () => {
-	await withFixtures(async (f) => {
-		const script = await compile({ stage: "processing", body: 'const bytes=new Uint8Array(140000);bytes.fill(255);bytes[0]=0;const reply=await ctx.destinations.post({body:bytes});return reply.accepted?ctx.complete():ctx.fail({reason:"HTTP failed"});' });
-		const result = await execute({
-			stage: "processing",
-			bundle: script.bundle,
-			input: {},
-			broker: async (target, input) => {
-				assert.equal(target, "default");
-				const request = input as { body: Uint8Array; method: string };
-				assert.equal(request.method, "POST");
-				const response = await fetch(f.httpUrl + "/delivery", { method: request.method, body: Buffer.from(request.body) });
-
-				return { accepted: response.ok, deliveryId: "fixture" };
-			},
-		});
-		assert.deepEqual(result.decision, { kind: "complete" });
-		const receipts = await (await fetch(f.httpUrl + "/receipts")).json();
-		const body = Buffer.from(receipts[0].body, "base64");
-		assert.equal(body.length, 140000);
-		assert.equal(body[0], 0);
-		assert.equal(body[139999], 255);
-	});
+	const processing = await compile({ stage: "processing", body: 'return ctx.complete({event:{body:ctx.event.body,contentType:"application/octet-stream"}});' });
+	const result = await execute({ stage: "processing", bundle: processing.bundle, input: { event: { body: bytes } } });
+	assert.deepEqual(result.decision, { kind: "complete", event: { body: bytes, contentType: "application/octet-stream" } });
 });
 
 test("U258 quoted and multiline secrets are redacted from structured logs", async () => {
@@ -394,21 +358,10 @@ test("CF12 notification transport pins DNS and bounds responses with operator-on
 	await assert.rejects(get("/"));
 });
 
-test("route code cannot use an arbitrary URL target even after bypassing TypeScript", async () => {
-	const script = await compile({ stage: "processing", body: 'try { await ctx.destinations.send({url:"https://unconfigured.example"} as any,{operationId:"probe",body:"private"}); return ctx.fail({reason:"unexpected target"}); } catch { return ctx.complete(); }' });
-	let called = false;
-	const result = await execute({
-		stage: "processing",
-		bundle: script.bundle,
-		input: {},
-		broker: async () => {
-			called = true;
-
-			return { ok: true, attemptId: "unexpected" };
-		},
-	});
+test("route code cannot reach an arbitrary URL even after bypassing TypeScript", async () => {
+	const script = await compile({ stage: "processing", body: 'try { await (globalThis as any).fetch("https://unconfigured.example",{method:"POST",body:"private"}); return ctx.fail({reason:"unexpected network access"}); } catch { return ctx.complete(); }' });
+	const result = await execute({ stage: "processing", bundle: script.bundle, input: {} });
 	assert.deepEqual(result.decision, { kind: "complete" });
-	assert.equal(called, false);
 });
 
 test("queued executions cancel and expire without consuming the released lane", async () => {

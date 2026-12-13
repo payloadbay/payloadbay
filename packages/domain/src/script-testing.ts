@@ -52,6 +52,9 @@ if (count === 0) throw Error("Define at least one test");
 return ctx.complete();
 `;
 
+const nativeIngressBody = 'return ctx.accept({ event: { body: ctx.request.body, contentType: ctx.request.contentType }, response: { status: 200, body: "ok", headers: { "content-type": "text/plain" } } });';
+const nativeProcessingBody = "return ctx.complete();";
+
 export async function requireTestAuthority(pool: Pool, actor: Actor, endpointId: string, effects: boolean) {
 	const { endpoint } = await endpointFor(pool, actor, endpointId, "code.read");
 	const scope = { type: "project" as const, id: endpoint.project_id };
@@ -66,6 +69,8 @@ export async function testDraftDry(pool: Pool, actor: Actor, endpointId: string,
 	const parsed = scriptTestInput.safeParse(input);
 	if (!parsed.success) throw new AppError("invalid_input", 400, "Provide a bounded synthetic script fixture");
 	const data = parsed.data;
+	// An empty stage runs the built-in behavior when published: ingress accepts and answers 200, processing completes.
+	if (!data.body.trim()) data.body = data.stage === "ingress" ? nativeIngressBody : nativeProcessingBody;
 	const scope = { type: "project" as const, id: endpoint.project_id };
 	const bindings = /^\s*(?:import|export)\s/m.test(data.body) ? await pinSourceImports(pool, actor, scope, data.body, data.sharedBindings) : data.sharedBindings;
 	const sharedModules = await resolveSharedModules(pool, actor, scope, bindings);
@@ -129,13 +134,6 @@ export async function testDraftDry(pool: Pool, actor: Actor, endpointId: string,
 		input: context,
 		maxFetches: 0,
 		dryRun: true,
-		broker: async (_target, input) => {
-			const operation = input as { operationId?: unknown };
-			if (typeof operation?.operationId !== "string" || !operation.operationId) throw Error("invalid_operation");
-
-			// A test run accepts the send without queuing it, as a real run would accept it before delivering.
-			return { accepted: true, deliveryId: "dry-run:" + operation.operationId };
-		},
 	});
 	const outcome = result.decision as { kind: string; response?: { status: number; body?: string | Uint8Array } };
 	const responseBody = typeof outcome.response?.body === "string" ? outcome.response.body : outcome.response?.body instanceof Uint8Array ? new TextDecoder().decode(outcome.response.body) : "";
@@ -192,7 +190,6 @@ export async function testDraftDry(pool: Pool, actor: Actor, endpointId: string,
 	return {
 		...result,
 		mode: "dry" as const,
-		simulatedManagedStatus: 204,
 		middlewareCount: middleware.filter((binding) => binding.stage === data.stage).length,
 		checks,
 	};

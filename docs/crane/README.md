@@ -4,18 +4,12 @@ Crane delivers webhooks to an application that is not reachable from the interne
 
 The agent lives in [payloadbay/crane](https://github.com/payloadbay/crane) and has its own [releases](https://github.com/payloadbay/crane/releases). Its README names the Payload Bay version it needs.
 
-## Two ways to use it
+## How it is used
 
-|           | Destination                                                             | Forwarding target                                                                                       |
-| --------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| Used by   | A route with a processing script that sends to a configured destination | A forwarding route's target group                                                                       |
-| Selection | The script decides                                                      | The first healthy target by priority                                                                    |
-| Health    | None; an offline Crane makes the send time out and the script retries   | Derived from Crane connectivity; an offline Crane is skipped and events queue when no target is healthy |
-| Guide     | [Outbound private receiver Crane](outbound-delivery.md)                 | [Crane as a forwarding target](forwarding-target.md)                                                    |
-
-Both use the same agent, the same two endpoints and the same token format; the
-agent cannot tell them apart. A credential is scoped to one destination, or to one
-or more Crane targets of one project.
+A Crane is a target in a route's target group, next to HTTP targets. Its health
+follows its connectivity: an offline Crane is skipped, and events queue when no
+target of the group is healthy. See [Crane as a forwarding target](forwarding-target.md).
+A credential is scoped to one or more Crane targets of one project.
 
 ## Run the agent
 
@@ -23,16 +17,16 @@ Crane is a single static binary for Linux, macOS and Windows, also available as 
 credential, the Core URL and the local URL never appear as command-line arguments
 or in logs.
 
-| Variable                             | Required                                           | Default | Meaning                                                                                                                                  |
-| ------------------------------------ | -------------------------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `PAYLOADBAY_URL`                     | yes                                                |         | Core HTTPS origin, no path. Plain HTTP is accepted only on loopback.                                                                     |
-| `PAYLOADBAY_CRANE_TARGET`            | for a destination, or a target without a local URL |         | The local HTTP(S) URL used when a request brings none.                                                                                   |
-| `PAYLOADBAY_CRANE_ALLOW`             | no                                                 |         | Comma separated origins a local URL from Core may use, for example `http://app:3000`. Unset: any origin except cloud metadata addresses. |
-| `PAYLOADBAY_CRANE_TOKEN`             | yes                                                |         | The `pabc_...` credential from Core.                                                                                                     |
-| `PAYLOADBAY_CRANE_RETRY_INTERVAL_MS` | no                                                 | 1000    | First reconnect delay after the tunnel drops (250 to 10000); it doubles with every failed attempt.                                       |
-| `PAYLOADBAY_CRANE_TIMEOUT_MS`        | no                                                 | 15000   | Longest wait for the local receiver (1000 to 60000), also bounded by the lease.                                                          |
-| `PAYLOADBAY_CRANE_MAX_BACKOFF_MS`    | no                                                 | 10000   | Cap on the reconnect backoff (1000 to 10000).                                                                                            |
-| `PAYLOADBAY_CRANE_GRACE_MS`          | no                                                 | 10000   | How long the deliveries in flight may finish after a stop signal (0 to 120000).                                                          |
+| Variable                             | Required                         | Default | Meaning                                                                                                                                  |
+| ------------------------------------ | -------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `PAYLOADBAY_URL`                     | yes                              |         | Core HTTPS origin, no path. Plain HTTP is accepted only on loopback.                                                                     |
+| `PAYLOADBAY_CRANE_TARGET`            | for a target without a local URL |         | The local HTTP(S) URL used when a request brings none.                                                                                   |
+| `PAYLOADBAY_CRANE_ALLOW`             | no                               |         | Comma separated origins a local URL from Core may use, for example `http://app:3000`. Unset: any origin except cloud metadata addresses. |
+| `PAYLOADBAY_CRANE_TOKEN`             | yes                              |         | The `pabc_...` credential from Core.                                                                                                     |
+| `PAYLOADBAY_CRANE_RETRY_INTERVAL_MS` | no                               | 1000    | First reconnect delay after the tunnel drops (250 to 10000); it doubles with every failed attempt.                                       |
+| `PAYLOADBAY_CRANE_TIMEOUT_MS`        | no                               | 15000   | Longest wait for the local receiver (1000 to 60000), also bounded by the lease.                                                          |
+| `PAYLOADBAY_CRANE_MAX_BACKOFF_MS`    | no                               | 10000   | Cap on the reconnect backoff (1000 to 10000).                                                                                            |
+| `PAYLOADBAY_CRANE_GRACE_MS`          | no                               | 10000   | How long the deliveries in flight may finish after a stop signal (0 to 120000).                                                          |
 
 ```sh
 export PAYLOADBAY_URL=https://payloadbay.example.test
@@ -63,14 +57,14 @@ The protocol is two bearer-authenticated endpoints. Only the Crane token is acce
 
 `GET /api/v1/crane/connect` returns `200` with a long-lived stream of newline-delimited JSON (`application/x-ndjson`). The first line is `{"type": "hello", "heartbeatMs": 5000}`, then `{"type": "ping"}` every heartbeat, and one `{"type": "http", ...}` line per request with these fields; clients ignore line types they do not know:
 
-| Field                             | Meaning                                                                                                          |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `id`                              | The delivery (attempt) identifier.                                                                               |
-| `url`                             | The target's local URL as set right now, when it has one. Absent for a destination and for a target without one. |
-| `leaseToken`                      | Secret proof of the lease, needed to acknowledge.                                                                |
-| `leaseExpiresAt`                  | When the lease ends. The agent refuses a delivery with under a second left.                                      |
-| `method`, `headers`, `bodyBase64` | The request to replay. `GET` and `HEAD` carry no body.                                                           |
-| `idempotencyKey`                  | A stable 64-character hexadecimal key, sent to the receiver as `x-payloadbay-delivery-id`.                       |
+| Field                             | Meaning                                                                                    |
+| --------------------------------- | ------------------------------------------------------------------------------------------ |
+| `id`                              | The delivery (attempt) identifier.                                                         |
+| `url`                             | The target's local URL as set right now, when it has one. Absent for a target without one. |
+| `leaseToken`                      | Secret proof of the lease, needed to acknowledge.                                          |
+| `leaseExpiresAt`                  | When the lease ends. The agent refuses a delivery with under a second left.                |
+| `method`, `headers`, `bodyBase64` | The request to replay. `GET` and `HEAD` carry no body.                                     |
+| `idempotencyKey`                  | A stable 64-character hexadecimal key, sent to the receiver as `x-payloadbay-delivery-id`. |
 
 `POST /api/v1/crane/deliveries/{id}/complete` takes
 `{"leaseToken": "...", "result": ...}` where `result` is
@@ -92,8 +86,8 @@ next heartbeat on.
 
 ## Security
 
-- Credentials are random, hashed at rest, scoped to one destination or to bound
-  Crane targets of one project, and revocable. The tunnel and acknowledgements only
+- Credentials are random, hashed at rest, scoped to bound Crane targets of one
+  project, and revocable. The tunnel and acknowledgements only
   reach targets the credential is bound to at that moment. The creator's
   permissions and any parent API-key limits are checked again on every use.
 - Queued request bytes and headers are encrypted with the instance encryption key

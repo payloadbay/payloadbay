@@ -16,16 +16,16 @@ To expose an instance publicly with invitation-only sign-up, follow the
 Use one operator-owned environment file with Docker Compose's `--env-file` flag.
 Store it outside Git with permissions limited to the operator. Configure:
 
-| Setting | Purpose |
-| --- | --- |
-| `PAYLOADBAY_IMAGE` | Application image of one release |
-| `PAYLOADBAY_EXECUTOR_IMAGE` | Executor image of the same release; only for the stacks with scripts |
-| `PUBLIC_URL` | The externally reachable HTTPS origin used for links and sign-in |
-| `POSTGRES_PASSWORD` | Database credential of the application container |
-| `BETTER_AUTH_SECRET`, `PAYLOADBAY_ENCRYPTION_KEY`, `PAYLOADBAY_BOOTSTRAP_SECRET` | Independent secrets of at least 32 characters; keep the encryption key with your recovery configuration |
-| `PAYLOADBAY_EXECUTOR_TOKEN`, `PAYLOADBAY_BROKER_SECRET` | Independent internal credentials of at least 32 characters; only for the stacks with scripts |
-| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM` | SMTP transport for sign-in codes and notification email. For useSend instead, see [single container](single-container.md#configure) |
-| `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE` | Optional SMTP authentication and implicit TLS selection |
+| Setting                                                                          | Purpose                                                                                                                             |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `PAYLOADBAY_IMAGE`                                                               | Application image of one release                                                                                                    |
+| `PAYLOADBAY_EXECUTOR_IMAGE`                                                      | Executor image of the same release; only for the stacks with scripts                                                                |
+| `PUBLIC_URL`                                                                     | The externally reachable HTTPS origin used for links and sign-in                                                                    |
+| `POSTGRES_PASSWORD`                                                              | Database credential of the application container                                                                                    |
+| `BETTER_AUTH_SECRET`, `PAYLOADBAY_ENCRYPTION_KEY`, `PAYLOADBAY_BOOTSTRAP_SECRET` | Independent secrets of at least 32 characters; keep the encryption key with your recovery configuration                             |
+| `PAYLOADBAY_EXECUTOR_TOKEN`, `PAYLOADBAY_BROKER_SECRET`                          | Independent internal credentials of at least 32 characters; only for the stacks with scripts                                        |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`                                            | SMTP transport for sign-in codes and notification email. For useSend instead, see [single container](single-container.md#configure) |
+| `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE`                                      | Optional SMTP authentication and implicit TLS selection                                                                             |
 
 The executor receives neither a database login nor authentication or SMTP secrets.
 
@@ -69,7 +69,7 @@ Port 3000 binds to loopback by default for a local reverse proxy. Set
 `PAYLOADBAY_BIND_ADDRESS`/`PAYLOADBAY_PORT` for a different published binding;
 Coolify can proxy the app's exposed port 3000 on the service network. Configure the
 proxy for the public URL, forwarded request headers and long-lived SSE responses.
-The executor, the worker broker and the database have no published host ports.
+The executor, the worker health port and the database have no published host ports.
 
 Open `/setup` for the one-time owner flow and supply the bootstrap secret. Email
 codes must arrive through the configured SMTP transport. After verification, the

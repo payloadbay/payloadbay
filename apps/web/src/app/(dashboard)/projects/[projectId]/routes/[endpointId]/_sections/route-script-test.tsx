@@ -80,7 +80,7 @@ type RouteScriptTestProps = {
 };
 
 export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyChange, confirmDiscard }: RouteScriptTestProps) {
-	const { route, drafts, endpointId, can } = workspace;
+	const { drafts, endpointId, can } = workspace;
 
 	const [stage, setStage] = useState<Stage>("ingress");
 	const [includeMiddleware, setIncludeMiddleware] = useState(true);
@@ -134,18 +134,6 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 	}
 
 	const description = "Run this route's scripts against a sample request in a sandbox. Nothing is received, stored or delivered.";
-
-	if (route.forwardGroupId)
-		return (
-			<Page title='Script test' description={description}>
-				<Card>
-					<Card.Content className='flex flex-col items-start gap-2 py-6'>
-						<p className='font-medium'>Script test isn&apos;t available for this route yet</p>
-						<p className='text-muted text-sm'>It delivers to a target group. Use Playground to send a real request.</p>
-					</Card.Content>
-				</Card>
-			</Page>
-		);
 
 	if (!drafts || !canTest)
 		return (

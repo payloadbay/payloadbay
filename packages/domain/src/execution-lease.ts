@@ -34,7 +34,7 @@ export async function recoverExpired(pool: Pool) {
 			await client.query("UPDATE payloadbay.processing_attempt SET state='interrupted',ended_at=clock_timestamp() WHERE execution_id=$1 AND ended_at IS NULL", [candidate.id]);
 			if (candidate.attempt_number >= candidate.max_attempts) {
 				await client.query("UPDATE payloadbay.execution SET state='failed_terminal',dispatch_generation=dispatch_generation+1,lease_owner=NULL,lease_expiry=NULL,final_result=$2::jsonb WHERE id=$1", [candidate.id, JSON.stringify({ kind: "fail", reason: "processing_attempts_exhausted" })]);
-				// A forwarding send interrupted with its execution has no lease of its own; scripted deliveries carry on.
+				// A send to a target interrupted with its execution is left uncertain: it may or may not have arrived.
 				await client.query("UPDATE payloadbay.managed_operation SET state='uncertain' WHERE execution_id=$1 AND state='sending' AND lease_expiry IS NULL", [candidate.id]);
 				await recordEndpointUsage(client, candidate.endpoint_id, "execution.failed", candidate.id);
 				changes.push({ id: candidate.id, projectId: candidate.project_id });
@@ -48,10 +48,6 @@ export async function recoverExpired(pool: Pool) {
 			recovered.push(fresh.id);
 			changes.push({ id: fresh.id, projectId: candidate.project_id });
 		}
-
-		// An execution whose last delivery settled while nobody finished it (a crash between the two) is finished here.
-		const waiting = await client.query("SELECT x.id FROM payloadbay.execution x WHERE x.state='delivering' AND NOT EXISTS(SELECT 1 FROM payloadbay.managed_operation o WHERE o.execution_id=x.id AND o.state IN ('queued','sending','retry_wait')) ORDER BY x.id LIMIT 100 FOR UPDATE SKIP LOCKED");
-		for (const row of waiting.rows) if (await settleExecution(client, row.id)) recovered.push(row.id);
 
 		for (const change of changes) await appendChange(client, { scope: { type: "project", id: change.projectId }, kind: "execution.changed", resourceId: change.id });
 
@@ -81,48 +77,13 @@ export async function assertAuthority(client: PoolClient, authority: Authority, 
 	return result.rows[0];
 }
 
-/**
- * Where an execution's scripted deliveries stand: `open` while any is queued, in flight or waiting for a retry,
- * otherwise the outcome they decide. An execution without scripted deliveries is `delivered`.
- */
-export async function deliveryVerdict(client: PoolClient, executionId: string): Promise<"open" | "delivered" | "partial_delivery" | "delivery_failed" | "expired"> {
-	const counts = (await client.query("SELECT count(*) FILTER(WHERE state IN ('queued','sending','retry_wait'))::int AS open,count(*) FILTER(WHERE state='succeeded')::int AS delivered,count(*) FILTER(WHERE state='failed')::int AS failed,count(*) FILTER(WHERE state='expired')::int AS expired FROM payloadbay.managed_operation WHERE execution_id=$1", [executionId])).rows[0];
-	if (counts.open) return "open";
-	if (!counts.failed && !counts.expired) return "delivered";
-	if (counts.delivered) return "partial_delivery";
-
-	// Nothing reached a receiver: the event outlived its route's time to live unless a send also failed outright.
-	return counts.failed ? "delivery_failed" : "expired";
-}
-
-/**
- * Finish an execution that waits in `delivering` once its last delivery settled. Callers hold no execution lease, so
- * the row lock serializes this with `finishExecution` and with other deliveries of the same execution.
- */
-export async function settleExecution(client: PoolClient, executionId: string) {
-	const execution = (await client.query("SELECT x.*,e.project_id FROM payloadbay.execution x JOIN payloadbay.endpoint e ON e.id=x.endpoint_id WHERE x.id=$1 FOR UPDATE OF x", [executionId])).rows[0];
-	if (!execution || execution.state !== "delivering") return false;
-	const verdict = await deliveryVerdict(client, executionId);
-	if (verdict === "open") return false;
-	const state = verdict === "delivered" ? "succeeded" : "failed_terminal";
-	const result = verdict === "delivered" ? { kind: "complete" } : { kind: "fail", reason: verdict };
-	await client.query("UPDATE payloadbay.execution SET state=$2,final_result=$3::jsonb WHERE id=$1", [executionId, state, JSON.stringify(result)]);
-	await recordEndpointUsage(client, execution.endpoint_id, state === "succeeded" ? "execution.succeeded" : "execution.failed", executionId);
-	await appendChange(client, { scope: { type: "project", id: execution.project_id }, kind: "execution.changed", resourceId: executionId });
-
-	return true;
-}
-
-export async function finishExecution(pool: Pool, authority: Authority, decision: { kind: "complete" | "retry" | "fail"; reason?: string; delayMs?: number }, options: { maxAttempts?: number; deliveries?: boolean } = {}) {
+export async function finishExecution(pool: Pool, authority: Authority, decision: { kind: "complete" | "retry" | "fail"; reason?: string; delayMs?: number }, options: { maxAttempts?: number } = {}) {
 	return transaction(pool, async (client) => {
 		const execution = await assertAuthority(client, authority, true);
-		// A completed script hands over to its deliveries: the execution waits without a lease until they settle.
-		// Forwarding records its per-target sends as operations too, but decides its own outcome, so it opts out.
-		const verdict = decision.kind === "complete" && options.deliveries !== false ? await deliveryVerdict(client, execution.id) : "delivered";
-		const result = verdict === "partial_delivery" || verdict === "delivery_failed" || verdict === "expired" ? { kind: "fail" as const, reason: verdict } : decision;
+		const result = decision;
 		const retry = result.kind === "retry" && execution.attempt_number < (options.maxAttempts ?? 5);
-		const state = verdict === "open" ? "delivering" : result.kind === "complete" ? "succeeded" : retry ? "retry_wait" : "failed_terminal";
-		const attemptState = state === "delivering" ? "succeeded" : state;
+		const state = result.kind === "complete" ? "succeeded" : retry ? "retry_wait" : "failed_terminal";
+		const attemptState = state;
 		const delay = ("delayMs" in result ? result.delayMs : undefined) ?? Math.min(60000, 1000 * 2 ** Math.max(0, execution.attempt_number - 1));
 		if (!Number.isInteger(delay) || delay < 0 || delay > 3600000) throw Error("Invalid retry delay");
 		const updated = (await client.query(`UPDATE payloadbay.execution SET state=$2,final_result=$3::jsonb,lease_owner=NULL,lease_expiry=NULL,dispatch_generation=dispatch_generation+$4,due_at=CASE WHEN $4=1 THEN clock_timestamp()+$5::int*interval '1 millisecond' ELSE due_at END WHERE id=$1 RETURNING *`, [execution.id, state, JSON.stringify(result), retry ? 1 : 0, delay])).rows[0];
@@ -132,7 +93,7 @@ export async function finishExecution(pool: Pool, authority: Authority, decision
 			await scheduleDispatch(client, updated, endpoint.priority);
 		}
 
-		if (!retry && state !== "delivering") await recordEndpointUsage(client, execution.endpoint_id, state === "succeeded" ? "execution.succeeded" : "execution.failed", execution.id);
+		if (!retry) await recordEndpointUsage(client, execution.endpoint_id, state === "succeeded" ? "execution.succeeded" : "execution.failed", execution.id);
 		const scope = (await client.query("SELECT project_id FROM payloadbay.endpoint WHERE id=$1", [execution.endpoint_id])).rows[0];
 		await appendChange(client, { scope: { type: "project", id: scope.project_id }, kind: "execution.changed", resourceId: execution.id });
 
