@@ -52,12 +52,16 @@ type RoutePublicationsProps = { workspace: RouteWorkspace };
 export function RoutePublications({ workspace }: RoutePublicationsProps) {
 	const { route, history, savedSource, current, changes, endpointId, can, dirty, busy } = workspace;
 
-	const hasDraft = !route.activePublicationId || (changes?.count ?? 0) > 0;
+	const hasDraft = !route.activePublicationId || dirty || (changes?.count ?? 0) > 0;
 	const currentVersion = history.find((publication) => publication.id === route.activePublicationId) ?? null;
 	const nextVersion = Math.max(0, ...history.map((publication) => publication.version_number)) + 1;
 	const publishable = can("code.publish");
 
-	const [selected, setSelected] = useState<string>(hasDraft ? "draft" : (route.activePublicationId ?? ""));
+	// Every route starts published, so the draft appears only once its edits exist; until the user picks a version, follow it.
+	const [picked, setSelected] = useState<string | null>(null);
+
+	const selected = picked ?? (hasDraft ? "draft" : (route.activePublicationId ?? ""));
+
 	const [compareWith, setCompareWith] = useState<string>(route.activePublicationId ?? "");
 	const [sources, setSources] = useState<Record<string, PublishedSource>>({});
 	const [loadFailed, setLoadFailed] = useState(false);

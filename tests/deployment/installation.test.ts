@@ -230,7 +230,8 @@ test("A5 API draft changes leave published runtime behavior unchanged", async ()
 		};
 		const workspace = await (await post("/api/v1/workspaces", { parentId: (await (await fetch(f.url + "/api/v1/organizations", { headers })).json())[0].id, name: "Workspace", slug: "workspace" }, cookie)).json();
 		const project = await (await post("/api/v1/projects", { parentId: workspace.id, name: "Project", slug: "project" }, cookie)).json();
-		const created = await post("/api/v1/projects/" + project.id + "/endpoints", { name: "Route", slug: "route" }, cookie);
+		const group = await (await post("/api/v1/projects/" + project.id + "/target-groups", { name: "Receivers" }, cookie)).json();
+		const created = await post("/api/v1/projects/" + project.id + "/endpoints", { name: "Route", slug: "route", groupId: group.id }, cookie);
 		assert.equal(created.status, 200, "endpoint API must be available");
 		const endpoint = await created.json();
 
