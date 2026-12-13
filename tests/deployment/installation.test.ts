@@ -238,7 +238,7 @@ test("A5 API draft changes leave published runtime behavior unchanged", async ()
 		const save = (stage: string, body: string, version: number) => fetch(f.url + "/api/v1/endpoints/" + endpoint.id + "/drafts/" + stage, { method: "PATCH", headers: { ...headers, "if-match": '"' + version + '"' }, body: JSON.stringify({ body }) });
 
 		assert.equal((await save("ingress", 'return {kind:"respondOnly",response:{status:200,body:"first"}};', 1)).status, 200);
-		const published = await post("/api/v1/endpoints/" + endpoint.id + "/publications", { expectedVersion: 1, draftVersions: { ingress: 2, processing: 1 } }, cookie);
+		const published = await post("/api/v1/endpoints/" + endpoint.id + "/publications", { expectedVersion: endpoint.config_version, draftVersions: { ingress: 2, processing: 1 } }, cookie);
 		assert.equal(published.status, 200);
 		const first = await published.json();
 		assert.equal((await save("ingress", 'return {kind:"respondOnly",response:{status:200,body:"draft"}};', 2)).status, 200);
@@ -248,7 +248,7 @@ test("A5 API draft changes leave published runtime behavior unchanged", async ()
 		assert.deepEqual((await executed.json()).decision, { kind: "respondOnly", response: { status: 200, body: "first" } });
 		assert.equal((await (await fetch(f.url + "/api/v1/endpoints/" + endpoint.id, { headers })).json()).activePublicationId, first.id);
 		assert.equal((await save("ingress", "return ctx.respondOnly({status:200,body:;", 3)).status, 200);
-		const invalid = await post("/api/v1/endpoints/" + endpoint.id + "/publications", { expectedVersion: 2, draftVersions: { ingress: 4, processing: 1 } }, cookie);
+		const invalid = await post("/api/v1/endpoints/" + endpoint.id + "/publications", { expectedVersion: endpoint.config_version + 1, draftVersions: { ingress: 4, processing: 1 } }, cookie);
 		assert.equal(invalid.status, 422);
 		const error = await invalid.json();
 		assert.equal(error.error.code, "compilation_failed");
