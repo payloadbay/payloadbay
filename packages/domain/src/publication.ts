@@ -131,21 +131,8 @@ export async function publish(
 
 		for (const stage of native) revisions[stage] = await insertNativeRevision(db, stage, locked.forward_group_id);
 
-		const destinations = (await db.query("SELECT * FROM payloadbay.destination WHERE project_id=$1 ORDER BY id", [endpoint.project_id])).rows;
-		const destinationSnapshot = Object.fromEntries(
-			destinations.map((d) => [
-				d.id,
-				{
-					id: d.id,
-					name: d.name,
-					isDefault: d.is_default,
-					httpConfig: d.http_config,
-					secretRefs: d.secret_refs,
-					concurrency: d.concurrency,
-					version: d.version,
-				},
-			]),
-		);
+		// Routes deliver through target groups now; a publication no longer pins any delivery configuration.
+		const destinationSnapshot = {};
 		const sharedVersions = Object.fromEntries([
 			...compiled.map((result) => [
 				result.stage,

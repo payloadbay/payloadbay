@@ -149,15 +149,33 @@ test("U69 rollback activates recorded code without changing history", async () =
 	});
 });
 
-test("U247 ingress route creation is scoped and unpublished", async () => {
+test("U247 ingress route creation is scoped and delivers to its target group without a script", async () => {
 	const endpoints = await import("../../packages/domain/src/endpoints.ts");
 	await publicationFixture(async ({ pool, db, scope }) => {
 		const actor = { userId: "fixture-owner" };
-		const created = await endpoints.createEndpoint(pool, actor, { projectId: scope.project, name: "New route", slug: "new" });
-		assert.equal((await db.query("SELECT active_publication_id FROM payloadbay.endpoint WHERE id=$1", [created.id])).rows[0].active_publication_id, null);
+		const group = (await db.query("INSERT INTO payloadbay.target_group(project_id,name) VALUES($1,'Receivers') RETURNING id", [scope.project])).rows[0];
+		const created = await endpoints.createEndpoint(pool, actor, {
+			projectId: scope.project,
+			name: "New route",
+			slug: "new",
+			groupId: group.id,
+		});
+		const stored = (await db.query("SELECT active_publication_id,forward_group_id FROM payloadbay.endpoint WHERE id=$1", [created.id])).rows[0];
+		assert.ok(stored.active_publication_id, "a new route is live at once and delivers each request unchanged");
+		assert.equal(stored.forward_group_id, group.id);
+		assert.equal(created.groupId, group.id);
 		assert.match(created.ingress_key, /^[A-Za-z0-9_-]{32}$/);
-		assert.match((await endpoints.getDraft(pool, actor, created.id, "ingress")).body, /reject/);
-		await assert.rejects(endpoints.createEndpoint(pool, actor, { projectId: scope.project, name: "Duplicate", slug: "new" }), { code: "slug_conflict" });
+		assert.equal((await endpoints.getDraft(pool, actor, created.id, "ingress")).body, "");
+		assert.equal((await endpoints.getDraft(pool, actor, created.id, "processing")).body, "");
+		await assert.rejects(
+			endpoints.createEndpoint(pool, actor, {
+				projectId: scope.project,
+				name: "Duplicate",
+				slug: "new",
+				groupId: group.id,
+			}),
+			{ code: "slug_conflict" },
+		);
 		await db.query("INSERT INTO payloadbay.admission(installation_id,user_id) VALUES($1,'viewer')", [scope.installation]);
 		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('viewer','project',$1,'viewer',ARRAY['metadata.read'])", [scope.project]);
 		const listed = await endpoints.listEndpoints(pool, { userId: "viewer" }, scope.project);
@@ -322,50 +340,6 @@ test("U259 secret selector only returns authorized metadata", async () => {
 	});
 });
 
-test("U263 default processing template queues one managed send and completes", async () => {
-	const { deliveryTemplate } = await import("../../packages/script-sdk/src/templates/delivery.ts");
-	const { compile } = await import("../../apps/executor/src/compiler.ts");
-	const { execute } = await import("../../apps/executor/src/supervisor.ts");
-	const compiled = await compile({ stage: "processing", body: deliveryTemplate.body });
-	let sends = 0;
-	const result = await execute({
-		stage: "processing",
-		bundle: compiled.bundle,
-		input: { event: { body: new Uint8Array([42]), contentType: "application/octet-stream" } },
-		broker: async () => {
-			sends++;
-
-			return { accepted: true, deliveryId: "queued" };
-		},
-	});
-	assert.deepEqual(result.decision, { kind: "complete" }, "the script ends once the send is accepted; delivery retries happen outside it");
-	assert.equal(sends, 1);
-});
-
-test("U267 new route processing queues the default delivery", async () => {
-	const { createEndpoint, getDraft } = await import("../../packages/domain/src/endpoints.ts");
-	const { compile } = await import("../../apps/executor/src/compiler.ts");
-	const { execute } = await import("../../apps/executor/src/supervisor.ts");
-	await publicationFixture(async ({ pool, scope }) => {
-		const route = await createEndpoint(pool, { userId: "fixture-owner" }, { projectId: scope.project, name: "Delivery route", slug: "delivery-route" });
-		const draft = await getDraft(pool, { userId: "fixture-owner" }, route.id, "processing");
-		const compiled = await compile({ stage: "processing", body: draft.body });
-		const targets: unknown[] = [];
-		const result = await execute({
-			stage: "processing",
-			bundle: compiled.bundle,
-			input: { event: { body: new Uint8Array([42]), contentType: "application/octet-stream" } },
-			broker: async (target) => {
-				targets.push(target);
-
-				return { accepted: true, deliveryId: "fixture" };
-			},
-		});
-		assert.deepEqual(targets, ["default"], "new routes send to the default destination");
-		assert.deepEqual(result.decision, { kind: "complete" });
-	});
-});
-
 test("U127 shared code copy preserves origin and edits create local immutable version", async () => {
 	const { compile } = await import("../../apps/executor/src/compiler.ts");
 	const { createSharedVersion, copySharedVersion, getSharedVersion } = await import("../../packages/domain/src/shared-code.ts");
@@ -460,19 +434,36 @@ test("U76 synthetic draft test performs no external effects", async () => {
 	const { execute } = await import("../../apps/executor/src/supervisor.ts");
 	await publicationFixture(async ({ pool, db, scope }) => {
 		const before = await db.query("SELECT (SELECT count(*) FROM payloadbay.event) AS events,(SELECT count(*) FROM payloadbay.execution) AS executions,(SELECT count(*) FROM payloadbay.delivery_attempt) AS attempts");
-		const result = await module.testDraftDry!(
-			pool,
-			{ userId: "fixture-owner" },
-			scope.endpoint,
-			{ stage: "processing", body: 'const sent=await ctx.destinations.send("default",{operationId:"fixture",body:"synthetic"});try{await fetch("http://127.0.0.1:1/unreachable");return ctx.fail({reason:"Unexpected fetch"});}catch{}ctx.log.info("fixture",{value:ctx.secrets.VALUE});return sent.accepted?ctx.complete():ctx.fail({reason:"simulation failed"});', fixture: { body: "fixture", secrets: { VALUE: "synthetic-secret" } } },
-			{ compile, run: execute },
-		);
+		const result = await module.testDraftDry!(pool, { userId: "fixture-owner" }, scope.endpoint, { stage: "processing", body: 'try{await fetch("http://127.0.0.1:1/unreachable");return ctx.fail({reason:"Unexpected fetch"});}catch{}ctx.log.info("fixture",{value:ctx.secrets.VALUE});return ctx.complete();', fixture: { body: "fixture", secrets: { VALUE: "synthetic-secret" } } }, { compile, run: execute });
 		assert.equal(result.mode, "dry");
 		assert.equal((result.decision as { kind: string }).kind, "complete");
-		assert.equal(result.simulatedManagedStatus, 204);
 		assert.ok(!JSON.stringify(result.logs).includes("synthetic-secret"));
 		assert.deepEqual((await db.query("SELECT (SELECT count(*) FROM payloadbay.event) AS events,(SELECT count(*) FROM payloadbay.execution) AS executions,(SELECT count(*) FROM payloadbay.delivery_attempt) AS attempts")).rows, before.rows);
 		assert.equal((await db.query("SELECT redacted_diff FROM payloadbay.audit WHERE operation='code.tested'")).rows[0].redacted_diff.mode, "dry");
+	});
+});
+
+test("an empty stage tests as the built-in behavior a published route runs", async () => {
+	const { testDraftDry } = await import("../../packages/domain/src/script-testing.ts");
+	const { compile } = await import("../../apps/executor/src/compiler.ts");
+	const { execute } = await import("../../apps/executor/src/supervisor.ts");
+	await publicationFixture(async ({ pool, scope }) => {
+		const ingress = await testDraftDry(
+			pool,
+			{ userId: "fixture-owner" },
+			scope.endpoint,
+			{
+				stage: "ingress",
+				body: "",
+				fixture: { body: "hello" },
+				expectations: { decision: "accept", status: 200 },
+			},
+			{ compile, run: execute },
+		);
+		assert.equal((ingress.decision as { kind: string }).kind, "accept");
+		assert.ok(ingress.checks.every((check) => check.passed));
+		const processing = await testDraftDry(pool, { userId: "fixture-owner" }, scope.endpoint, { stage: "processing", body: "  ", fixture: { body: "hello" } }, { compile, run: execute });
+		assert.equal((processing.decision as { kind: string }).kind, "complete");
 	});
 });
 
@@ -510,57 +501,62 @@ test("U130 queued events retain helper code after parent version changes", async
 	const { execute } = await import("../../apps/executor/src/supervisor.ts");
 	const { processEventTask } = await import("../../apps/worker/src/tasks/process-event.ts");
 	const { fixtureConfig } = await import("../helpers/auth-fixtures.ts");
-	const { seedEvent } = await import("../helpers/domain-fixtures.ts");
+	const { seedEvent, seedReceiver } = await import("../helpers/domain-fixtures.ts");
 	await publicationFixture(async (f) => {
 		const { pool, db, scope } = f;
-		const actor = { userId: "fixture-owner" };
-		const old = await createSharedVersion(pool, actor, {
-			scope: { type: "workspace", id: scope.workspace },
-			name: "Messages",
-			source: 'export function message(){return "old helper";}',
-			compile,
-		});
-		await db.query("UPDATE payloadbay.draft SET body='ctx.log.info(Helpers.message());return ctx.complete();',shared_bindings=$1 WHERE endpoint_id=$2 AND stage='processing'", [JSON.stringify({ Helpers: old.id }), scope.endpoint]);
-		const first = await publish(pool, actor, {
-			endpointId: scope.endpoint,
-			expectedVersion: 1,
-			draftVersions: { ingress: 1, processing: 1 },
-			compile,
-		});
-		const event = await seedEvent(db, { endpoint: scope.endpoint, publication: first.id });
-		const execution = (await db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id) VALUES($1,$2,$3) RETURNING id", [event, scope.endpoint, first.id])).rows[0].id;
-		const next = await createSharedVersion(pool, actor, {
-			scope: { type: "workspace", id: scope.workspace },
-			name: "Messages",
-			source: 'export function message(){return "new helper";}',
-			originRevisionId: old.id,
-			compile,
-		});
-		await saveDraft(pool, actor, {
-			endpointId: scope.endpoint,
-			stage: "processing",
-			expectedVersion: 1,
-			body: "ctx.log.info(Helpers.message());return ctx.complete();",
-			sharedBindings: { Helpers: next.id },
-		});
-		const second = await publish(pool, actor, {
-			endpointId: scope.endpoint,
-			expectedVersion: 2,
-			draftVersions: { ingress: 1, processing: 2 },
-			compile,
-		});
-		assert.notEqual(second.id, first.id);
-		const observed: string[] = [];
-		await processEventTask(pool, fixtureConfig(f), async (options) => {
-			const result = await execute(options);
-			observed.push(...result.logs.map((log) => log.message));
+		const receiver = await seedReceiver(db, scope);
+		try {
+			const actor = { userId: "fixture-owner" };
+			const old = await createSharedVersion(pool, actor, {
+				scope: { type: "workspace", id: scope.workspace },
+				name: "Messages",
+				source: 'export function message(){return "old helper";}',
+				compile,
+			});
+			await db.query("UPDATE payloadbay.draft SET body='ctx.log.info(Helpers.message());return ctx.complete();',shared_bindings=$1 WHERE endpoint_id=$2 AND stage='processing'", [JSON.stringify({ Helpers: old.id }), scope.endpoint]);
+			const first = await publish(pool, actor, {
+				endpointId: scope.endpoint,
+				expectedVersion: 1,
+				draftVersions: { ingress: 1, processing: 1 },
+				compile,
+			});
+			const event = await seedEvent(db, { endpoint: scope.endpoint, publication: first.id });
+			const execution = (await db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id) VALUES($1,$2,$3) RETURNING id", [event, scope.endpoint, first.id])).rows[0].id;
+			const next = await createSharedVersion(pool, actor, {
+				scope: { type: "workspace", id: scope.workspace },
+				name: "Messages",
+				source: 'export function message(){return "new helper";}',
+				originRevisionId: old.id,
+				compile,
+			});
+			await saveDraft(pool, actor, {
+				endpointId: scope.endpoint,
+				stage: "processing",
+				expectedVersion: 1,
+				body: "ctx.log.info(Helpers.message());return ctx.complete();",
+				sharedBindings: { Helpers: next.id },
+			});
+			const second = await publish(pool, actor, {
+				endpointId: scope.endpoint,
+				expectedVersion: 2,
+				draftVersions: { ingress: 1, processing: 2 },
+				compile,
+			});
+			assert.notEqual(second.id, first.id);
+			const observed: string[] = [];
+			await processEventTask(pool, fixtureConfig(f), async (options) => {
+				const result = await execute(options);
+				observed.push(...result.logs.map((log) => log.message));
 
-			return result;
-		})({ executionId: execution, endpointId: scope.endpoint, generation: 1 });
-		assert.deepEqual(observed, ["old helper"], "Parent module edits must not change queued execution behavior");
-		const retained = (await db.query("SELECT state,publication_id FROM payloadbay.execution WHERE id=$1", [execution])).rows[0];
-		assert.equal(retained.state, "succeeded");
-		assert.equal(retained.publication_id, first.id);
+				return result;
+			})({ executionId: execution, endpointId: scope.endpoint, generation: 1 });
+			assert.deepEqual(observed, ["old helper"], "Parent module edits must not change queued execution behavior");
+			const retained = (await db.query("SELECT state,publication_id FROM payloadbay.execution WHERE id=$1", [execution])).rows[0];
+			assert.equal(retained.state, "succeeded");
+			assert.equal(retained.publication_id, first.id);
+		} finally {
+			await receiver.close();
+		}
 	});
 });
 

@@ -3,7 +3,7 @@ import type { ServerConfig } from "./config.ts";
 import type { createAuth } from "./auth-runtime.ts";
 import { bootstrapOwner } from "./bootstrap.ts";
 import { createResource } from "./resources.ts";
-import { createDestination } from "./destinations.ts";
+import { addTarget, createTargetGroup } from "./forwarding.ts";
 import { unverifiedHttpTemplate } from "../../script-sdk/src/templates/unverified.ts";
 import { createSharedVersion } from "./shared-code.ts";
 import { publish } from "./publication.ts";
@@ -80,14 +80,7 @@ export async function seedPreviewDemo(pool: Pool, config: ServerConfig, identity
 			}
 		}
 
-		if (!(await db.query("SELECT 1 FROM payloadbay.destination WHERE project_id=$1 AND name='Demo receiver'", [project.id])).rowCount) {
-			await createDestination(pool, actor, {
-				projectId: project.id,
-				name: "Demo receiver",
-				url: new URL("/api/preview/receiver", config.publicUrl).href,
-				isDefault: true,
-			});
-		}
+		await seedReceiver(pool, config, actor, project.id, "Demo receiver");
 
 		if (!(await db.query("SELECT 1 FROM payloadbay.shared_module_revision WHERE scope_type='project' AND scope_id=$1 AND name='DemoHelpers'", [project.id])).rowCount) {
 			await createSharedVersion(pool, actor, {
@@ -112,14 +105,7 @@ export async function seedPreviewDemo(pool: Pool, config: ServerConfig, identity
 				name: "Customer events",
 				slug: "customer-events",
 			});
-		if (!(await db.query("SELECT 1 FROM payloadbay.destination WHERE project_id=$1 AND name='Customer receiver'", [customerProject.id])).rowCount) {
-			await createDestination(pool, customerActor, {
-				projectId: customerProject.id,
-				name: "Customer receiver",
-				url: new URL("/api/preview/receiver", config.publicUrl).href,
-				isDefault: true,
-			});
-		}
+		await seedReceiver(pool, config, customerActor, customerProject.id, "Customer receiver");
 
 		if (!(await db.query("SELECT 1 FROM payloadbay.shared_module_revision WHERE scope_type='organization' AND scope_id=$1 AND name='CustomerHelpers'", [customerScope.organizationId])).rowCount) {
 			await createSharedVersion(pool, customerActor, {
@@ -137,11 +123,25 @@ export async function seedPreviewDemo(pool: Pool, config: ServerConfig, identity
 	}
 }
 
+/** The project's target group with one HTTP target: the local demo receiver, so no event leaves the deployment. */
+async function seedReceiver(pool: Pool, config: ServerConfig, actor: Actor, projectId: string, name: string) {
+	if ((await pool.query("SELECT 1 FROM payloadbay.target_group WHERE project_id=$1 AND name=$2", [projectId, name])).rowCount) return;
+	const group = await createTargetGroup(pool, actor, { projectId, name });
+	const receiver = new URL("/api/preview/receiver", config.publicUrl).href;
+	await addTarget(pool, actor, config.encryptionKey, group.id, { name: "Receiver", deliveryUrl: receiver, healthUrl: receiver });
+}
+
 async function seedPreviewEndpoint(pool: Pool, config: ServerConfig, actor: Actor, projectId: string, options: { name: string; slug: string; eventTypes: string[] }) {
 	let createdSample = false;
 	if (!(await pool.query("SELECT 1 FROM payloadbay.endpoint WHERE project_id=$1 AND slug=$2", [projectId, options.slug])).rowCount) {
 		createdSample = true;
-		const endpoint = await createEndpoint(pool, actor, { projectId, name: options.name, slug: options.slug });
+		const group = (await pool.query("SELECT id FROM payloadbay.target_group WHERE project_id=$1 ORDER BY created_at LIMIT 1", [projectId])).rows[0];
+		const endpoint = await createEndpoint(pool, actor, {
+			projectId,
+			name: options.name,
+			slug: options.slug,
+			groupId: group.id,
+		});
 		const secret = (await pool.query("SELECT id FROM payloadbay.secret_version WHERE scope_type='project' AND scope_id=$1 AND name='DEMO_API_KEY' ORDER BY version DESC LIMIT 1", [projectId])).rows[0] ?? (await createSecret(pool, actor, { scope: { type: "project", id: projectId }, name: "DEMO_API_KEY", value: "synthetic-preview-value" }, config.encryptionKey));
 		await pool.query("UPDATE payloadbay.draft SET secret_bindings=$2 WHERE endpoint_id=$1 AND stage='processing'", [endpoint.id, JSON.stringify({ DEMO_API_KEY: secret.id })]);
 

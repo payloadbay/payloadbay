@@ -133,16 +133,21 @@ supported: retained versions are part of recovery and explicit replay history.
 
 ### Unused configuration deletion and route overview
 
-`DELETE /api/v1/endpoints/{endpointId}` and
-`DELETE /api/v1/destinations/{destinationId}` require the resource's configuration
-permission, current admission and `If-Match` expected version. They remove unused
-configuration only. Publication/event/related-setting references return409
-`resource_in_use`, stale versions return409 `version_conflict`, and history is
-never cascaded away. Destination removal is serialized with publication snapshot
-creation through the project lock. The operator should pause a used route rather
-than delete its retained history.
+`DELETE /api/v1/endpoints/{endpointId}` requires the route's configuration
+permission, current admission and `If-Match` expected version. It removes an unused
+route only. Event, script publication and related-setting references return 409
+`resource_in_use`, stale versions return 409 `version_conflict`, and history is
+never cascaded away. Publications whose stages are all native hold no code, so a
+route that never published a script can still be deleted. The operator should
+pause a used route rather than delete its retained history.
 
-`PATCH /api/v1/endpoints/{endpointId}` with `If-Match` sets the route's delivery options: `{ "deliveryTtlSeconds": 3600 }` (1 to 2,592,000) or `null` for no time to live. It needs `endpoints.configure`, returns `{ id, deliveryTtlSeconds, version }` and is audited as `endpoint.delivery_options`. `GET /api/v1/endpoints/{endpointId}` returns `deliveryTtlSeconds`. An event older than the time to live is never delivered: a scripted delivery settles as `expired` and a forwarded event fails with reason `expired` (see [Asynchronous delivery](request-protection.md)).
+Every route delivers through a target group. `POST /api/v1/projects/{projectId}/endpoints`
+needs `groupId` next to `name` and `slug`, and publishes the route at once with empty
+(native) stages. Script destinations, the `/destinations` API and `ctx.destinations`
+were removed: a route that has no group yet (created before this change) fails each
+event with `no_target_group` until a group is chosen.
+
+`PATCH /api/v1/endpoints/{endpointId}` with `If-Match` sets the route's delivery options: `deliveryTtlSeconds` (1 to 2,592,000, or `null` for no time to live) and `groupId`, the target group the route delivers to. Send either or both. It needs `endpoints.configure`, returns `{ id, deliveryTtlSeconds, groupId, version }` and is audited as `endpoint.delivery_options`. `GET /api/v1/endpoints/{endpointId}` returns `deliveryTtlSeconds`. An event older than the time to live is never delivered: it fails with reason `expired`.
 
 `GET /api/v1/overview?endpointId=<uuid>` applies the same current metadata and token
 checks as endpoint access before returning exact route-filtered traffic buckets
@@ -173,8 +178,7 @@ execution after the event is stored. `ctx.complete()` hands the event to the gro
 `ctx.complete({ event: { body, contentType } })` delivers that body and content
 type instead of the stored event. `ctx.retry(...)` and `ctx.fail(...)` deliver
 nothing. Delivery retries and failover reuse the processing result and do not run
-the script again; a replay runs it again. A forwarding route has no destinations, so
-`ctx.destinations` fails there.
+the script again; a replay runs it again.
 
 By default the group's routing rules decide where an accepted event goes, evaluated
 on the request as received. A script can choose instead: calling

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { prepareDevelopmentDatabase as migrate } from "../../packages/domain/src/development.ts";
 import { database } from "../../packages/domain/src/db.ts";
@@ -129,41 +130,6 @@ test("U194 live current owner commits completion", async () => {
 		);
 		assert.equal(result.state, "succeeded");
 		assert.equal((await f.db.query("SELECT state FROM payloadbay.execution WHERE id=$1", [f.executionId])).rows[0].state, "succeeded");
-	});
-});
-
-import { mintBrokerToken, verifyBrokerToken } from "../../packages/domain/src/broker-auth.ts";
-import { createHmac, randomUUID } from "node:crypto";
-
-test("U33 forged broker capability cannot acquire authority", async () => {
-	await recoveryFixture(async (f) => {
-		const payload = Buffer.from(
-			JSON.stringify({
-				executionId: f.executionId,
-				endpointId: f.endpointId,
-				owner: "fixture-worker",
-				generation: 1,
-				expiresAt: 2000,
-				nonce: "fixture",
-			}),
-		).toString("base64url");
-		const token = payload + "." + createHmac("sha256", "wrong-fixture-secret").update(payload).digest("base64url");
-		assert.throws(() => verifyBrokerToken("correct-fixture-secret-32-characters", token, 1000), /Invalid broker capability/);
-	});
-});
-
-test("U195 valid capability preserves pinned execution authority", async () => {
-	await recoveryFixture(async (f) => {
-		const authority = {
-			executionId: f.executionId,
-			endpointId: f.endpointId,
-			owner: "fixture-worker",
-			generation: 1,
-		};
-		const secret = "correct-fixture-secret-32-characters";
-		const token = mintBrokerToken(secret, authority, 2000);
-		assert.deepEqual(verifyBrokerToken(secret, token, 1000), authority);
-		assert.throws(() => verifyBrokerToken(secret, token, 2000), /Expired broker capability/);
 	});
 });
 

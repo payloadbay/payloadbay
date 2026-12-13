@@ -177,28 +177,6 @@ test("U294 route RPC denies direct fetch regardless of the supplied budget", asy
 	}
 });
 
-test("U297 dry executor simulates managed delivery without network", async () => {
-	const { executorFixture } = await import("../helpers/executor-fixture.ts");
-	const { executeSource } = await import("../../packages/domain/src/executor-client.ts");
-	const executor = await executorFixture();
-	try {
-		const result = await executeSource(
-			{ executorUrl: executor.url, executorToken: "fixture-executor-token-32-characters" },
-			{
-				stage: "processing",
-				bundle: 'export default async function(ctx){const result=await ctx.destinations.send("default",{operationId:"main",body:"fixture"});if(!result.accepted||result.deliveryId!=="dry-run:main")return ctx.fail({reason:"simulation unavailable"});return ctx.complete();}',
-				input: {},
-				dryRun: true,
-			},
-		).catch(() => ({
-			decision: { kind: "execution-error" },
-		}));
-		assert.equal((result.decision as { kind: string }).kind, "complete", "Dry managed sends must be simulated without a live broker");
-	} finally {
-		await executor.stop();
-	}
-});
-
 test("U309 executor wire budget preserves maximum escaped and binary bodies", async () => {
 	const { executorFixture } = await import("../helpers/executor-fixture.ts");
 	const { executeSource } = await import("../../packages/domain/src/executor-client.ts");
@@ -323,45 +301,8 @@ test("RX02 publication rejects reserved bindings, invalid lifecycle exports and 
 	await assert.rejects(compile({ stage: "processing", body: "return ctx.complete();", sharedModules: { helper: { source: 'export { readFile } from "node:fs";', revisionId: "fixture" } } }), (error) => error instanceof CompilationError && error.diagnostics.some((diagnostic) => diagnostic.code === "unregistered_import" && diagnostic.sourceId === "helper"));
 });
 
-test("default send uses the managed broker with a stable operation identity", async () => {
-	const { compile } = await import("../../apps/executor/src/compiler.ts");
-	const { execute } = await import("../../apps/executor/src/supervisor.ts");
-	const compiled = await compile({ stage: "processing", body: 'const sent = await ctx.destinations.send({body:"payload"}); const extra = await ctx.destinations.send({body:"other",operationId:"extra"}); return sent.accepted && extra.accepted ? ctx.complete() : ctx.fail({reason:"delivery failed"});' });
-	const calls: unknown[] = [];
-	const result = await execute({
-		stage: "processing",
-		bundle: compiled.bundle,
-		input: {},
-		broker: async (target, input) => {
-			calls.push({ target, input });
-
-			return { accepted: true, deliveryId: "fixture" };
-		},
-	});
-	assert.equal((result.decision as { kind: string }).kind, "complete");
-	assert.deepEqual(calls, [
-		{ target: "default", input: { body: "payload", operationId: "destination:default:configured" } },
-		{ target: "default", input: { body: "other", operationId: "extra" } },
-	]);
-});
-
-test("destination HTTP method helpers use configured targets and the same broker", async () => {
-	const { compile } = await import("../../apps/executor/src/compiler.ts");
-	const { execute } = await import("../../apps/executor/src/supervisor.ts");
-	const compiled = await compile({ stage: "processing", body: 'await ctx.destinations.get();await ctx.destinations.post("second",{body:"test"});await ctx.destinations.options();await ctx.destinations.head();await ctx.destinations.delete({body:"delete"});await ctx.destinations.put({body:"put"});await ctx.destinations.patch({body:"patch"});await ctx.destinations.send("second",{body:"configured"});return ctx.complete();' });
-	const calls: { target: unknown; input: unknown }[] = [];
-	await execute({
-		stage: "processing",
-		bundle: compiled.bundle,
-		input: {},
-		broker: async (target, input) => {
-			calls.push({ target, input });
-
-			return { accepted: true, deliveryId: "fixture" };
-		},
-	});
-	assert.equal(calls.length, 8);
-	assert.deepEqual(calls[0], { target: "default", input: { method: "GET", body: "", operationId: "destination:default:GET" } });
-	assert.deepEqual(calls[1], { target: "second", input: { body: "test", method: "POST", operationId: "destination:second:POST" } });
-	assert.deepEqual(calls[7], { target: "second", input: { body: "configured", operationId: "destination:second:configured" } });
+test("processing scripts have no destinations client: the route's target group delivers", async () => {
+	const { compile, CompilationError } = await import("../../apps/executor/src/compiler.ts");
+	await assert.rejects(compile({ stage: "processing", body: 'await ctx.destinations.send({body:"payload"}); return ctx.complete();' }), (error) => error instanceof CompilationError);
+	await compile({ stage: "processing", body: 'ctx.setTarget("primary"); return ctx.complete({event:{body:"payload",contentType:"text/plain"}});' });
 });

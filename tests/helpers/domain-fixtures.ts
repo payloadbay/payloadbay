@@ -48,3 +48,31 @@ export async function seedLegacyScope(db: Client | PoolClient) {
 		publication,
 	};
 }
+
+/**
+ * Every route delivers through a target group. Gives a seeded route a group with one healthy HTTP target that answers
+ * 200, and returns how many deliveries it received. Close it when the test ends.
+ */
+export async function seedReceiver(db: Client | PoolClient, scope: { project: string; endpoint: string }) {
+	const { createServer } = await import("node:http");
+	let received = 0;
+	const server = createServer((request, response) => {
+		request.resume();
+		request.on("end", () => {
+			if (request.url === "/hook") received++;
+			response.writeHead(200).end("ok");
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	const { port } = server.address() as { port: number };
+	const base = "http://127.0.0.1:" + port;
+	const group = (await db.query("INSERT INTO payloadbay.target_group(project_id,name) VALUES($1,'Fixture receivers') RETURNING id", [scope.project])).rows[0].id as string;
+	await db.query("INSERT INTO payloadbay.target(group_id,name,position,delivery_url,health_url,healthy) VALUES($1,'receiver',1,$2,$3,true)", [group, base + "/hook", base + "/health"]);
+	await db.query("UPDATE payloadbay.endpoint SET forward_group_id=$1 WHERE id=$2", [group, scope.endpoint]);
+
+	return {
+		groupId: group,
+		received: () => received,
+		close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+	};
+}

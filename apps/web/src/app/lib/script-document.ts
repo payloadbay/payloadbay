@@ -16,6 +16,8 @@ export function scriptFrame(stage?: ScriptStage, bindings: Record<string, string
 
 /** Formats the actual TypeScript file, then preserves the body-only API contract. */
 export async function formatScript(body: string, stage?: ScriptStage, bindings: Record<string, string> = {}) {
+	// An empty stage runs no code: there is nothing to format, and the wrapped empty function would collapse to `{}`.
+	if (stage && !body.trim()) return "";
 	const [{ format }, typescript, estree] = await Promise.all([import("prettier/standalone"), import("prettier/plugins/typescript"), import("prettier/plugins/estree")]);
 	const moduleFile = /^\s*(?:import|export)\s/m.test(body);
 	const frame = scriptFrame(moduleFile ? undefined : stage, bindings);

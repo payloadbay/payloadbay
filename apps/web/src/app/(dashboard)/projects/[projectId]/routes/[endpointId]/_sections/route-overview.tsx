@@ -527,11 +527,11 @@ function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: 
 					</>
 				) : (
 					<>
-						<p className='text-muted text-sm'>The Processing script decides where each event goes.</p>
-						{can("code.read") && (
-							<Link href='?section=code' className='button button--sm button--secondary mt-auto self-start'>
-								Open Scripts
-							</Link>
+						<p className='text-muted text-sm'>This route has no target group, so the events it receives fail. Choose the target group it delivers to.</p>
+						{can("endpoints.configure") && (
+							<Button size='sm' variant='secondary' className='self-start' onPress={() => setEditing(true)}>
+								Choose target group
+							</Button>
 						)}
 					</>
 				)}
@@ -552,7 +552,13 @@ function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: 
 					route={route}
 					onClose={() => setEditing(false)}
 					onSaved={(saved) => {
-						setRoute((previous) => ({ ...previous, deliveryTtlSeconds: saved.deliveryTtlSeconds, version: saved.version }));
+						setRoute((previous) => ({
+							...previous,
+							deliveryTtlSeconds: saved.deliveryTtlSeconds,
+							forwardGroupId: saved.groupId,
+							forwardGroupName: saved.groupName,
+							version: saved.version,
+						}));
 						setEditing(false);
 						notify.done(saved.deliveryTtlSeconds ? "Time to live saved" : "Events no longer expire");
 					}}

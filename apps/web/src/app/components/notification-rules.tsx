@@ -24,7 +24,6 @@ type Rule = {
 	count: number;
 	windowSeconds: number;
 	endpointId: string | null;
-	destinationId: string | null;
 	severity: "info" | "warning" | "critical";
 	recoveryPolicy: "manual" | "window";
 	cooldownSeconds: number;
@@ -50,7 +49,6 @@ type Draft = {
 	count: number;
 	windowSeconds: number;
 	endpointId: string;
-	destinationId: string;
 	severity: Rule["severity"];
 	recoveryPolicy: Rule["recoveryPolicy"];
 	cooldownSeconds: number;
@@ -119,7 +117,6 @@ function pick(rule: Rule) {
 		count: rule.count,
 		windowSeconds: rule.windowSeconds,
 		endpointId: rule.endpointId,
-		destinationId: rule.destinationId,
 		severity: rule.severity,
 		recoveryPolicy: rule.recoveryPolicy,
 		cooldownSeconds: rule.cooldownSeconds,
@@ -164,11 +161,10 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 	const preferenceList = useApiResource<Preference[]>(address + "/notification-subscriptions");
 	const parentList = useApiResource<Preference[]>(canInheritFromWorkspace && workspace ? "/workspaces/" + workspace.id + "/notification-subscriptions" : null);
 	const routeList = useApiResource<Target[]>(projectId ? address + "/endpoints" : null);
-	const destinationList = useApiResource<Target[]>(projectId ? address + "/destinations" : null);
 	const channelList = useApiResource<Channel[]>("/notification-channels");
 
-	// Rules, routes and destinations are required; subscriptions and modules are optional extras.
-	const required = projectId ? [ruleList, routeList, destinationList] : [ruleList];
+	// Rules and routes are required; subscriptions and modules are optional extras.
+	const required = projectId ? [ruleList, routeList] : [ruleList];
 	const optional = [preferenceList, ...(canInheritFromWorkspace ? [parentList] : []), channelList];
 	const loading = [...required, ...optional].some((item) => item.isLoading);
 	const failure = required.find((item) => item.data === undefined && item.error)?.error;
@@ -180,19 +176,17 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 	const mine: Record<string, Preference> = Object.fromEntries((preferenceList.data ?? []).map((item) => [item.id, item]));
 	const inherited = (canInheritFromWorkspace && parentList.data) || [];
 	const routes = routeList.data ?? [];
-	const destinations = destinationList.data ?? [];
 	const channels = (channelList.data ?? []).filter((channel) => channel.enabled && channel.id !== "smtp" && channel.activeRevisionId);
 
 	const refreshRules = ruleList.refresh;
 	const refreshPreferences = preferenceList.refresh;
 	const refreshParent = parentList.refresh;
 	const refreshRoutes = routeList.refresh;
-	const refreshDestinations = destinationList.refresh;
 	const refreshChannels = channelList.refresh;
 
 	const reload = useCallback(async () => {
-		await Promise.all([refreshRules(), refreshPreferences(), refreshParent(), refreshRoutes(), refreshDestinations(), refreshChannels()]);
-	}, [refreshRules, refreshPreferences, refreshParent, refreshRoutes, refreshDestinations, refreshChannels]);
+		await Promise.all([refreshRules(), refreshPreferences(), refreshParent(), refreshRoutes(), refreshChannels()]);
+	}, [refreshRules, refreshPreferences, refreshParent, refreshRoutes, refreshChannels]);
 
 	function delivery(ruleId: string) {
 		const preference = mine[ruleId];
@@ -205,12 +199,10 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 		return id === "smtp" ? "Email" : (channels.find((channel) => channel.id === id)?.name ?? "HTTP module");
 	}
 
-	function target(rule: Pick<Rule, "endpointId" | "destinationId">) {
+	function target(rule: Pick<Rule, "endpointId">) {
 		if (!projectId) return `Any route in ${scopeName}`;
-		const route = rule.endpointId ? (routes.find((item) => item.id === rule.endpointId)?.name ?? "Selected route") : "Any route";
-		const destination = rule.destinationId ? (destinations.find((item) => item.id === rule.destinationId)?.name ?? "selected destination") : "any destination";
 
-		return `${route} → ${destination}`;
+		return rule.endpointId ? (routes.find((item) => item.id === rule.endpointId)?.name ?? "Selected route") : "Any route";
 	}
 
 	function open(rule: Rule | null, preset?: Partial<Draft>) {
@@ -221,7 +213,6 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 				count: rule?.count ?? 1,
 				windowSeconds: rule?.windowSeconds ?? 300,
 				endpointId: rule?.endpointId ?? "",
-				destinationId: rule?.destinationId ?? "",
 				severity: rule?.severity ?? "warning",
 				recoveryPolicy: rule?.recoveryPolicy ?? "window",
 				cooldownSeconds: rule?.cooldownSeconds ?? 1800,
@@ -249,7 +240,6 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 			count: draft.count,
 			windowSeconds: draft.windowSeconds,
 			endpointId: draft.endpointId || null,
-			destinationId: draft.destinationId || null,
 			severity: draft.severity,
 			recoveryPolicy: draft.recoveryPolicy,
 			cooldownSeconds: draft.cooldownSeconds,
@@ -435,7 +425,7 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 							</div>
 							<div className='flex min-w-0 flex-wrap gap-1.5'>
 								<SeverityChip severity='warning' />
-								{["Any route and destination", "Resolves when failures stop", "Email to you"].map((label) => (
+								{["Any route", "Resolves when failures stop", "Email to you"].map((label) => (
 									<Chip key={label} size='sm' variant='soft'>
 										<Chip.Label>{label}</Chip.Label>
 									</Chip>
@@ -502,7 +492,7 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 				</div>
 			)}
 
-			{editing && <RuleDialog isNew={!editing.rule} draft={editing.draft} onChange={(draft) => setEditing({ ...editing, draft })} onSubmit={(event) => void save(event)} onClose={() => !busy && setEditing(null)} busy={busy} projectScoped={Boolean(projectId)} routes={routes} destinations={destinations} channels={channels} email={me.user.email} />}
+			{editing && <RuleDialog isNew={!editing.rule} draft={editing.draft} onChange={(draft) => setEditing({ ...editing, draft })} onSubmit={(event) => void save(event)} onClose={() => !busy && setEditing(null)} busy={busy} projectScoped={Boolean(projectId)} routes={routes} channels={channels} email={me.user.email} />}
 		</Page>
 	);
 }
@@ -516,7 +506,6 @@ type RuleDialogProps = {
 	busy: boolean;
 	projectScoped: boolean;
 	routes: Target[];
-	destinations: Target[];
 	channels: Channel[];
 	email: string;
 };
@@ -590,7 +579,7 @@ function TargetSelect({ label, value, items, any, onChange }: TargetSelectProps)
 }
 
 /** The rule as a sentence with inline fields, then how it alerts and how it reaches you. */
-function RuleDialog({ isNew, draft, onChange, onSubmit, onClose, busy, projectScoped, routes, destinations, channels, email }: RuleDialogProps) {
+function RuleDialog({ isNew, draft, onChange, onSubmit, onClose, busy, projectScoped, routes, channels, email }: RuleDialogProps) {
 	const set = (patch: Partial<Draft>) => onChange({ ...draft, ...patch });
 
 	return (
@@ -624,8 +613,6 @@ function RuleDialog({ isNew, draft, onChange, onSubmit, onClose, busy, projectSc
 										<div className='flex min-w-0 flex-wrap items-center gap-2 text-sm'>
 											<span>on</span>
 											<TargetSelect label='Route' value={draft.endpointId} items={routes} any='Any route' onChange={(endpointId) => set({ endpointId })} />
-											<span>to</span>
-											<TargetSelect label='Destination' value={draft.destinationId} items={destinations} any='Any destination' onChange={(destinationId) => set({ destinationId })} />
 										</div>
 									)}
 									<p className='text-muted text-xs'>Counts failed operations, not retries.</p>

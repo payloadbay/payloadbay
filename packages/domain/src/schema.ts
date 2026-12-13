@@ -513,6 +513,7 @@ export const publicationArchive = domain.table("publication_archive", {
 	archivedAt: time("archived_at").notNull().defaultNow(),
 });
 
+/** Legacy table of the removed script destinations (issue #161). Nothing reads or writes it; a follow-up drops it. */
 export const destination = domain.table(
 	"destination",
 	{
@@ -810,6 +811,8 @@ export const notificationRule = domain.table(
 		projectId: uuid("project_id").references((): AnyPgColumn => project.id),
 		workspaceId: uuid("workspace_id").references((): AnyPgColumn => workspace.id),
 		endpointId: uuid("endpoint_id"),
+		// Legacy filter on a script destination. Script destinations were removed (issue #161): the runtime SQL deletes
+		// rules that still name one, so no current code path writes or reads it.
 		destinationId: uuid("destination_id"),
 		enabled: boolean("enabled").notNull().default(false),
 		signal: text("signal").notNull(),
@@ -822,7 +825,6 @@ export const notificationRule = domain.table(
 	},
 	(t) => [
 		foreignKey({ name: "notification_rule_endpoint", columns: [t.endpointId, t.projectId], foreignColumns: [endpoint.id as AnyPgColumn, endpoint.projectId as AnyPgColumn] }),
-		foreignKey({ name: "notification_rule_destination", columns: [t.destinationId, t.projectId], foreignColumns: [destination.id as AnyPgColumn, destination.projectId as AnyPgColumn] }),
 		check("notification_rule_scope", sql`num_nonnulls(${t.projectId},${t.workspaceId})=1 AND (${t.workspaceId} IS NULL OR (${t.endpointId} IS NULL AND ${t.destinationId} IS NULL))`),
 		check("notification_rule_signal", sql`${t.signal} IN ('failed_operation','terminal_execution')`),
 		check("notification_rule_count", sql`${t.count}>0`),
@@ -1020,15 +1022,16 @@ export const organizationSecurity = domain.table("organization_security", {
 });
 
 /**
- * A Crane credential is scoped to one destination of the managed broker, or to one project whose Crane targets it
- * reaches through `runner_credential_target`. `target_id` is the legacy single-target scope: the runtime backfill moves
- * it into a binding and clears it, so no current code path reads it.
+ * A Crane credential is scoped to one project whose Crane targets it reaches through `runner_credential_target`.
+ * `target_id` is the legacy single-target scope: the runtime backfill moves it into a binding and clears it, so no
+ * current code path reads it. `destination_id` is the legacy scope of a removed script destination (issue #161): the
+ * runtime SQL deletes those credentials, so no current code path reads it either.
  */
 export const craneCredential = domain.table(
 	"runner_credential",
 	{
 		id: id(),
-		destinationId: uuid("destination_id").references(() => destination.id, { onDelete: "cascade" }),
+		destinationId: uuid("destination_id"),
 		targetId: uuid("target_id").references((): AnyPgColumn => target.id, { onDelete: "cascade" }),
 		projectId: uuid("project_id").references((): AnyPgColumn => project.id, { onDelete: "cascade" }),
 		tokenDigest: text("token_digest").notNull().unique(),
@@ -1068,7 +1071,8 @@ export const craneDelivery = domain.table(
 		id: uuid("id")
 			.primaryKey()
 			.references(() => deliveryAttempt.id, { onDelete: "cascade" }),
-		destinationId: uuid("destination_id").references(() => destination.id, { onDelete: "cascade" }),
+		// Legacy queue of a removed script destination (issue #161); the runtime SQL deletes those rows.
+		destinationId: uuid("destination_id"),
 		targetId: uuid("target_id").references((): AnyPgColumn => target.id, { onDelete: "cascade" }),
 		payload: bytes("payload"),
 		expiresAt: time("expires_at").notNull(),

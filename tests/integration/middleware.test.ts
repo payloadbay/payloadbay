@@ -319,7 +319,7 @@ test("U125 a non-overridable parent binding blocks child replacement", async () 
 });
 
 test("U288 actual ingress and worker execute their pinned middleware stages", async () => {
-	const { createDestination } = await import("../../packages/domain/src/destinations.ts");
+	const { addTarget, createTargetGroup } = await import("../../packages/domain/src/forwarding.ts");
 	const { authFixture, fixtureConfig } = await import("../helpers/auth-fixtures.ts");
 	const { seedScope } = await import("../helpers/domain-fixtures.ts");
 	const { permissions } = await import("../../packages/contracts/src/permissions.ts");
@@ -362,12 +362,11 @@ test("U288 actual ingress and worker execute their pinned middleware stages", as
 				body: "return ctx.continue({event:{metadata:{processed:true}}});",
 			},
 		);
-		await createDestination(pool, { userId: "fixture-owner" }, { projectId: scope.project, name: "Receiver", url: f.httpUrl + "/delivery" });
-		await db.query("INSERT INTO payloadbay.draft(endpoint_id,stage,body) VALUES($1,'ingress',$2),($1,'processing',$3)", [
-			scope.endpoint,
-			'return ctx.accept({event:{body:ctx.request.body,contentType:"application/octet-stream",metadata:{ingressMarker:ctx.request.headers["x-ingress-marker"]??"missing"}},response:{status:202,body:"accepted"}});',
-			'if(ctx.event.metadata.processed!==true)return ctx.fail({reason:"middleware_missing"});await ctx.destinations.send({body:ctx.event.body});return ctx.complete();',
-		]);
+		const group = await createTargetGroup(pool, { userId: "fixture-owner" }, { projectId: scope.project, name: "Receivers" });
+		await addTarget(pool, { userId: "fixture-owner" }, fixtureConfig(f).encryptionKey, group.id, { name: "Receiver", deliveryUrl: f.httpUrl + "/delivery", healthUrl: f.httpUrl + "/delivery" });
+		await db.query("UPDATE payloadbay.target SET healthy=true WHERE group_id=$1", [group.id]);
+		await db.query("UPDATE payloadbay.endpoint SET forward_group_id=$2 WHERE id=$1", [scope.endpoint, group.id]);
+		await db.query("INSERT INTO payloadbay.draft(endpoint_id,stage,body) VALUES($1,'ingress',$2),($1,'processing',$3)", [scope.endpoint, 'return ctx.accept({event:{body:ctx.request.body,contentType:"application/octet-stream",metadata:{ingressMarker:ctx.request.headers["x-ingress-marker"]??"missing"}},response:{status:202,body:"accepted"}});', 'if(ctx.event.metadata.processed!==true)return ctx.fail({reason:"middleware_missing"});return ctx.complete();']);
 		await publish(
 			pool,
 			{ userId: "fixture-owner" },
@@ -395,10 +394,7 @@ test("U288 actual ingress and worker execute their pinned middleware stages", as
 		assert.deepEqual(event.original_body, Buffer.from([0, 255, 42]));
 		const queued = (await db.query("SELECT * FROM payloadbay.execution")).rows[0];
 		await processEventTask(pool, fixtureConfig(f), execute)({ executionId: queued.id, endpointId: scope.endpoint, generation: 1 });
-		assert.equal((await db.query("SELECT state FROM payloadbay.execution WHERE id=$1", [queued.id])).rows[0].state, "delivering", "processing must execute pinned middleware");
-		const { runDelivery } = await import("../../packages/domain/src/delivery.ts");
-		await runDelivery(pool, (await db.query("SELECT delivery_id FROM payloadbay.managed_operation")).rows[0].delivery_id, { encryptionKey: fixtureConfig(f).encryptionKey });
-		assert.equal((await db.query("SELECT state FROM payloadbay.execution WHERE id=$1", [queued.id])).rows[0].state, "succeeded", "the last delivery completes the execution");
+		assert.equal((await db.query("SELECT state FROM payloadbay.execution WHERE id=$1", [queued.id])).rows[0].state, "succeeded", "processing must execute pinned middleware before the group delivers");
 		assert.equal(event.metadata.processed, undefined);
 		const receipts = await (await fetch(f.httpUrl + "/receipts")).json();
 		assert.equal(receipts.length, 1);

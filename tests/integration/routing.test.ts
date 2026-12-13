@@ -879,14 +879,14 @@ test("RT17 a processing script on a target group route runs once, then the group
 	await app.close();
 });
 
-test("RT18 processing can choose the target, ask for a retry, and has no destinations on a target group route", async () => {
+test("RT18 processing can choose the target and ask for a retry on a target group route", async () => {
 	const first = await application();
 	const second = await application();
 	await fixture(async ({ pool, config, groupId, endpoint }) => {
 		await http(pool, groupId, "first", first, 1);
 		await http(pool, groupId, "second", second, 2);
 		await probeDueTargets(pool, key);
-		await publishProcessing(pool, endpoint.id, 'const input = JSON.parse(new TextDecoder().decode(ctx.event.body)); if (input.wait) return ctx.retry({ reason: "not yet" }); if (input.send) await ctx.destinations.send({ body: "x" }); if (input.target) ctx.setTarget(input.target); return ctx.complete();');
+		await publishProcessing(pool, endpoint.id, 'const input = JSON.parse(new TextDecoder().decode(ctx.event.body)); if (input.wait) return ctx.retry({ reason: "not yet" }); if (input.target) ctx.setTarget(input.target); return ctx.complete();');
 
 		const chosen = await ingest(pool, endpoint.ingressKey, json({ target: "second" }));
 		await processAll(pool, config, chosen);
@@ -897,11 +897,6 @@ test("RT18 processing can choose the target, ask for a retry, and has no destina
 		await processAll(pool, config, waiting);
 		assert.equal((await pool.query("SELECT state,processed_at FROM payloadbay.execution WHERE event_id=$1", [waiting])).rows[0].state, "retry_wait");
 		assert.deepEqual(received(first, second), [0, 1], "a retry from processing delivers nothing");
-
-		const sending = await ingest(pool, endpoint.ingressKey, json({ send: true }));
-		await processAll(pool, config, sending);
-		assert.notEqual((await pool.query("SELECT state FROM payloadbay.execution WHERE event_id=$1", [sending])).rows[0].state, "succeeded", "destinations are not available on a target group route");
-		assert.deepEqual(received(first, second), [0, 1]);
 	});
 	await Promise.all([first.close(), second.close()]);
 });

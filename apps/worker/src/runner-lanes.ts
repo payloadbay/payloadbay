@@ -14,7 +14,6 @@ export function workerLanes(
 	tasks: {
 		process_event: Task;
 		forward_event: Task;
-		deliver: Task;
 		platform_job: Task;
 	},
 	concurrency = deliveryConcurrency(),
@@ -23,7 +22,7 @@ export function workerLanes(
 		{ taskList: { process_event: tasks.process_event }, forbiddenFlags: () => nextOrganizationFlags(pool, "critical"), concurrency: 2 },
 		{ taskList: { process_event: tasks.process_event }, forbiddenFlags: () => nextOrganizationFlags(pool, "bulk"), concurrency: 1 },
 		// Deliveries wait on receivers, not on the CPU, so they get a wide lane of their own.
-		{ taskList: { deliver: tasks.deliver, forward_event: tasks.forward_event }, concurrency },
+		{ taskList: { forward_event: tasks.forward_event }, concurrency },
 		{ taskList: { platform_job: tasks.platform_job }, forbiddenFlags: ["critical", "bulk", "maintenance"], concurrency: 1 },
 		{ taskList: { platform_job: tasks.platform_job }, forbiddenFlags: ["critical", "bulk", "platform"], concurrency: 1 },
 	];

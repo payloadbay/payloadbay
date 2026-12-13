@@ -4,3 +4,8 @@ export async function POST() {
 
 	return new Response(null, { status: 204 });
 }
+
+/** The demo target's health check. */
+export async function GET() {
+	return POST();
+}

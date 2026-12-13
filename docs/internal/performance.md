@@ -78,7 +78,6 @@ workerd startup is included, and the executor mode is ordinary runc. These
 measurements describe this fixture/run, not a production SLA or a new runtime
 optimization. Prior passing and contended failing runs remain above.
 
-
 ## Subsequent availability and latency findings remain open
 
 At db2fb3e, [CI39053349674](https://github.com/payloadbay/payloadbay/actions/runs/39053349674)
@@ -101,7 +100,6 @@ sequence/status/error classification/correlation/timing and aggregate database
 and ingress outcomes. It never records raw responses, credentials or payloads.
 No production diagnostic logger is introduced. T054 remains open pending
 classification and resolution; a later successful repeat alone is not a fix.
-
 
 ## Native bound-port fix — exact clean017cd69
 

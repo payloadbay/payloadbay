@@ -94,14 +94,9 @@ Existing unflagged offers remain eligible without rewriting job IDs, payloads or
 generations. They do not acquire a retroactive fairness guarantee. New offers and
 recovery generations receive organization flags through the same enqueue path.
 
-Managed sends are delivered outside the script, by the worker's delivery lane
-(`PAYLOADBAY_DELIVERY_CONCURRENCY` parallel deliveries per worker, 16 by default,
-shared with forwarding routes). Each delivery reserves destination capacity before
-creating its attempt or starting HTTP. The current configured destination
-concurrency applies when the same project still owns that destination; the pinned
-publication value is the fallback for retained targets. Custom managed HTTP
-targets use four slots per project and normalized URL. A reused operation returns
-its existing delivery without reserving another slot or incrementing attempts.
+Deliveries to a route's target group run outside the script, on the worker's
+forwarding lane (`PAYLOADBAY_DELIVERY_CONCURRENCY` parallel deliveries per worker,
+16 by default).
 
 An attempt occupies capacity only while its delivery holds a live lease. Success,
 failure or lease expiry frees the slot without deleting attempt history; recovery

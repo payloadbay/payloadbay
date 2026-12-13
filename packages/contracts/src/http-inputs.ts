@@ -54,7 +54,14 @@ export const invitationInput = z
 
 export const onboardingInput = z.object({ name: z.string().trim().min(1).max(100), slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/) }).strict();
 
-export const endpointInput = z.object({ name: z.string().trim().min(1).max(100), slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/), priority: z.union([z.literal(0), z.literal(50)]).optional() }).strict();
+export const endpointInput = z
+	.object({
+		name: z.string().trim().min(1).max(100),
+		slug: z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/),
+		groupId: z.uuid(),
+		priority: z.union([z.literal(0), z.literal(50)]).optional(),
+	})
+	.strict();
 
 export const secretInput = z.object({ scope: scopeSchema, name: z.string().min(1).max(100), value: z.string().min(1).max(8192) }).strict();
 
@@ -69,4 +76,8 @@ export const tokenRevokeInput = z.object({ scope: tokenScopeSchema, id: z.uuid()
 export const emptyCommandInput = z.object({}).strict();
 
 /** A route's delivery options: the time to live of its events in seconds (1 second to 30 days), or null for none. */
-export const endpointDeliveryInput = z.object({ deliveryTtlSeconds: z.number().int().min(1).max(2592000).nullable() }).strict();
+/** Change a route's delivery: its time to live, its target group, or both. */
+export const endpointDeliveryInput = z
+	.object({ deliveryTtlSeconds: z.number().int().min(1).max(2592000).nullable().optional(), groupId: z.uuid().optional() })
+	.strict()
+	.refine((value) => value.deliveryTtlSeconds !== undefined || value.groupId !== undefined, "Provide deliveryTtlSeconds or groupId");

@@ -312,10 +312,6 @@ test("U278 Drizzle source recreates complete usable domain schema", async () => 
 			assert.equal(execution.state, "queued");
 			assert.equal(execution.max_attempts, 5);
 			assert.ok(execution.created_at);
-			const destination = (await db.query("INSERT INTO payloadbay.destination(project_id,name,http_config) VALUES($1,'Default','{}') RETURNING *", [scope.project])).rows[0];
-			assert.equal(destination.concurrency, 4);
-			assert.deepEqual(destination.secret_refs, []);
-			assert.equal(destination.is_default, false);
 			await assert.rejects(db.query("UPDATE payloadbay.execution SET max_attempts=0 WHERE id=$1", [execution.id]), { code: "23514" });
 			await assert.rejects(db.query("INSERT INTO payloadbay.admission(installation_id,user_id) VALUES($1,'fixture-owner')", [scope.installation]), { code: "23505" });
 			await assert.rejects(db.query("INSERT INTO payloadbay.draft(endpoint_id,stage) VALUES($1,'broken')", [scope.endpoint]), { code: "23514" });

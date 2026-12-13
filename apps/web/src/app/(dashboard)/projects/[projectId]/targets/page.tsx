@@ -25,7 +25,6 @@ import { pluralize } from "@lib/format";
 import { resolveStatus } from "@lib/status";
 import type { ProjectSummary } from "@types";
 import { applyOrder, DestinationDialog, failureMessage, RoutingDialog, RoutingOverview, CraneDialog, CraneTokenDialog, SharedCraneDialog, TargetDialog } from "./destination-dialogs";
-import { ScriptDestinations, type ScriptDestination } from "./script-destinations";
 
 type RouteSummary = { id: string; name: string; forward_group_id: string | null };
 
@@ -46,14 +45,12 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 	const projectResource = useApiResource<ProjectSummary>("/projects/" + projectId);
 	const destinationsResource = useApiResource<Destination[]>("/projects/" + projectId + "/target-groups");
 	const routesResource = useApiResource<RouteSummary[]>("/projects/" + projectId + "/endpoints");
-	const scriptsResource = useApiResource<ScriptDestination[]>("/projects/" + projectId + "/destinations");
 
 	const project = projectResource.data ?? null;
 	const destinations = destinationsResource.data ?? [];
 	const routes = routesResource.data ?? [];
-	const scriptDestinations = scriptsResource.data ?? null;
-	const loading = projectResource.isLoading || destinationsResource.isLoading || routesResource.isLoading || scriptsResource.isLoading;
-	const refreshing = projectResource.isRefreshing || destinationsResource.isRefreshing || routesResource.isRefreshing || scriptsResource.isRefreshing;
+	const loading = projectResource.isLoading || destinationsResource.isLoading || routesResource.isLoading;
+	const refreshing = projectResource.isRefreshing || destinationsResource.isRefreshing || routesResource.isRefreshing;
 	const loadError = projectResource.error ?? destinationsResource.error ?? routesResource.error;
 	const failure = loadError ? { message: failureMessage(loadError, "Check your connection and try again."), forbidden: loadError instanceof ApiFailure && loadError.status === 403 } : null;
 
@@ -68,11 +65,10 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 	const { refresh: refreshProject } = projectResource;
 	const { refresh: refreshDestinations, mutate: mutateDestinations } = destinationsResource;
 	const { refresh: refreshRoutes } = routesResource;
-	const { refresh: refreshScripts } = scriptsResource;
 
 	const load = useCallback(async () => {
-		await Promise.all([refreshProject(), refreshDestinations(), refreshRoutes(), refreshScripts()]);
-	}, [refreshProject, refreshDestinations, refreshRoutes, refreshScripts]);
+		await Promise.all([refreshProject(), refreshDestinations(), refreshRoutes()]);
+	}, [refreshProject, refreshDestinations, refreshRoutes]);
 
 	const loadedDestinations = destinationsResource.data;
 
@@ -260,11 +256,6 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 						/>
 					</BentoGrid.Item>
 				))}
-				{scriptDestinations !== null && (scriptDestinations.length > 0 || canEdit) && (
-					<BentoGrid.Item>
-						<ScriptDestinations projectId={projectId} destinations={scriptDestinations} canEdit={canEdit} onChanged={() => void load()} />
-					</BentoGrid.Item>
-				)}
 			</BentoGrid>
 			{destinationForm && (
 				<DestinationDialog

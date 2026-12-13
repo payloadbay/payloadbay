@@ -290,7 +290,7 @@ test("A7 public HTTP acknowledges only durable accepted work", async () => {
 	});
 });
 
-test("U260 configuration API exposes scoped destinations and secret metadata", async () => {
+test("U260 configuration API exposes scoped target groups and secret metadata", async () => {
 	await nextFixture(async (f) => {
 		const { seedScope } = await import("../helpers/domain-fixtures.ts");
 		const { permissions } = await import("../../packages/contracts/src/permissions.ts");
@@ -309,16 +309,15 @@ test("U260 configuration API exposes scoped destinations and secret metadata", a
 			},
 		);
 		const headers = { authorization: "Bearer " + token.secret, "content-type": "application/json" };
-		const destination = await fetch(f.url + "/api/v1/projects/" + scope.project + "/destinations", { method: "POST", headers, body: JSON.stringify({ name: "App", url: "http://192.168.0.1/events" }) });
-		assert.equal(destination.status, 200, "destination configuration route must exist");
-		const created = await destination.json();
-		assert.equal(created.is_default, true);
-		const listed = await (await fetch(f.url + "/api/v1/projects/" + scope.project + "/destinations", { headers })).json();
+		const group = await fetch(f.url + "/api/v1/projects/" + scope.project + "/target-groups", { method: "POST", headers, body: JSON.stringify({ name: "App" }) });
+		assert.equal(group.status, 200, "target group configuration route must exist");
+		const created = await group.json();
+		const listed = await (await fetch(f.url + "/api/v1/projects/" + scope.project + "/target-groups", { headers })).json();
 		assert.deepEqual(
 			listed.map((row: { id: string }) => row.id),
 			[created.id],
 		);
-		assert.equal(listed[0].http_config, undefined);
+		assert.equal((await fetch(f.url + "/api/v1/projects/" + scope.project + "/destinations", { headers })).status, 404, "script destinations were removed");
 		const secret = await fetch(f.url + "/api/v1/secrets", { method: "POST", headers, body: JSON.stringify({ scope: { type: "project", id: scope.project }, name: "Signing key", value: "fixture-API-secret-not-returned" }) });
 		assert.equal(secret.status, 200);
 		const saved = await secret.json();
@@ -468,7 +467,7 @@ test("U298 real API executes synthetic draft and denies missing test permission"
 			);
 
 		const token = await mint(["code.read", "code.test"]);
-		const body = JSON.stringify({ stage: "processing", body: 'const sent=await ctx.destinations.send("default",{operationId:"test",body:ctx.event.body});return sent.accepted?ctx.complete():ctx.fail({reason:"failed"});', fixture: { body: "synthetic" } });
+		const body = JSON.stringify({ stage: "processing", body: "return ctx.complete({ event: { body: ctx.event.body, contentType: ctx.event.contentType } });", fixture: { body: "synthetic" } });
 		const response = await fetch(f.url + "/api/v1/endpoints/" + scope.endpoint + "/test", { method: "POST", headers: { authorization: "Bearer " + token.secret, "content-type": "application/json" }, body });
 		assert.equal(response.status, 200, "Synthetic test API must be available");
 		const result = unpackWire(await response.json()) as { mode: string; decision: { kind: string } };

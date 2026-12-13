@@ -8,9 +8,8 @@ import { readServerConfig } from "../../../packages/domain/src/config.ts";
 import { database } from "../../../packages/domain/src/db.ts";
 import { platformJobTask } from "./tasks/platform-job.ts";
 import { processEventTask } from "./tasks/process-event.ts";
-import { deliverTask } from "./tasks/deliver.ts";
 import { startRecovery } from "./recovery.ts";
-import { createBroker } from "./broker.ts";
+import { createHealthServer } from "./health-server.ts";
 import { startRetentionProducer } from "./retention.ts";
 import { startTargetProber } from "./targets.ts";
 
@@ -22,7 +21,7 @@ let recovery: ReturnType<typeof startRecovery> | undefined;
 
 const currentConfig = async () => (await resolveInstallationConfiguration(pool, config)).config;
 
-const broker = createBroker(pool, config, currentConfig);
+const healthServer = createHealthServer(pool);
 let notificationProducer: ReturnType<typeof startNotificationProducer> | undefined;
 let retentionProducer: ReturnType<typeof startRetentionProducer> | undefined;
 let targetProber: ReturnType<typeof startTargetProber> | undefined;
@@ -34,8 +33,8 @@ async function shutdown(code: number) {
 	closing = true;
 	const timer = setTimeout(() => process.exit(1), 10000);
 	timer.unref();
-	broker.closeAllConnections();
-	await new Promise<void>((resolve) => broker.close(() => resolve())).catch(() => {});
+	healthServer.closeAllConnections();
+	await new Promise<void>((resolve) => healthServer.close(() => resolve())).catch(() => {});
 	await health?.stop();
 	await recovery?.stop();
 	await notificationProducer?.stop();
@@ -58,14 +57,11 @@ try {
 
 	const forward = async (input: unknown) => processEventTask(pool, await currentConfig(), undefined, "forwarding")(input);
 
-	const deliver = async (input: unknown) => deliverTask(pool, await currentConfig())(input);
-
 	const platform = async (input: unknown) => platformJobTask(pool, await currentConfig())(input);
 	// Independent reserved pools prevent bulk work from consuming the critical delivery/mail slots.
 	for (const lane of workerLanes(pool, {
 		process_event: event,
 		forward_event: forward,
-		deliver,
 		platform_job: platform,
 	})) {
 		const runner = await run({
@@ -86,7 +82,7 @@ try {
 	notificationProducer = startNotificationProducer(pool, { encryptionKey: config.encryptionKey, publicUrl: config.publicUrl });
 	retentionProducer = startRetentionProducer(pool, config, { resolveConfig: currentConfig });
 	targetProber = startTargetProber(pool, config.encryptionKey);
-	broker.listen(Number(process.env.PORT ?? 8081), "0.0.0.0");
+	healthServer.listen(Number(process.env.PORT ?? 8081), "0.0.0.0");
 	process.on("SIGTERM", () => void shutdown(0));
 	process.on("SIGINT", () => void shutdown(0));
 } catch {

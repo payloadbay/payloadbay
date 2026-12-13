@@ -23,7 +23,6 @@ function dto(row: Record<string, unknown>) {
 		projectId: row.project_id,
 		workspaceId: row.workspace_id ?? null,
 		endpointId: row.endpoint_id,
-		destinationId: row.destination_id,
 		enabled: row.enabled,
 		signal: row.signal,
 		count: row.count,
@@ -46,12 +45,8 @@ export async function createNotificationRule(pool: Pool, actor: Actor, projectId
 		const data = parsed.data;
 		await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["notification-rules:" + scope.type + ":" + scope.id]);
 		if (Number((await db.query(`SELECT count(*) FROM payloadbay.notification_rule WHERE ${column}=$1`, [scope.id])).rows[0].count) >= 32) throw new AppError("rule_limit", 409, "At most 32 rules are supported per scope");
-		for (const [table, id] of [
-			["endpoint", data.endpointId],
-			["destination", data.destinationId],
-		] as const)
-			if (id && (scope.type === "workspace" || !(await db.query("SELECT id FROM payloadbay." + table + " WHERE id=$1 AND project_id=$2", [id, scope.id])).rowCount)) throw new AppError("invalid_rule_scope", 400, "Rule targets must belong to this project");
-		const row = (await db.query(`INSERT INTO payloadbay.notification_rule(${column},endpoint_id,destination_id,enabled,signal,count,window_seconds,severity,recovery_policy,cooldown_seconds) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING *`, [scope.id, data.endpointId ?? null, data.destinationId ?? null, data.enabled, data.signal, data.count, data.windowSeconds, data.severity, data.recoveryPolicy, data.cooldownSeconds])).rows[0];
+		if (data.endpointId && (scope.type === "workspace" || !(await db.query("SELECT id FROM payloadbay.endpoint WHERE id=$1 AND project_id=$2", [data.endpointId, scope.id])).rowCount)) throw new AppError("invalid_rule_scope", 400, "Rule targets must belong to this project");
+		const row = (await db.query(`INSERT INTO payloadbay.notification_rule(${column},endpoint_id,enabled,signal,count,window_seconds,severity,recovery_policy,cooldown_seconds) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`, [scope.id, data.endpointId ?? null, data.enabled, data.signal, data.count, data.windowSeconds, data.severity, data.recoveryPolicy, data.cooldownSeconds])).rows[0];
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,$2,$3,'notification.rule_created',$4)", [actor.userId, scope.type, scope.id, row.id]);
 		await appendChange(db, {
 			scope,
@@ -80,8 +75,8 @@ export async function evaluateFailureRules(pool: Pool) {
 		const observed = Number(
 			(
 				await pool.query(
-					`SELECT count(DISTINCT (a.execution_id,a.operation_id)) FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id JOIN payloadbay.endpoint e ON e.id=x.endpoint_id JOIN payloadbay.managed_operation m ON m.execution_id=a.execution_id AND m.operation_id=a.operation_id WHERE (e.project_id=$1 OR ($5::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM payloadbay.project p WHERE p.id=e.project_id AND p.workspace_id=$5))) AND ($2::uuid IS NULL OR e.id=$2) AND ($3::uuid IS NULL OR m.destination_snapshot->>'id'=$3::text) AND a.ended_at>=clock_timestamp()-($4::integer*interval '1 second') AND (a.network_error IS NOT NULL OR a.status_code<200 OR a.status_code>=300)`,
-					[rule.project_id, rule.endpoint_id, rule.destination_id, rule.window_seconds, rule.workspace_id],
+					`SELECT count(DISTINCT (a.execution_id,a.operation_id)) FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id JOIN payloadbay.endpoint e ON e.id=x.endpoint_id WHERE (e.project_id=$1 OR ($4::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM payloadbay.project p WHERE p.id=e.project_id AND p.workspace_id=$4))) AND ($2::uuid IS NULL OR e.id=$2) AND a.ended_at>=clock_timestamp()-($3::integer*interval '1 second') AND (a.network_error IS NOT NULL OR a.status_code<200 OR a.status_code>=300)`,
+					[rule.project_id, rule.endpoint_id, rule.window_seconds, rule.workspace_id],
 				)
 			).rows[0].count,
 		);
@@ -104,7 +99,6 @@ export async function evaluateFailureRules(pool: Pool) {
 				threshold: rule.count,
 				windowSeconds: rule.window_seconds,
 				endpointId: rule.endpoint_id,
-				destinationId: rule.destination_id,
 			},
 		});
 		if (incident) incidents.push(incident);
@@ -124,7 +118,6 @@ export async function updateNotificationRule(pool: Pool, actor: Actor, id: strin
 		if (!patch.success) throw new AppError("invalid_input", 400, "Provide valid notification rule changes");
 		const data = notificationRuleInput.parse({
 			endpointId: row.endpoint_id,
-			destinationId: row.destination_id,
 			enabled: row.enabled,
 			signal: row.signal,
 			count: row.count,
@@ -134,12 +127,8 @@ export async function updateNotificationRule(pool: Pool, actor: Actor, id: strin
 			cooldownSeconds: row.cooldown_seconds,
 			...patch.data,
 		});
-		for (const [table, target] of [
-			["endpoint", data.endpointId],
-			["destination", data.destinationId],
-		] as const)
-			if (target && (scope.type === "workspace" || !(await db.query("SELECT id FROM payloadbay." + table + " WHERE id=$1 AND project_id=$2", [target, row.project_id])).rowCount)) throw new AppError("invalid_rule_scope", 400, "Rule targets must belong to this project");
-		const changed = (await db.query("UPDATE payloadbay.notification_rule SET endpoint_id=$2,destination_id=$3,enabled=$4,signal=$5,count=$6,window_seconds=$7,severity=$8,recovery_policy=$9,cooldown_seconds=$10,version=version+1 WHERE id=$1 RETURNING *", [id, data.endpointId ?? null, data.destinationId ?? null, data.enabled, data.signal, data.count, data.windowSeconds, data.severity, data.recoveryPolicy, data.cooldownSeconds])).rows[0];
+		if (data.endpointId && (scope.type === "workspace" || !(await db.query("SELECT id FROM payloadbay.endpoint WHERE id=$1 AND project_id=$2", [data.endpointId, row.project_id])).rowCount)) throw new AppError("invalid_rule_scope", 400, "Rule targets must belong to this project");
+		const changed = (await db.query("UPDATE payloadbay.notification_rule SET endpoint_id=$2,enabled=$3,signal=$4,count=$5,window_seconds=$6,severity=$7,recovery_policy=$8,cooldown_seconds=$9,version=version+1 WHERE id=$1 RETURNING *", [id, data.endpointId ?? null, data.enabled, data.signal, data.count, data.windowSeconds, data.severity, data.recoveryPolicy, data.cooldownSeconds])).rows[0];
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,$2,$3,'notification.rule_updated',$4)", [actor.userId, scope.type, scope.id, id]);
 		await appendChange(db, {
 			scope,
