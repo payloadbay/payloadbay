@@ -149,3 +149,25 @@ test("the real worker drains script and mail jobs, handles SIGINT and bounds a l
 		await rm(directory, { recursive: true, force: true });
 	}
 });
+
+test("the worker health check answers ready only while the database responds", async () => {
+	const { createHealthServer } = await import("../../apps/worker/src/health-server.ts");
+
+	const check = async (query: () => Promise<unknown>, path: string, method = "GET") => {
+		const server = createHealthServer({ query } as unknown as Parameters<typeof createHealthServer>[0]).listen(0, "127.0.0.1");
+		await once(server, "listening");
+		try {
+			const { port } = server.address() as { port: number };
+			const response = await fetch("http://127.0.0.1:" + port + path, { method });
+
+			return { status: response.status, body: await response.text() };
+		} finally {
+			server.close();
+		}
+	};
+
+	assert.deepEqual(await check(async () => ({ rows: [] }), "/health"), { status: 200, body: '{"ready":true}' });
+	assert.deepEqual(await check(async () => Promise.reject(new Error("database down")), "/health"), { status: 503, body: '{"ready":false}' });
+	assert.equal((await check(async () => ({ rows: [] }), "/other")).status, 404);
+	assert.equal((await check(async () => ({ rows: [] }), "/health", "POST")).status, 404);
+});

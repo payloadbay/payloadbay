@@ -404,7 +404,19 @@ test("route versions compare drafts and published scripts line by line", async (
 	await expect(page.getByText(/unchanged lines?/).first()).toBeVisible();
 	await versions.getByRole("button", { name: /^v2/ }).click();
 	await expect(page.getByRole("region", { name: /^Changes in/ }).first()).toBeVisible();
-	await chooseOption(page.getByRole("button", { name: /Compare with/ }), { label: "v3 (current)" });
+	// Creating the route published v1 and the seed published v2, so v3 is current and the default comparison.
+	await chooseOption(page.getByRole("button", { name: /Compare with/ }), { label: "v1" });
+	// The seed published v2 from the same empty drafts as v1, so the two match.
+	await expect(page.getByRole("heading", { name: "v2 compared with v1", exact: true })).toBeVisible();
+	await expect(page.getByText("No differences.", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Actions for v1", exact: true }).click();
+	await page.getByRole("menu", { name: "Actions for v1", exact: true }).getByRole("menuitem", { name: "Compare with current", exact: true }).click();
+	await expect(versions.getByRole("button", { name: /^v1/ })).toHaveAttribute("aria-pressed", "true");
+	await page.getByRole("button", { name: "Make v1 current", exact: true }).click();
+	const confirm = page.getByRole("alertdialog", { name: "Make v1 current?", exact: true });
+	await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(confirm).toHaveCount(0);
+	await expect(versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v3", exact: true }) })).toContainText("Current");
 });
 
 test("a route without code access names what is restricted and what still works", async ({ page }) => {
