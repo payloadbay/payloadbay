@@ -12,6 +12,7 @@ import { receiveIngress } from "../../packages/domain/src/ingress.ts";
 import { processEventTask } from "../../apps/worker/src/tasks/process-event.ts";
 import { addTarget, createForwardEndpoint, createTargetGroup, deleteTargetGroup, getTargetGroup, listTargetGroups, probeDueTargets, removeTarget, updateTarget, updateTargetGroup } from "../../packages/domain/src/forwarding.ts";
 import { replayEvent } from "../../packages/domain/src/replay.ts";
+import { withTargetEnv } from "../helpers/target-env.ts";
 
 const owner = { userId: "fixture-owner" };
 const key = "fixture-encryption-key-32-characters";
@@ -380,6 +381,31 @@ test("F09 an event can be replayed and is delivered again with its attempts list
 			assert.equal(app.state.received.length, 2);
 			assert.notEqual(app.state.received[0].headers["x-payloadbay-delivery-id"], app.state.received[1].headers["x-payloadbay-delivery-id"]);
 			assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt WHERE target_name='dev'")).rows[0].n, 2);
+		});
+	} finally {
+		await app.close();
+	}
+});
+
+test("F12 an allowlisted loopback receiver gets the event while other private targets stay blocked", async () => {
+	const app = await application();
+	try {
+		await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+			const port = Number(new URL(app.base).port);
+			const target = { name: "local", deliveryUrl: app.base + "/webhooks/payments", healthUrl: app.base + "/health" };
+			await withTargetEnv({ PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "false", PAYLOADBAY_ALLOWED_TARGET_HOSTS: "127.0.0.1:" + (port + 1) }, async () => {
+				await assert.rejects(addTarget(pool, owner, key, groupId, target), { code: "invalid_target" }, "a listed address with another port is still refused");
+			});
+			await withTargetEnv({ PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "false", PAYLOADBAY_ALLOWED_TARGET_HOSTS: "localhost, 127.0.0.1:" + port + ", 10.0.0.0/8" }, async () => {
+				await addTarget(pool, owner, key, groupId, target);
+				await healthyNow(pool);
+				await receive(pool, endpoint.ingressKey, Buffer.from("payload"));
+				const execution = await process(pool, config);
+				assert.equal(execution.state, "succeeded");
+				assert.equal(app.state.received.length, 1);
+				assert.equal((await db.query("SELECT status_code FROM payloadbay.delivery_attempt")).rows[0].status_code, 200);
+				await assert.rejects(addTarget(pool, owner, key, groupId, { name: "other", deliveryUrl: "http://192.168.1.10/delivery", healthUrl: "http://192.168.1.10/health" }), { code: "invalid_target" }, "an unlisted private address stays blocked");
+			});
 		});
 	} finally {
 		await app.close();

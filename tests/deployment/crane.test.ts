@@ -3,12 +3,14 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { nextFixture } from "../helpers/next-fixture.ts";
-import { seedScope, seedEvent } from "../helpers/domain-fixtures.ts";
+import { seedScope } from "../helpers/domain-fixtures.ts";
+import { fixtureConfig } from "../helpers/auth-fixtures.ts";
 import { permissions } from "../../packages/contracts/src/permissions.ts";
-import { createDestination } from "../../packages/domain/src/destinations.ts";
+import { createEndpoint } from "../../packages/domain/src/endpoints.ts";
+import { receiveIngress } from "../../packages/domain/src/ingress.ts";
+import { execute } from "../../apps/executor/src/supervisor.ts";
+import { processEventTask } from "../../apps/worker/src/tasks/process-event.ts";
 import { createToken } from "../../packages/domain/src/tokens.ts";
-import { claimExecution } from "../../packages/domain/src/execution-lease.ts";
-import { managedSend, runDelivery } from "../../packages/domain/src/delivery.ts";
 
 /** Open the tunnel and return a reader of its NDJSON lines; the first line is checked to be the hello. */
 async function openTunnel(server: string, token: string, signal: AbortSignal) {
@@ -101,7 +103,7 @@ async function startCrane(server: string, target: string, token: string) {
 	};
 }
 
-test("Crane real Next APIs deliver private bytes, reject ambient authority and revoke derived credentials", async () => {
+test("Crane real Next APIs deliver private bytes to a Crane target, reject ambient authority and revoke derived credentials", async () => {
 	if (process.env.CI === "true") assert.ok(process.env.PAB_CRANE_BINARY, "CI must exercise the pinned standalone Crane, not the inline protocol client");
 	await nextFixture(async (f) => {
 		const scope = await seedScope(f.db);
@@ -113,12 +115,14 @@ test("Crane real Next APIs deliver private bytes, reject ambient authority and r
 			{
 				scope: { type: "project", id: scope.project },
 				name: "Crane setup",
-				permissions: ["destinations.configure", "payload.read"],
+				permissions: ["destinations.configure", "payload.read", "metadata.read"],
 				expiresAt: new Date(Date.now() + 60000),
 			},
 		);
-		const destination = await createDestination(f.pool, { userId: "fixture-owner" }, { projectId: scope.project, name: "Private receiver", url: "http://crane.invalid" });
-		const setupPath = f.url + "/api/v1/destinations/" + destination.id + "/crane";
+		const json = { authorization: "Bearer " + key.secret, "content-type": "application/json" };
+		const group = await (await fetch(f.url + "/api/v1/projects/" + scope.project + "/target-groups", { method: "POST", headers: json, body: JSON.stringify({ name: "private-receivers" }) })).json();
+		const target = await (await fetch(f.url + "/api/v1/target-groups/" + group.id + "/targets", { method: "POST", headers: json, body: JSON.stringify({ kind: "crane", name: "private-receiver" }) })).json();
+		const setupPath = f.url + "/api/v1/targets/" + target.id + "/crane";
 		const configured = await fetch(setupPath, { method: "POST", headers: { authorization: "Bearer " + key.secret } });
 		assert.equal(configured.status, 200);
 		assert.equal(configured.headers.get("cache-control"), "no-store");
@@ -127,49 +131,35 @@ test("Crane real Next APIs deliver private bytes, reject ambient authority and r
 			assert.equal((await fetch(f.url + "/api/v1/crane/connect", { headers: { authorization } })).status, 401);
 		}
 
-		const http = (await f.db.query("SELECT http_config FROM payloadbay.destination WHERE id=$1", [destination.id])).rows[0].http_config;
-		const publication = (
-			await f.db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,destination_snapshot,dependency_digest,created_by) SELECT endpoint_id,ingress_revision_id,processing_revision_id,$1,'crane-http','fixture-owner' FROM payloadbay.publication WHERE id=$2 RETURNING id", [
-				JSON.stringify({
-					private: {
-						id: destination.id,
-						isDefault: true,
-						name: "Private receiver",
-						httpConfig: http,
-					},
-				}),
-				scope.publication,
-			])
-		).rows[0].id;
-		const eventId = await seedEvent(f.db, { endpoint: scope.endpoint, publication });
-		const executionId = (await f.db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id) VALUES($1,$2,$3) RETURNING id", [eventId, scope.endpoint, publication])).rows[0].id;
-		await claimExecution(f.pool, executionId, 1, "crane-http-worker");
-		const authority = {
-			executionId,
-			endpointId: scope.endpoint,
-			generation: 1,
-			owner: "crane-http-worker",
-		};
-		const encryptionKey = "fixture-encryption-key-32-characters";
-
-		/** Accept a send and run its delivery, as the broker and the delivery job do. */
-		async function start(input: Parameters<typeof managedSend>[3]) {
-			const accepted = await managedSend(f.pool, authority, "default", input, { encryptionKey });
-
-			return runDelivery(f.pool, accepted.deliveryId, { encryptionKey, timeoutMs: 10000 });
-		}
-
-		const sending = start({ operationId: "private-api-send", body: Buffer.from([0, 255, 42]) });
+		const route = await createEndpoint(
+			f.pool,
+			{ userId: "fixture-owner" },
+			{
+				projectId: scope.project,
+				name: "Private route",
+				slug: "private-route",
+				groupId: group.id,
+			},
+		);
+		const config = fixtureConfig(f);
 		const stopCrane = await startCrane(f.url, f.httpUrl + "/delivery", credential.token);
 		try {
-			assert.equal((await sending)?.state, "succeeded");
+			for (let i = 0; i < 100 && !(await f.db.query("SELECT 1 FROM payloadbay.target WHERE id=$1 AND healthy", [target.id])).rowCount; i++) await new Promise((resolve) => setTimeout(resolve, 100));
+			await receiveIngress(
+				f.pool,
+				{
+					key: route.ingress_key,
+					body: new Uint8Array([0, 255, 42]),
+					headers: { "content-type": "application/octet-stream" },
+					method: "POST",
+					url: f.url + "/ingress/" + route.ingress_key,
+				},
+				{ encryptionKey: config.encryptionKey, run: execute },
+			);
+			const execution = (await f.db.query("SELECT id,endpoint_id,dispatch_generation FROM payloadbay.execution WHERE endpoint_id=$1", [route.id])).rows[0];
+			await processEventTask(f.pool, config, undefined, "forwarding")({ executionId: execution.id, endpointId: execution.endpoint_id, generation: execution.dispatch_generation });
+			assert.equal((await f.db.query("SELECT state FROM payloadbay.execution WHERE id=$1", [execution.id])).rows[0].state, "succeeded");
 			assert.equal((await (await fetch(f.httpUrl + "/receipts")).json())[0].body, Buffer.from([0, 255, 42]).toString("base64"));
-			for (const method of ["GET", "HEAD"] as const) {
-				assert.equal((await start({ operationId: "private-api-" + method, method, body: "" }))?.state, "succeeded");
-				const receipt = (await (await fetch(f.httpUrl + "/receipts")).json()).at(-1);
-				assert.equal(receipt.method, method);
-				assert.equal(receipt.body, "");
-			}
 		} finally {
 			await stopCrane();
 		}
@@ -178,8 +168,7 @@ test("Crane real Next APIs deliver private bytes, reject ambient authority and r
 		assert.equal((await fetch(f.url + "/api/v1/crane/deliveries/" + crypto.randomUUID() + "/complete", { method: "POST", headers, body: JSON.stringify({ leaseToken: "a".repeat(64), result: { networkError: "local_delivery_failed" } }) })).status, 409);
 		await f.db.query("UPDATE payloadbay.api_token SET revoked_at=clock_timestamp() WHERE id=$1", [key.id]);
 		assert.equal((await fetch(f.url + "/api/v1/crane/connect", { headers })).status, 401, "revoking the setup API key also revokes its derived Crane authority");
-		const deleted = await fetch(setupPath, { method: "DELETE", headers: { authorization: "Bearer " + key.secret } });
-		assert.equal(deleted.status, 401);
+		assert.equal((await fetch(setupPath, { method: "DELETE", headers: { authorization: "Bearer " + key.secret } })).status, 401);
 		const ownerKey = await createToken(
 			f.pool,
 			{ userId: "fixture-owner" },

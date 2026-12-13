@@ -6,10 +6,10 @@ The Account page in the dashboard lets you manage your profile, sign-in methods,
 
 Each browser or device where you sign in has its own session, which stays valid for 30 days and is renewed while you use it. The **Sessions** section of the Account page ends sessions you no longer need.
 
-| Action | What happens |
-| --- | --- |
+| Action                            | What happens                                                              |
+| --------------------------------- | ------------------------------------------------------------------------- |
 | **Sign out of all other devices** | Every other session ends. You stay signed in on the device you are using. |
-| **Sign out everywhere** | Every session ends, including this one. You return to the sign-in page. |
+| **Sign out everywhere**           | Every session ends, including this one. You return to the sign-in page.   |
 
 Both actions ask for confirmation first. If the request fails, nothing is signed out: the dialog stays open and you can try again.
 

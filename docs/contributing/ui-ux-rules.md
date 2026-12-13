@@ -69,7 +69,7 @@ The single most common mistake was large message boxes pushed into the page, whi
 | A reversible action was applied                  | Toast with **Undo**                                             | "Role changed to Admin · Undo"                                         |
 | An action failed                                 | Toast with **Try again**, plus field errors if they apply       | "Couldn't save the rule · Try again"                                   |
 | The resource has an ongoing problem              | One compact alert at the top: problem, cause, fix               | "106 of 107 attempts failed · the app answered HTTP 500 · Open events" |
-| Something needs attention later                  | Notification bell                                               | "Crane disconnected"                                                  |
+| Something needs attention later                  | Notification bell                                               | "Crane disconnected"                                                   |
 
 **Do**
 

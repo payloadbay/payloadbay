@@ -103,18 +103,16 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 	const projectResource = useApiResource<ProjectSummary>("/projects/" + projectId);
 	const routesResource = useApiResource<Route[]>("/projects/" + projectId + "/endpoints");
 	const destinationsResource = useApiResource<Destination[]>("/projects/" + projectId + "/target-groups");
-	const scriptsResource = useApiResource<{ id: string }[]>("/projects/" + projectId + "/destinations");
 
 	const project = projectResource.data ?? null;
 
 	const routes = useMemo(() => routesResource.data ?? [], [routesResource.data]);
 
 	const destinations = destinationsResource.data ?? [];
-	const scriptDestinationCount = scriptsResource.data?.length ?? 0;
 	const failure = projectResource.error ?? routesResource.error;
 	const failureStatus = failure instanceof ApiFailure ? failure.status : undefined;
-	const loading = projectResource.isLoading || routesResource.isLoading || destinationsResource.isLoading || scriptsResource.isLoading;
-	const refreshing = projectResource.isRefreshing || routesResource.isRefreshing || destinationsResource.isRefreshing || scriptsResource.isRefreshing;
+	const loading = projectResource.isLoading || routesResource.isLoading || destinationsResource.isLoading;
+	const refreshing = projectResource.isRefreshing || routesResource.isRefreshing || destinationsResource.isRefreshing;
 	const canConfigureRoutes = Boolean(project?.permissions.includes("endpoints.configure"));
 
 	const [traffic, setTraffic] = useState<{ project: Traffic; byRoute: Map<string, Traffic> } | null>(null);
@@ -163,7 +161,6 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 		void projectResource.refresh();
 		void routesResource.refresh();
 		void destinationsResource.refresh();
-		void scriptsResource.refresh();
 	}
 
 	useEffect(() => {
@@ -190,7 +187,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 	const canEditRoutes = project.permissions.includes("endpoints.configure");
 	const canEditDestinations = project.permissions.includes("destinations.configure");
 	const targetCount = destinations.reduce((sum, destination) => sum + destination.targets.length, 0);
-	const hasDestination = destinations.length > 0 || scriptDestinationCount > 0;
+	const hasDestination = destinations.length > 0;
 	const setup = routes.length === 0 || !hasDestination;
 	const totals = traffic?.project.totals ?? emptyTotals;
 	const destinationsHref = "/projects/" + projectId + "/targets";
@@ -213,7 +210,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 		}
 	}
 
-	const description = setup ? undefined : [pluralize(routes.length, "route"), pluralize(destinations.length + scriptDestinationCount, "destination"), pluralize(targetCount, "target")].join(" · ");
+	const description = setup ? undefined : [pluralize(routes.length, "route"), pluralize(destinations.length, "destination"), pluralize(targetCount, "target")].join(" · ");
 
 	return (
 		<Page
@@ -223,7 +220,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 			actions={
 				<>
 					<RefreshHint isRefreshing={refreshing} />
-					{canEditRoutes && !setup && (
+					{canEditRoutes && !setup && hasDestination && (
 						<Button variant='secondary' onPress={() => setCreatingRoute(true)}>
 							<IconPlus size={18} aria-hidden='true' />
 							New route
@@ -251,7 +248,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 								{
 									title: "Create a route",
 									done: routes.length > 0,
-									lockedReason: !hasDestination && routes.length === 0 ? "Add a destination first, so the route has somewhere to send events." : canEditRoutes ? undefined : "Ask a project admin to create a route.",
+									lockedReason: !hasDestination ? "Add a destination first, so the route has somewhere to send events." : canEditRoutes ? undefined : "Ask a project admin to create a route.",
 									actions: [{ label: "Create route", onPress: () => setCreatingRoute(true) }],
 								},
 								{
@@ -431,7 +428,7 @@ function stateLabel(target: Target) {
 function ForwardsTo({ route, destinations, compact = false }: { route: Route; destinations: Destination[]; compact?: boolean }) {
 	const destination = destinations.find((item) => item.id === route.forward_group_id);
 
-	if (!route.forward_group_id) return <span className='text-muted truncate text-sm'>My scripts decide</span>;
+	if (!route.forward_group_id) return <span className='text-warning truncate text-sm'>No target group</span>;
 	if (!destination) return <span className='truncate text-sm'>{route.forward_group_name}</span>;
 
 	const healthy = healthyCount(destination);

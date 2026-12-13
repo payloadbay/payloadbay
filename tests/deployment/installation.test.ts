@@ -230,14 +230,15 @@ test("A5 API draft changes leave published runtime behavior unchanged", async ()
 		};
 		const workspace = await (await post("/api/v1/workspaces", { parentId: (await (await fetch(f.url + "/api/v1/organizations", { headers })).json())[0].id, name: "Workspace", slug: "workspace" }, cookie)).json();
 		const project = await (await post("/api/v1/projects", { parentId: workspace.id, name: "Project", slug: "project" }, cookie)).json();
-		const created = await post("/api/v1/projects/" + project.id + "/endpoints", { name: "Route", slug: "route" }, cookie);
+		const group = await (await post("/api/v1/projects/" + project.id + "/target-groups", { name: "Receivers" }, cookie)).json();
+		const created = await post("/api/v1/projects/" + project.id + "/endpoints", { name: "Route", slug: "route", groupId: group.id }, cookie);
 		assert.equal(created.status, 200, "endpoint API must be available");
 		const endpoint = await created.json();
 
 		const save = (stage: string, body: string, version: number) => fetch(f.url + "/api/v1/endpoints/" + endpoint.id + "/drafts/" + stage, { method: "PATCH", headers: { ...headers, "if-match": '"' + version + '"' }, body: JSON.stringify({ body }) });
 
 		assert.equal((await save("ingress", 'return {kind:"respondOnly",response:{status:200,body:"first"}};', 1)).status, 200);
-		const published = await post("/api/v1/endpoints/" + endpoint.id + "/publications", { expectedVersion: 1, draftVersions: { ingress: 2, processing: 1 } }, cookie);
+		const published = await post("/api/v1/endpoints/" + endpoint.id + "/publications", { expectedVersion: endpoint.config_version, draftVersions: { ingress: 2, processing: 1 } }, cookie);
 		assert.equal(published.status, 200);
 		const first = await published.json();
 		assert.equal((await save("ingress", 'return {kind:"respondOnly",response:{status:200,body:"draft"}};', 2)).status, 200);
@@ -247,7 +248,7 @@ test("A5 API draft changes leave published runtime behavior unchanged", async ()
 		assert.deepEqual((await executed.json()).decision, { kind: "respondOnly", response: { status: 200, body: "first" } });
 		assert.equal((await (await fetch(f.url + "/api/v1/endpoints/" + endpoint.id, { headers })).json()).activePublicationId, first.id);
 		assert.equal((await save("ingress", "return ctx.respondOnly({status:200,body:;", 3)).status, 200);
-		const invalid = await post("/api/v1/endpoints/" + endpoint.id + "/publications", { expectedVersion: 2, draftVersions: { ingress: 4, processing: 1 } }, cookie);
+		const invalid = await post("/api/v1/endpoints/" + endpoint.id + "/publications", { expectedVersion: endpoint.config_version + 1, draftVersions: { ingress: 4, processing: 1 } }, cookie);
 		assert.equal(invalid.status, 422);
 		const error = await invalid.json();
 		assert.equal(error.error.code, "compilation_failed");
@@ -290,7 +291,7 @@ test("A7 public HTTP acknowledges only durable accepted work", async () => {
 	});
 });
 
-test("U260 configuration API exposes scoped destinations and secret metadata", async () => {
+test("U260 configuration API exposes scoped target groups and secret metadata", async () => {
 	await nextFixture(async (f) => {
 		const { seedScope } = await import("../helpers/domain-fixtures.ts");
 		const { permissions } = await import("../../packages/contracts/src/permissions.ts");
@@ -309,16 +310,15 @@ test("U260 configuration API exposes scoped destinations and secret metadata", a
 			},
 		);
 		const headers = { authorization: "Bearer " + token.secret, "content-type": "application/json" };
-		const destination = await fetch(f.url + "/api/v1/projects/" + scope.project + "/destinations", { method: "POST", headers, body: JSON.stringify({ name: "App", url: "http://192.168.0.1/events" }) });
-		assert.equal(destination.status, 200, "destination configuration route must exist");
-		const created = await destination.json();
-		assert.equal(created.is_default, true);
-		const listed = await (await fetch(f.url + "/api/v1/projects/" + scope.project + "/destinations", { headers })).json();
+		const group = await fetch(f.url + "/api/v1/projects/" + scope.project + "/target-groups", { method: "POST", headers, body: JSON.stringify({ name: "App" }) });
+		assert.equal(group.status, 200, "target group configuration route must exist");
+		const created = await group.json();
+		const listed = await (await fetch(f.url + "/api/v1/projects/" + scope.project + "/target-groups", { headers })).json();
 		assert.deepEqual(
 			listed.map((row: { id: string }) => row.id),
 			[created.id],
 		);
-		assert.equal(listed[0].http_config, undefined);
+		assert.equal((await fetch(f.url + "/api/v1/projects/" + scope.project + "/destinations", { headers })).status, 404, "script destinations were removed");
 		const secret = await fetch(f.url + "/api/v1/secrets", { method: "POST", headers, body: JSON.stringify({ scope: { type: "project", id: scope.project }, name: "Signing key", value: "fixture-API-secret-not-returned" }) });
 		assert.equal(secret.status, 200);
 		const saved = await secret.json();
@@ -468,7 +468,7 @@ test("U298 real API executes synthetic draft and denies missing test permission"
 			);
 
 		const token = await mint(["code.read", "code.test"]);
-		const body = JSON.stringify({ stage: "processing", body: 'const sent=await ctx.destinations.send("default",{operationId:"test",body:ctx.event.body});return sent.accepted?ctx.complete():ctx.fail({reason:"failed"});', fixture: { body: "synthetic" } });
+		const body = JSON.stringify({ stage: "processing", body: "return ctx.complete({ event: { body: ctx.event.body, contentType: ctx.event.contentType } });", fixture: { body: "synthetic" } });
 		const response = await fetch(f.url + "/api/v1/endpoints/" + scope.endpoint + "/test", { method: "POST", headers: { authorization: "Bearer " + token.secret, "content-type": "application/json" }, body });
 		assert.equal(response.status, 200, "Synthetic test API must be available");
 		const result = unpackWire(await response.json()) as { mode: string; decision: { kind: string } };

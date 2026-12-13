@@ -4,7 +4,6 @@ import { snoozeNotificationInput } from "./notifications.ts";
 import { z } from "zod";
 import { craneCompletion, craneCredentialTargetsInput } from "./crane.ts";
 import { resourceInput, tokenCreationInput, grantInput } from "./resources.ts";
-import { destinationInput } from "./destinations.ts";
 import { forwardEndpointInput, targetGroupInput, targetGroupUpdateInput, targetInput, targetUpdateInput } from "./forwarding.ts";
 import { sharedVersionInput, sharedCopyInput, middlewareBindingInput, middlewareUpdateInput, middlewareOrderInput } from "./code.ts";
 import { notificationChannelInput, notificationChannelUpdate, notificationChannelPreview, emailSettingsInput } from "./notification-channels.ts";
@@ -57,8 +56,6 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"post /api/v1/organizations": resourceInput,
 	"put /api/v1/organizations/{organizationId}/security": organizationSecurityInput,
 	"put /api/v1/organizations/{organizationId}/policy": organizationPolicyInput.omit({ organizationId: true }),
-	"put /api/v1/destinations/{destinationId}": destinationInput,
-	"post /api/v1/projects/{projectId}/destinations": destinationInput,
 	"post /api/v1/projects/{projectId}/target-groups": targetGroupInput,
 	"post /api/v1/projects/{projectId}/forward-endpoints": forwardEndpointInput,
 	"patch /api/v1/target-groups/{groupId}": targetGroupUpdateInput,
@@ -78,4 +75,4 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"post /api/v1/workspaces/{workspaceId}/notification-rules": notificationRuleInput,
 };
 
-export const versionedOperations = new Set(["delete /api/v1/endpoints/{endpointId}", "patch /api/v1/endpoints/{endpointId}", "delete /api/v1/destinations/{destinationId}", "put /api/v1/destinations/{destinationId}", "patch /api/v1/endpoints/{endpointId}/drafts/{stage}", "post /api/v1/endpoints/{endpointId}/pause", "post /api/v1/endpoints/{endpointId}/resume", "patch /api/v1/middleware/{bindingId}", "patch /api/v1/notification-rules/{ruleId}"]);
+export const versionedOperations = new Set(["delete /api/v1/endpoints/{endpointId}", "patch /api/v1/endpoints/{endpointId}", "patch /api/v1/endpoints/{endpointId}/drafts/{stage}", "post /api/v1/endpoints/{endpointId}/pause", "post /api/v1/endpoints/{endpointId}/resume", "patch /api/v1/middleware/{bindingId}", "patch /api/v1/notification-rules/{ruleId}"]);

@@ -108,9 +108,9 @@ export function RoutePlayground({ workspace, request, onRequestChange }: RoutePl
 					<Alert.Indicator />
 					<Alert.Content className='min-w-0'>
 						<Alert.Title>{route.forwardGroupId ? `Requests sent here are delivered to ${route.forwardGroupName ?? "the target group"}` : "Requests sent here run the current version and are delivered like any other event"}</Alert.Title>
-						<Alert.Description>{route.forwardGroupId ? "Use test data." : "Use test data. To try scripts without delivering anything, use Script test."}</Alert.Description>
+						<Alert.Description>Use test data. To try scripts without delivering anything, use Script test.</Alert.Description>
 					</Alert.Content>
-					{!route.forwardGroupId && can("code.test") && (
+					{can("code.test") && (
 						<Link href='?section=test' className='button button--sm button--ghost shrink-0'>
 							Open Script test
 						</Link>

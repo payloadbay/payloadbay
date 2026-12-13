@@ -34,7 +34,6 @@ This directory is the single source of truth for Payload Bay documentation. The 
 ## Crane
 
 - [Crane overview](crane/README.md)
-- [Outbound private receiver Crane](crane/outbound-delivery.md)
 - [Crane as a forwarding target](crane/forwarding-target.md)
 
 ## Releases

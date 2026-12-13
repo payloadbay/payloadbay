@@ -37,46 +37,11 @@ export type IngressContext = {
 	reject(response: ProviderResponse): IngressDecision;
 	respondOnly(response: ProviderResponse): IngressDecision;
 	/**
-	 * On a route that delivers to a target group: deliver the accepted event only to these targets of the group, by name,
+	 * Deliver the accepted event only to these targets of the group, by name,
 	 * instead of following the group's routing rules. Failover and retries still apply among them. A named target that
 	 * does not exist or is not healthy makes the event wait; it never goes to another target.
 	 */
 	setTarget(...names: (string | string[])[]): void;
-};
-
-export type DestinationTarget = string;
-
-export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | "OPTIONS";
-
-export type SendInput = {
-	operationId: string;
-	body: Body;
-	headers?: Record<string, string>;
-	method?: HttpMethod;
-	/**
-	 * Deliveries of this route with the same key go out one after another, each once the one before it was answered or
-	 * finally failed; different keys and sends without a key stay parallel. 1 to 200 characters.
-	 */
-	orderingKey?: string;
-};
-
-export type DefaultSendInput = Omit<SendInput, "operationId" | "body"> & { operationId?: string; body?: Body };
-
-export type DestinationClient = {
-	send(input: DefaultSendInput): Promise<SendResult>;
-	send(target: DestinationTarget, input: DefaultSendInput): Promise<SendResult>;
-} & { [Method in Lowercase<HttpMethod>]: { (input?: DefaultSendInput): Promise<SendResult>; (target: DestinationTarget, input?: DefaultSendInput): Promise<SendResult> } };
-
-/**
- * A send is accepted, not delivered: Payload Bay stores it and delivers it right after, retrying a failed attempt on
- * its own. The execution is complete once every accepted send was delivered, and failed if one could not be.
- */
-export type SendResult = {
-	accepted: true;
-	/** Identifies the delivery in the event's history. */
-	deliveryId: string;
-	/** True when this operation id was already sent in an earlier run of the script. */
-	reused?: boolean;
 };
 
 export type ProcessingContext = {
@@ -92,14 +57,13 @@ export type ProcessingContext = {
 	attempt: number;
 	secrets: Readonly<Record<string, string>>;
 	log: Log;
-	destinations: DestinationClient;
 	/**
 	 * Finish processing. On a route that delivers to a target group, the event then goes to the group; pass `event` to
 	 * deliver a different body or content type than the stored event.
 	 */
 	complete(value?: { event?: DeliveredEvent }): ProcessingDecision;
 	/**
-	 * On a route that delivers to a target group: deliver the event only to these targets of the group, by name,
+	 * Deliver the event only to these targets of the group, by name,
 	 * instead of the group's routing rules or a target the ingress script chose. Failover and retries still apply among
 	 * them. A named target that does not exist or is not healthy makes the event wait; it never goes to another target.
 	 */

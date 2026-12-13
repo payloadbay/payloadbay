@@ -67,12 +67,12 @@ the dashboard only.
 
 Manage the credential without a new token:
 
-| Request | Effect |
-| --- | --- |
-| `GET /api/v1/projects/{projectId}/crane-credentials` | The project's active credentials and the targets each serves. Tokens are never returned again. |
-| `POST /api/v1/crane-credentials/{credentialId}/targets` with `{"targetIds": [...]}` | Bind more targets. The running Crane picks them up at its next heartbeat. |
-| `DELETE /api/v1/crane-credentials/{credentialId}/targets/{targetId}` | Unbind one target. The last target cannot be removed (`409 crane_credential_last_target`); revoke instead. |
-| `DELETE /api/v1/crane-credentials/{credentialId}` | Revoke the token: the tunnel closes at its next heartbeat and every target stops. |
+| Request                                                                             | Effect                                                                                                     |
+| ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/projects/{projectId}/crane-credentials`                                | The project's active credentials and the targets each serves. Tokens are never returned again.             |
+| `POST /api/v1/crane-credentials/{credentialId}/targets` with `{"targetIds": [...]}` | Bind more targets. The running Crane picks them up at its next heartbeat.                                  |
+| `DELETE /api/v1/crane-credentials/{credentialId}/targets/{targetId}`                | Unbind one target. The last target cannot be removed (`409 crane_credential_last_target`); revoke instead. |
+| `DELETE /api/v1/crane-credentials/{credentialId}`                                   | Revoke the token: the tunnel closes at its next heartbeat and every target stops.                          |
 
 All of these work with an API token, so a deployment can be provisioned by a script.
 They need `destinations.configure` and `payload.read` on the project.

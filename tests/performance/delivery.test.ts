@@ -56,32 +56,26 @@ test("PF01 real HTTP ingress and critical delivery meet fixture latency targets 
 			await prepareDevelopmentDatabase(fixture.databaseUrl);
 			const pool = database(fixture.databaseUrl);
 			const db = await pool.connect();
-			const executor = await executorFixture({ network: fixture.network, brokerUrl: "http://worker:8081/broker", dockerfile: join(directory, "Dockerfile.executor") });
+			const executor = await executorFixture({ network: fixture.network, dockerfile: join(directory, "Dockerfile.executor") });
 			try {
 				const scope = await seedScope(db);
 				await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
 				const config = { executorUrl: executor.url, executorToken: "fixture-executor-token-32-characters" };
 				const ingress = await compileSource(config, { stage: "ingress", body: 'return ctx.accept({event:{body:ctx.request.body,contentType:ctx.request.contentType},response:{status:202,body:"stored"}});' });
-				const processing = await compileSource(config, { stage: "processing", body: 'const result=await ctx.destinations.send("primary",{operationId:"primary",body:ctx.event.body});return result.accepted?ctx.complete():ctx.retry({reason:"receiver unavailable"});' });
+				const processing = await compileSource(config, { stage: "processing", body: "return ctx.complete();" });
 				const bulkProcessing = await compileSource(config, { stage: "processing", body: "await new Promise(resolve=>setTimeout(resolve,100));return ctx.complete();" });
 
 				const revision = async (value: typeof ingress) => (await db.query("INSERT INTO payloadbay.stage_revision(stage,body,body_digest,sdk_version,bundle,bundle_digest,source_map) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id", [value.stage, value.body, value.bodyDigest, value.sdkVersion, value.bundle, value.bundleDigest, JSON.stringify(value.sourceMap)])).rows[0].id;
 
 				const ingressId = await revision(ingress);
-				const destination = {
-					primary: {
-						id: "primary",
-						name: "primary",
-						httpConfig: { url: "http://http:8080/delivery", method: "POST" },
-						secretRefs: [],
-						concurrency: 4,
-						version: 1,
-					},
-				};
-				const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,destination_snapshot,dependency_digest,created_by) VALUES($1,$2,$3,$4,'latency','fixture-owner') RETURNING id", [scope.endpoint, ingressId, await revision(processing), JSON.stringify(destination)])).rows[0].id;
+				// Every route delivers through a target group: both routes share one healthy HTTP target on the fixture receiver.
+				const group = (await db.query("INSERT INTO payloadbay.target_group(project_id,name) VALUES($1,'Receivers') RETURNING id", [scope.project])).rows[0].id;
+				await db.query("INSERT INTO payloadbay.target(group_id,name,position,delivery_url,health_url,healthy) VALUES($1,'primary',1,'http://http:8080/delivery','http://http:8080/health',true)", [group]);
+				await db.query("UPDATE payloadbay.endpoint SET forward_group_id=$1 WHERE id=$2", [group, scope.endpoint]);
+				const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,dependency_digest,created_by) VALUES($1,$2,$3,'latency','fixture-owner') RETURNING id", [scope.endpoint, ingressId, await revision(processing)])).rows[0].id;
 				await db.query("UPDATE payloadbay.endpoint SET active_publication_id=$1,priority=0 WHERE id=$2", [publication, scope.endpoint]);
 				const key = (await db.query("SELECT ingress_key FROM payloadbay.endpoint WHERE id=$1", [scope.endpoint])).rows[0].ingress_key;
-				const bulk = (await db.query("INSERT INTO payloadbay.endpoint(project_id,name,slug,ingress_key,priority) VALUES($1,'Bulk backlog','bulk',gen_random_uuid()::text,100) RETURNING id", [scope.project])).rows[0].id;
+				const bulk = (await db.query("INSERT INTO payloadbay.endpoint(project_id,name,slug,ingress_key,priority,forward_group_id) VALUES($1,'Bulk backlog','bulk',gen_random_uuid()::text,100,$2) RETURNING id", [scope.project, group])).rows[0].id;
 				const bulkPublication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,dependency_digest,created_by) VALUES($1,$2,$3,'latency-bulk','fixture-owner') RETURNING id", [bulk, ingressId, await revision(bulkProcessing)])).rows[0].id;
 				await db.query("UPDATE payloadbay.endpoint SET active_publication_id=$1 WHERE id=$2", [bulkPublication, bulk]);
 				await db.query("BEGIN");

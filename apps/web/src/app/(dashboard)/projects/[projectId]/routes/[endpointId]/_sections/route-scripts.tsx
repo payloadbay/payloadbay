@@ -11,13 +11,12 @@ import { ListSkeleton } from "@components/ui/page-state";
 import { Page } from "@components/ui/page-header";
 import { api } from "@lib/api-client";
 import { notify } from "@lib/feedback";
-import { formatScript, scriptDocument } from "@lib/script-document";
+import { formatScript } from "@lib/script-document";
 import { pluralize } from "@lib/format";
 import { hmacHttpTemplate } from "@sdk/templates/hmac";
 import { unverifiedHttpTemplate } from "@sdk/templates/unverified";
 import { stripeTemplate } from "@sdk/templates/stripe";
 import { twitchTemplate } from "@sdk/templates/twitch";
-import { deliveryTemplate } from "@sdk/templates/delivery";
 import { RestrictedSection } from "./restricted-section";
 import { stageNames, stages, type RouteWorkspace, type Stage } from "./route-types";
 
@@ -67,7 +66,7 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 
 	async function applyTemplate(stage: Stage, selected: string) {
 		setTemplates((previous) => ({ ...previous, [stage]: selected }));
-		const source = selected === "hmac" ? hmacHttpTemplate.source : selected === "unverified" ? unverifiedHttpTemplate.source : selected === "stripe" ? stripeTemplate.source : selected === "twitch" ? twitchTemplate.source : selected === "delivery" ? scriptDocument(deliveryTemplate.body, "processing") : null;
+		const source = selected === "hmac" ? hmacHttpTemplate.source : selected === "unverified" ? unverifiedHttpTemplate.source : selected === "stripe" ? stripeTemplate.source : selected === "twitch" ? twitchTemplate.source : null;
 		if (source === null) return;
 
 		try {
@@ -146,9 +145,9 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 								)}
 							</p>
 							<div className='flex min-w-0 flex-wrap items-end gap-2'>
-								{/* The processing templates send to destinations, which a target group route doesn't use. */}
-								{editable && !(route.forwardGroupId && stage === "processing") && (
-									<Select className='w-full min-w-0 sm:w-56' variant='secondary' aria-label={stage === "ingress" ? "Ingress template" : "Processing template"} value={templates[stage] ?? ""} onChange={(key) => void applyTemplate(stage, String(key ?? ""))}>
+								{/* Templates check provider signatures, so they belong to ingress. */}
+								{editable && stage === "ingress" && (
+									<Select className='w-full min-w-0 sm:w-56' variant='secondary' aria-label='Ingress template' value={templates[stage] ?? ""} onChange={(key) => void applyTemplate(stage, String(key ?? ""))}>
 										<Label>Start from a template</Label>
 										<Select.Trigger>
 											<Select.Value />
@@ -160,31 +159,22 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 													Choose a template
 													<ListBox.ItemIndicator />
 												</ListBox.Item>
-												{stage === "ingress" ? (
-													<>
-														<ListBox.Item id='hmac'>
-															Generic HMAC SHA-256
-															<ListBox.ItemIndicator />
-														</ListBox.Item>
-														<ListBox.Item id='unverified'>
-															Explicitly unverified
-															<ListBox.ItemIndicator />
-														</ListBox.Item>
-														<ListBox.Item id='stripe'>
-															Stripe
-															<ListBox.ItemIndicator />
-														</ListBox.Item>
-														<ListBox.Item id='twitch'>
-															Twitch EventSub
-															<ListBox.ItemIndicator />
-														</ListBox.Item>
-													</>
-												) : (
-													<ListBox.Item id='delivery'>
-														Deliver to default destination
-														<ListBox.ItemIndicator />
-													</ListBox.Item>
-												)}
+												<ListBox.Item id='hmac'>
+													Generic HMAC SHA-256
+													<ListBox.ItemIndicator />
+												</ListBox.Item>
+												<ListBox.Item id='unverified'>
+													Explicitly unverified
+													<ListBox.ItemIndicator />
+												</ListBox.Item>
+												<ListBox.Item id='stripe'>
+													Stripe
+													<ListBox.ItemIndicator />
+												</ListBox.Item>
+												<ListBox.Item id='twitch'>
+													Twitch EventSub
+													<ListBox.ItemIndicator />
+												</ListBox.Item>
 											</ListBox>
 										</Select.Popover>
 									</Select>

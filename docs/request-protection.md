@@ -87,59 +87,15 @@ and [rate-rule parameters](https://developers.cloudflare.com/waf/rate-limiting-r
 This is Payload Bay's own bounded condition tree, not Cloudflare expression syntax
 or a promise of Cloudflare operator/plan parity.
 
-## Managed script HTTP
+## Script HTTP
 
-Route scripts cannot use direct `fetch`. The workerd outbound service remains
-denied; all route HTTP uses the managed broker and a configured destination
-pinned in the route publication. Notification modules use a separate restricted
-HTTP transport.
+Route scripts cannot use direct `fetch`; the workerd outbound service stays denied.
+A route delivers only through its target group: the processing script returns
+`ctx.complete()`, or `ctx.complete({ event: { body, contentType } })` to deliver a
+different body, and the group's delivery retries and fails over without running the
+script again. Notification modules use a separate restricted HTTP transport.
 
-```ts
-// Uses the configured default destination and its configured method.
-const delivery = await ctx.destinations.send({ body: ctx.event.body });
-
-// Explicit method, still using the default destination.
-const health = await ctx.destinations.get();
-
-// A second configured destination, with a stable identity for this operation.
-await ctx.destinations.post("Team webhook", {
-	operationId: "team-notification",
-	body: JSON.stringify({ text: "Received a purchase" }),
-	headers: { "content-type": "application/json" },
-});
-```
-
-The client exposes get, post, put, patch, delete, head and options. Send also
-accepts an explicit method. GET and HEAD cannot have request bodies. Omitting an
-operation ID derives a stable ID from the destination and method. Give separate
-operations their own stable IDs; reusing an ID with changed input is rejected.
-
-A send is accepted, not delivered. `send()` stores the request (encrypted with the
-instance key) and returns at once with `{ accepted: true, deliveryId }`, so the
-script never waits for the receiver. Payload Bay then delivers it in parallel with
-other deliveries, within the destination's concurrency setting:
-
-- a `2xx` response delivers it;
-- `3xx`, `408`, `425`, `429`, `5xx` and network errors are retried after one
-  second, doubling up to a minute, until the route's attempt limit;
-- any other `4xx` fails it at once.
-
-When the script returns `ctx.complete()`, its execution shows as delivering until
-every accepted send settled. It then completes if all were delivered, or fails as
-`partial_delivery` (some delivered), `delivery_failed` (none delivered) or `expired` (none delivered because the route's time to live passed, see below). A script
-that runs again, for example after `ctx.retry()`, gets the same delivery back for
-the same operation ID (`reused: true`) instead of sending twice. Delivery stays
-at-least-once: a receiver may see a request again after a crash.
-Successful operations are reused on retry. At-least-once delivery still requires
-receiver-side deduplication when a network failure leaves remote receipt unknown.
-
-**Ordering key.** Sends are parallel by default. Give related sends the same `orderingKey` (1 to 200 characters) to deliver them one after another: within one route, a delivery with a key waits until every earlier delivery with that key was answered, or failed for good, and two deliveries with the same key are never in flight together. They go out in the order the sends were accepted, also across events, so a key such as a customer or order id keeps that customer's updates in order. Different keys and sends without a key are not held back. A failed or expired delivery lets the next one go. The key is part of the operation: reusing an operation ID with another key is rejected.
-
-```ts
-await ctx.destinations.send({ body: ctx.event.body, orderingKey: "customer-" + customerId });
-```
-
-**Time to live.** A route can set a time to live (`PATCH /api/v1/endpoints/{endpointId}` with `deliveryTtlSeconds`, or Delivery options on the route overview). It counts from when Payload Bay received the event. A delivery that has not been sent when it passes is never sent, also not on a retry or when a Crane reconnects: it settles as `expired`. A delivery already in flight finishes.
+**Time to live.** A route can set a time to live (`PATCH /api/v1/endpoints/{endpointId}` with `deliveryTtlSeconds`, or Delivery options on the route overview). It counts from when Payload Bay received the event. An event that has not been delivered when it passes is never delivered, also not on a retry or when a Crane reconnects: it fails with reason `expired`. A delivery already in flight finishes.
 
 Instance shared-code pages are unavailable. Customer helpers and middleware
 remain within their organization boundary. An instance role alone grants no

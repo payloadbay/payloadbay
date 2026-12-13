@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { authFixture } from "../helpers/auth-fixtures.ts";
-import { seedScope } from "../helpers/domain-fixtures.ts";
+import { seedReceiver, seedScope } from "../helpers/domain-fixtures.ts";
 import { compile } from "../../apps/executor/src/compiler.ts";
 import { execute } from "../../apps/executor/src/supervisor.ts";
 import { receiveIngress } from "../../packages/domain/src/ingress.ts";
@@ -16,7 +16,12 @@ async function ingressFixture(body: string, run: (f: Parameters<Parameters<typeo
 		await f.db.query("UPDATE payloadbay.endpoint SET active_publication_id=$1 WHERE id=$2", [publication, scope.endpoint]);
 		scope.publication = publication;
 		const key = (await f.db.query("SELECT ingress_key FROM payloadbay.endpoint WHERE id=$1", [scope.endpoint])).rows[0].ingress_key;
-		await run({ ...f, scope, key });
+		const receiver = await seedReceiver(f.db, scope);
+		try {
+			await run({ ...f, scope, key });
+		} finally {
+			await receiver.close();
+		}
 	});
 }
 
@@ -850,6 +855,7 @@ test("CF09 historical platform helper bundles are blocked before ingress and pro
 		const { pool, db } = fixture;
 		const scope = await seedScope(db);
 		await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		await db.query("INSERT INTO payloadbay.target_group(project_id,name) VALUES($1,'Receivers') RETURNING id", [scope.project]).then(({ rows }) => db.query("UPDATE payloadbay.endpoint SET forward_group_id=$1 WHERE id=$2", [rows[0].id, scope.endpoint]));
 		const helper = (await db.query("INSERT INTO payloadbay.shared_module_revision(scope_type,scope_id,name,source,source_digest,bundle_digest) VALUES('instance',$1,'Legacy','export const x = 1','source','bundle') RETURNING id", [scope.installation])).rows[0].id;
 		const manifests = { ingress: { modules: { Legacy: helper } }, processing: { modules: { Legacy: helper } } };
 		const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,shared_versions,dependency_digest,created_by) SELECT endpoint_id,ingress_revision_id,processing_revision_id,$1,'old-global-helper','fixture-owner' FROM payloadbay.publication WHERE id=$2 RETURNING id", [JSON.stringify(manifests), scope.publication])).rows[0].id;

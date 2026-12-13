@@ -1,5 +1,5 @@
 import { test, expect } from "../helpers/browser-test.ts";
-import { browserOrganization, ensureBrowserInstallation, ensureBrowserOwner, commandHeaders, signInBrowser } from "../helpers/browser-auth.ts";
+import { browserOrganization, ensureBrowserInstallation, ensureBrowserOwner, commandHeaders, createRoute, signInBrowser } from "../helpers/browser-auth.ts";
 import { resetBrowserData } from "../helpers/browser-data.ts";
 import { chooseOption } from "../helpers/select-option.ts";
 import type { Page } from "@playwright/test";
@@ -29,8 +29,8 @@ async function seedRoute(page: Page, label: string) {
 	const slug = label.toLowerCase().replaceAll(" ", "-");
 	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: organization, name: label + " workspace", slug: slug + "-workspace" } })).json();
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: label + " project", slug: slug + "-project" } })).json();
-	const route = await (await page.request.post("/api/v1/projects/" + project.id + "/endpoints", { headers, data: { name: label + " route", slug: slug + "-route" } })).json();
-	const published = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: 1, draftVersions: { ingress: 1, processing: 1 } } });
+	const route = await createRoute(page, project.id, { name: label + " route", slug: slug + "-route" }, headers);
+	const published = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 1, processing: 1 } } });
 	expect(published.status()).toBe(200);
 	const publication = await published.json();
 
@@ -391,18 +391,32 @@ test("route versions compare drafts and published scripts line by line", async (
 	};
 
 	const padding = Array.from({ length: 40 }, (_, index) => "// padding " + index).join("\n");
-	const second = await edit("// header one\n" + draft.body + "\n" + padding + "\n// footer one\n", draft.version);
+	// A new route starts with an empty draft, so compare a real handler.
+	const handler = 'export async function POST(ctx: IngressContext): Promise<IngressDecision> {\n\treturn ctx.respondOnly({ status: 200, body: "ok" });\n}';
+	const second = await edit("// header one\n" + handler + "\n" + padding + "\n// footer one\n", draft.version);
 	const published = await page.request.post("/api/v1/endpoints/" + seed.route.id + "/publications", { headers, data: { expectedVersion: seed.publication.version, draftVersions: { ingress: second, processing: 1 } } });
-	expect(published.status()).toBe(200);
-	await edit("// header two\n" + draft.body + "\n" + padding + "\n// footer two\n", second);
+	expect(published.status(), await published.text()).toBe(200);
+	await edit("// header two\n" + handler + "\n" + padding + "\n// footer two\n", second);
 	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=history");
 	const versions = page.getByRole("list", { name: "Versions", exact: true });
 	await versions.getByRole("button", { name: /^Draft/ }).click();
 	await expect(page.getByRole("region", { name: /^Changes in/ }).first()).toBeVisible();
 	await expect(page.getByText(/unchanged lines?/).first()).toBeVisible();
-	await versions.getByRole("button", { name: /^v1/ }).click();
+	await versions.getByRole("button", { name: /^v2/ }).click();
 	await expect(page.getByRole("region", { name: /^Changes in/ }).first()).toBeVisible();
-	await chooseOption(page.getByRole("button", { name: /Compare with/ }), { label: "v2 (current)" });
+	// Creating the route published v1 and the seed published v2, so v3 is current and the default comparison.
+	await chooseOption(page.getByRole("button", { name: /Compare with/ }), { label: "v1" });
+	// The seed published v2 from the same empty drafts as v1, so the two match.
+	await expect(page.getByRole("heading", { name: "v2 compared with v1", exact: true })).toBeVisible();
+	await expect(page.getByText("No differences.", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Actions for v1", exact: true }).click();
+	await page.getByRole("menu", { name: "Actions for v1", exact: true }).getByRole("menuitem", { name: "Compare with current", exact: true }).click();
+	await expect(versions.getByRole("button", { name: /^v1/ })).toHaveAttribute("aria-pressed", "true");
+	await page.getByRole("button", { name: "Make v1 current", exact: true }).click();
+	const confirm = page.getByRole("alertdialog", { name: "Make v1 current?", exact: true });
+	await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(confirm).toHaveCount(0);
+	await expect(versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v3", exact: true }) })).toContainText("Current");
 });
 
 test("a route without code access names what is restricted and what still works", async ({ page }) => {
@@ -587,7 +601,6 @@ test("notification rules recommend, pause, email and edit with retry and undo", 
 	await page.getByRole("button", { name: "New rule", exact: true }).click();
 	const created = page.getByRole("dialog", { name: "New notification rule", exact: true });
 	await pickNth(page, created.getByRole("button", { name: /^.*Route/ }), 1);
-	await pickNth(page, created.getByRole("button", { name: /^.*Destination/ }), 1);
 	await created.getByRole("button", { name: "Cancel", exact: true }).click();
 	await page
 		.getByRole("button", { name: /^Actions for \d+ operations? fail/ })

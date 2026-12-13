@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { createServer } from "node:net";
-import { createServer as createHttpServer } from "node:http";
 import { once } from "node:events";
 import { executorCompatibility } from "../../packages/contracts/src/compatibility.ts";
 import { packWire, unpackWire } from "../../packages/contracts/src/wire.ts";
@@ -43,33 +42,11 @@ test("RX04 executor source HTTP entrypoint enforces auth, contracts and byte-pre
 	const port = (listener.address() as { port: number }).port;
 	await new Promise<void>((resolve) => listener.close(() => resolve()));
 	const token = "synthetic-source-entrypoint-token-32-characters";
-	let brokerCalls = 0;
-	const broker = createHttpServer(async (request, response) => {
-		assert.equal(request.headers.authorization, "Bearer synthetic-broker-capability");
-		const chunks: Buffer[] = [];
-		for await (const chunk of request) chunks.push(chunk);
-		const body = unpackWire(JSON.parse(Buffer.concat(chunks).toString("utf8"))) as { target: string; input: { operationId: string } };
-		brokerCalls++;
-		if (body.target === "rejected") response.writeHead(503).end();
-		else
-			response.writeHead(200, { "content-type": "application/json" }).end(
-				JSON.stringify(
-					packWire({
-						accepted: true,
-						deliveryId: body.input.operationId,
-					}),
-				),
-			);
-	});
-	broker.listen(0, "127.0.0.1");
-	await once(broker, "listening");
-	const brokerPort = (broker.address() as { port: number }).port;
 	const child = spawn(process.execPath, ["--import", "tsx", "apps/executor/src/server.ts"], {
 		env: {
 			PATH: process.env.PATH,
 			PORT: String(port),
 			PAYLOADBAY_EXECUTOR_TOKEN: token,
-			PAYLOADBAY_BROKER_URL: "http://127.0.0.1:" + brokerPort,
 		},
 		stdio: ["ignore", "ignore", "pipe"],
 	});
@@ -142,33 +119,6 @@ test("RX04 executor source HTTP entrypoint enforces auth, contracts and byte-pre
 		});
 		assert.equal(wire.status, 200);
 		assert.deepEqual((unpackWire(await wire.json()) as { decision: Uint8Array }).decision, new Uint8Array([0, 255, 17]));
-		const dry = await post("/execute", {
-			stage: "processing",
-			bundle: 'export default async function(ctx){return await ctx.destinations.send("fixture",{operationId:"one"});}',
-			input: {},
-			dryRun: true,
-			deadlineMs: 5000,
-		});
-		assert.equal(dry.status, 200);
-		assert.equal((await dry.json()).decision.deliveryId, "dry-run:one");
-		const managed = await post("/execute", {
-			stage: "processing",
-			bundle: 'export default async function(ctx){return await ctx.destinations.send("fixture",{operationId:"managed-one"});}',
-			input: {},
-			brokerToken: "synthetic-broker-capability",
-			deadlineMs: 5000,
-		});
-		assert.equal(managed.status, 200);
-		assert.equal((await managed.json()).decision.deliveryId, "managed-one");
-		const rejected = await post("/execute", {
-			stage: "processing",
-			bundle: 'export default async function(ctx){return await ctx.destinations.send("rejected",{operationId:"managed-two"});}',
-			input: {},
-			brokerToken: "synthetic-broker-capability",
-			deadlineMs: 5000,
-		});
-		assert.equal(rejected.status, 422);
-		assert.equal(brokerCalls, 2);
 		const failed = await post("/execute", {
 			stage: "processing",
 			bundle: 'export default async function(){throw Error("synthetic failure");}',
@@ -182,7 +132,6 @@ test("RX04 executor source HTTP entrypoint enforces auth, contracts and byte-pre
 		const timer = setTimeout(() => child.kill("SIGKILL"), 6000);
 		await exited;
 		clearTimeout(timer);
-		await new Promise<void>((resolve) => broker.close(() => resolve()));
 	}
 
 	assert.equal(child.exitCode, 0, errors);

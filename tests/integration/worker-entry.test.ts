@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { authFixture, identity, fixtureConfig } from "../helpers/auth-fixtures.ts";
 import { fixtureEnvironment } from "../helpers/fixture-environment.ts";
 import { executorFixture } from "../helpers/executor-fixture.ts";
-import { seedScope } from "../helpers/domain-fixtures.ts";
+import { seedReceiver, seedScope } from "../helpers/domain-fixtures.ts";
 import { bootstrapOwner } from "../../packages/domain/src/bootstrap.ts";
 import { createAuth } from "../../packages/domain/src/auth-runtime.ts";
 import { publish } from "../../packages/domain/src/publication.ts";
@@ -30,8 +30,11 @@ test("the real worker drains script and mail jobs, handles SIGINT and bounds a l
 		await authFixture(async (f) => {
 			const executor = await executorFixture();
 			const workers: { child: ChildProcess; exited: Promise<WorkerExit> }[] = [];
+			const cleanups: (() => Promise<void>)[] = [];
 			try {
 				const scope = await seedScope(f.db);
+				const receiver = await seedReceiver(f.db, scope);
+				cleanups.push(receiver.close);
 				await identity(f.db, "fixture-owner");
 				const config = { ...fixtureConfig(f), executorUrl: executor.url };
 				await bootstrapOwner(f.pool, { userId: "fixture-owner", providedSecret: config.bootstrapSecret, expectedSecret: config.bootstrapSecret });
@@ -120,9 +123,9 @@ test("the real worker drains script and mail jobs, handles SIGINT and bounds a l
 					"durable script and mail completion",
 				);
 				assert.equal((await (await fetch(f.mailUrl + "/api/v1/messages")).json()).total, 1);
-				// The forwarding and delivery lanes accept their jobs and leave a job for an unknown execution or delivery alone.
-				const strays = (await f.db.query("SELECT payloadbay.enqueue('forward_event',$1::json,clock_timestamp(),NULL,0::smallint) AS forward, payloadbay.enqueue('deliver',$2::json,clock_timestamp(),NULL,0::smallint) AS deliver", [JSON.stringify({ executionId: randomUUID(), generation: 1, endpointId: randomUUID() }), JSON.stringify({ deliveryId: randomUUID() })])).rows[0];
-				await until(normal.child, async () => (await f.db.query("SELECT count(*)::int AS left FROM graphile_worker.jobs WHERE id = ANY($1::bigint[])", [[strays.forward, strays.deliver]])).rows[0].left === 0, "forwarding and delivery lanes drained");
+				// The forwarding lane accepts its jobs and leaves a job for an unknown execution alone.
+				const strays = (await f.db.query("SELECT payloadbay.enqueue('forward_event',$1::json,clock_timestamp(),NULL,0::smallint) AS forward", [JSON.stringify({ executionId: randomUUID(), generation: 1, endpointId: randomUUID() })])).rows[0];
+				await until(normal.child, async () => (await f.db.query("SELECT count(*)::int AS left FROM graphile_worker.jobs WHERE id = ANY($1::bigint[])", [[strays.forward]])).rows[0].left === 0, "forwarding lane drained");
 				normal.child.kill("SIGINT");
 				assert.equal((await stopped(normal.exited))[0], 0);
 				const began = (await f.db.query("SELECT clock_timestamp() AS started")).rows[0].started;
@@ -139,9 +142,32 @@ test("the real worker drains script and mail jobs, handles SIGINT and bounds a l
 				}
 
 				await executor.stop();
+				for (const cleanup of cleanups) await cleanup();
 			}
 		});
 	} finally {
 		await rm(directory, { recursive: true, force: true });
 	}
+});
+
+test("the worker health check answers ready only while the database responds", async () => {
+	const { createHealthServer } = await import("../../apps/worker/src/health-server.ts");
+
+	const check = async (query: () => Promise<unknown>, path: string, method = "GET") => {
+		const server = createHealthServer({ query } as unknown as Parameters<typeof createHealthServer>[0]).listen(0, "127.0.0.1");
+		await once(server, "listening");
+		try {
+			const { port } = server.address() as { port: number };
+			const response = await fetch("http://127.0.0.1:" + port + path, { method });
+
+			return { status: response.status, body: await response.text() };
+		} finally {
+			server.close();
+		}
+	};
+
+	assert.deepEqual(await check(async () => ({ rows: [] }), "/health"), { status: 200, body: '{"ready":true}' });
+	assert.deepEqual(await check(async () => Promise.reject(new Error("database down")), "/health"), { status: 503, body: '{"ready":false}' });
+	assert.equal((await check(async () => ({ rows: [] }), "/other")).status, 404);
+	assert.equal((await check(async () => ({ rows: [] }), "/health", "POST")).status, 404);
 });
