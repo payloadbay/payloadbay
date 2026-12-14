@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { craneCommands, craneDisplayName, craneImage, craneServerUrl } from "../../apps/web/src/app/lib/crane.ts";
+import { craneCommands, craneDisplayName, craneImage, craneServerUrl, craneServesNote } from "../../apps/web/src/app/lib/crane.ts";
 
 test("the Crane server URL uses 127.0.0.1 for plain HTTP on this machine, because Crane refuses localhost", () => {
 	expect(craneServerUrl("http://localhost:3000")).toBe("http://127.0.0.1:3000");
@@ -48,4 +48,11 @@ test("the Crane pages sit under Destinations in the breadcrumb", async () => {
 	expect(extraPageLabel("/projects/p1/targets/cranes/new")).toEqual({ label: "Connect a Crane", parent: { label: "Destinations", href: "/projects/p1/targets" } });
 	expect(extraPageLabel("/projects/p1/targets/cranes/c1")).toEqual({ label: "Crane", parent: { label: "Destinations", href: "/projects/p1/targets" } });
 	expect(extraPageLabel("/projects/p1/targets")).toBeUndefined();
+});
+
+test("the note after adding targets to a Crane follows its real connection state", () => {
+	expect(craneServesNote("connected")).toBe("It receives events from the Crane's next heartbeat.");
+	expect(craneServesNote("never_connected")).toBe("It receives events once the Crane connects.");
+	expect(craneServesNote("disconnected", 2)).toBe("They receive events once the Crane reconnects.");
+	for (const state of ["never_connected", "disconnected"] as const) expect(craneServesNote(state)).not.toContain("running");
 });

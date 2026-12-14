@@ -54,6 +54,15 @@ export type RequestFilters = {
 };
 
 /**
+ * Why a run that ended failed was given up in delivery, or NULL. A run fails in delivery when its route has no processing
+ * script (the run only forwards) or after its script finished; the reason is then a forwarding code such as
+ * `delivery_time_limit`, never script output, so it can be shown without payload access.
+ */
+export function deliveryFailureSql(alias: string) {
+	return `CASE WHEN ${alias}.state='failed_terminal' AND (${alias}.processed_at IS NOT NULL OR EXISTS(SELECT 1 FROM payloadbay.publication dp JOIN payloadbay.stage_revision dr ON dr.id=dp.processing_revision_id WHERE dp.id=${alias}.publication_id AND dr.sdk_version='native')) THEN COALESCE(${alias}.final_result->>'reason','delivery_failed') END`;
+}
+
+/**
  * One row per event with the status the dashboard shows: the furthest stage the latest run reached. A route that is
  * paused holds its open events (`held`); an open run that has not sent anything yet waits for a healthy target
  * (`waiting`); one that has sent and failed is retrying (`retry_wait`).
@@ -94,12 +103,13 @@ export function requestRowsSql(filters: RequestFilters, params: unknown[], optio
  WHEN ep.paused AND latest.state IN ('queued','retry_wait') THEN 'held'
  WHEN latest.state='retry_wait' THEN CASE WHEN waiting.flag THEN 'waiting' ELSE 'retry_wait' END
  WHEN fan.total>0 THEN CASE WHEN fan.total-fan.delivered-fan.failed>0 AND latest.state NOT IN ('failed_terminal','succeeded') THEN 'pending' WHEN fan.delivered=fan.total THEN 'delivered' WHEN fan.delivered>0 THEN 'partial' ELSE 'failed' END
+ WHEN latest.delivery_failure IS NOT NULL THEN 'delivery_failed'
  WHEN last_delivery.id IS NULL THEN COALESCE(latest.state,'accept')
  WHEN last_delivery.ended_at IS NULL THEN 'pending'
- WHEN last_delivery.status_code BETWEEN 200 AND 299 THEN 'delivered' ELSE 'delivery_failed' END AS status,
+ WHEN last_delivery.status_code BETWEEN 200 AND 299 THEN 'delivered' ELSE 'delivery_failed' END AS status,latest.delivery_failure,
  to_char(e.received_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
  FROM payloadbay.event e JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id
- LEFT JOIN LATERAL(SELECT x.id,x.state,x.attempt_number,x.publication_id,x.due_at FROM payloadbay.execution x WHERE x.event_id=e.id AND x.role='primary' ORDER BY x.created_at DESC,x.id DESC LIMIT 1)latest ON true
+ LEFT JOIN LATERAL(SELECT x.id,x.state,x.attempt_number,x.publication_id,x.due_at,${deliveryFailureSql("x")} AS delivery_failure FROM payloadbay.execution x WHERE x.event_id=e.id AND x.role='primary' ORDER BY x.created_at DESC,x.id DESC LIMIT 1)latest ON true
  LEFT JOIN LATERAL(SELECT count(*)::int AS total,count(*) FILTER(WHERE et.state='delivered')::int AS delivered,count(*) FILTER(WHERE et.state='failed')::int AS failed FROM payloadbay.execution_target et WHERE et.execution_id=latest.id)fan ON true
  LEFT JOIN LATERAL(SELECT a.id,a.status_code,a.ended_at FROM payloadbay.delivery_attempt a WHERE a.execution_id=latest.id ORDER BY a.started_at DESC,a.id DESC LIMIT 1)last_delivery ON true
  LEFT JOIN LATERAL(SELECT count(*)::int AS attempts,count(*) FILTER(WHERE a.ended_at IS NOT NULL AND (a.status_code IS NULL OR a.status_code NOT BETWEEN 200 AND 299))::int AS failed,count(*) FILTER(WHERE a.status_code BETWEEN 200 AND 299)::int AS delivered,count(*) FILTER(WHERE a.execution_id=latest.id)::int AS latest,(SELECT count(*)::int FROM payloadbay.execution r WHERE r.event_id=e.id AND r.role='primary') AS runs FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id WHERE x.event_id=e.id AND x.role='primary')counts ON true
@@ -272,6 +282,7 @@ export async function listEvents(
 			deliveredAttempts: row.delivered_attempts,
 			latestRunAttempts: row.latest_attempts,
 			runs: row.runs,
+			deliveryFailure: (row.delivery_failure as string | null) ?? null,
 		})),
 		nextCursor: hasMore && last ? Buffer.from(JSON.stringify({ at: last.cursor_at, id: last.id })).toString("base64url") : null,
 		...(counts ? { counts } : {}),
@@ -303,7 +314,7 @@ export async function eventDetails(pool: Pool, actor: Actor, id: string) {
 	).rows[0];
 	if (!row) throw new AppError("not_found", 404, "Event unavailable");
 	const held = await requirePermission(pool, actor, { type: "project", id: row.project_id }, "metadata.read");
-	const executions = (await pool.query("SELECT id,publication_id,replay_of_id,role,copy_of_id,routing_decision,state,attempt_number,max_attempts,due_at,created_at FROM payloadbay.execution WHERE event_id=$1 ORDER BY created_at DESC,id DESC LIMIT 200", [id])).rows;
+	const executions = (await pool.query(`SELECT x.id,x.publication_id,x.replay_of_id,x.role,x.copy_of_id,x.routing_decision,x.state,x.attempt_number,x.max_attempts,x.due_at,x.created_at,${deliveryFailureSql("x")} AS delivery_failure FROM payloadbay.execution x WHERE x.event_id=$1 ORDER BY x.created_at DESC,x.id DESC LIMIT 200`, [id])).rows;
 	const deliveryTargets = (await pool.query("SELECT et.execution_id,et.target_id,et.target_name,et.target_kind,et.state,et.attempts,et.due_at,et.last_status,et.last_error,et.final_reason,et.updated_at FROM payloadbay.execution_target et JOIN payloadbay.execution x ON x.id=et.execution_id WHERE x.event_id=$1 ORDER BY x.created_at DESC,x.id DESC,et.target_name,et.target_id LIMIT 1000", [id])).rows;
 	const latest = executions.find((execution) => execution.role === "primary");
 	const latestTargets = deliveryTargets.filter((target) => target.execution_id === latest?.id);

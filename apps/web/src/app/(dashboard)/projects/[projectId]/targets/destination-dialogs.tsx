@@ -466,7 +466,7 @@ export function TargetDialog({ projectId, destination, target, initialKind, defa
 
 // Crane connection
 
-/** The Crane to use: the default is the project's running Crane, so a new target needs no new token. */
+/** The Crane to use: the default is the project's connected Crane (or its first one), so a new target needs no new token. */
 function defaultCrane(cranes: CraneCredential[]) {
 	return (cranes.find((crane) => crane.state === "connected") ?? cranes[0])?.id ?? "new";
 }
@@ -480,6 +480,14 @@ type CraneChoiceProps = {
 	nameError?: string;
 	isDisabled?: boolean;
 };
+
+/** What joining an existing Crane means right now: served at once while it is connected, otherwise once it connects. */
+export function craneChoiceNote(state: CraneCredential["state"] | undefined) {
+	if (state === "connected") return "Served by this Crane, which is connected. No new token.";
+	if (state === "disconnected") return "Served by this Crane once it reconnects. No new token.";
+
+	return "Served by this Crane once it connects. No new token.";
+}
 
 /** Pick one of the project's Cranes or start a new one. Only a new Crane gets a token. */
 function CraneChoice({ cranes, value, onChange, name, onNameChange, nameError, isDisabled }: CraneChoiceProps) {
@@ -511,7 +519,7 @@ function CraneChoice({ cranes, value, onChange, name, onNameChange, nameError, i
 							</ListBox.Item>
 						</ListBox>
 					</Select.Popover>
-					<Description>{value === "new" ? "Gets its own token, for a Crane on another machine." : "Served by this running Crane. No new token."}</Description>
+					<Description>{value === "new" ? "Gets its own token, for a Crane on another machine." : craneChoiceNote(cranes.find((crane) => crane.id === value)?.state)}</Description>
 				</Select>
 			)}
 			{value === "new" && (
@@ -528,7 +536,7 @@ function CraneChoice({ cranes, value, onChange, name, onNameChange, nameError, i
 /** The outcome of connecting a target to a Crane: a new Crane comes with its token, an existing one without. */
 export type CraneConnected = { credential: CraneCredential; token?: string };
 
-/** Connect a saved Crane target to a Crane: add it to a running one, or create a new Crane and its token. */
+/** Connect a saved Crane target to a Crane: add it to an existing one, or create a new Crane and its token. */
 async function connectTarget(projectId: string, target: Target, craneId: string, craneName: string): Promise<CraneConnected> {
 	if (craneId === "new") {
 		const created = await api<CraneCredential & { token: string }>("/projects/" + projectId + "/crane-credentials", { method: "POST", json: { targetIds: [target.id], name: craneName.trim(), move: true } });
@@ -553,7 +561,7 @@ type CraneDialogProps = {
 	onConnected: (result: CraneConnected) => void;
 };
 
-/** Connect a Crane target that no Crane serves yet: add it to a running Crane, or start a new one. */
+/** Connect a Crane target that no Crane serves yet: add it to one of the project's Cranes, or start a new one. */
 export function CraneDialog({ projectId, target, cranes, onClose, onConnected }: CraneDialogProps) {
 	const [craneId, setCraneId] = useState(() => defaultCrane(cranes));
 	const [craneName, setCraneName] = useState("My laptop");

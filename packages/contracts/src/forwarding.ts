@@ -31,10 +31,6 @@ function checkActions(input: { routingRules?: { then: Parameters<typeof actionPr
 	if (problem) context.addIssue({ code: "custom", path: ["defaultAction"], message: problem });
 }
 
-export const targetGroupInput = targetGroupFields.strict().superRefine(checkActions);
-
-export const targetGroupUpdateInput = targetGroupFields.partial().strict().superRefine(checkActions);
-
 const targetCommon = {
 	name,
 	deliveryHeaders: headers.optional(),
@@ -75,6 +71,11 @@ export const craneTargetInput = z
 	.strict();
 
 export const targetInput = z.union([httpTargetInput, craneTargetInput]);
+
+/** A new group; `target` creates its first target in the same step, so the group is never left without it. */
+export const targetGroupInput = targetGroupFields.extend({ target: targetInput.optional() }).strict().superRefine(checkActions);
+
+export const targetGroupUpdateInput = targetGroupFields.partial().strict().superRefine(checkActions);
 
 /** The kind of a target cannot change; a Crane target accepts only the fields it has, and `null` clears its local URL. */
 export const targetUpdateInput = httpTargetInput.omit({ kind: true }).extend({ deliveryUrl: url.nullable() }).partial();

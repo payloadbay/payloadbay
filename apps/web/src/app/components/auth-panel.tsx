@@ -26,6 +26,11 @@ type AuthPanelProps = {
 	codeLead?: ReactNode;
 	/** Open on the code step: a code was just sent to `lockedEmail` at this time. */
 	codeSentAt?: number;
+	/**
+	 * Called instead of navigating once signed in, for a page that signs in where it already is (an invitation): pushing
+	 * the same URL keeps the page's state, so it would stay on this panel.
+	 */
+	onSignedIn?: () => Promise<void> | void;
 };
 
 const providerIcons: Partial<Record<string, ComponentType<{ size?: number; "aria-hidden"?: boolean | "true" }>>> = {
@@ -66,7 +71,7 @@ function emailProblem(value: string) {
  * Better Auth does the work: email OTP, passkeys (also offered in the email
  * field's autofill) and the instance's OAuth providers.
  */
-export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, introLabel = "or", codeLead, codeSentAt }: AuthPanelProps) {
+export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, introLabel = "or", codeLead, codeSentAt, onSignedIn }: AuthPanelProps) {
 	const router = useRouter();
 
 	const [view, setView] = useState<"identify" | "passkey" | "code">(codeSentAt ? "code" : "identify");
@@ -122,7 +127,14 @@ export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, intro
 		};
 	}, [view, lockedEmail, destination, router]);
 
-	function finishSignIn() {
+	async function finishSignIn() {
+		if (onSignedIn) {
+			await onSignedIn();
+			router.refresh();
+
+			return;
+		}
+
 		router.push(destination);
 		router.refresh();
 	}
@@ -134,7 +146,7 @@ export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, intro
 		const result = await authClient.signIn.passkey().catch(() => null);
 		// A passkey confirmed after Cancel still signed the person in, so finish instead of ignoring it.
 		if (result && !result.error) {
-			finishSignIn();
+			await finishSignIn();
 
 			return;
 		}

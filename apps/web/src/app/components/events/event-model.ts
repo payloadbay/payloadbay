@@ -29,6 +29,8 @@ export type EventSummary = {
 	deliveredAttempts?: number;
 	latestRunAttempts?: number;
 	runs?: number;
+	/** Why the latest run was given up in delivery before it sent anything, such as `delivery_time_limit`. */
+	deliveryFailure?: string | null;
 };
 
 export type EventCounts = {
@@ -48,6 +50,8 @@ export type Execution = {
 	attempt_number: number;
 	publication_id: string;
 	created_at: string;
+	/** Set when the run ended failed in delivery (not in a script): the reason code. */
+	delivery_failure?: string | null;
 };
 
 export type Attempt = {
@@ -247,6 +251,8 @@ export function deliverySummary(
 	if (status === "held") return { text: ["Route paused", attempts ? pluralize(attempts, "attempt") : "nothing sent yet"].join(" · ") };
 	if (status === "waiting") return { text: ["No target can take it yet", nextTryText(event.nextAttemptAt, now)].filter(Boolean).join(" · ") };
 
+	if (!attempts && status === "delivery_failed" && event.deliveryFailure) return { text: "Nothing sent", emphasis: failureReasonLabel(event.deliveryFailure), tone: "danger" };
+
 	if (!attempts) {
 		const text: Record<string, string> = {
 			queued: "Waiting in queue",
@@ -359,8 +365,9 @@ export function processingSummary(detail: EventDetailData, versionOf: (id: strin
 
 	const runs = detail.processingAttempts.filter((attempt) => attempt.execution_id === latest.id);
 
-	// A route without a processing script passes requests straight to delivery: nothing to look at here.
-	if (detail.processingScripted === false && !runs.length)
+	// A route without a processing script passes requests straight to delivery: its runs only deliver, so their
+	// outcome belongs to Outgoing.
+	if (detail.processingScripted === false)
 		return {
 			status: "passed",
 			domain: "run",
@@ -372,8 +379,8 @@ export function processingSummary(detail: EventDetailData, versionOf: (id: strin
 	const duration = last?.ended_at ? formatElapsed(new Date(last.ended_at).getTime() - new Date(last.started_at).getTime()) : "";
 	const version = versionOf(latest.publication_id);
 	const parts = [version, runs.length ? pluralize(runs.length, "run") : "", duration].filter(Boolean);
-	// Once delivery has started, the script finished; a retry belongs to Outgoing.
-	const status = latestRunAttempts(detail).length && ["retry_wait", "delivering", "running", "queued"].includes(latest.state) ? "succeeded" : latest.state;
+	// Once delivery has started, the script finished; a retry or a failure in delivery belongs to Outgoing.
+	const status = latest.delivery_failure || (latestRunAttempts(detail).length && ["retry_wait", "delivering", "running", "queued"].includes(latest.state)) ? "succeeded" : latest.state;
 
 	return {
 		status,
@@ -388,7 +395,7 @@ export function detailStatus(detail: EventDetailData) {
 	const latest = primaryExecutions(detail)[0];
 	const attempts = latestRunAttempts(detail);
 	const newest = attempts[0];
-	const deliveryState = detail.delivery ? detail.delivery.status : newest ? (attemptOutcome(newest) === "pending" ? "running" : attemptOutcome(newest) === "delivered" ? "delivered" : "delivery_failed") : null;
+	const deliveryState = detail.delivery ? detail.delivery.status : newest ? (attemptOutcome(newest) === "pending" ? "running" : attemptOutcome(newest) === "delivered" ? "delivered" : "delivery_failed") : latest?.delivery_failure ? "delivery_failed" : null;
 	const processingRetrying = detail.processingAttempts.some((attempt) => attempt.execution_id === latest?.id && ["retry_wait", "failed_terminal", "interrupted"].includes(attempt.state));
 
 	return eventStatus({
@@ -420,6 +427,15 @@ export function outgoingSummary(detail: EventDetailData, now = Date.now()): Stag
 
 	if (!primary.length) {
 		if (!latest) return null;
+		if (latest.delivery_failure)
+			return {
+				status: "delivery_failed",
+				domain: "event",
+				meta: failureReasonLabel(latest.delivery_failure),
+				tone: "danger",
+			};
+		// The script failed, so delivery was never reached.
+		if (latest.state === "failed_terminal" || latest.state === "interrupted") return null;
 		if (latest.state === "succeeded")
 			return {
 				status: "succeeded",
@@ -523,6 +539,48 @@ export function attemptResult(attempt: { status_code: number | null; network_err
 	if (attempt.status_code) return `HTTP ${attempt.status_code}`;
 
 	return attempt.network_error ? networkErrorLabel(attempt.network_error) : "Pending";
+}
+
+/** Plain words for the codes a run is given up with in delivery; the raw code stays available in a tooltip. */
+const failureReasons: Record<string, { label: string; hint: string }> = {
+	delivery_time_limit: { label: "Gave up: no target could take it in time", hint: "No target of {destination} could take it before it stopped trying. Get a target working, then replay the event." },
+	expired: { label: "Expired: the route's time to live ended", hint: "It wasn't delivered within the route's time to live. Replay it to send it now." },
+	target_removed: { label: "The chosen target was removed", hint: "The target picked for it no longer exists. Replay it to pick a target again." },
+	target_unavailable: { label: "Target address isn't allowed", hint: "This instance doesn't allow connections to that address. Change the target's URL." },
+	attempts_exhausted: { label: "Out of attempts", hint: "Every attempt failed. Fix the target, then replay the event." },
+	delivery_failed: { label: "Every target failed", hint: "No target accepted it. Fix the targets, then replay the event." },
+	partial_delivery: { label: "Some targets failed", hint: "At least one target didn't receive it. Fix it, then replay the event." },
+	forward_group_unavailable: { label: "The route has no destination", hint: "Choose a destination for the route, then replay the event." },
+	no_target_group: { label: "The route has no destination", hint: "Choose a destination for the route, then replay the event." },
+	forwarding_failed: { label: "Delivery stopped with an error", hint: "Delivery failed on every try. Replay the event; if it fails again, check the instance logs." },
+	processing_attempts_exhausted: { label: "Stopped after too many tries", hint: "The run was tried too often without finishing. Replay the event." },
+};
+
+/** A readable label for a delivery failure code ("Gave up: no target could take it in time"), or a readable form of an unknown one. */
+export function failureReasonLabel(code: string) {
+	const refused = /^target_rejected_(\d{3})$/.exec(code);
+	if (refused) return `Refused with HTTP ${refused[1]}`;
+	if (failureReasons[code]) return failureReasons[code].label;
+	const words = code.replace(/[_-]+/g, " ");
+
+	return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** What to do about a delivery failure code, naming the destination. */
+export function failureReasonHint(code: string, destination = "the destination") {
+	if (/^target_rejected_\d{3}$/.test(code)) return "The target refused it. Check what it expects, then replay the event.";
+
+	return (failureReasons[code]?.hint ?? "").replaceAll("{destination}", destination);
+}
+
+/** Whether a stored run result is one of the codes above (not a script's own message). */
+export function isFailureCode(value: string) {
+	return Boolean(failureReasons[value]) || /^target_rejected_\d{3}$/.test(value);
+}
+
+/** Why the latest run was given up in delivery, or null. */
+export function deliveryFailureOf(detail: EventDetailData) {
+	return primaryExecutions(detail)[0]?.delivery_failure ?? null;
 }
 
 /** File extension for a body by its content type. */

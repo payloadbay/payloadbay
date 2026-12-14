@@ -140,13 +140,22 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 	const deliveredResource = useApiResource<{ items: unknown[] }>(watchDelivery ? "/projects/" + projectId + "/events?limit=1&state=delivered" : null);
 	const receivedResource = useApiResource<{ items: unknown[] }>(watchDelivery ? "/projects/" + projectId + "/events?limit=1" : null);
 
-	const deliveredOnce = Boolean(deliveredResource.data?.items.length);
+	// Until the query answers, "delivered" is unknown: the checklist shows from the setup state and the last step waits.
+	// Deliveries in the 24-hour numbers count too, so a busy project doesn't wait for the query.
+	const deliveredOnce = Boolean(deliveredResource.data?.items.length) || (traffic?.project.totals.delivered ?? 0) > 0;
+	const deliveredKnown = deliveredOnce || deliveredResource.data !== undefined;
 	const receivedOnce = Boolean(receivedResource.data?.items.length);
 	const { refresh: refreshDelivered } = deliveredResource;
 	// Only a project that was waiting for its first event during this visit shows the finished checklist; older projects skip it.
 	const [sawWaiting, setSawWaiting] = useState(false);
 
 	if (!sawWaiting && deliveredResource.data && !deliveredOnce) setSawWaiting(true);
+
+	// A project that had delivered before this visit never needs the checklist again in this browser.
+	useEffect(() => {
+		if (watchDelivery && deliveredOnce && !sawWaiting) window.localStorage.setItem(setupDoneKey(projectId), "1");
+	}, [watchDelivery, deliveredOnce, sawWaiting, projectId]);
+
 	const { refresh: refreshReceived } = receivedResource;
 
 	const loadTraffic = useCallback(async (nextRoutes: Route[]) => {
@@ -249,7 +258,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 	const targetCount = destinations.reduce((sum, destination) => sum + destination.targets.length, 0);
 	const emptyDestination = destinations.find((destination) => !canDeliver(destination));
 	const setupComplete = sawWaiting && routes.length > 0 && hasDeliverable && deliveredOnce;
-	const setup = !setupPutAway && (routes.length === 0 || !hasDeliverable || (deliveredResource.data !== undefined && !deliveredOnce) || setupComplete);
+	const setup = !setupPutAway && (routes.length === 0 || !hasDeliverable || !deliveredOnce || setupComplete);
 	const totals = traffic?.project.totals ?? emptyTotals;
 	const destinationsHref = "/projects/" + projectId + "/targets";
 
@@ -331,7 +340,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 		},
 		{
 			title: "Send a test event",
-			description: receivedOnce ? "Received. Waiting for it to be delivered…" : firstRoute ? `Waiting for the first request to ${firstRoute.name}…` : "See it arrive in your app.",
+			description: !deliveredKnown && routes.length > 0 && hasDeliverable ? "Checking for a delivered event…" : receivedOnce ? "Received. Waiting for it to be delivered…" : firstRoute ? `Waiting for the first request to ${firstRoute.name}…` : "See it arrive in your app.",
 			done: deliveredOnce,
 			lockedReason: routes.length === 0 ? "Create a route first." : undefined,
 			actions: deliveredOnce ? [] : testActions,

@@ -25,7 +25,7 @@ import { notify } from "@lib/feedback";
 import { pluralize } from "@lib/format";
 import { resolveStatus } from "@lib/status";
 import type { ProjectSummary } from "@types";
-import { craneDisplayName, type CraneCredential } from "@lib/crane";
+import { craneDisplayName, craneServesNote, type CraneCredential } from "@lib/crane";
 import { applyOrder, DestinationDialog, failureMessage, RoutingDialog, RoutingOverview, CraneDialog, TargetDialog, type CraneConnected } from "./destination-dialogs";
 import { CraneNames, CraneTable, CraneTokenDialog } from "@components/crane/crane-parts";
 import { NewDestinationDialog } from "./new-destination";
@@ -106,7 +106,7 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 	function craneConnected(target: Target, result: CraneConnected) {
 		setCraneFor(null);
 		if (result.token) setTokenFor({ title: "Connect " + craneDisplayName(result.credential), credential: result.credential, token: result.token });
-		else notify.done(`${target.name} added to ${craneDisplayName(result.credential)}`, { description: "The running Crane serves it from now on." });
+		else notify.done(`${target.name} added to ${craneDisplayName(result.credential)}`, { description: craneServesNote(result.credential.state) });
 		void load();
 	}
 
@@ -712,7 +712,7 @@ function TargetList({ destination, receiving, canEdit, onEdit, onCrane, onRemove
 			items.push({
 				id: "crane",
 				label: target.crane?.credentialId ? "Open Crane" : "Connect to a Crane",
-				description: target.crane?.credentialId ? (craneNames.get(target.crane.credentialId) ?? "Its token and start commands") : "Add it to a running Crane or start a new one",
+				description: target.crane?.credentialId ? (craneNames.get(target.crane.credentialId) ?? "Its token and start commands") : "Add it to one of your Cranes or start a new one",
 				icon: <IconPlugConnected />,
 				onAction: () => onCrane(target),
 			});

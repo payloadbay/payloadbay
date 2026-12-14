@@ -7,7 +7,7 @@ import { PlainInput } from "@components/ui/plain-input";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { OptionCards } from "@components/ui/option-cards";
 import { DurationField, durationError } from "@components/duration-field";
-import { strategyLabels, type Destination, type Strategy, type Target } from "@components/destinations-shared";
+import { strategyLabels, type Destination, type Strategy } from "@components/destinations-shared";
 import { api, ApiFailure } from "@lib/api-client";
 import { durationUnits } from "@lib/duration";
 import { notify } from "@lib/feedback";
@@ -53,27 +53,28 @@ export function httpEndpointFailure(cause: unknown): HttpEndpointErrors | null {
 }
 
 /**
- * Creates a destination with its first HTTP target in one go: the user knows the URL of their app, the destination and
- * the target take its name. If the target can't be added, the empty destination is removed again.
+ * Creates a destination with its first HTTP target in one request: the user knows the URL of their app, the destination
+ * and the target take its name. The server creates both or neither.
  */
 export async function createHttpDestination(projectId: string, draft: HttpEndpointDraft, options: { mode?: Strategy; maxWaitSeconds?: number } = {}): Promise<Destination> {
 	const deliveryUrl = draft.deliveryUrl.trim();
 	const name = draft.name.trim() || hostName(deliveryUrl);
-	const group = await api<Destination>("/projects/" + projectId + "/target-groups", { method: "POST", json: { name, mode: options.mode ?? "single", maxWaitSeconds: options.maxWaitSeconds ?? defaultMaxWaitSeconds } });
+	const group = await api<Destination>("/projects/" + projectId + "/target-groups", {
+		method: "POST",
+		json: {
+			name,
+			mode: options.mode ?? "single",
+			maxWaitSeconds: options.maxWaitSeconds ?? defaultMaxWaitSeconds,
+			target: { kind: "http", name, deliveryUrl },
+		},
+	});
 
-	try {
-		const target = await api<Target>("/target-groups/" + group.id + "/targets", { method: "POST", json: { kind: "http", name, deliveryUrl } });
-
-		return {
-			...group,
-			routingRules: group.routingRules ?? [],
-			defaultAction: group.defaultAction ?? null,
-			targets: [target],
-		};
-	} catch (cause) {
-		await api("/target-groups/" + group.id, { method: "DELETE" }).catch(() => undefined);
-		throw cause;
-	}
+	return {
+		...group,
+		routingRules: group.routingRules ?? [],
+		defaultAction: group.defaultAction ?? null,
+		targets: group.targets ?? [],
+	};
 }
 
 type HttpEndpointFieldsProps = {

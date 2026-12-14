@@ -190,6 +190,10 @@ async function groupFor(db: Pool | PoolClient, actor: Actor, groupId: string, pe
 	return group;
 }
 
+/**
+ * Create a group. With `target`, its first target is created in the same transaction, so a destination never exists
+ * without the target it was created for when that target is refused.
+ */
 export async function createTargetGroup(
 	pool: Pool,
 	actor: Actor,
@@ -198,11 +202,15 @@ export async function createTargetGroup(
 		name: string;
 		maxWaitSeconds?: number;
 		mode?: GroupMode;
+		target?: TargetInput;
 	} & GroupRoutingInput,
+	encryptionKey?: string,
 ) {
 	if (!input.name.trim() || input.name.length > 100) throw new AppError("invalid_input", 400, "Provide a target group name");
 	const mode = groupMode(input.mode ?? "single");
 	const maxWaitSeconds = bounded(input.maxWaitSeconds, 86400, 60, 2592000, "Time limit");
+	if (input.target && encryptionKey === undefined) throw Error("Creating a target needs the encryption key");
+	const target = input.target ? targetValues(input.target) : null;
 
 	return transaction(pool, async (db) => {
 		await requirePermission(db, actor, { type: "project", id: input.projectId }, "destinations.configure");
@@ -210,12 +218,14 @@ export async function createTargetGroup(
 		const routing = await validatedRouting(db, null, input);
 		const group = (await db.query("INSERT INTO payloadbay.target_group(project_id,name,max_wait_seconds,mode,routing_rules,default_action) VALUES($1,$2,$3,$4,$5,$6) RETURNING id,project_id,name,max_wait_seconds,mode,routing_rules,default_action,version", [input.projectId, input.name.trim(), maxWaitSeconds, mode, JSON.stringify(routing.rules ?? []), routing.defaultAction ? JSON.stringify(routing.defaultAction) : null])).rows[0];
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target_group.created',$3)", [actor.userId, input.projectId, group.id]);
+		const targets = target ? [await insertTarget(db, actor, encryptionKey!, input.projectId, group.id, target, target.position ?? 1)] : [];
 
 		return {
 			id: group.id as string,
 			projectId: group.project_id as string,
 			name: group.name as string,
 			...groupView(group),
+			targets,
 		};
 	}).catch((error) => {
 		if (error?.code === "23505") throw new AppError("name_conflict", 409, "A target group with this name already exists in the project");
@@ -291,7 +301,8 @@ export async function deleteTargetGroup(pool: Pool, actor: Actor, groupId: strin
 	});
 }
 
-export async function addTarget(pool: Pool, actor: Actor, encryptionKey: string, groupId: string, input: TargetInput) {
+/** Checks a new target's input and normalizes it into the values to store. */
+function targetValues(input: TargetInput) {
 	if (!input.name.trim() || input.name.length > 100) throw new AppError("invalid_input", 400, "Provide a target name");
 	const kind = input.kind ?? "http";
 	if (kind !== "http" && kind !== "crane") throw new AppError("invalid_target", 400, "Provide a supported target kind");
@@ -299,28 +310,47 @@ export async function addTarget(pool: Pool, actor: Actor, encryptionKey: string,
 	if (kind === "crane" && ["healthUrl", "healthHeaders", "healthTimeoutMs"].some((field) => field in input)) throw new AppError("invalid_target", 400, "A Crane target has no health check; it is healthy while its Crane is connected");
 	const craneUrl = kind === "crane" ? (input as CraneTargetInput).deliveryUrl : undefined;
 	const deliveryUrl = http ? httpUrl(http.deliveryUrl, "delivery") : craneUrl ? httpUrl(craneUrl, "local") : null;
-	const healthUrl = http ? (http.healthUrl ? httpUrl(http.healthUrl, "health check") : deliveryUrl) : null;
-	const delivery = headerMap(input.deliveryHeaders);
-	const health = headerMap(http?.healthHeaders);
-	const interval = bounded(input.healthIntervalSeconds, 15, 2, 3600, "Health interval");
-	const healthTimeout = bounded(http?.healthTimeoutMs, 5000, 200, 30000, "Health timeout");
-	const deliveryTimeout = bounded(input.deliveryTimeoutMs, 15000, 1000, 60000, "Delivery timeout");
+	const position = input.position;
+	if (position !== undefined && (!Number.isInteger(position) || position < 1 || position > 1000)) throw new AppError("invalid_input", 400, "Position must be a whole number from 1 to 1000");
+
+	return {
+		name: input.name.trim(),
+		kind,
+		position,
+		enabled: input.enabled ?? true,
+		deliveryUrl,
+		healthUrl: http ? (http.healthUrl ? httpUrl(http.healthUrl, "health check") : deliveryUrl) : null,
+		deliveryHeaders: headerMap(input.deliveryHeaders),
+		healthHeaders: headerMap(http?.healthHeaders),
+		interval: bounded(input.healthIntervalSeconds, 15, 2, 3600, "Health interval"),
+		healthTimeout: bounded(http?.healthTimeoutMs, 5000, 200, 30000, "Health timeout"),
+		deliveryTimeout: bounded(input.deliveryTimeoutMs, 15000, 1000, 60000, "Delivery timeout"),
+	};
+}
+
+async function insertTarget(db: PoolClient, actor: Actor, encryptionKey: string, projectId: string, groupId: string, values: ReturnType<typeof targetValues>, position: number) {
+	const row = (
+		await db.query(
+			`INSERT INTO payloadbay.target(group_id,name,kind,position,enabled,delivery_url,delivery_headers,health_url,health_headers,health_interval_seconds,health_timeout_ms,delivery_timeout_ms)
+ VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+			[groupId, values.name, values.kind, position, values.enabled, values.deliveryUrl, values.deliveryHeaders && encryptPrivate(values.deliveryHeaders, encryptionKey), values.healthUrl, values.healthHeaders && encryptPrivate(values.healthHeaders, encryptionKey), values.interval, values.healthTimeout, values.deliveryTimeout],
+		)
+	).rows[0];
+	await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target.created',$3)", [actor.userId, projectId, row.id]);
+
+	return loadTarget(db, row.id);
+}
+
+export async function addTarget(pool: Pool, actor: Actor, encryptionKey: string, groupId: string, input: TargetInput) {
+	const values = targetValues(input);
 
 	return transaction(pool, async (db) => {
 		const group = await groupFor(db, actor, groupId, "destinations.configure");
 		await db.query("SELECT id FROM payloadbay.target_group WHERE id=$1 FOR UPDATE", [groupId]);
-		const position = input.position ?? ((await db.query("SELECT COALESCE(max(position),0)+1 AS next FROM payloadbay.target WHERE group_id=$1", [groupId])).rows[0].next as number);
+		const position = values.position ?? ((await db.query("SELECT COALESCE(max(position),0)+1 AS next FROM payloadbay.target WHERE group_id=$1", [groupId])).rows[0].next as number);
 		if (!Number.isInteger(position) || position < 1 || position > 1000) throw new AppError("invalid_input", 400, "Position must be a whole number from 1 to 1000");
-		const row = (
-			await db.query(
-				`INSERT INTO payloadbay.target(group_id,name,kind,position,enabled,delivery_url,delivery_headers,health_url,health_headers,health_interval_seconds,health_timeout_ms,delivery_timeout_ms)
- VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-				[groupId, input.name.trim(), kind, position, input.enabled ?? true, deliveryUrl, delivery && encryptPrivate(delivery, encryptionKey), healthUrl, health && encryptPrivate(health, encryptionKey), interval, healthTimeout, deliveryTimeout],
-			)
-		).rows[0];
-		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'target.created',$3)", [actor.userId, group.project_id, row.id]);
 
-		return loadTarget(db, row.id);
+		return insertTarget(db, actor, encryptionKey, group.project_id, groupId, values, position);
 	}).catch((error) => {
 		if (error?.code === "23505") throw new AppError("name_conflict", 409, "A target with this name already exists in the group");
 		throw error;

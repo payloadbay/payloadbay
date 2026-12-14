@@ -21,41 +21,95 @@ type EventRow = {
 	receivedAt: string;
 	state: string;
 	deliveryState: string | null;
+	/** The one status the Events page shows. */
+	status?: string;
 };
+
+/** Statuses after which a test event changes no more. */
+const settled = new Set(["delivered", "delivery_failed", "failed", "failed_terminal", "partial", "succeeded"]);
 
 /** The sample body of a test event. */
 const testBody = JSON.stringify({ test: true, from: "Payload Bay" });
 
+/** How long the button follows a test event before it leaves the result to the Events page. */
+export const testEventBudgetMs = 30_000;
+
+/** Settles with null after `ms`, so one slow request can't hold the button. */
+function within<T>(ms: number, promise: Promise<T>) {
+	return Promise.race([promise, new Promise<null>((resolve) => setTimeout(() => resolve(null), ms))]);
+}
+
+/** Whether a Crane serves any of the destination's Crane targets right now; null when it can't be read. */
+export async function craneConnected(groupId: string, timeoutMs = 5000) {
+	const group = await within(
+		timeoutMs,
+		api<Destination>("/target-groups/" + groupId).catch(() => null),
+	);
+	if (!group) return null;
+	const cranes = group.targets.filter((target) => target.kind === "crane" && target.enabled);
+
+	return !cranes.length || cranes.some((target) => target.crane?.state === "connected");
+}
+
+type TestEventProps = {
+	projectId: string;
+	routeId: string;
+	/** The route's destination, to check that a Crane serves it before sending. */
+	groupId: string | null;
+	ingressUrl: string;
+};
+
 /**
  * Posts a sample event to a route's receiving URL on this instance, then follows it until it is delivered or fails,
- * so the result shows next to the button instead of on the Events page.
+ * so the result shows next to the button instead of on the Events page. Without a connected Crane nothing can
+ * deliver it, so it says so instead of waiting.
  */
-function TestEvent({ projectId, routeId, ingressUrl }: { projectId: string; routeId: string; ingressUrl: string }) {
+function TestEvent({ projectId, routeId, groupId, ingressUrl }: TestEventProps) {
 	const [sending, setSending] = useState(false);
 	const [event, setEvent] = useState<EventRow | null>(null);
 
 	async function send() {
 		setSending(true);
 		setEvent(null);
+		const deadline = Date.now() + testEventBudgetMs;
 		const sentAt = Date.now() - 5000;
 		try {
-			const response = await fetch(new URL(ingressUrl).pathname, { method: "POST", headers: { "content-type": "application/json" }, body: testBody });
+			if (groupId && (await craneConnected(groupId)) === false) {
+				notify.failed("No Crane connected yet", { description: "Start the Crane with the commands from the previous step, then send the test event.", retry: () => void send() });
+
+				return;
+			}
+
+			const response = await fetch(new URL(ingressUrl).pathname, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: testBody,
+				signal: AbortSignal.timeout(15_000),
+			});
 			if (!response.ok) {
 				notify.failed("The route didn't accept the test event", { description: `It answered HTTP ${response.status}.` });
 
 				return;
 			}
 
-			for (let poll = 0; poll < 20; poll++) {
+			let latest: EventRow | null = null;
+			while (Date.now() < deadline) {
 				await new Promise((resolve) => setTimeout(resolve, 1500));
-				const list = await api<{ items: EventRow[] }>("/projects/" + projectId + "/events?limit=1&endpointId=" + routeId).catch(() => null);
-				const latest = list?.items[0];
-				if (!latest || Date.parse(latest.receivedAt) < sentAt) continue;
-				setEvent(latest);
-				if (latest.deliveryState === "delivered" || latest.deliveryState === "delivery_failed" || latest.state === "failed") break;
+				const list = await within(
+					Math.max(0, deadline - Date.now()),
+					api<{ items: EventRow[] }>("/projects/" + projectId + "/events?limit=1&endpointId=" + routeId).catch(() => null),
+				);
+				const row = list?.items[0];
+				if (!row || Date.parse(row.receivedAt) < sentAt) continue;
+				latest = row;
+				setEvent(row);
+				if (settled.has(row.status ?? row.deliveryState ?? row.state)) break;
 			}
+
+			if (!latest) notify.failed("The test event hasn't shown up yet", { description: "Open the route's events to check on it.", retry: () => void send() });
 		} catch (cause) {
-			notify.failed("Couldn't send the test event", { description: cause instanceof Error ? cause.message : "Try again.", retry: () => void send() });
+			const timedOut = cause instanceof DOMException && cause.name === "TimeoutError";
+			notify.failed("Couldn't send the test event", { description: timedOut ? "The receiving URL didn't answer in time." : cause instanceof Error ? cause.message : "Try again.", retry: () => void send() });
 		} finally {
 			setSending(false);
 		}
@@ -69,7 +123,7 @@ function TestEvent({ projectId, routeId, ingressUrl }: { projectId: string; rout
 			</Button>
 			{event && (
 				<>
-					<StatusChip domain='event' status={event.deliveryState ?? event.state} dot />
+					<StatusChip domain='event' status={event.status ?? event.deliveryState ?? event.state} dot />
 					<Link href={"/projects/" + projectId + "/events?event=" + event.id} className='text-accent text-sm hover:underline'>
 						Open event
 					</Link>
@@ -94,7 +148,7 @@ function RouteRow({ projectId, route }: { projectId: string; route: CraneRouteSu
 					<div className='bg-surface-secondary flex min-w-0 items-center rounded-xl px-3 py-2'>
 						<CopyableValue value={ingressUrl} label='Receiving URL' tail={16} className='flex-1' />
 					</div>
-					<TestEvent projectId={projectId} routeId={route.id} ingressUrl={ingressUrl} />
+					<TestEvent projectId={projectId} routeId={route.id} groupId={route.forward_group_id} ingressUrl={ingressUrl} />
 				</>
 			) : detail.isLoading ? (
 				<Spinner size='sm' aria-label='Loading the receiving URL' />

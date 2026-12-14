@@ -1050,16 +1050,17 @@ test("a replay recovers from a failed version list and a failed queue, and the p
 	await expect(grid).toBeVisible();
 	// The checkbox input is visually hidden; a pointer click lands on its visible control.
 	await grid.getByRole("row").nth(1).getByRole("checkbox").locator('xpath=ancestor::*[@data-slot="checkbox"][1]').click();
+	// The dialog asks only what applies. A version list that fails to load keeps the version choice offered.
+	await failOnce(page, /\/api\/v1\/endpoints\/[^/]+\/publications$/);
 	await page.getByRole("button", { name: /^Replay \d+ events?…/ }).click();
 	const dialog = page.getByRole("dialog", { name: /^Replay \d+ events?$/ });
-	await failOnce(page, /\/api\/v1\/endpoints\/[^/]+\/publications$/);
 	await dialog.getByText("Original version of each event", { exact: true }).click();
 	await dialog.getByText("Current version of each route", { exact: true }).click();
 	await dialog.getByText("Choose a specific version", { exact: true }).click();
 	await closeToasts(page);
 	await dialog.getByText("Original version of each event", { exact: true }).click();
-	await dialog.getByRole("switch", { name: /Pick targets again/ }).press("Space");
-	await dialog.getByRole("switch", { name: /Pick targets again/ }).press("Space");
+	// The demo destination has no routing rules, so there are no targets to pick again.
+	await expect(dialog.getByRole("switch", { name: /Pick targets again/ })).toHaveCount(0);
 	await failOnce(page, "**/api/v1/events/replay", "POST");
 	await dialog.getByRole("button", { name: /^Replay \d+ events?$/ }).click();
 	await page.getByRole("button", { name: "Try again", exact: true }).click();

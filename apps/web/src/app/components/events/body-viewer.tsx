@@ -119,7 +119,10 @@ type HeadersTableProps = {
 	className?: string;
 };
 
-/** Request or response headers as sorted name and value rows, each value copyable, credentials masked. */
+/**
+ * Request or response headers as sorted name and value rows, each value copyable, credentials masked. Name and value
+ * sit side by side only where the table itself is wide enough, so a narrow pane stacks them instead of squeezing values.
+ */
 export function HeadersTable({ headers, label, toolbar, className }: HeadersTableProps) {
 	const [revealed, setRevealed] = useState<Set<string>>(new Set());
 
@@ -138,17 +141,17 @@ export function HeadersTable({ headers, label, toolbar, className }: HeadersTabl
 		<div className={cn("flex min-w-0 flex-col gap-2", className)}>
 			{toolbar && <div className='flex min-w-0 flex-wrap items-center gap-2'>{toolbar}</div>}
 			{rows.length ? (
-				<dl aria-label={label} className='bg-surface-secondary divide-separator flex max-h-[28rem] min-w-0 flex-col divide-y overflow-auto rounded-xl font-mono text-xs'>
+				<dl aria-label={label} className='bg-surface-secondary divide-separator @container/headers flex max-h-[28rem] min-w-0 flex-col divide-y overflow-auto rounded-xl font-mono text-xs'>
 					{rows.map(([name, value]) => {
 						const masked = sensitiveHeaders.test(name) && !revealed.has(name);
 
 						return (
-							<div key={name} className='group grid min-w-0 grid-cols-1 gap-x-4 gap-y-0.5 px-3 py-2 sm:grid-cols-[minmax(8rem,14rem)_minmax(0,1fr)_auto] sm:items-center'>
+							<div key={name} className='group grid min-w-0 grid-cols-1 gap-x-4 gap-y-0.5 px-3 py-2 @min-[36rem]/headers:grid-cols-[minmax(6rem,12rem)_minmax(0,1fr)_auto] @min-[36rem]/headers:items-center'>
 								<dt className='text-muted min-w-0 truncate' title={name}>
 									{name}
 								</dt>
 								<dd className='min-w-0 break-all'>{masked ? "••••••••" : value}</dd>
-								<dd className='flex items-center gap-1 sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100'>
+								<dd className='flex items-center gap-1 @min-[36rem]/headers:opacity-0 @min-[36rem]/headers:group-focus-within:opacity-100 @min-[36rem]/headers:group-hover:opacity-100'>
 									{sensitiveHeaders.test(name) && (
 										<Button isIconOnly size='sm' variant='ghost' aria-label={masked ? `Show ${name}` : `Hide ${name}`} onPress={() => setRevealed((current) => new Set(masked ? [...current, name] : [...current].filter((item) => item !== name)))}>
 											{masked ? <IconEye size={16} aria-hidden='true' /> : <IconEyeOff size={16} aria-hidden='true' />}

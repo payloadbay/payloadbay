@@ -22,7 +22,7 @@ import { StatusChip } from "@components/ui/status-chip";
 import { useSingleKeyShortcut } from "@components/ui/use-shortcuts";
 import { BodyViewer, HeadersTable } from "@components/events/body-viewer";
 import { EventReplayDialog } from "@components/events/event-replay";
-import { attemptHint, attemptOutcome, attemptResult, attentionStage, curlCommand, decode, detailStatus, extensionFor, ingressSummary, latestRunAttempts, nextTryText, outgoingSummary, primaryExecutions, processingSummary, stageLabels, stages, type Attempt, type AttemptDetail, type EventDetailData, type EventPayload, type Publication, type Stage, type StageSummary } from "@components/events/event-model";
+import { attemptHint, attemptOutcome, attemptResult, attentionStage, curlCommand, decode, deliveryFailureOf, detailStatus, failureReasonHint, failureReasonLabel, isFailureCode, extensionFor, ingressSummary, latestRunAttempts, nextTryText, outgoingSummary, primaryExecutions, processingSummary, stageLabels, stages, type Attempt, type AttemptDetail, type EventDetailData, type EventPayload, type Publication, type Stage, type StageSummary } from "@components/events/event-model";
 
 type EventDetailProps = {
 	eventId: string;
@@ -436,6 +436,10 @@ function EventAlert({ detail, status, canResume, resuming, onResume, onOutgoing 
 
 	if (status === "delivery_failed" || status === "failed" || status === "partial") {
 		const latest = latestRunAttempts(detail)[0];
+		const reason = deliveryFailureOf(detail);
+
+		// Given up before anything was sent: say why instead of showing an attempt.
+		if (!latest && reason) return <ProblemAlert status='danger' title={failureReasonLabel(reason)} cause={failureReasonHint(reason, destination?.name)} action={openDestination} />;
 		const hint = latest ? attemptHint(latest, latest.target_name ?? destination?.name ?? "the target") : "";
 
 		return <ProblemAlert status='danger' title={latest ? `Delivery failed: ${attemptResult(latest)}${latest.target_name ? ` from ${latest.target_name}` : ""}` : "Delivery failed"} cause={[hint, "Fix the cause, then replay the event."].filter(Boolean).join(" ")} action={{ label: "View attempts", onPress: onOutgoing }} secondary={openDestination} />;
@@ -653,7 +657,14 @@ function ProcessingPanel({ detail, versionOf, activeId }: { detail: EventDetailD
 										...(execution ? [{ label: "Execution ID", value: <CopyableValue value={execution.id} label='Execution ID' tail={8} /> }] : []),
 									]}
 								/>
-								{selected.result?.reason && <p className='bg-surface-secondary rounded-xl p-3 font-mono text-xs break-words whitespace-pre-wrap'>{selected.result.reason}</p>}
+								{selected.result?.reason &&
+									(isFailureCode(selected.result.reason) ? (
+										<p className='bg-surface-secondary rounded-xl p-3 text-sm' title={selected.result.reason}>
+											{failureReasonLabel(selected.result.reason)}
+										</p>
+									) : (
+										<p className='bg-surface-secondary rounded-xl p-3 font-mono text-xs break-words whitespace-pre-wrap'>{selected.result.reason}</p>
+									))}
 							</section>
 						) : (
 							<p className='text-muted text-sm'>Waiting to run.</p>
@@ -848,7 +859,7 @@ function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }
 			)}
 
 			{ordered.length === 0 ? (
-				<p className='text-muted py-8 text-center text-sm'>Nothing has been sent yet.</p>
+				<p className='text-muted py-8 text-center text-sm'>{deliveryFailureOf(detail) ? `Nothing was sent. ${failureReasonLabel(deliveryFailureOf(detail)!)}.` : "Nothing has been sent yet."}</p>
 			) : (
 				<BentoGrid>
 					<BentoGrid.Item span={7}>

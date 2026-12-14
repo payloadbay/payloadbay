@@ -318,6 +318,7 @@ export default function InvitationPage({ params }: { params: Promise<{ token: st
 				lockedEmail={invitation.email}
 				returnTo={returnTo}
 				codeSentAt={codeSentAt}
+				onSignedIn={async () => setLoad(await loadInvitation(token))}
 				introLabel='Sign in to accept'
 				intro={
 					<>

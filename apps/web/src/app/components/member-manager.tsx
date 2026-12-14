@@ -277,13 +277,14 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 			return;
 		}
 
-		await refresh();
+		// Confirm at once; the list refreshes behind the toast, so a slow reload can't delay or swallow it.
 		notify.done(`${member.name} was removed from ${scopeName}`, {
 			undo: () =>
 				void applyRole(member.user_id, member.role_preset, member.permissions).catch((cause) => {
 					notify.failed("Couldn't restore the access", { description: message(cause, "Try again.") });
 				}),
 		});
+		void refresh();
 	}
 
 	function grantScopeName(grant: Invitation["grants"][number]) {

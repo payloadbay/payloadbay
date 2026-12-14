@@ -67,7 +67,7 @@ The page shows "Waiting for the Crane to connect…" and switches to "Crane conn
 
 ### 4. Send a test event
 
-The last step of **Connect a Crane** lists a route for each destination. Create one with **Create route** if there is none, then select **Send test event**. The result shows next to the button with a link to the event.
+The last step of **Connect a Crane** lists a route for each destination. Create one with **Create route** if there is none, then select **Send test event**. The result shows next to the button with a link to the event. If no Crane is connected yet, it says so instead of sending, so start the Crane first.
 
 You can also send one yourself to the route's receiving URL, shown on the route page:
 
@@ -135,7 +135,7 @@ The Crane exits with code 1 at start for a malformed configuration. Out of range
 Everything in the dashboard works with an API token that has `destinations.configure` and `payload.read` on the project:
 
 1. Create a destination: `POST /api/v1/projects/{projectId}/target-groups` with `{"name": "Stripe", "mode": "single"}`.
-2. Add a Crane target: `POST /api/v1/target-groups/{groupId}/targets` with `{"kind": "crane", "name": "Stripe handler", "position": 1, "deliveryUrl": "http://127.0.0.1:3000/webhooks"}`.
+2. Add a Crane target: `POST /api/v1/target-groups/{groupId}/targets` with `{"kind": "crane", "name": "Stripe handler", "position": 1, "deliveryUrl": "http://127.0.0.1:3000/webhooks"}`. Steps 1 and 2 can be one request: pass the target as `"target"` in the body of step 1, and the destination is only created together with it.
 3. Create a Crane token: `POST /api/v1/projects/{projectId}/crane-credentials` with `{"name": "My laptop", "targetIds": ["<target id>"]}`. The response carries the `token` once. Add `"move": true` to take targets from the Crane that serves them now.
 4. Create a route: `POST /api/v1/projects/{projectId}/endpoints` with `{"name": "Stripe", "slug": "stripe", "groupId": "<group id>"}`. `GET /api/v1/endpoints/{id}` returns its `ingressUrl`.
 5. Follow the connection with `GET /api/v1/crane-credentials/{credentialId}`: `state` is `never_connected`, `connected` or `disconnected`, and `lastSeenAt` is the last heartbeat.

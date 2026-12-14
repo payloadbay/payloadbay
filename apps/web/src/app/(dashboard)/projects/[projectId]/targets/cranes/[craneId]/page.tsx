@@ -16,7 +16,7 @@ import { RowMenu } from "@components/ui/row-menu";
 import { StatusChip } from "@components/ui/status-chip";
 import type { Destination } from "@components/destinations-shared";
 import { api, ApiFailure } from "@lib/api-client";
-import { craneDisplayName, type CraneCredential } from "@lib/crane";
+import { craneDisplayName, craneServesNote, type CraneCredential } from "@lib/crane";
 import { notify } from "@lib/feedback";
 import { pluralize } from "@lib/format";
 import { useApiResource } from "@lib/use-api-resource";
@@ -102,7 +102,7 @@ export default function CranePage({ params }: { params: Promise<{ projectId: str
 	function rotate() {
 		setConfirming({
 			title: `Replace the token of ${name}?`,
-			body: "The running Crane disconnects. Start it again with the new token, which is shown once.",
+			body: crane.state === "connected" ? "The running Crane disconnects. Start it again with the new token, which is shown once." : "The current token stops working. Start the Crane with the new token, which is shown once.",
 			label: "Replace token",
 			status: "warning",
 			run: async () => {
@@ -256,7 +256,7 @@ export default function CranePage({ params }: { params: Promise<{ projectId: str
 					onClose={() => setAdding(false)}
 					onAdded={(count) => {
 						setAdding(false);
-						notify.done(`${pluralize(count, "target")} added to ${name}`, { description: "The running Crane serves them from its next heartbeat." });
+						notify.done(`${pluralize(count, "target")} added to ${name}`, { description: craneServesNote(crane.state, count) });
 						void reload();
 					}}
 				/>

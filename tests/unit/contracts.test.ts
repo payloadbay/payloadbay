@@ -362,3 +362,11 @@ test("audit filters accept a typed scope and UTC windows and reject loose values
 	expect(auditQuery.safeParse({ from: "yesterday" }).success).toBe(false);
 	expect(auditQuery.safeParse({ facets: "yes" }).success).toBe(false);
 });
+
+test("a new destination may carry its first target, and an update may not", async () => {
+	const { targetGroupInput, targetGroupUpdateInput } = await import("../../packages/contracts/src/forwarding.ts");
+	expect(targetGroupInput.safeParse({ name: "Billing", target: { kind: "http", name: "Billing", deliveryUrl: "https://example.test/hook" } }).success).toBe(true);
+	expect(targetGroupInput.safeParse({ name: "Local", target: { kind: "crane", name: "Local", deliveryUrl: "http://127.0.0.1:3000/hook" } }).success).toBe(true);
+	expect(targetGroupInput.safeParse({ name: "Billing", target: { name: "Billing", deliveryUrl: "not a url" } }).success).toBe(false);
+	expect(targetGroupUpdateInput.safeParse({ target: { name: "Billing", deliveryUrl: "https://example.test/hook" } }).success).toBe(false);
+});

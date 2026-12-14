@@ -153,29 +153,35 @@ export default function ConnectCranePage({ params }: { params: Promise<{ project
 		try {
 			for (const row of saved) {
 				if (row.targetId) continue;
+				const target = {
+					kind: "crane",
+					name: row.name.trim(),
+					deliveryUrl: row.localUrl.trim(),
+					enabled: true,
+				};
+				const creating = !row.groupId && row.destination === "new";
 				try {
-					if (!row.groupId) {
-						if (row.destination === "new") {
-							const group = await api<Destination>("/projects/" + projectId + "/target-groups", { method: "POST", json: { name: row.name.trim(), mode: "single", maxWaitSeconds: 86400 } });
-							row.groupId = group.id;
-						} else row.groupId = row.destination;
+					if (creating) {
+						// One request creates the destination with its Crane target, so a refused target leaves nothing behind.
+						const group = await api<Destination>("/projects/" + projectId + "/target-groups", {
+							method: "POST",
+							json: {
+								name: row.name.trim(),
+								mode: "single",
+								maxWaitSeconds: 86400,
+								target: { ...target, position: 1 },
+							},
+						});
+						row.groupId = group.id;
+						row.targetId = group.targets[0]?.id;
+					} else {
+						row.groupId ??= row.destination;
+						const group = destinations.find((item) => item.id === row.groupId);
+						const position = Math.max(0, ...(group?.targets ?? []).map((item) => item.position)) + 1;
+						row.targetId = (await api<{ id: string }>("/target-groups/" + row.groupId + "/targets", { method: "POST", json: { ...target, position } })).id;
 					}
-
-					const group = destinations.find((item) => item.id === row.groupId);
-					const position = Math.max(0, ...(group?.targets ?? []).map((target) => target.position)) + 1;
-					const target = await api<{ id: string }>("/target-groups/" + row.groupId + "/targets", {
-						method: "POST",
-						json: {
-							kind: "crane",
-							name: row.name.trim(),
-							deliveryUrl: row.localUrl.trim(),
-							enabled: true,
-							position,
-						},
-					});
-					row.targetId = target.id;
 				} catch (cause) {
-					if (cause instanceof ApiFailure && cause.code === "name_conflict") row.errors = { name: row.groupId ? "This destination already has a target with this name." : "A destination with this name exists. Choose it under Destination." };
+					if (cause instanceof ApiFailure && cause.code === "name_conflict") row.errors = { name: creating ? "A destination with this name exists. Choose it under Destination." : "This destination already has a target with this name." };
 					else if (cause instanceof ApiFailure && cause.code === "invalid_target") row.errors = { localUrl: "This address isn't allowed for a local URL." };
 					else throw cause;
 					setRows(saved);

@@ -1,7 +1,7 @@
 import { applyIngressTemplate, chooseOption } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
 import { browserOrganization, createRoute, ensureBrowserInstallation } from "../helpers/browser-auth.ts";
-import { clearLoginCooldown, resetBrowserData } from "../helpers/browser-data.ts";
+import { resetBrowserData } from "../helpers/browser-data.ts";
 import type { Locator, Page } from "@playwright/test";
 
 test.beforeEach(resetBrowserData);
@@ -404,8 +404,15 @@ test("U116a the delivery alert opens a Needs attention list with the events it c
 		await pool.end();
 	}
 
+	// On a phone the alert's actions wrap onto their own row inside the alert, above the metric cards.
+	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto("/");
 	await expect(page.getByText("1 of 2 events failed in the last 24 hours.", { exact: true })).toBeVisible();
+	const alertActions = page.locator("[data-slot='problem-alert-actions']").first();
+	const alertBox = await alertActions.locator("..").boundingBox();
+	const actionsBox = await alertActions.boundingBox();
+	expect(alertBox && actionsBox && actionsBox.y + actionsBox.height <= alertBox.y + alertBox.height + 1, "the alert's actions stay inside the alert").toBe(true);
+	await page.setViewportSize({ width: 1280, height: 800 });
 	await page.getByRole("link", { name: "Review failed events", exact: true }).click();
 	await expect(page).toHaveURL(/\/events\?tab=attention&range=24h/);
 	await expect(page.getByRole("tab", { name: /Needs attention/ })).toHaveAttribute("aria-selected", "true");
@@ -1163,7 +1170,7 @@ test("account registers a passkey, signs in with it and removes it", async ({ pa
 });
 
 test("project invitations remain pending until the recipient signs in and accepts", async ({ page }) => {
-	const { ensureBrowserOwner, signInBrowser, commandHeaders } = await import("../helpers/browser-auth.ts");
+	const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
 	await ensureBrowserOwner(page);
 	const headers = commandHeaders();
 	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Invitation workspace", slug: "invitation-workspace" } })).json();
@@ -1193,12 +1200,23 @@ test("project invitations remain pending until the recipient signs in and accept
 	await page.goto(invitationUrl);
 	await expect(page.getByText("This invitation is for invited-reviewer@example.test", { exact: true })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Accept and open Invited project", exact: true })).toHaveCount(0);
+	const { selectVerificationMail } = await import("../helpers/mail-selection.ts");
+	const mailBefore = new Set<string>(((await (await page.request.get(process.env.PAB_TEST_MAIL_URL + "/api/v1/messages")).json()).messages as { ID: string }[]).map((message) => message.ID));
 	await page.getByRole("button", { name: "Switch to invited-reviewer@example.test", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Check your email", exact: true })).toBeVisible();
 	await expect(page.getByText("invited-reviewer@example.test", { exact: true })).toBeVisible();
-	await clearLoginCooldown();
-	await signInBrowser(page, "invited-reviewer@example.test");
-	await page.goto(invitationUrl);
+	// The emailed code signs in on the invitation page itself, which then offers to accept without another visit.
+	let codeMail = "";
+	await expect
+		.poll(async () => {
+			codeMail = selectVerificationMail((await (await page.request.get(process.env.PAB_TEST_MAIL_URL + "/api/v1/messages")).json()).messages, "invited-reviewer@example.test", mailBefore)?.ID ?? "";
+
+			return codeMail;
+		})
+		.not.toBe("");
+	const otp = (await (await page.request.get(process.env.PAB_TEST_MAIL_URL + "/api/v1/message/" + codeMail)).json()).Text.match(/\b\d{6}\b/)?.[0];
+	expect(otp).toBeTruthy();
+	await page.getByLabel("Sign-in code").fill(otp!);
 	await page.getByRole("button", { name: "Accept and open Invited project", exact: true }).click();
 	await expect(page).toHaveURL(new RegExp("/projects/" + project.id + "$"));
 	const invited = await (await page.request.get("/api/v1/me")).json();
@@ -2757,6 +2775,47 @@ test("cancelling a pending project invitation removes its grant without adding a
 	await page.reload();
 	await expect(page.getByRole("grid", { name: "Pending invitations", exact: true })).toHaveCount(0);
 	await expect(page.getByRole("main")).not.toContainText("cancelled-reviewer@example.test");
+});
+
+test("removing a member confirms with a toast that offers Undo", async ({ page }) => {
+	const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	const headers = commandHeaders();
+	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
+	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Member removal", slug: "member-removal" } })).json();
+	const { database } = await import("../../packages/domain/src/db.ts");
+	const pool = database(process.env.DATABASE_URL!);
+	try {
+		await pool.query('INSERT INTO auth."user"(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$2,$3,true,clock_timestamp(),clock_timestamp()) ON CONFLICT DO NOTHING', ["removal-reviewer", "Removal reviewer", "removal-reviewer@example.test"]);
+		await pool.query("INSERT INTO payloadbay.admission(installation_id,user_id,active) SELECT installation_id,$1,true FROM payloadbay.admission LIMIT 1 ON CONFLICT DO NOTHING", ["removal-reviewer"]);
+	} finally {
+		await pool.end();
+	}
+
+	expect(
+		(
+			await page.request.put("/api/v1/members", {
+				headers,
+				data: {
+					scope: { type: "project", id: project.id },
+					userId: "removal-reviewer",
+					role: "custom",
+					permissions: ["metadata.read"],
+				},
+			})
+		).status(),
+	).toBe(200);
+	await page.goto("/projects/" + project.id + "/members");
+	await rowAction(page, "Actions for Removal reviewer", "Remove from Member removal");
+	const removed = page.waitForResponse((response) => response.request().method() === "DELETE" && response.url().endsWith("/api/v1/members"));
+	await page.getByRole("alertdialog", { name: "Remove Removal reviewer from Member removal?" }).getByRole("button", { name: "Remove", exact: true }).click();
+	expect((await removed).status()).toBe(200);
+	const toast = page
+		.getByRole("region", { name: /notifications?\.$/ })
+		.getByRole("alertdialog")
+		.filter({ hasText: "Removal reviewer was removed from Member removal" });
+	await expect(toast).toBeVisible();
+	await expect(toast.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
 });
 
 /** The workspace and three projects the number-shortcut tests pick between. */

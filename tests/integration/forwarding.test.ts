@@ -234,7 +234,7 @@ test("F04 with no healthy target the event waits without spending attempts and i
 });
 
 test("F05 an undelivered event fails visibly after the time limit", async () => {
-	await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+	await forwardingFixture(async ({ pool, db, config, groupId, endpoint, scope }) => {
 		await updateTargetGroup(pool, owner, { id: groupId, maxWaitSeconds: 60 });
 		await receive(pool, endpoint.ingressKey, Buffer.from("old"));
 		// Events are immutable by trigger; age this one in the disposable test database only.
@@ -245,6 +245,14 @@ test("F05 an undelivered event fails visibly after the time limit", async () => 
 		assert.equal(execution.state, "failed_terminal");
 		assert.equal(execution.final_result.reason, "delivery_time_limit");
 		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.event")).rows[0].n, 1, "the event is kept, not dropped");
+		// The list and the detail report it as given up in delivery, with the reason, not as a failed script.
+		const { eventDetails, listEvents } = await import("../../packages/domain/src/events.ts");
+		const listed = (await listEvents(pool, owner, { projectId: scope.project, withCounts: true })) as { items: { id: string; status: string; deliveryFailure: string | null }[]; counts?: { attention: number } };
+		assert.equal(listed.items[0]!.status, "delivery_failed");
+		assert.equal(listed.items[0]!.deliveryFailure, "delivery_time_limit");
+		assert.equal(listed.counts?.attention, 1);
+		const detail = await eventDetails(pool, owner, listed.items[0]!.id);
+		assert.equal((detail.executions[0] as { delivery_failure: string | null }).delivery_failure, "delivery_time_limit");
 	});
 });
 
@@ -471,6 +479,49 @@ test("F10 group and target management validates input, hides header values and p
 		await assert.rejects(getTargetGroup(pool, owner, "00000000-0000-4000-8000-000000000000"), { code: "not_found" });
 		await assert.rejects(createTargetGroup(pool, owner, { projectId: scope.project, name: "app-instances" }), { code: "name_conflict" });
 		await assert.rejects(updateTargetGroup(pool, owner, { id: groupId, name: " " }), { code: "invalid_input" });
+	});
+});
+
+test("F13 a group created with its first target stores both or neither", async () => {
+	await forwardingFixture(async ({ pool, db, scope }) => {
+		const groupCount = async (name: string) => (await db.query("SELECT count(*)::int AS n FROM payloadbay.target_group WHERE project_id=$1 AND name=$2", [scope.project, name])).rows[0].n as number;
+
+		const created = await createTargetGroup(
+			pool,
+			owner,
+			{
+				projectId: scope.project,
+				name: "Billing",
+				target: {
+					kind: "http",
+					name: "Billing",
+					deliveryUrl: "https://example.test/hook",
+					deliveryHeaders: { authorization: "Bearer very-secret" },
+				},
+			},
+			key,
+		);
+		assert.equal(created.targets.length, 1);
+		assert.equal(created.targets[0]!.name, "Billing");
+		assert.equal(created.targets[0]!.position, 1);
+		assert.equal(created.targets[0]!.hasDeliveryHeaders, true);
+		assert.deepEqual(
+			(await getTargetGroup(pool, owner, created.id)).targets.map((target) => target.id),
+			[created.targets[0]!.id],
+		);
+
+		const crane = await createTargetGroup(pool, owner, { projectId: scope.project, name: "Local app", target: { kind: "crane", name: "Local app", deliveryUrl: "http://127.0.0.1:3000/webhooks" } }, key);
+		assert.equal(crane.targets[0]!.kind, "crane");
+
+		// A target refused by validation creates no group.
+		await assert.rejects(createTargetGroup(pool, owner, { projectId: scope.project, name: "Refused URL", target: { name: "x", deliveryUrl: "ftp://example.test/hook" } }, key), { code: "invalid_target" });
+		assert.equal(await groupCount("Refused URL"), 0);
+
+		// A target the database refuses after the group was inserted rolls the group back too.
+		await db.query("ALTER TABLE payloadbay.target ADD CONSTRAINT fixture_refuse CHECK (name<>'refused')");
+		await assert.rejects(createTargetGroup(pool, owner, { projectId: scope.project, name: "Rolled back", target: { name: "refused", deliveryUrl: "https://example.test/hook" } }, key));
+		assert.equal(await groupCount("Rolled back"), 0);
+		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.audit WHERE operation='target_group.created' AND resource_id NOT IN (SELECT id::text FROM payloadbay.target_group)")).rows[0].n, 0, "no audit entry for a group that doesn't exist");
 	});
 });
 

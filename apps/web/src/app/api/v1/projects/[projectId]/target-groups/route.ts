@@ -13,5 +13,5 @@ export async function GET(request: Request, { params }: { params: Promise<{ proj
 }
 
 export async function POST(request: Request, { params }: { params: Promise<{ projectId: string }> }) {
-	return protectedRoute(request, async ({ pool }, actor) => createTargetGroup(pool, actor, { projectId: uuid((await params).projectId), ...(await readJson(request, targetGroupInput)) }));
+	return protectedRoute(request, async ({ pool, config }, actor) => createTargetGroup(pool, actor, { projectId: uuid((await params).projectId), ...(await readJson(request, targetGroupInput)) }, config.encryptionKey));
 }

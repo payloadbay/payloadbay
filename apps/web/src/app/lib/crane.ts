@@ -33,6 +33,18 @@ export type CraneCredential = {
 	}[];
 };
 
+/**
+ * When the targets just added to a Crane receive events, by its real connection state: a Crane that never connected
+ * or is disconnected serves nothing yet.
+ */
+export function craneServesNote(state: CraneCredential["state"], count = 1) {
+	const subject = count === 1 ? "It receives" : "They receive";
+	if (state === "connected") return `${subject} events from the Crane's next heartbeat.`;
+	if (state === "disconnected") return `${subject} events once the Crane reconnects.`;
+
+	return `${subject} events once the Crane connects.`;
+}
+
 /** The name to show for a Crane. Older credentials have none; they are named after their only target. */
 export function craneDisplayName(credential: Pick<CraneCredential, "name" | "targets">) {
 	if (credential.name) return credential.name;

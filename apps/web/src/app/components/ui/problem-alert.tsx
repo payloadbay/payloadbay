@@ -41,7 +41,8 @@ export function ProblemAlert({ title, cause, action, secondary, status = "danger
 	return (
 		<Alert status={status} className={cn("relative min-w-0 flex-wrap gap-x-4 gap-y-2 sm:flex-nowrap sm:items-center", onDismiss && "max-sm:pe-12")}>
 			<Alert.Indicator className='shrink-0' />
-			<Alert.Content className='min-w-0 flex-1 basis-0 wrap-break-word'>
+			{/* h-auto: HeroUI's full-height content would size the alert before the actions wrap below on phones, so they spilled out of it. */}
+			<Alert.Content className='h-auto min-w-0 flex-1 basis-0 wrap-break-word'>
 				<Alert.Title>{title}</Alert.Title>
 				{cause && <Alert.Description>{cause}</Alert.Description>}
 			</Alert.Content>

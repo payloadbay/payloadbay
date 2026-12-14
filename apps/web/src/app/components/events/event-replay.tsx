@@ -204,6 +204,32 @@ export function EventReplayDialog({ detail, publications, isOpen, onOpenChange, 
 	);
 }
 
+/** What a replay of these routes can choose: a script version only where a route has more than one, targets only where its destination has routing rules. */
+export type ReplayChoices = { versions: boolean; rules: boolean };
+
+type RouteFacts = { forwardGroupId: string | null };
+
+type GroupFacts = { routingRules?: unknown[]; defaultAction?: unknown };
+
+/** Reads the choices for the selected routes. A route that can't be read (or "Older events" of unknown routes) keeps both choices. */
+export async function replayChoices(routeIds: string[]): Promise<ReplayChoices> {
+	if (!routeIds.length || routeIds.includes("unknown")) return { versions: true, rules: true };
+
+	const facts = await Promise.all(
+		routeIds.map(async (id) => {
+			const [publications, route] = await Promise.all([api<unknown[]>("/endpoints/" + id + "/publications").catch(() => null), api<RouteFacts>("/endpoints/" + id).catch(() => null)]);
+			const group = route?.forwardGroupId ? await api<GroupFacts>("/target-groups/" + route.forwardGroupId).catch(() => null) : null;
+
+			return {
+				versions: publications === null || publications.length > 1,
+				rules: !route || (route.forwardGroupId !== null && (!group || Boolean(group.routingRules?.length) || Boolean(group.defaultAction))),
+			};
+		}),
+	);
+
+	return { versions: facts.some((fact) => fact.versions), rules: facts.some((fact) => fact.rules) };
+}
+
 type BulkReplayDialogProps = {
 	eventIds: string[];
 	/** Route names of the selected events, for the summary line. */
@@ -225,6 +251,21 @@ export function BulkReplayDialog({ eventIds, routes, isOpen, onOpenChange, onRep
 
 	const routeIds = [...new Set(routes.map((route) => route.id))];
 	const singleRoute = routeIds.length === 1 ? routeIds[0] : "";
+	const routeKey = [...routeIds].sort().join(",");
+
+	// Only what applies to these routes is asked: no version choice without a second version, no targets without rules.
+	const [choices, setChoices] = useState<ReplayChoices | null>(null);
+
+	useEffect(() => {
+		if (!isOpen) return;
+		let active = true;
+
+		void replayChoices(routeKey ? routeKey.split(",") : []).then((next) => active && setChoices(next));
+
+		return () => {
+			active = false;
+		};
+	}, [isOpen, routeKey]);
 
 	const counts = routeIds.map((id) => {
 		const name = routes.find((route) => route.id === id)?.name ?? "Route";
@@ -282,10 +323,10 @@ export function BulkReplayDialog({ eventIds, routes, isOpen, onOpenChange, onRep
 							{counts.length > 0 && <p className='text-muted truncate text-sm'>{counts.join(" · ")}</p>}
 						</Modal.Header>
 						<Modal.Body className='flex min-h-0 flex-col gap-4 overflow-y-auto'>
-							<SideEffectWarning>Each event is processed and sent to its target again. Receivers that aren&apos;t idempotent may act twice.</SideEffectWarning>
-							<OptionCards label='Script version' options={options} value={policy} onChange={changed((value: string) => setPolicy(value as typeof policy))} columns={1} />
-							{singleRoute && policy === "selected" && <PublicationPicker endpointId={singleRoute} value={version} onChange={changed(setVersion)} label='Bulk replay script version' disabled={busy} />}
-							<TargetsSwitch value={reevaluate} onChange={changed(setReevaluate)} isDisabled={busy} description={reevaluate ? "On: the current routing rules pick each event's targets" : "Off: each event goes to the targets it used before"} />
+							<SideEffectWarning>{choices?.versions === false ? "Each event is sent to its target again. Receivers that aren't idempotent may act twice." : "Each event is processed and sent to its target again. Receivers that aren't idempotent may act twice."}</SideEffectWarning>
+							{choices?.versions && <OptionCards label='Script version' options={options} value={policy} onChange={changed((value: string) => setPolicy(value as typeof policy))} columns={1} />}
+							{choices?.versions && singleRoute && policy === "selected" && <PublicationPicker endpointId={singleRoute} value={version} onChange={changed(setVersion)} label='Bulk replay script version' disabled={busy} />}
+							{choices?.rules && <TargetsSwitch value={reevaluate} onChange={changed(setReevaluate)} isDisabled={busy} description={reevaluate ? "On: the current routing rules pick each event's targets" : "Off: each event goes to the targets it used before"} />}
 						</Modal.Body>
 						<Modal.Footer className='flex-wrap items-center'>
 							<span className='text-muted mr-auto text-xs'>Events that arrive now aren&apos;t added</span>
