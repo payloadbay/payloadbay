@@ -134,7 +134,7 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 							<p className='text-muted min-w-0 flex-[1_1_16rem] text-sm'>
 								{route.forwardGroupId && stage === "ingress" ? (
 									<>
-										Leave it empty to accept every request and deliver it to {groupName}. Call <code className='font-mono text-xs'>ctx.setTarget(&quot;name&quot;)</code> to choose the target yourself.
+										Leave it empty to accept every request and deliver it to {groupName}. To send events to different targets by header or body field, add a routing rule to {groupName}. Use <code className='font-mono text-xs'>ctx.setTarget(&quot;name&quot;)</code> only when the choice needs code.
 									</>
 								) : route.forwardGroupId ? (
 									<>

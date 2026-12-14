@@ -535,7 +535,7 @@ function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: 
 								})}
 							</ol>
 						)}
-						{targets.some((target) => target.kind === "crane") && <p className='text-muted mt-auto text-xs'>Crane targets receive events only while the Crane app is connected.</p>}
+						{targets.some((target) => target.kind === "crane") && <p className='text-muted mt-auto text-xs'>Crane targets receive events only while their Crane is connected.</p>}
 					</>
 				) : (
 					<>

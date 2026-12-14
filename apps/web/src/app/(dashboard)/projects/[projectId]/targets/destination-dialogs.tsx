@@ -1,14 +1,11 @@
 "use client";
 
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Alert, Button, Checkbox, CheckboxGroup, Description, Disclosure, FieldError, Form, Label, ListBox, Modal, Select, Spinner, TextField } from "@heroui/react";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { Button, Checkbox, CheckboxGroup, Description, Disclosure, FieldError, Form, Label, ListBox, Modal, Select, TextField } from "@heroui/react";
 import { PlainInput, PlainTextArea } from "@components/ui/plain-input";
-import { IconArrowDown, IconArrowUp, IconCircleCheck, IconPlugConnected, IconPlus, IconWorld, IconX } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowUp, IconPlugConnected, IconPlus, IconWorld, IconX } from "@tabler/icons-react";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { OptionCards } from "@components/ui/option-cards";
-import { SecretRevealDialog } from "@components/ui/secret-reveal-dialog";
-import { StatusChip } from "@components/ui/status-chip";
-import { CodeBlock } from "@components/ui/content";
 import { DurationField, durationError } from "@components/duration-field";
 import { strategyLabels, type Destination, type Strategy, type Target } from "@components/destinations-shared";
 import { api, ApiFailure } from "@lib/api-client";
@@ -16,8 +13,9 @@ import { durationUnits, formatDuration } from "@lib/duration";
 import { notify } from "@lib/feedback";
 import { parseHeaderLines } from "@lib/header-lines";
 import { describeAction, describeCondition, lowerFirst, type RoutingAction, type RoutingCondition, type RoutingRule } from "@lib/routing";
-
-export const craneGuideUrl = "https://github.com/payloadbay/payloadbay/blob/master/docs/crane/forwarding-target.md";
+import { craneDisplayName, type CraneCredential } from "@lib/crane";
+import { pluralize } from "@lib/format";
+import { resolveStatus } from "@lib/status";
 
 export function failureMessage(cause: unknown, fallback: string) {
 	return cause instanceof Error ? cause.message : fallback;
@@ -155,12 +153,16 @@ export function DestinationDialog({ projectId, destination, onClose, onSaved }: 
 // Target create and edit
 
 type TargetDialogProps = {
+	projectId: string;
 	destination: Destination;
 	target?: Target;
 	/** The kind to start with for a new target, such as the one chosen on the project overview. */
 	initialKind?: Target["kind"];
+	/** The project's Cranes, so a new Crane target can join a running one instead of getting its own token. */
+	cranes?: CraneCredential[];
 	onClose: () => void;
-	onSaved: (saved: Target, token?: string) => void;
+	/** `crane` is set when a new Crane target was connected; it has a token only for a new Crane. */
+	onSaved: (saved: Target, crane?: CraneConnected) => void;
 };
 
 /** Priority choices as ranks: "1 · first", "3 · after Preview PR 615". */
@@ -171,7 +173,7 @@ function priorityOptions(others: Target[]) {
 	}));
 }
 
-export function TargetDialog({ destination, target, initialKind, onClose, onSaved }: TargetDialogProps) {
+export function TargetDialog({ projectId, destination, target, initialKind, cranes = [], onClose, onSaved }: TargetDialogProps) {
 	const others = destination.targets.filter((item) => item.id !== target?.id);
 	const currentRank = target ? destination.targets.findIndex((item) => item.id === target.id) + 1 : others.length + 1;
 
@@ -194,15 +196,23 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 		deliveryHeaders?: string;
 		healthHeaders?: string;
 	}>({});
+	const [craneId, setCraneId] = useState(() => defaultCrane(cranes));
+	const [craneName, setCraneName] = useState("My laptop");
+	const [craneNameError, setCraneNameError] = useState("");
 	const [submitted, setSubmitted] = useState(false);
 	const [busy, setBusy] = useState(false);
 
 	const http = kind === "http";
+	// A Crane target names its local URL. Only an older target saved without one may stay without it.
+	const localUrlRequired = !target || Boolean(target.deliveryUrl);
+	const joinsCrane = !target && !http && craneId !== "new";
 
 	function validate() {
 		const next: typeof errors = {};
 		if (!name.trim()) next.name = "Enter a name.";
-		if (!http && deliveryUrl && !isHttpUrl(deliveryUrl)) next.deliveryUrl = "Enter a URL that starts with http:// or https://.";
+		if (!http && (deliveryUrl || localUrlRequired) && !isHttpUrl(deliveryUrl)) next.deliveryUrl = deliveryUrl ? "Enter a URL that starts with http:// or https://." : "Enter the local URL of your app.";
+		const craneNameMissing = !target && !http && craneId === "new" && !craneName.trim();
+		setCraneNameError(craneNameMissing ? "Enter a name." : "");
 
 		if (http) {
 			if (!isHttpUrl(deliveryUrl)) next.deliveryUrl = "Enter a URL that starts with http:// or https://.";
@@ -216,7 +226,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 		setErrors(next);
 		const durations = http ? [durationError(checkEvery, 2, 3600), durationError(healthTimeout, 1, 30), durationError(deliveryTimeout, 1, 60)] : [];
 
-		return Object.keys(next).length === 0 && durations.every((error) => !error);
+		return Object.keys(next).length === 0 && !craneNameMissing && durations.every((error) => !error);
 	}
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
@@ -252,16 +262,17 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 				await applyOrder(ordered);
 			}
 
-			let token: string | undefined;
+			let crane: CraneConnected | undefined;
 			if (!target && kind === "crane") {
 				try {
-					token = (await api<{ token: string }>("/targets/" + saved.id + "/crane", { method: "POST" })).token;
-				} catch {
-					// The connection steps open without a token and offer to create one.
+					crane = await connectTarget(projectId, saved, craneId, craneName);
+				} catch (cause) {
+					// The target is saved; its row offers Connect to try again.
+					notify.failed("Couldn't connect " + saved.name + " to a Crane", { description: craneFailure(cause) });
 				}
 			}
 
-			onSaved(saved, token);
+			onSaved(saved, crane);
 		} catch (cause) {
 			if (cause instanceof ApiFailure && cause.code === "name_conflict") setErrors({ name: "A target with this name already exists in this destination." });
 			else if (cause instanceof ApiFailure && cause.code === "crane_url_required") setErrors({ deliveryUrl: "This target shares its Crane with other targets, so it needs a local URL." });
@@ -290,7 +301,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 								{
 									id: "crane",
 									title: "Crane",
-									description: "An app on your machine, through the Crane CLI",
+									description: "An app on your machine or private network, through a Crane",
 									icon: <IconPlugConnected />,
 								},
 							]}
@@ -307,7 +318,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 						maxLength={100}
 					>
 						<Label>Name</Label>
-						<PlainInput variant='secondary' placeholder={http ? "Staging" : "Office laptop"} />
+						<PlainInput variant='secondary' placeholder={http ? "Staging" : "Stripe handler"} />
 						<FieldError>{errors.name}</FieldError>
 					</TextField>
 					{!http && (
@@ -320,10 +331,23 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 							}}
 							maxLength={2048}
 						>
-							<Label>Local URL</Label>
-							<PlainInput variant='secondary' placeholder='http://localhost:3000/webhooks' />
-							{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>Where the Crane sends events, as seen from the machine it runs on. Leave it empty to use PAYLOADBAY_CRANE_TARGET on that machine.</Description>}
+							<Label>{localUrlRequired ? "Local URL" : "Local URL (optional)"}</Label>
+							<PlainInput variant='secondary' mono inputMode='url' placeholder='http://localhost:3000/webhooks' />
+							{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>The address of your app, as the machine the Crane runs on sees it.</Description>}
 						</TextField>
+					)}
+					{!http && !target && (
+						<CraneChoice
+							cranes={cranes}
+							value={craneId}
+							onChange={setCraneId}
+							name={craneName}
+							onNameChange={(next) => {
+								setCraneName(next);
+								setCraneNameError("");
+							}}
+							nameError={craneNameError}
+						/>
 					)}
 					{http && (
 						<>
@@ -393,7 +417,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 					)}
 				</Form>
 			</Modal.Body>
-			<DialogFooter form='target-form' busy={busy} submitLabel={target ? "Save target" : kind === "crane" ? "Add and get token" : "Add target"} onCancel={onClose} />
+			<DialogFooter form='target-form' busy={busy} submitLabel={target ? "Save target" : kind === "crane" && !joinsCrane ? "Add and get token" : "Add target"} onCancel={onClose} />
 		</FormModal>
 	);
 }
@@ -433,321 +457,136 @@ function HeaderField({ label, saved, value, error, onChange, clear, onClear }: H
 
 // Crane connection
 
-/**
- * Start commands. A target with a local URL tells the Crane where to send; only a target without one needs the
- * Crane's own `PAYLOADBAY_CRANE_TARGET`.
- */
-function CraneCommands({ token, localUrlSet = false }: { token?: string; localUrlSet?: boolean }) {
-	const [origin, setOrigin] = useState("https://payloadbay.example");
-
-	useEffect(() => {
-		// eslint-disable-next-line react-hooks/set-state-in-effect -- the address is only known in the browser
-		setOrigin(window.location.origin);
-	}, []);
-
-	const routes = localUrlSet ? [] : ["# point it at your local app", "export PAYLOADBAY_CRANE_TARGET=http://localhost:3000/webhooks"];
-	const code = [...routes, "export PAYLOADBAY_URL=" + origin, "export PAYLOADBAY_CRANE_TOKEN=" + (token ? "<token above>" : "<your Crane token>"), "crane"].join("\n");
-
-	return (
-		<div className='flex min-w-0 flex-col gap-2'>
-			<p className='text-sm font-medium'>Start the Crane</p>
-			<CodeBlock code={code} language='shellscript' />
-			<a className='text-accent w-fit text-sm underline' href={craneGuideUrl} target='_blank' rel='noreferrer'>
-				Crane setup guide
-			</a>
-		</div>
-	);
+/** The Crane to use: the default is the project's running Crane, so a new target needs no new token. */
+function defaultCrane(cranes: CraneCredential[]) {
+	return (cranes.find((crane) => crane.state === "connected") ?? cranes[0])?.id ?? "new";
 }
 
-/** Polls the destination until the Crane target connects, then reports it once. */
-function CraneWaiting({ target }: { target: Target }) {
-	const [connected, setConnected] = useState(target.crane?.state === "connected");
-
-	useEffect(() => {
-		if (connected) return;
-
-		let active = true;
-		const timer = window.setInterval(async () => {
-			try {
-				const destination = await api<Destination>("/target-groups/" + target.groupId);
-				const current = destination.targets.find((item) => item.id === target.id);
-				if (active && current?.crane?.state === "connected") {
-					setConnected(true);
-					notify.done("Crane connected", { description: `${target.name} is healthy.` });
-				}
-			} catch {
-				// Keep waiting; the next poll tries again.
-			}
-		}, 3000);
-
-		return () => {
-			active = false;
-			window.clearInterval(timer);
-		};
-	}, [connected, target.groupId, target.id, target.name]);
-
-	return (
-		<Alert status={connected ? "success" : "accent"} role='status'>
-			<Alert.Indicator>{connected ? <IconCircleCheck size={18} aria-hidden='true' /> : <Spinner size='sm' color='current' />}</Alert.Indicator>
-			<Alert.Content>
-				<Alert.Description>{connected ? "Crane connected." : "Waiting for the Crane to connect…"}</Alert.Description>
-			</Alert.Content>
-		</Alert>
-	);
-}
-
-type CraneTokenDialogProps = {
-	target: Target;
-	token: string;
-	onClose: () => void;
+type CraneChoiceProps = {
+	cranes: CraneCredential[];
+	value: string;
+	onChange: (next: string) => void;
+	name: string;
+	onNameChange: (next: string) => void;
+	nameError?: string;
+	isDisabled?: boolean;
 };
 
-/** A new Crane token, shown once, with the start commands and a live wait for the first connection. */
-export function CraneTokenDialog({ target, token, onClose }: CraneTokenDialogProps) {
+/** Pick one of the project's Cranes or start a new one. Only a new Crane gets a token. */
+function CraneChoice({ cranes, value, onChange, name, onNameChange, nameError, isDisabled }: CraneChoiceProps) {
 	return (
-		<SecretRevealDialog isOpen title={`Connect ${target.name}`} label='Crane token' secret={token} onClose={onClose}>
-			<CraneCommands token={token} localUrlSet={Boolean(target.deliveryUrl)} />
-			<CraneWaiting target={target} />
-		</SecretRevealDialog>
+		<>
+			{cranes.length > 0 && (
+				<Select fullWidth variant='secondary' value={value} onChange={(key) => onChange(String(key ?? "new"))} isDisabled={isDisabled}>
+					<Label>Crane</Label>
+					<Select.Trigger>
+						<Select.Value />
+						<Select.Indicator />
+					</Select.Trigger>
+					<Select.Popover>
+						<ListBox>
+							{cranes.map((crane) => (
+								<ListBox.Item key={crane.id} id={crane.id} textValue={craneDisplayName(crane)}>
+									<span className='flex min-w-0 flex-col'>
+										<span className='truncate'>{craneDisplayName(crane)}</span>
+										<span className='text-muted truncate text-xs'>
+											{resolveStatus("crane", crane.state).label} · serves {pluralize(crane.targets.length, "target")}
+										</span>
+									</span>
+									<ListBox.ItemIndicator />
+								</ListBox.Item>
+							))}
+							<ListBox.Item id='new' textValue='New Crane'>
+								New Crane
+								<ListBox.ItemIndicator />
+							</ListBox.Item>
+						</ListBox>
+					</Select.Popover>
+					<Description>{value === "new" ? "Gets its own token, for a Crane on another machine." : "Served by this running Crane. No new token."}</Description>
+				</Select>
+			)}
+			{value === "new" && (
+				<TextField value={name} isInvalid={Boolean(nameError)} onChange={onNameChange} maxLength={100} isDisabled={isDisabled}>
+					<Label>Crane name</Label>
+					<PlainInput variant='secondary' placeholder='My laptop' />
+					{nameError ? <FieldError>{nameError}</FieldError> : <Description>Where the Crane runs. One Crane can deliver to several apps there.</Description>}
+				</TextField>
+			)}
+		</>
 	);
+}
+
+/** The outcome of connecting a target to a Crane: a new Crane comes with its token, an existing one without. */
+export type CraneConnected = { credential: CraneCredential; token?: string };
+
+/** Connect a saved Crane target to a Crane: add it to a running one, or create a new Crane and its token. */
+async function connectTarget(projectId: string, target: Target, craneId: string, craneName: string): Promise<CraneConnected> {
+	if (craneId === "new") {
+		const created = await api<CraneCredential & { token: string }>("/projects/" + projectId + "/crane-credentials", { method: "POST", json: { targetIds: [target.id], name: craneName.trim(), move: true } });
+
+		return { credential: created, token: created.token };
+	}
+
+	return { credential: await api<CraneCredential>("/crane-credentials/" + craneId + "/targets", { method: "POST", json: { targetIds: [target.id], move: true } }) };
+}
+
+function craneFailure(cause: unknown) {
+	if (cause instanceof ApiFailure && cause.code === "crane_url_required") return "This Crane serves several targets, so the target needs a local URL. Edit the target and add one.";
+
+	return failureMessage(cause, "Try again.");
 }
 
 type CraneDialogProps = {
-	target: Target;
-	/** Other targets served by the same Crane token. */
-	sharedWith?: Target[];
-	onClose: () => void;
-	onToken: (token: string) => void;
-	onRevoke: () => void;
-};
-
-/** Connection steps for an existing Crane target: its state, the commands and a new token. */
-export function CraneDialog({ target, sharedWith = [], onClose, onToken, onRevoke }: CraneDialogProps) {
-	const [busy, setBusy] = useState(false);
-
-	const hasCredential = Boolean(target.crane?.hasCredential);
-
-	async function generate() {
-		setBusy(true);
-		try {
-			onToken((await api<{ token: string }>("/targets/" + target.id + "/crane", { method: "POST" })).token);
-		} catch (cause) {
-			notify.failed("Couldn't create the token", { description: failureMessage(cause, "Try again."), retry: () => void generate() });
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	return (
-		<FormModal title={"Crane for " + target.name} onClose={onClose} busy={busy}>
-			<Modal.Body className='flex flex-col gap-4'>
-				<div className='flex flex-wrap items-center gap-2 text-sm'>
-					<span className='text-muted'>Status</span>
-					{hasCredential ? <StatusChip domain='crane' status={target.crane?.state} dot /> : <span>No token yet</span>}
-				</div>
-				{target.deliveryUrl && (
-					<div className='flex flex-wrap items-center gap-2 text-sm'>
-						<span className='text-muted'>Local URL</span>
-						<code className='wrap-anywhere'>{target.deliveryUrl}</code>
-					</div>
-				)}
-				<p className='text-muted text-sm'>{sharedWith.length ? `This target shares its Crane with ${sharedWith.map((item) => item.name).join(", ")}. A new token here gives it a Crane of its own; the others keep theirs.` : hasCredential ? "A new token disconnects the Crane that uses the current one." : "Create a token to connect a Crane to this target."}</p>
-				<CraneCommands localUrlSet={Boolean(target.deliveryUrl)} />
-				{hasCredential && (
-					<div>
-						<Button variant='danger-soft' size='sm' onPress={onRevoke}>
-							{sharedWith.length ? "Disconnect this target" : "Revoke token"}
-						</Button>
-					</div>
-				)}
-			</Modal.Body>
-			<DialogFooter submitLabel={hasCredential ? "Create new token" : "Create token"} onSubmit={() => void generate()} busy={busy} onCancel={onClose} cancelLabel='Close' />
-		</FormModal>
-	);
-}
-
-// One Crane for several targets
-
-type CraneCredential = { id: string; createdAt: string; targets: { id: string; name: string; deliveryUrl: string | null }[] };
-
-type SharedCraneDialogProps = {
 	projectId: string;
-	/** Every Crane target of the project. */
-	targets: Target[];
+	target: Target;
+	cranes: CraneCredential[];
 	onClose: () => void;
-	onChanged: () => void;
+	onConnected: (result: CraneConnected) => void;
 };
 
-/**
- * Tokens that serve several Crane targets from one Crane: create one, add or remove targets without a new token,
- * or revoke it. Each target needs a local URL, which tells the Crane where to send its events.
- */
-export function SharedCraneDialog({ projectId, targets, onClose, onChanged }: SharedCraneDialogProps) {
-	const [credentials, setCredentials] = useState<CraneCredential[] | null>(null);
-	const [chosen, setChosen] = useState<string[]>([]);
-	const [adding, setAdding] = useState<{ credentialId: string; ids: string[] } | null>(null);
-	const [revoking, setRevoking] = useState<string | null>(null);
+/** Connect a Crane target that no Crane serves yet: add it to a running Crane, or start a new one. */
+export function CraneDialog({ projectId, target, cranes, onClose, onConnected }: CraneDialogProps) {
+	const [craneId, setCraneId] = useState(() => defaultCrane(cranes));
+	const [craneName, setCraneName] = useState("My laptop");
+	const [nameError, setNameError] = useState("");
 	const [busy, setBusy] = useState(false);
-	const [created, setCreated] = useState<string | null>(null);
 
-	const bound = new Set((credentials ?? []).flatMap((credential) => credential.targets.map((target) => target.id)));
-	const free = targets.filter((target) => !bound.has(target.id));
+	const chosen = cranes.find((crane) => crane.id === craneId);
 
-	async function reload() {
-		try {
-			setCredentials((await api<{ credentials: CraneCredential[] }>("/projects/" + projectId + "/crane-credentials")).credentials);
-		} catch (cause) {
-			notify.failed("Couldn't load Crane tokens", { description: failureMessage(cause, "Try again.") });
+	async function connect() {
+		if (craneId === "new" && !craneName.trim()) {
+			setNameError("Enter a name.");
+
+			return;
 		}
-	}
 
-	useEffect(() => {
-		// eslint-disable-next-line react-hooks/set-state-in-effect -- loads once when the dialog opens
-		void reload();
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- reload only depends on the project
-	}, [projectId]);
-
-	async function run(action: () => Promise<unknown>, failure: string) {
 		setBusy(true);
 		try {
-			await action();
-			await reload();
-			onChanged();
+			onConnected(await connectTarget(projectId, target, craneId, craneName));
 		} catch (cause) {
-			notify.failed(failure, { description: failureMessage(cause, "Try again.") });
+			notify.failed("Couldn't connect " + target.name, { description: craneFailure(cause), retry: () => void connect() });
 		} finally {
 			setBusy(false);
 		}
 	}
 
-	async function create() {
-		await run(async () => {
-			const result = await api<{ token: string }>("/projects/" + projectId + "/crane-credentials", { method: "POST", json: { targetIds: chosen } });
-			setChosen([]);
-			setCreated(result.token);
-		}, "Couldn't create the token");
-	}
-
-	if (created)
-		return (
-			<SecretRevealDialog
-				isOpen
-				title='Connect your Crane'
-				label='Crane token'
-				secret={created}
-				onClose={() => {
-					setCreated(null);
-					onClose();
-				}}
-			>
-				<CraneCommands token={created} localUrlSet />
-			</SecretRevealDialog>
-		);
-
-	const choices = (selected: string[], onChange: (ids: string[]) => void, label: string) => (
-		<CheckboxGroup value={selected} onChange={onChange} isDisabled={busy}>
-			<Label>{label}</Label>
-			{free.map((target) => (
-				<Checkbox key={target.id} value={target.id} isDisabled={!target.deliveryUrl}>
-					<Checkbox.Control>
-						<Checkbox.Indicator />
-					</Checkbox.Control>
-					<Checkbox.Content>
-						<Label>{target.name}</Label>
-						<Description className='wrap-anywhere'>{target.deliveryUrl ?? "Give this target a local URL first."}</Description>
-					</Checkbox.Content>
-				</Checkbox>
-			))}
-		</CheckboxGroup>
-	);
-
 	return (
-		<FormModal title='Share one Crane' subtitle='One Crane and one token for several targets' onClose={onClose} busy={busy}>
-			<Modal.Body className='flex flex-col gap-5'>
-				{credentials === null ? (
-					<Spinner size='sm' aria-label='Loading Crane tokens' />
-				) : (
-					credentials.map((credential) => (
-						<section key={credential.id} aria-label='Crane token' className='flex flex-col gap-2 rounded-xl border p-3'>
-							<p className='text-sm font-medium'>Token created {new Date(credential.createdAt).toLocaleDateString()}</p>
-							<ul className='flex flex-wrap gap-2'>
-								{credential.targets.map((target) => (
-									<li key={target.id} className='bg-surface-secondary flex items-center gap-1 rounded-lg px-2 py-1 text-sm'>
-										{target.name}
-										{target.deliveryUrl && <span className='text-muted wrap-anywhere'>· {target.deliveryUrl}</span>}
-										{credential.targets.length > 1 && (
-											<Button isIconOnly size='sm' variant='ghost' aria-label={"Remove " + target.name + " from this token"} isDisabled={busy} onPress={() => void run(() => api("/crane-credentials/" + credential.id + "/targets/" + target.id, { method: "DELETE" }), "Couldn't remove the target")}>
-												<IconX size={14} aria-hidden='true' />
-											</Button>
-										)}
-									</li>
-								))}
-							</ul>
-							{adding?.credentialId === credential.id ? (
-								<>
-									{choices(adding.ids, (ids) => setAdding({ credentialId: credential.id, ids }), "Targets to add")}
-									<div className='flex gap-2'>
-										<Button
-											size='sm'
-											variant='primary'
-											isDisabled={busy || adding.ids.length === 0}
-											onPress={() =>
-												void run(async () => {
-													await api("/crane-credentials/" + credential.id + "/targets", { method: "POST", json: { targetIds: adding.ids } });
-													setAdding(null);
-												}, "Couldn't add the targets")
-											}
-										>
-											Add to token
-										</Button>
-										<Button size='sm' variant='secondary' onPress={() => setAdding(null)}>
-											Cancel
-										</Button>
-									</div>
-								</>
-							) : revoking === credential.id ? (
-								<Alert status='danger'>
-									<Alert.Indicator />
-									<Alert.Content>
-										<Alert.Title>Revoke this token?</Alert.Title>
-										<Alert.Description>The Crane using it disconnects, and its targets stop receiving events until they get a new token.</Alert.Description>
-										<div className='mt-2 flex gap-2'>
-											<Button
-												size='sm'
-												variant='danger'
-												isDisabled={busy}
-												onPress={() =>
-													void run(async () => {
-														await api("/crane-credentials/" + credential.id, { method: "DELETE" });
-														setRevoking(null);
-													}, "Couldn't revoke the token")
-												}
-											>
-												Revoke token
-											</Button>
-											<Button size='sm' variant='secondary' onPress={() => setRevoking(null)}>
-												Keep it
-											</Button>
-										</div>
-									</Alert.Content>
-								</Alert>
-							) : (
-								<div className='flex flex-wrap gap-2'>
-									<Button size='sm' variant='secondary' isDisabled={busy || free.length === 0} onPress={() => setAdding({ credentialId: credential.id, ids: [] })}>
-										<IconPlus size={16} aria-hidden='true' />
-										Add targets
-									</Button>
-									<Button size='sm' variant='danger-soft' isDisabled={busy} onPress={() => setRevoking(credential.id)}>
-										Revoke token
-									</Button>
-								</div>
-							)}
-						</section>
-					))
-				)}
-				{credentials !== null && (free.length ? choices(chosen, setChosen, "New token for") : <p className='text-muted text-sm'>Every Crane target already has a token. Remove a target from its token to share it here.</p>)}
+		<FormModal title={"Connect " + target.name} subtitle={target.deliveryUrl ?? undefined} onClose={onClose} busy={busy}>
+			<Modal.Body className='flex flex-col gap-4'>
+				<CraneChoice
+					cranes={cranes}
+					value={craneId}
+					onChange={setCraneId}
+					name={craneName}
+					onNameChange={(next) => {
+						setCraneName(next);
+						setNameError("");
+					}}
+					nameError={nameError}
+					isDisabled={busy}
+				/>
 			</Modal.Body>
-			<DialogFooter submitLabel='Create token' onSubmit={() => void create()} busy={busy} isDisabled={chosen.length === 0} onCancel={onClose} cancelLabel='Close' />
+			<DialogFooter submitLabel={chosen ? "Add to " + craneDisplayName(chosen) : "Create token"} onSubmit={() => void connect()} busy={busy} onCancel={onClose} />
 		</FormModal>
 	);
 }
@@ -775,7 +614,7 @@ export function RoutingOverview({ destination, canEdit, onEdit }: RoutingOvervie
 			<div className='flex min-w-0 flex-wrap items-center justify-between gap-2'>
 				<p className='min-w-0 text-sm'>
 					<span className='font-medium'>Routing rules</span>
-					{empty && <span className='text-muted'> · None. Every event follows the {destination.mode === "single" ? "failover order" : "strategy"} above.</span>}
+					{empty && <span className='text-muted'> · None. Add a rule to send events to different targets, for example by event type.</span>}
 				</p>
 				{editable && (
 					<Button size='sm' variant='secondary' onPress={() => onEdit(empty)}>

@@ -53,7 +53,7 @@ async function revealedToken(page: Page, name: string) {
 
 async function closeToken(page: Page, name: string) {
 	const dialog = page.getByRole("dialog", { name: "Connect " + name, exact: true });
-	await dialog.getByRole("button", { name: "I saved this crane token", exact: true }).click();
+	await dialog.getByRole("button", { name: "I saved this Crane token", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 }
 
@@ -118,33 +118,45 @@ test("DT02 a broadcast group with an HTTP target and a Crane target is created f
 	await expect(crane.getByRole("radio", { name: /^Crane/ })).toBeChecked();
 	await expect(crane.getByLabel("Delivery URL")).toHaveCount(0);
 	await crane.getByLabel("Name", { exact: true }).fill("Laptop");
-	await crane.getByLabel("Local URL").fill("http://localhost:3000/webhooks");
+	await crane.getByLabel("Local URL").fill("http://127.0.0.1:3000/webhooks");
+	await expect(crane.getByLabel("Crane name")).toHaveValue("My laptop");
 	await crane.getByRole("button", { name: "Add and get token" }).click();
 
-	const token = page.getByRole("dialog", { name: "Connect Laptop" });
-	const value = await revealedToken(page, "Laptop");
+	const token = page.getByRole("dialog", { name: "Connect My laptop" });
+	const value = await revealedToken(page, "My laptop");
 	expect(value).toMatch(/^pabc_[a-f0-9]{64}$/);
-	await token.getByRole("button", { name: "Copy crane token" }).click();
-	await expect(page.getByText("Crane token copied")).toBeVisible();
+	await token.getByRole("button", { name: /^Copy crane token$/i }).click();
+	await expect(page.getByText(/^Crane token copied$/i)).toBeVisible();
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(value);
-	await expect(token.getByRole("link", { name: "Crane setup guide" })).toHaveAttribute("href", /docs\/crane\/forwarding-target\.md/);
-	await closeToken(page, "Laptop");
+	await expect(token).toContainText("brew install payloadbay/tap/crane");
+	await expect(token).not.toContainText("PAYLOADBAY_URL=http://localhost");
+	await expect(token.getByText("Waiting for the Crane to connect…")).toBeVisible();
+	await expect(token.getByRole("link", { name: "Crane guide" })).toHaveAttribute("href", /docs\/crane\/README\.md/);
+	await closeToken(page, "My laptop");
 	await expect(grid.getByRole("row", { name: /Laptop/ })).toContainText("Not connected yet");
+	await expect(page.getByRole("grid", { name: "Cranes" }).getByRole("row", { name: /My laptop/ })).toBeVisible();
 	await expect(page.getByText(value)).toHaveCount(0);
 
-	await chooseAction(page, "Laptop", /^Connection steps/);
-	const again = page.getByRole("dialog", { name: "Crane for Laptop" });
-	await expect(again.getByText("Not connected yet")).toBeVisible();
-	await expect(again.locator('[aria-label^="Crane token: "]')).toHaveCount(0);
-	await again.getByRole("button", { name: "Create new token" }).click();
-	const rotated = await revealedToken(page, "Laptop");
+	// The Crane's page replaces the token: the old one stops, the targets stay.
+	await chooseAction(page, "Laptop", /^Open Crane/);
+	await expect(page.getByRole("heading", { name: "My laptop", level: 1 })).toBeVisible();
+	await expect(page.getByRole("grid", { name: "Targets served by My laptop" }).getByRole("row", { name: /Laptop/ })).toBeVisible();
+	await chooseAction(page, "My laptop", /^Replace token/);
+	await page.getByRole("alertdialog", { name: "Replace the token of My laptop?" }).getByRole("button", { name: "Replace token" }).click();
+	const rotatedDialog = page.getByRole("dialog", { name: "New token for My laptop" });
+	const rotated = (await rotatedDialog.locator('[aria-label^="Crane token: "]').getAttribute("aria-label"))!.slice("Crane token: ".length);
 	expect(rotated).toMatch(/^pabc_/);
 	expect(rotated).not.toBe(value);
-	await closeToken(page, "Laptop");
+	await rotatedDialog.getByRole("button", { name: "I saved this Crane token", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "My laptop", level: 1 })).toBeVisible();
+	const cranes = (await (await page.request.get("/api/v1/projects/" + projectId + "/crane-credentials")).json()).credentials;
+	expect(cranes).toHaveLength(1);
+	expect(cranes[0]).toMatchObject({ name: "My laptop", state: "never_connected" });
+	await page.goto("/projects/" + projectId + "/targets");
 
 	await chooseAction(page, "Laptop", /^Edit target/);
 	const edit = page.getByRole("dialog", { name: "Edit target" });
-	await expect(edit.getByLabel("Local URL")).toHaveValue("http://localhost:3000/webhooks");
+	await expect(edit.getByLabel("Local URL")).toHaveValue("http://127.0.0.1:3000/webhooks");
 	await edit.getByLabel("Local URL").fill("http://receiver:9000/a");
 	await edit.getByRole("button", { name: "Save target" }).click();
 	await expect(edit).toHaveCount(0);
@@ -215,14 +227,14 @@ test("DT04 deleting targets, revoking a Crane token and deleting a group each as
 	expect(token.status()).toBe(200);
 	await page.goto("/projects/" + projectId + "/targets");
 
-	await chooseAction(page, "Office laptop", /^Connection steps/);
-	await page.getByRole("dialog", { name: "Crane for Office laptop" }).getByRole("button", { name: "Revoke token" }).click();
-	const revoke = page.getByRole("alertdialog", { name: "Revoke the token for Office laptop?" });
+	await chooseAction(page, "Office laptop", /^Open Crane/);
+	await chooseAction(page, "Crane for Office laptop", /^Revoke token/);
+	const revoke = page.getByRole("alertdialog", { name: "Revoke the token of Crane for Office laptop?" });
 	await revoke.getByRole("button", { name: "Cancel" }).click();
 	await expect(revoke).toHaveCount(0);
-	await chooseAction(page, "Office laptop", /^Connection steps/);
-	await page.getByRole("dialog", { name: "Crane for Office laptop" }).getByRole("button", { name: "Revoke token" }).click();
+	await chooseAction(page, "Crane for Office laptop", /^Revoke token/);
 	await revoke.getByRole("button", { name: "Revoke token" }).click();
+	await expect(page.getByRole("heading", { name: "Destinations", level: 1 })).toBeVisible();
 	await expect.poll(async () => (await (await page.request.get("/api/v1/target-groups/" + seeded.groupId)).json()).targets[1].crane.hasCredential).toBe(false);
 
 	await chooseAction(page, "Primary app", /^Remove target/);
@@ -377,7 +389,7 @@ test("DT08 the event inspector shows which rule matched and which targets were c
 	await expect(replay.getByRole("switch", { name: /Pick targets again with current routing rules/ })).not.toBeChecked();
 });
 
-test("DT09 Crane targets get a local URL in the dashboard and share one Crane token without target variables", async ({ page }) => {
+test("DT09 Crane targets get a local URL in the dashboard and share one Crane without target variables", async ({ page }) => {
 	const projectId = await seedProject(page);
 	const seeded = await seedGroup(page, projectId);
 	const headers = commandHeaders();
@@ -403,12 +415,22 @@ test("DT09 Crane targets get a local URL in the dashboard and share one Crane to
 	expect(third.status()).toBe(200);
 	await page.goto("/projects/" + projectId + "/targets");
 
-	await page.getByRole("button", { name: "Share one Crane" }).click();
-	const before = page.getByRole("dialog", { name: "Share one Crane" });
-	await expect(before.getByText("Give this target a local URL first.")).toBeVisible();
-	await expect(before.getByRole("checkbox", { name: /Office laptop/ })).toBeDisabled();
-	await before.getByRole("button", { name: "Close", exact: true }).last().click();
-	await expect(before).toHaveCount(0);
+	// A target without a local URL can't join a Crane that serves several targets.
+	await chooseAction(page, "Payments box", /^Connect to a Crane/);
+	const first = page.getByRole("dialog", { name: "Connect Payments box" });
+	await first.getByLabel("Crane name").fill("App server");
+	await first.getByRole("button", { name: "Create token" }).click();
+	const token = page.getByRole("dialog", { name: "Connect App server" });
+	await expect(token).toContainText("PAYLOADBAY_CRANE_TOKEN");
+	await expect(token).not.toContainText("PAYLOADBAY_CRANE_TARGET");
+	await token.getByRole("button", { name: "I saved this Crane token", exact: true }).click();
+
+	await chooseAction(page, "Office laptop", /^Connect to a Crane/);
+	const join = page.getByRole("dialog", { name: "Connect Office laptop" });
+	await expect(join.getByRole("button", { name: "Add to App server" })).toBeVisible();
+	await join.getByRole("button", { name: "Add to App server" }).click();
+	await expect(page.getByText(/Couldn't connect Office laptop/)).toBeVisible();
+	await join.getByRole("button", { name: "Cancel" }).click();
 
 	await chooseAction(page, "Office laptop", /^Edit target/);
 	const edit = page.getByRole("dialog", { name: "Edit target" });
@@ -419,53 +441,30 @@ test("DT09 Crane targets get a local URL in the dashboard and share one Crane to
 	await edit.getByRole("button", { name: "Save target" }).click();
 	await expect(edit).toHaveCount(0);
 
-	await page.getByRole("button", { name: "Share one Crane" }).click();
-	const share = page.getByRole("dialog", { name: "Share one Crane" });
-	await share.getByText("Office laptop", { exact: true }).click();
-	await expect(share.getByRole("checkbox", { name: /Office laptop/ })).toBeChecked();
-	await share.getByText("Payments box", { exact: true }).click();
-	await expect(share.getByRole("checkbox", { name: /Payments box/ })).toBeChecked();
-	await share.getByRole("button", { name: "Create token" }).click();
-	const token = page.getByRole("dialog", { name: "Connect your Crane" });
-	await expect(token).toContainText("PAYLOADBAY_CRANE_TOKEN");
-	await expect(token).not.toContainText("PAYLOADBAY_CRANE_TARGET");
-	await token.getByRole("button", { name: "I saved this crane token", exact: true }).click();
+	// An existing Crane is the default: the target joins without a new token.
+	await chooseAction(page, "Office laptop", /^Connect to a Crane/);
+	await page.getByRole("dialog", { name: "Connect Office laptop" }).getByRole("button", { name: "Add to App server" }).click();
+	await expect(page.getByText("Office laptop added to App server")).toBeVisible();
 
 	const credentials = await (await page.request.get("/api/v1/projects/" + projectId + "/crane-credentials")).json();
 	expect(credentials.credentials).toHaveLength(1);
 	expect(credentials.credentials[0].targets.map((target: { deliveryUrl: string }) => target.deliveryUrl).sort()).toEqual(["http://app:3000/payment/creem", "http://app:3000/payment/stripe"]);
 
-	// The token gains and loses targets without a new token; cancelling or keeping it changes nothing.
-	await page.getByRole("button", { name: "Share one Crane" }).click();
-	const manage = page.getByRole("dialog", { name: "Share one Crane" });
-	const shared = manage.getByRole("region", { name: "Crane token" });
-	await shared.getByRole("button", { name: "Add targets" }).click();
-	await shared.getByText("Twitch box", { exact: true }).click();
-	await shared.getByRole("button", { name: "Add to token" }).click();
-	await expect(shared.getByRole("button", { name: "Remove Twitch box from this token" })).toBeVisible();
-	await expect(manage).toContainText("Every Crane target already has a token.");
-	await shared.getByRole("button", { name: "Remove Twitch box from this token" }).click();
-	await expect(shared.getByRole("button", { name: "Remove Twitch box from this token" })).toHaveCount(0);
-	await shared.getByRole("button", { name: "Add targets" }).click();
-	await shared.getByRole("button", { name: "Cancel" }).click();
-	await shared.getByRole("button", { name: "Revoke token" }).click();
-	await expect(shared.getByText("Revoke this token?")).toBeVisible();
-	await shared.getByRole("button", { name: "Keep it" }).click();
-	await expect(shared.getByText("Revoke this token?")).toHaveCount(0);
-	await manage.getByRole("button", { name: "Close", exact: true }).last().click();
-	await expect(manage).toHaveCount(0);
+	// The Crane's page adds and removes targets without a new token.
+	await chooseAction(page, "Office laptop", /^Open Crane/);
+	await expect(page.getByRole("heading", { name: "App server", level: 1 })).toBeVisible();
+	await page.getByRole("button", { name: "Add targets" }).click();
+	const add = page.getByRole("dialog", { name: "Add targets to App server" });
+	await add.getByText("Twitch box", { exact: true }).click();
+	await add.getByRole("button", { name: "Add 1 target" }).click();
+	const served = page.getByRole("grid", { name: "Targets served by App server" });
+	await expect(served.getByRole("row", { name: /Twitch box/ })).toBeVisible();
+	await chooseAction(page, "Twitch box", /^Remove from this Crane/);
+	await page.getByRole("alertdialog", { name: "Remove Twitch box from App server?" }).getByRole("button", { name: "Remove target" }).click();
+	await expect(served.getByRole("row", { name: /Twitch box/ })).toHaveCount(0);
+	await expect.poll(async () => (await (await page.request.get("/api/v1/projects/" + projectId + "/crane-credentials")).json()).credentials[0].targets.length).toBe(2);
 
-	await chooseAction(page, "Office laptop", /^Connection steps/);
-	const steps = page.getByRole("dialog", { name: "Crane for Office laptop" });
-	await expect(steps).toContainText("shares its Crane with Payments box");
-	await expect(steps).toContainText("http://app:3000/payment/stripe");
-	await steps.getByRole("button", { name: "Disconnect this target" }).click();
-	await page.getByRole("alertdialog", { name: "Disconnect Office laptop from its Crane?" }).getByRole("button", { name: "Disconnect target" }).click();
-	await expect.poll(async () => (await (await page.request.get("/api/v1/projects/" + projectId + "/crane-credentials")).json()).credentials[0].targets.length).toBe(1);
-
-	await page.getByRole("button", { name: "Share one Crane" }).click();
-	const last = page.getByRole("dialog", { name: "Share one Crane" }).getByRole("region", { name: "Crane token" });
-	await last.getByRole("button", { name: "Revoke token" }).click();
-	await last.getByRole("button", { name: "Revoke token" }).click();
+	await chooseAction(page, "App server", /^Revoke token/);
+	await page.getByRole("alertdialog", { name: "Revoke the token of App server?" }).getByRole("button", { name: "Revoke token" }).click();
 	await expect.poll(async () => (await (await page.request.get("/api/v1/projects/" + projectId + "/crane-credentials")).json()).credentials.length).toBe(0);
 });

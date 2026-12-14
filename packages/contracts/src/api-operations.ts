@@ -97,6 +97,8 @@ export const apiOperations = [
 	["delete", "/api/v1/targets/{targetId}/crane"],
 	["get", "/api/v1/projects/{projectId}/crane-credentials"],
 	["post", "/api/v1/projects/{projectId}/crane-credentials"],
+	["get", "/api/v1/crane-credentials/{credentialId}"],
+	["patch", "/api/v1/crane-credentials/{credentialId}"],
 	["delete", "/api/v1/crane-credentials/{credentialId}"],
 	["post", "/api/v1/crane-credentials/{credentialId}/targets"],
 	["delete", "/api/v1/crane-credentials/{credentialId}/targets/{targetId}"],

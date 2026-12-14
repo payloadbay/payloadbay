@@ -4,7 +4,7 @@ import { use, useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Chip } from "@heroui/react";
-import { IconDeviceLaptop, IconPlus, IconRoute, IconTerminal2, IconWorld } from "@tabler/icons-react";
+import { IconPlugConnected, IconPlus, IconRoute, IconTerminal2, IconWorld } from "@tabler/icons-react";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { CopyableValue } from "@components/ui/copyable-value";
 import { KPI } from "@components/ui/display";
@@ -123,7 +123,19 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 	const [ingressUrls, setIngressUrls] = useState<Map<string, string>>(new Map());
 
 	const [creatingRoute, setCreatingRoute] = useState(false);
+	const [routeDestination, setRouteDestination] = useState<string | undefined>(undefined);
 	const [dismissedAt, setDismissedAt] = useState<number | null>(null);
+
+	// Destinations links here with ?new=route&destination=<id> to create a route for that destination.
+	useEffect(() => {
+		const query = new URLSearchParams(window.location.search);
+		if (query.get("new") !== "route") return;
+		/* eslint-disable react-hooks/set-state-in-effect -- the query is only known in the browser */
+		setRouteDestination(query.get("destination") ?? undefined);
+		setCreatingRoute(true);
+		/* eslint-enable react-hooks/set-state-in-effect */
+		window.history.replaceState(null, "", window.location.pathname);
+	}, []);
 
 	const loadTraffic = useCallback(async (nextRoutes: Route[]) => {
 		setTrafficFailed(false);
@@ -255,7 +267,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 									lockedReason: canEditDestinations ? undefined : "Ask a project admin to add a destination.",
 									actions: [
 										{ label: "Add HTTP endpoint", href: destinationsHref + "?new=destination&kind=http", icon: <IconWorld size={16} aria-hidden='true' /> },
-										{ label: "Connect a Crane", href: destinationsHref + "?new=destination&kind=crane", icon: <IconDeviceLaptop size={16} aria-hidden='true' /> },
+										{ label: "Connect a Crane", href: destinationsHref + "/cranes/new", icon: <IconPlugConnected size={16} aria-hidden='true' /> },
 									],
 								},
 								{
@@ -319,6 +331,8 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 				<NewRouteDialog
 					projectId={projectId}
 					destinations={destinations}
+					initialDestinationId={routeDestination}
+					initialName={destinations.find((destination) => destination.id === routeDestination)?.name}
 					onClose={() => setCreatingRoute(false)}
 					onCreated={(routeId) => {
 						setCreatingRoute(false);

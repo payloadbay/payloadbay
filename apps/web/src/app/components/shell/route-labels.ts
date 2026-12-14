@@ -20,6 +20,8 @@ export function administrationLabel(pathname: string) {
 
 /** The trailing crumb for a page that has no sidebar item, and the list it belongs to. */
 export function extraPageLabel(pathname: string): { label: string; parent?: { label: string; href: string } } | undefined {
+	const crane = pathname.match(/^\/projects\/([^/]+)\/targets\/cranes\/([^/]+)$/);
+	if (crane) return { label: crane[2] === "new" ? "Connect a Crane" : "Crane", parent: { label: "Destinations", href: "/projects/" + crane[1] + "/targets" } };
 	if (!pathname.startsWith("/admin")) return undefined;
 	if (pathname.startsWith("/admin/notification-channels/")) return { label: administrationLabel(pathname), parent: { label: "Notification channels", href: "/admin/notification-channels" } };
 

@@ -154,7 +154,7 @@ function projectGroups(project: ProjectSummary): NavigationGroup[] {
 		{
 			id: "primary",
 			label: "",
-			items: [link("project-overview", "Overview", base, IconLayoutDashboard), link("project-targets", "Destinations", base + "/targets", IconArrowsExchange, has(can, "metadata.read")), link("project-events", "Events", base + "/events", IconActivity, has(can, "metadata.read"))],
+			items: [link("project-overview", "Overview", base, IconLayoutDashboard), link("project-targets", "Destinations", base + "/targets", IconArrowsExchange, has(can, "metadata.read"), { prefix: true }), link("project-events", "Events", base + "/events", IconActivity, has(can, "metadata.read"))],
 		},
 		{
 			id: "configure",

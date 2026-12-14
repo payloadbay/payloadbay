@@ -1,8 +1,9 @@
 "use client";
 
-import { use, useCallback, useEffect, useState, type ReactNode } from "react";
+import { use, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { Button, Card, Chip, Table } from "@heroui/react";
+import { useRouter } from "next/navigation";
+import { Button, Card, Chip, Table, Tooltip } from "@heroui/react";
 import { IconArrowDown, IconArrowUp, IconGripVertical, IconPencil, IconPlayerPause, IconPlayerPlay, IconPlugConnected, IconPlus, IconRoute, IconTarget, IconTrash, IconWorld } from "@tabler/icons-react";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
@@ -24,7 +25,9 @@ import { notify } from "@lib/feedback";
 import { pluralize } from "@lib/format";
 import { resolveStatus } from "@lib/status";
 import type { ProjectSummary } from "@types";
-import { applyOrder, DestinationDialog, failureMessage, RoutingDialog, RoutingOverview, CraneDialog, CraneTokenDialog, SharedCraneDialog, TargetDialog } from "./destination-dialogs";
+import { craneDisplayName, type CraneCredential } from "@lib/crane";
+import { applyOrder, DestinationDialog, failureMessage, RoutingDialog, RoutingOverview, CraneDialog, TargetDialog, type CraneConnected } from "./destination-dialogs";
+import { CraneNames, CraneTable, CraneTokenDialog } from "@components/crane/crane-parts";
 
 type RouteSummary = {
 	id: string;
@@ -47,9 +50,16 @@ type Confirmation = {
 export default function DestinationsPage({ params }: { params: Promise<{ projectId: string }> }) {
 	const { projectId } = use(params);
 
+	const router = useRouter();
 	const projectResource = useApiResource<ProjectSummary>("/projects/" + projectId);
 	const destinationsResource = useApiResource<Destination[]>("/projects/" + projectId + "/target-groups");
 	const routesResource = useApiResource<RouteSummary[]>("/projects/" + projectId + "/endpoints");
+	// Cranes need both permissions their tokens use; without them the section stays hidden.
+	const canManageCranes = Boolean(projectResource.data?.permissions.includes("destinations.configure") && projectResource.data.permissions.includes("payload.read"));
+
+	const cranesResource = useApiResource<{ credentials: CraneCredential[] }>(canManageCranes ? "/projects/" + projectId + "/crane-credentials" : null);
+
+	const cranes = cranesResource.data?.credentials ?? [];
 
 	const project = projectResource.data ?? null;
 	const destinations = destinationsResource.data ?? [];
@@ -63,23 +73,32 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 	const [routingFor, setRoutingFor] = useState<{ destination: Destination; addRule: boolean } | null>(null);
 	const [targetForm, setTargetForm] = useState<{ destination: Destination; target?: Target; kind?: TargetKind } | null>(null);
 	const [craneFor, setCraneFor] = useState<Target | null>(null);
-	const [tokenFor, setTokenFor] = useState<{ target: Target; token: string } | null>(null);
-	const [sharing, setSharing] = useState(false);
+	const [tokenFor, setTokenFor] = useState<{ title: string; credential: CraneCredential; token: string } | null>(null);
 	const [confirming, setConfirming] = useState<Confirmation | null>(null);
 
 	const { refresh: refreshProject } = projectResource;
 	const { refresh: refreshDestinations, mutate: mutateDestinations } = destinationsResource;
 	const { refresh: refreshRoutes } = routesResource;
+	const { refresh: refreshCranes } = cranesResource;
 
 	const load = useCallback(async () => {
-		await Promise.all([refreshProject(), refreshDestinations(), refreshRoutes()]);
-	}, [refreshProject, refreshDestinations, refreshRoutes]);
+		await Promise.all([refreshProject(), refreshDestinations(), refreshRoutes(), refreshCranes()]);
+	}, [refreshProject, refreshDestinations, refreshRoutes, refreshCranes]);
 
 	const loadedDestinations = destinationsResource.data;
 
-	const craneTargets = destinations.flatMap((destination) => destination.targets).filter((target) => target.kind === "crane");
+	/** A served target opens its Crane; one without a Crane opens Connect. */
+	function openCrane(target: Target) {
+		if (target.crane?.credentialId) router.push("/projects/" + projectId + "/targets/cranes/" + target.crane.credentialId);
+		else setCraneFor(target);
+	}
 
-	const sharedWith = (target: Target) => (target.crane?.credentialId ? craneTargets.filter((other) => other.id !== target.id && other.crane?.credentialId === target.crane?.credentialId) : []);
+	function craneConnected(target: Target, result: CraneConnected) {
+		setCraneFor(null);
+		if (result.token) setTokenFor({ title: "Connect " + craneDisplayName(result.credential), credential: result.credential, token: result.token });
+		else notify.done(`${target.name} added to ${craneDisplayName(result.credential)}`, { description: "The running Crane serves it from now on." });
+		void load();
+	}
 
 	const [handledQuery, setHandledQuery] = useState(false);
 
@@ -92,7 +111,7 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 		if (query.get("new") === "destination") setDestinationForm({ thenAdd: kind === "http" || kind === "crane" ? kind : undefined });
 		if (crane) {
 			const target = loadedDestinations.flatMap((destination) => destination.targets).find((item) => item.id === crane);
-			if (target) setCraneFor(target);
+			if (target) openCrane(target);
 		}
 
 		// From an event's failed attempt: ?target=<id> opens that target's editor.
@@ -176,27 +195,6 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 		});
 	}
 
-	function revokeToken(target: Target) {
-		setCraneFor(null);
-		if (sharedWith(target).length) {
-			setConfirming({
-				title: `Disconnect ${target.name} from its Crane?`,
-				body: "This target stops receiving events until it gets a token again. The other targets on that Crane keep working.",
-				label: "Disconnect target",
-				run: () => api("/targets/" + target.id + "/crane", { method: "DELETE" }),
-			});
-
-			return;
-		}
-
-		setConfirming({
-			title: `Revoke the token for ${target.name}?`,
-			body: "The Crane using it disconnects, and this target stops receiving events until you create a new token.",
-			label: "Revoke token",
-			run: () => api("/targets/" + target.id + "/crane", { method: "DELETE" }),
-		});
-	}
-
 	async function confirm() {
 		if (!confirming) return;
 
@@ -216,11 +214,11 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 			actions={
 				<>
 					<RefreshHint isRefreshing={refreshing} />
-					{canEdit && craneTargets.length > 1 && (
-						<Button variant='secondary' onPress={() => setSharing(true)}>
+					{canManageCranes && (
+						<Link href={"/projects/" + projectId + "/targets/cranes/new"} className='button button--secondary'>
 							<IconPlugConnected size={18} aria-hidden='true' />
-							Share one Crane
-						</Button>
+							Connect a Crane
+						</Link>
 					)}
 					{canEdit && (
 						<Button variant='primary' onPress={() => setDestinationForm({})}>
@@ -231,51 +229,63 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 				</>
 			}
 		>
-			<BentoGrid>
-				{destinations.length === 0 && (
-					<BentoGrid.Item>
-						<EmptyState
-							title='No destinations yet'
-							icon={<IconTarget />}
-							action={
-								canEdit && (
-									<Button variant='secondary' onPress={() => setDestinationForm({})}>
-										New destination
-									</Button>
-								)
-							}
-						/>
-					</BentoGrid.Item>
-				)}
-				{destinations.map((destination) => (
-					<BentoGrid.Item key={destination.id}>
-						<DestinationCard
-							projectId={projectId}
-							destination={destination}
-							routes={routes.filter((route) => route.forward_group_id === destination.id)}
-							canEdit={canEdit}
-							onAddTarget={() => setTargetForm({ destination })}
-							onEdit={() => setDestinationForm({ destination })}
-							onDelete={() => removeDestination(destination)}
-							onRouting={(addRule) => setRoutingFor({ destination, addRule })}
-							onEditTarget={(target) => setTargetForm({ destination, target })}
-							onCrane={setCraneFor}
-							onRemoveTarget={(target) => removeTarget(destination, target)}
-							onToggleTarget={(target) => void setEnabled(target, !target.enabled)}
-							onReorder={(ordered) => void reorder(ordered)}
-						/>
-					</BentoGrid.Item>
-				))}
-			</BentoGrid>
+			{cranes.length > 0 && (
+				<section aria-labelledby='cranes-heading' className='mb-4 flex min-w-0 flex-col gap-2'>
+					<h2 id='cranes-heading' className='text-base font-semibold'>
+						Cranes
+					</h2>
+					<CraneTable projectId={projectId} cranes={cranes} />
+				</section>
+			)}
+			<CraneNames.Provider value={new Map(cranes.map((crane) => [crane.id, craneDisplayName(crane)]))}>
+				<BentoGrid>
+					{destinations.length === 0 && (
+						<BentoGrid.Item>
+							<EmptyState
+								title='No destinations yet'
+								icon={<IconTarget />}
+								action={
+									canEdit && (
+										<Button variant='secondary' onPress={() => setDestinationForm({})}>
+											New destination
+										</Button>
+									)
+								}
+							/>
+						</BentoGrid.Item>
+					)}
+					{destinations.map((destination) => (
+						<BentoGrid.Item key={destination.id}>
+							<DestinationCard
+								projectId={projectId}
+								destination={destination}
+								routes={routes.filter((route) => route.forward_group_id === destination.id)}
+								canEdit={canEdit}
+								onAddTarget={() => setTargetForm({ destination, kind: destination.targets.at(-1)?.kind })}
+								createRouteHref={"/projects/" + projectId + "?new=route&destination=" + destination.id}
+								onEdit={() => setDestinationForm({ destination })}
+								onDelete={() => removeDestination(destination)}
+								onRouting={(addRule) => setRoutingFor({ destination, addRule })}
+								onEditTarget={(target) => setTargetForm({ destination, target })}
+								onCrane={openCrane}
+								onRemoveTarget={(target) => removeTarget(destination, target)}
+								onToggleTarget={(target) => void setEnabled(target, !target.enabled)}
+								onReorder={(ordered) => void reorder(ordered)}
+							/>
+						</BentoGrid.Item>
+					))}
+				</BentoGrid>
+			</CraneNames.Provider>
 			{destinationForm && (
 				<DestinationDialog
 					projectId={projectId}
 					destination={destinationForm.destination}
 					onClose={() => setDestinationForm(null)}
 					onSaved={(saved) => {
-						const thenAdd = destinationForm.thenAdd;
+						const created = !destinationForm.destination;
 						setDestinationForm(null);
-						if (thenAdd) setTargetForm({ destination: { ...saved, targets: saved.targets ?? [] }, kind: thenAdd });
+						// A new destination has no target yet, so adding one is the next step.
+						if (created) setTargetForm({ destination: { ...saved, targets: saved.targets ?? [] }, kind: destinationForm.thenAdd });
 						void load();
 					}}
 				/>
@@ -294,47 +304,33 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 			)}
 			{targetForm && (
 				<TargetDialog
+					projectId={projectId}
 					destination={targetForm.destination}
 					target={targetForm.target}
 					initialKind={targetForm.kind}
+					cranes={cranes}
 					onClose={() => setTargetForm(null)}
-					onSaved={(saved, token) => {
+					onSaved={(saved, crane) => {
 						setTargetForm(null);
-						if (saved.kind === "crane" && !targetForm.target) {
-							if (token) setTokenFor({ target: saved, token });
-							else setCraneFor(saved);
-						}
-
-						void load();
+						if (crane) craneConnected(saved, crane);
+						else void load();
 					}}
 				/>
 			)}
-			{craneFor && (
-				<CraneDialog
-					key={craneFor.id}
-					target={craneFor}
-					sharedWith={sharedWith(craneFor)}
-					onClose={() => setCraneFor(null)}
-					onToken={(token) => {
-						setTokenFor({ target: craneFor, token });
-						setCraneFor(null);
-						void load();
-					}}
-					onRevoke={() => revokeToken(craneFor)}
-				/>
-			)}
+			{craneFor && <CraneDialog key={craneFor.id} projectId={projectId} target={craneFor} cranes={cranes} onClose={() => setCraneFor(null)} onConnected={(result) => craneConnected(craneFor, result)} />}
 			{tokenFor && (
 				<CraneTokenDialog
 					key={tokenFor.token}
-					target={tokenFor.target}
+					title={tokenFor.title}
+					credentialId={tokenFor.credential.id}
 					token={tokenFor.token}
+					localUrls={tokenFor.credential.targets.map((target) => target.deliveryUrl)}
 					onClose={() => {
 						setTokenFor(null);
 						void load();
 					}}
 				/>
 			)}
-			{sharing && <SharedCraneDialog projectId={projectId} targets={craneTargets} onClose={() => setSharing(false)} onChanged={() => void load()} />}
 			<ConfirmDialog isOpen={confirming !== null} onClose={() => setConfirming(null)} title={confirming?.title ?? ""} confirmLabel={confirming?.label ?? ""} onConfirm={confirm}>
 				{confirming?.body}
 			</ConfirmDialog>
@@ -348,6 +344,7 @@ type DestinationCardProps = {
 	routes: RouteSummary[];
 	canEdit: boolean;
 	onAddTarget: () => void;
+	createRouteHref: string;
 	onEdit: () => void;
 	onDelete: () => void;
 	onRouting: (addRule: boolean) => void;
@@ -358,7 +355,7 @@ type DestinationCardProps = {
 	onReorder: (ordered: Target[]) => void;
 };
 
-function DestinationCard({ projectId, destination, routes, canEdit, onAddTarget, onEdit, onDelete, onRouting, onEditTarget, onCrane, onRemoveTarget, onToggleTarget, onReorder }: DestinationCardProps) {
+function DestinationCard({ projectId, destination, routes, canEdit, onAddTarget, createRouteHref, onEdit, onDelete, onRouting, onEditTarget, onCrane, onRemoveTarget, onToggleTarget, onReorder }: DestinationCardProps) {
 	const strategy = strategyLabels[destination.mode];
 	const healthy = healthyCount(destination);
 	const total = destination.targets.length;
@@ -404,6 +401,13 @@ function DestinationCard({ projectId, destination, routes, canEdit, onAddTarget,
 										</Link>
 									</span>
 								))}
+							</>
+						) : canEdit ? (
+							<>
+								{" · No route uses it yet. "}
+								<Link href={createRouteHref} className='text-accent hover:underline'>
+									Create route
+								</Link>
 							</>
 						) : (
 							" · No route uses it yet"
@@ -506,6 +510,7 @@ function TargetList({ destination, receiving, canEdit, onEdit, onCrane, onRemove
 	const canReorder = canEdit && targets.length > 1;
 
 	const ordering = useTableReorder(targets, onReorder, destination.id, !canReorder);
+	const craneNames = useContext(CraneNames);
 
 	function move(index: number, offset: number) {
 		const next = [...targets];
@@ -525,8 +530,8 @@ function TargetList({ destination, receiving, canEdit, onEdit, onCrane, onRemove
 		if (target.kind === "crane")
 			items.push({
 				id: "crane",
-				label: "Connection steps",
-				description: "Commands and a new token",
+				label: target.crane?.credentialId ? "Open Crane" : "Connect to a Crane",
+				description: target.crane?.credentialId ? (craneNames.get(target.crane.credentialId) ?? "Its token and start commands") : "Add it to a running Crane or start a new one",
 				icon: <IconPlugConnected />,
 				onAction: () => onCrane(target),
 			});
@@ -574,12 +579,15 @@ function TargetList({ destination, receiving, canEdit, onEdit, onCrane, onRemove
 		return <RowMenu label={"Actions for " + target.name} items={items} />;
 	}
 
+	/** The next step for a Crane target that isn't connected: Connect before the first connection, Reconnect after it dropped. */
 	function reconnect(target: Target) {
-		if (!canEdit || target.kind !== "crane" || !hasProblem(target)) return null;
+		if (!canEdit || target.kind !== "crane" || !target.enabled) return null;
+		const neverConnected = !target.crane?.credentialId || target.crane.state === "never_connected";
+		if (!neverConnected && !hasProblem(target)) return null;
 
 		return (
 			<Button size='sm' variant='secondary' onPress={() => onCrane(target)} className='shrink-0'>
-				Reconnect
+				{neverConnected ? "Connect" : "Reconnect"}
 			</Button>
 		);
 	}
@@ -663,6 +671,10 @@ function TargetList({ destination, receiving, canEdit, onEdit, onCrane, onRemove
 }
 
 function TargetIdentity({ target, receiving }: { target: Target; receiving: boolean }) {
+	const craneNames = useContext(CraneNames);
+
+	const craneName = target.crane?.credentialId ? craneNames.get(target.crane.credentialId) : undefined;
+
 	return (
 		<span className='flex min-w-0 flex-col gap-0.5'>
 			<span className='flex min-w-0 items-center gap-2'>
@@ -678,11 +690,11 @@ function TargetIdentity({ target, receiving }: { target: Target; receiving: bool
 				{target.kind === "crane" ? (
 					target.deliveryUrl ? (
 						<>
-							<span className='shrink-0'>Crane ·</span>
+							<span className='max-w-40 shrink-0 truncate'>{craneName ?? "Crane"} ·</span>
 							<CopyableValue value={target.deliveryUrl} label='Local URL' tail={16} className='flex-1' />
 						</>
 					) : (
-						<span className='truncate'>Crane · forwards to localhost on that machine</span>
+						<span className='truncate'>{craneName ?? "Crane"} · local URL set on its machine</span>
 					)
 				) : (
 					<>
@@ -724,7 +736,17 @@ function LastResponse({ target }: { target: Target }) {
 			</Chip>
 		);
 
-	return <span className='text-muted text-sm'>{target.kind === "http" && target.health.lastError ? "No answer" : "None yet"}</span>;
+	// A target that is off answers nothing, so the cell stays empty.
+	if (!target.enabled) return null;
+	if (target.kind === "crane")
+		return (
+			<Tooltip>
+				<Tooltip.Trigger className='text-muted text-sm'>n/a</Tooltip.Trigger>
+				<Tooltip.Content>A Crane target reports health by its connection.</Tooltip.Content>
+			</Tooltip>
+		);
+
+	return <span className='text-muted text-sm'>{target.health.lastError ? "No answer" : "None yet"}</span>;
 }
 
 function stateLabel(target: Target) {

@@ -15,16 +15,20 @@ import { cn } from "@lib/cn";
 type NewRouteDialogProps = {
 	projectId: string;
 	destinations: Destination[];
+	/** Start with this destination chosen, for example when the dialog opens from that destination. */
+	initialDestinationId?: string;
+	/** Start with this route name, for example the destination's name. */
+	initialName?: string;
 	onClose: () => void;
 	onCreated: (routeId: string) => void;
 };
 
 /** Name first; the URL name is derived from it and can be edited. The route forwards to a destination or leaves delivery to its scripts. */
-export function NewRouteDialog({ projectId, destinations, onClose, onCreated }: NewRouteDialogProps) {
-	const [name, setName] = useState("");
-	const [slug, setSlug] = useState("");
+export function NewRouteDialog({ projectId, destinations, initialDestinationId, initialName = "", onClose, onCreated }: NewRouteDialogProps) {
+	const [name, setName] = useState(initialName);
+	const [slug, setSlug] = useState(() => slugify(initialName));
 	const [editingSlug, setEditingSlug] = useState(false);
-	const [forwardTo, setForwardTo] = useState(destinations[0]?.id ?? "");
+	const [forwardTo, setForwardTo] = useState(initialDestinationId ?? destinations[0]?.id ?? "");
 	const [errors, setErrors] = useState<{ name?: string; slug?: string; group?: string }>({});
 	const [busy, setBusy] = useState(false);
 

@@ -680,8 +680,8 @@ test("targets reorder with retry, leave rotation with undo and open a connection
 	await act("Backup app", /^Put back in rotation/);
 	await expect(page.getByText("Backup app is back in rotation")).toBeVisible();
 	await closeToasts(page);
-	await act("Office laptop", /^Connection steps/);
-	await page.getByRole("dialog", { name: "Crane for Office laptop" }).getByRole("button", { name: "Close", exact: true }).first().click();
+	await act("Office laptop", /^Connect to a Crane/);
+	await page.getByRole("dialog", { name: "Connect Office laptop" }).getByRole("button", { name: "Cancel", exact: true }).click();
 });
 
 test("an event opens from its link and offers copy, download, stages, attempts and replay", async ({ page }) => {

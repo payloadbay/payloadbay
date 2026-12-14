@@ -2,7 +2,7 @@ import { ingressPolicyUpdate, protectionTestInput } from "./ingress-policy.ts";
 import { installationUpdateInput } from "./installation.ts";
 import { snoozeNotificationInput } from "./notifications.ts";
 import { z } from "zod";
-import { craneCompletion, craneCredentialTargetsInput } from "./crane.ts";
+import { craneCompletion, craneCredentialCreateInput, craneCredentialTargetsInput, craneCredentialUpdateInput } from "./crane.ts";
 import { resourceInput, resourceRenameInput, tokenCreationInput, grantInput, memberRemovalInput } from "./resources.ts";
 import { forwardEndpointInput, targetGroupInput, targetGroupUpdateInput, targetInput, targetUpdateInput } from "./forwarding.ts";
 import { sharedVersionInput, sharedCopyInput, middlewareBindingInput, middlewareUpdateInput, middlewareOrderInput } from "./code.ts";
@@ -15,7 +15,8 @@ import { bootstrapInput, emailPreviewInput, draftInput, publicationInput, activa
 /** The same validators used by HTTP handlers; no copied documentation shapes. */
 export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"post /api/v1/crane/deliveries/{deliveryId}/complete": craneCompletion,
-	"post /api/v1/projects/{projectId}/crane-credentials": craneCredentialTargetsInput,
+	"post /api/v1/projects/{projectId}/crane-credentials": craneCredentialCreateInput,
+	"patch /api/v1/crane-credentials/{credentialId}": craneCredentialUpdateInput,
 	"post /api/v1/crane-credentials/{credentialId}/targets": craneCredentialTargetsInput,
 	"put /api/v1/organizations/{organizationId}/protection": ingressPolicyUpdate,
 	"put /api/v1/workspaces/{workspaceId}/protection": ingressPolicyUpdate,
