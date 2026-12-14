@@ -117,7 +117,8 @@ test("mobile dashboard keeps account actions in the avatar menu and projects in 
 				{
 					organization_id: "organization",
 					installation_id: "instance",
-					id: "workspace",
+					// Not "workspace": that is also a column key of the workspaces table.
+					id: "preview-workspace",
 					name: "Preview Workspace",
 					slug: "preview",
 					permissions,
@@ -150,11 +151,13 @@ test("mobile dashboard keeps account actions in the avatar menu and projects in 
 					id: "project",
 					name: "Demo integrations",
 					slug: "demo-integrations",
-					workspace_id: "workspace",
+					workspace_id: "preview-workspace",
 					organization_id: "organization",
 					permissions,
 				},
 			],
+			// A single project shows its setup checklist on the home page until an event was delivered.
+			"/api/v1/projects/project/events": { items: [], nextCursor: null },
 		};
 
 		// The organization page's monthly usage summary is optional; leave it out of this navigation check.
@@ -204,8 +207,9 @@ test("mobile dashboard keeps account actions in the avatar menu and projects in 
 	await page.keyboard.press("Escape");
 	await expect(navigation).toBeHidden();
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
+	// Workspaces is its own list page now; the organization page is the Overview.
 	await navigation.getByRole("link", { name: "Workspaces", exact: true }).click();
-	await expect(page).toHaveURL(/\/organizations\/organization$/);
+	await expect(page).toHaveURL(/\/workspaces$/);
 	await expect(navigation).toBeHidden();
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
 	await navigation.getByRole("button", { name: "Account menu" }).click();

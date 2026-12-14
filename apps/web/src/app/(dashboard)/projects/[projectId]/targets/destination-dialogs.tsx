@@ -141,6 +141,8 @@ type TargetDialogProps = {
 	target?: Target;
 	/** The kind for a new target, such as the one chosen on the project overview. The kind cards stay hidden then. */
 	initialKind?: Target["kind"];
+	/** The kind picked at first when the kind cards show, such as the kind of the destination's last target. */
+	defaultKind?: Target["kind"];
 	/** The project's Cranes, so a new Crane target can join a running one instead of getting its own token. */
 	cranes?: CraneCredential[];
 	onClose: () => void;
@@ -178,11 +180,11 @@ type Authentication = "keep" | "none" | "bearer" | "custom";
 
 type HealthMode = "delivery" | "custom";
 
-export function TargetDialog({ projectId, destination, target, initialKind, cranes = [], onClose, onSaved }: TargetDialogProps) {
+export function TargetDialog({ projectId, destination, target, initialKind, defaultKind, cranes = [], onClose, onSaved }: TargetDialogProps) {
 	const others = destination.targets.filter((item) => item.id !== target?.id);
 	const currentRank = target ? destination.targets.findIndex((item) => item.id === target.id) + 1 : others.length + 1;
 
-	const [kind, setKind] = useState<Target["kind"]>(target?.kind ?? initialKind ?? "http");
+	const [kind, setKind] = useState<Target["kind"]>(target?.kind ?? initialKind ?? defaultKind ?? "http");
 	const [name, setName] = useState(target?.name ?? "");
 	const [rank, setRank] = useState(currentRank);
 	const [deliveryUrl, setDeliveryUrl] = useState(target?.deliveryUrl ?? "");

@@ -77,8 +77,8 @@ test("DT01 target groups list their targets in priority order with kind, state a
 	await expect(rows.nth(2)).toContainText("Office laptop");
 	await expect(rows.nth(2)).toContainText("Crane");
 	await expect(rows.nth(2)).toContainText("Not connected yet");
-	await expect(rows.nth(2)).toContainText("None yet");
-	await expect(page.getByText(/ · No route uses it yet/)).toBeVisible();
+	await expect(rows.nth(2)).toContainText("n/a");
+	await expect(page.getByText(/^Not used by a route/)).toBeVisible();
 
 	await page.setViewportSize({ width: 390, height: 844 });
 	await expect(page.getByRole("button", { name: "New destination" })).toBeVisible();
@@ -107,7 +107,7 @@ test("DT02 a broadcast group with an HTTP target and a Crane target is created f
 	await page.getByRole("button", { name: "Add target" }).first().click();
 	const http = page.getByRole("dialog", { name: "Add target" });
 	await http.getByLabel("Name", { exact: true }).fill("Web app");
-	await http.getByLabel("Delivery URL").fill(process.env.PAB_TEST_HTTP_URL + "/delivery");
+	await http.getByRole("textbox", { name: "Delivery URL" }).fill(process.env.PAB_TEST_HTTP_URL + "/delivery");
 	await chooseOption(http.getByRole("button", { name: /Authentication/ }), { label: "Bearer token" });
 	await http.getByLabel("Token", { exact: true }).fill("secret-value");
 	await http.getByRole("button", { name: "Add target", exact: true }).click();
@@ -119,7 +119,7 @@ test("DT02 a broadcast group with an HTTP target and a Crane target is created f
 	const crane = page.getByRole("dialog", { name: "Add target" });
 	await crane.getByText("Crane", { exact: true }).click();
 	await expect(crane.getByRole("radio", { name: /^Crane/ })).toBeChecked();
-	await expect(crane.getByLabel("Delivery URL")).toHaveCount(0);
+	await expect(crane.getByRole("textbox", { name: "Delivery URL" })).toHaveCount(0);
 	await crane.getByLabel("Name", { exact: true }).fill("Laptop");
 	await crane.getByLabel("Local URL").fill("http://127.0.0.1:3000/webhooks");
 	await expect(crane.getByLabel("Crane name")).toHaveValue("My laptop");
@@ -189,7 +189,7 @@ test("DT03 groups and targets are edited, headers stay hidden and duplicate name
 	await group.getByLabel("Name", { exact: true }).fill("Staging");
 	await group.getByText("Send to all", { exact: true }).click();
 	await expect(group.getByRole("radio", { name: /^Send to all/ })).toBeChecked();
-	await chooseOption(group.getByRole("button", { name: /Give up after unit/ }), { label: "hours" });
+	await chooseOption(group.getByRole("button", { name: /Give up after unit/ }), { label: "hour" });
 	await group.getByRole("textbox", { name: "Give up after" }).fill("48");
 	await group.getByRole("textbox", { name: "Give up after" }).press("Tab");
 	await group.getByRole("button", { name: "Save destination" }).click();
@@ -288,12 +288,12 @@ test("DT06 a route can forward to a target group and the group lists the route t
 	await expect(routes.getByRole("row", { name: /Orders/ })).toContainText("Production");
 
 	await page.goto("/projects/" + projectId + "/targets");
-	await expect(page.getByText(/ · Used by Orders/)).toBeVisible();
+	await expect(page.getByText(/^Used by Orders/)).toBeVisible();
 	await expect(page.getByRole("link", { name: "Orders", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Actions for Production", exact: true }).click();
 	const remove = page.getByRole("menu", { name: "Actions for Production", exact: true }).getByRole("menuitem", { name: /^Delete destination/ });
 	await expect(remove).toBeDisabled();
-	await expect(remove).toContainText("Used by Orders. Point the route at another destination first.");
+	await expect(remove).toContainText("Used by Orders. Point it elsewhere first.");
 	await page.keyboard.press("Escape");
 	expect((await page.request.get("/api/v1/target-groups/" + seeded.groupId)).status()).toBe(200);
 });
@@ -386,7 +386,8 @@ test("DT08 the event inspector shows which rule matched and which targets were c
 	const inspector = page.getByRole("region", { name: "Event", exact: true });
 	await inspector.getByRole("tab", { name: "Outgoing", exact: true }).click();
 	const routing = inspector.getByRole("region", { name: "Routing decision" });
-	await expect(routing).toContainText('Rule 1 "Preview 42" matched. Sent to Primary app, with a copy to Office laptop.');
+	// Before the first attempt the sentence reads "Will be sent to"; afterwards "Sent to".
+	await expect(routing).toContainText(/Rule 1 "Preview 42" matched\. (Will be sent|Sent) to Primary app, with a copy to Office laptop\./);
 	await expect(routing.getByRole("list", { name: "Copies" })).toContainText("Office laptop");
 	await inspector.getByRole("button", { name: "Replay…" }).click();
 	const replay = page.getByRole("dialog", { name: "Replay event" });
@@ -459,7 +460,10 @@ test("DT09 Crane targets get a local URL in the dashboard and share one Crane wi
 	await expect(page.getByRole("heading", { name: "App server", level: 1 })).toBeVisible();
 	await page.getByRole("button", { name: "Add targets" }).click();
 	const add = page.getByRole("dialog", { name: "Add targets to App server" });
-	await add.getByText("Twitch box", { exact: true }).click();
+	const twitch = add.getByRole("checkbox", { name: /^Twitch box/ });
+	// The label also names the destination: "Twitch box · Production".
+	await add.getByText(/^Twitch box ·/).click();
+	await expect(twitch).toBeChecked();
 	await add.getByRole("button", { name: "Add 1 target" }).click();
 	const served = page.getByRole("grid", { name: "Targets served by App server" });
 	await expect(served.getByRole("row", { name: /Twitch box/ })).toBeVisible();

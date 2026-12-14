@@ -76,7 +76,12 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 	/** Set when the user came from the project setup checklist: they go back there once the destination can receive events. */
 	const [returnToProject, setReturnToProject] = useState(false);
 	const [routingFor, setRoutingFor] = useState<{ destination: Destination; addRule: boolean } | null>(null);
-	const [targetForm, setTargetForm] = useState<{ destination: Destination; target?: Target; kind?: TargetKind } | null>(null);
+	const [targetForm, setTargetForm] = useState<{
+		destination: Destination;
+		target?: Target;
+		kind?: TargetKind;
+		defaultKind?: TargetKind;
+	} | null>(null);
 	const [craneFor, setCraneFor] = useState<Target | null>(null);
 	const [tokenFor, setTokenFor] = useState<{ title: string; credential: CraneCredential; token: string } | null>(null);
 	const [confirming, setConfirming] = useState<Confirmation | null>(null);
@@ -346,7 +351,7 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 									destination={destination}
 									routes={routes.filter((route) => route.forward_group_id === destination.id)}
 									canEdit={canEdit}
-									onAddTarget={() => setTargetForm({ destination, kind: destination.targets.at(-1)?.kind })}
+									onAddTarget={() => setTargetForm({ destination, defaultKind: destination.targets.at(-1)?.kind })}
 									onEdit={() => setDestinationForm({ destination })}
 									onDelete={() => removeDestination(destination)}
 									onRouting={(addRule) => setRoutingFor({ destination, addRule })}
@@ -411,6 +416,7 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 					destination={targetForm.destination}
 					target={targetForm.target}
 					initialKind={targetForm.kind}
+					defaultKind={targetForm.defaultKind}
 					cranes={cranes}
 					onClose={() => setTargetForm(null)}
 					onSaved={(saved, crane) => {

@@ -1,6 +1,6 @@
 import { chooseOption } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { createRoute, ensureBrowserOwner, signInBrowser } from "../helpers/browser-auth.ts";
 import { clearLoginCooldown, resetBrowserData } from "../helpers/browser-data.ts";
 
@@ -87,7 +87,8 @@ test("UX42 notification settings recover an unavailable channel catalog without 
 	unavailable = false;
 	await page.getByRole("button", { name: "Retry loading preferences", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Choose what should notify you", exact: true })).toBeVisible();
-	await expect(page.getByRole("grid", { name: "Configure notification rules", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Choose projects", exact: true }).click();
+	await expect(page.getByRole("grid", { name: "Choose where to turn on alerts", exact: true })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Retry loading preferences", exact: true })).toHaveCount(0);
 });
 
@@ -166,7 +167,7 @@ test("UX47 passkey list recovery leaves normal passwordless account settings ava
 		else await route.continue();
 	});
 	await page.goto("/account");
-	await expect(page.getByText("Passkeys could not be loaded.", { exact: true })).toBeVisible();
+	await expect(page.getByText("Couldn't load your passkeys", { exact: true })).toBeVisible();
 	unavailable = false;
 	await page.getByRole("button", { name: "Retry loading passkeys", exact: true }).click();
 	await expect(page.getByText("No passkeys registered yet.", { exact: true })).toBeVisible();
@@ -287,8 +288,8 @@ test("UX51 notification modules support catalog creation, keyboard publishing, p
 	await page.getByRole("button", { name: "New channel", exact: true }).click();
 	dialog = page.getByRole("dialog", { name: "New channel", exact: true });
 	await dialog.getByLabel("Name", { exact: true }).fill("Lifecycle email");
-	await dialog.getByText("HTTP", { exact: true }).click();
-	await expect(dialog.getByRole("radio", { name: "HTTP" })).toBeChecked();
+	await dialog.getByText("Webhook", { exact: true }).click();
+	await expect(dialog.getByRole("radio", { name: /^Webhook/ })).toBeChecked();
 	await dialog.getByText("Email", { exact: true }).click();
 	await expect(dialog.getByRole("radio", { name: "Email" })).toBeChecked();
 	await dialog.getByRole("button", { name: "Open editor", exact: true }).click();
@@ -309,7 +310,7 @@ test("UX51 notification modules support catalog creation, keyboard publishing, p
 	expect((await (await page.request.get("/api/v1/notification-channels/" + channelId)).json()).enabled).toBe(false);
 	await page.getByRole("button", { name: "Resume", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
-	const details = page.getByRole("tablist", { name: "Module details", exact: true });
+	const details = page.getByRole("tablist", { name: "Channel details", exact: true });
 	await details.getByRole("tab", { name: "Settings", exact: true }).click();
 	await page.getByLabel("Name", { exact: true }).fill("Lifecycle email updated");
 	const secondPublish = page.waitForResponse((response) => response.url().endsWith("/api/v1/notification-channels") && response.request().method() === "POST");
@@ -317,17 +318,17 @@ test("UX51 notification modules support catalog creation, keyboard publishing, p
 	await page.keyboard.press("ControlOrMeta+s");
 	expect((await secondPublish).status()).toBe(200);
 	await details.getByRole("tab", { name: "Settings", exact: true }).click();
-	await expect(page.getByRole("button", { name: /Module version/ })).toContainText("v2 · Active · Latest");
-	await chooseOption(page.getByRole("button", { name: /Module version/ }), firstRevision);
+	await expect(page.getByRole("button", { name: /Channel version/ })).toContainText("v2 · Active · Latest");
+	await chooseOption(page.getByRole("button", { name: /Channel version/ }), firstRevision);
 	await expect(page.getByRole("button", { name: "Make active", exact: true })).toBeEnabled();
 	await page.getByRole("button", { name: "Make active", exact: true }).click();
-	await expect(page.getByRole("button", { name: /Module version/ })).toContainText("v1 · Active");
+	await expect(page.getByRole("button", { name: /Channel version/ })).toContainText("v1 · Active");
 	saved = await (await page.request.get("/api/v1/notification-channels/" + channelId)).json();
 	expect(saved.activeRevisionId).toBe(firstRevision);
 	expect(saved.revisions).toHaveLength(2);
 	await details.getByRole("tab", { name: "Preview", exact: true }).click();
 	await page.getByRole("button", { name: "Send test email", exact: true }).click();
-	await expect(page.getByRole("alertdialog").filter({ hasText: "Queued a real test" })).toBeVisible();
+	await expect(page.getByRole("alertdialog", { name: "Test queued" })).toContainText("A real test email goes to");
 	await page.goto("/admin/notification-channels");
 	await expect(page.getByRole("grid", { name: "Notification channels", exact: true })).toContainText("Lifecycle email updated");
 });
@@ -419,12 +420,12 @@ test("UX53 route keyboard saves and publication rollback preserve already queued
 	await menu.getByRole("menuitem", { name: "Archive", exact: true }).click();
 	await expect(firstRow).toContainText("Archived");
 	menu = await versionMenu("v2");
-	await expect(menu.getByRole("menuitem", { name: /^Make current…/ })).toBeDisabled();
+	await expect(menu.getByRole("menuitem", { name: /^Roll back to v2…/ })).toBeDisabled();
 	await menu.getByRole("menuitem", { name: "Restore", exact: true }).click();
 	await expect(firstRow).not.toContainText("Archived");
 	menu = await versionMenu("v2");
-	await menu.getByRole("menuitem", { name: "Make current…", exact: true }).click();
-	await page.getByRole("alertdialog", { name: "Make v2 current?" }).getByRole("button", { name: "Make v2 current", exact: true }).click();
+	await menu.getByRole("menuitem", { name: "Roll back to v2…", exact: true }).click();
+	await page.getByRole("alertdialog", { name: "Roll back to v2?" }).getByRole("button", { name: "Roll back to v2", exact: true }).click();
 	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id)).json()).activePublicationId).toBe(first.id);
 	const events = await (await page.request.get("/api/v1/projects/" + project.id + "/events")).json();
 	expect(events.items).toHaveLength(1);
@@ -507,6 +508,21 @@ test("UX64 mobile middleware handles reorder with touch and retain keyboard alte
 	await cdp.detach();
 });
 
+/** Clicks a button that a toast may cover on a phone, closing toasts that arrive in the meantime. */
+async function clickPastToasts(page: Page, button: Locator) {
+	const toasts = page.getByRole("region", { name: /notifications?\.$/ }).getByRole("alertdialog");
+	await expect(async () => {
+		// Use the keyboard: the close button can sit under page content while the stack animates.
+		for (let open = await toasts.count(); open > 0; open--) {
+			await toasts.first().getByRole("button", { name: "Close", exact: true }).focus();
+			await page.keyboard.press("Enter");
+		}
+
+		await expect(toasts).toHaveCount(0, { timeout: 1000 });
+		await button.click({ timeout: 2000 });
+	}).toPass();
+}
+
 test("UX65 secret rotation pins stages independently and cancelled forms discard plaintext", async ({ page }) => {
 	const { commandHeaders } = await import("../helpers/browser-auth.ts");
 	await ensureBrowserOwner(page);
@@ -551,15 +567,16 @@ test("UX65 secret rotation pins stages independently and cancelled forms discard
 	await create.getByLabel("Secret key", { exact: true }).fill("SHARED_KEY");
 	await create.getByLabel("Secret value", { exact: true }).fill("synthetic-version-1");
 	await create.getByRole("checkbox", { name: "Processing" }).press("Space");
-	await create.getByRole("button", { name: "Create secret", exact: true }).click();
+	await clickPastToasts(page, create.getByRole("button", { name: "Create secret", exact: true }));
 	await expect(create).toHaveCount(0);
 	await (await rowMenu("SHARED_KEY")).getByRole("menuitem", { name: /^Rotate value…/ }).click();
 	const rotate = page.getByRole("dialog", { name: "Rotate SHARED_KEY", exact: true });
 	await expect(rotate.getByLabel("Secret value", { exact: true })).toHaveValue("");
 	await rotate.getByLabel("Secret value", { exact: true }).fill("synthetic-version-2");
-	await rotate.getByRole("button", { name: "Create new version", exact: true }).click();
+	await clickPastToasts(page, rotate.getByRole("button", { name: "Create new version", exact: true }));
 	await expect(rotate).toHaveCount(0);
-	await expect(page.getByRole("alertdialog", { name: "SHARED_KEY v2 created" })).toBeVisible();
+	// On a route the new version goes straight into the draft, and the toast says it isn't live yet.
+	await expect(page.getByRole("alertdialog", { name: "Saved to the draft" }).last()).toBeVisible();
 
 	const versions = await (await page.request.get("/api/v1/secrets?scopeType=project&scopeId=" + project.id)).json();
 	expect(versions).toHaveLength(2);
@@ -570,13 +587,13 @@ test("UX65 secret rotation pins stages independently and cancelled forms discard
 	await expect(availability.getByRole("checkbox", { name: "Ingress" })).toBeChecked();
 	await expect(availability.getByRole("checkbox", { name: "Processing" })).not.toBeChecked();
 	await availability.getByRole("checkbox", { name: "Processing" }).press("Space");
-	await availability.getByRole("button", { name: "Save", exact: true }).click();
+	await clickPastToasts(page, availability.getByRole("button", { name: "Save", exact: true }));
 	await expect(availability).toHaveCount(0);
 
 	await page.getByRole("button", { name: "New secret", exact: true }).click();
 	await create.getByLabel("Secret key", { exact: true }).fill("LEGACY_KEY");
 	await create.getByLabel("Secret value", { exact: true }).fill("synthetic-legacy-1");
-	await create.getByRole("button", { name: "Create secret", exact: true }).click();
+	await clickPastToasts(page, create.getByRole("button", { name: "Create secret", exact: true }));
 	await expect(create).toHaveCount(0);
 	await (await rowMenu("LEGACY_KEY")).getByRole("menuitem", { name: /^Remove from this route/ }).click();
 	// Unbound secrets show Add on the row instead of in the menu.
@@ -586,15 +603,14 @@ test("UX65 secret rotation pins stages independently and cancelled forms discard
 	await expect(ingress).toBeChecked();
 	await ingress.press("Space");
 	await expect(ingress).not.toBeChecked();
-	await add.getByRole("button", { name: "Add to route", exact: true }).click();
+	// Each secret change on a route confirms with a toast, which can cover the dialog on a phone.
+	await clickPastToasts(page, add.getByRole("button", { name: "Add to route", exact: true }));
 	await expect(add).toHaveCount(0);
 	const legacy = (await (await page.request.get("/api/v1/secrets?scopeType=project&scopeId=" + project.id)).json()).find((item: { name: string }) => item.name === "LEGACY_KEY");
-	await page.getByRole("button", { name: "Save draft", exact: true }).click();
+	// Secret changes save into the draft at once; the footer lists them as unpublished.
 	await expect(page.getByText(/unpublished change/)).toBeVisible();
-	const inDraft = await (await page.request.get("/api/v1/endpoints/" + endpoint.id + "/drafts/ingress")).json();
-	const outDraft = await (await page.request.get("/api/v1/endpoints/" + endpoint.id + "/drafts/processing")).json();
-	expect(inDraft.secret_bindings).toEqual({ SHARED_KEY: second.id });
-	expect(outDraft.secret_bindings).toEqual({ SHARED_KEY: second.id, LEGACY_KEY: legacy.id });
+	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + endpoint.id + "/drafts/ingress")).json()).secret_bindings).toEqual({ SHARED_KEY: second.id });
+	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + endpoint.id + "/drafts/processing")).json()).secret_bindings).toEqual({ SHARED_KEY: second.id, LEGACY_KEY: legacy.id });
 });
 
 test("UX77 OAuth providers are edited in the dashboard while SMTP stays deployment-only", async ({ page }) => {
@@ -692,8 +708,8 @@ test("UX79 organization owner can require passkeys after enrolling their device"
 	unavailable = false;
 	await page.getByRole("button", { name: "Retry security settings", exact: true }).click();
 	const breadcrumbs = page.getByRole("navigation", { name: "Breadcrumbs", exact: true });
-	// Inside the organization scope its breadcrumb leads to the overview.
-	await expect(breadcrumbs.getByRole("link", { name: organization.name, exact: true })).toHaveAttribute("href", "/");
+	// Inside the organization scope its breadcrumb leads to the organization's overview.
+	await expect(breadcrumbs.getByRole("link", { name: organization.name, exact: true })).toHaveAttribute("href", "/organizations/" + organization.id);
 	await expect(page.getByRole("heading", { name: "Security", exact: true })).toBeVisible();
 
 	const switchBox = await page.locator('[data-slot="switch-control"]').boundingBox();

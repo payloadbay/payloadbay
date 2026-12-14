@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Button, Chip, Description, Dropdown, Label, Tabs, Tooltip } from "@heroui/react";
+import { Button, Chip, Dropdown, Label, Tabs, Tooltip } from "@heroui/react";
 import { IconDeviceFloppy, IconHistory, IconRocket, IconTemplate } from "@tabler/icons-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -262,7 +262,7 @@ export function RouteScripts({ workspace }: { workspace: RouteWorkspace }) {
 														<Dropdown.Item key={template.id} id={template.id} textValue={template.name}>
 															<span className='flex min-w-0 flex-col'>
 																<Label>{template.name}</Label>
-																<Description>{template.description}</Description>
+																<span className='text-muted text-xs'>{template.description}</span>
 															</span>
 														</Dropdown.Item>
 													))}

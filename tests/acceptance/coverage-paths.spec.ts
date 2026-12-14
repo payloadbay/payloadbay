@@ -9,12 +9,15 @@ test.beforeEach(resetBrowserData);
 /** Closes open toasts so a later toast action is the only one on screen. */
 async function closeToasts(page: Page) {
 	const toasts = page.getByRole("region", { name: /notifications?\.$/ }).getByRole("alertdialog");
-	for (let open = await toasts.count(); open > 0; open--) {
-		await toasts.first().getByRole("button", { name: "Close", exact: true }).focus();
-		await page.keyboard.press("Enter");
-	}
+	// Retry, because a toast from the last action can arrive after the first count.
+	await expect(async () => {
+		for (let open = await toasts.count(); open > 0; open--) {
+			await toasts.first().getByRole("button", { name: "Close", exact: true }).focus();
+			await page.keyboard.press("Enter");
+		}
 
-	await expect(toasts).toHaveCount(0);
+		await expect(toasts).toHaveCount(0, { timeout: 1000 });
+	}).toPass();
 }
 
 async function rowAction(page: Page, menu: string, item: string) {
@@ -75,6 +78,8 @@ test("security page retries a failed save and undoes a saved change", async ({ p
 		return route.fulfill({ json: { version: 10 + saves, requirePasskey: body.requirePasskey } });
 	});
 	await page.getByText("Require a passkey", { exact: true }).click();
+	// The owner has no passkey yet, so turning the policy on asks first.
+	await page.getByRole("alertdialog", { name: "Lock out 1 member?" }).getByRole("button", { name: "Require a passkey", exact: true }).click();
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await expect(page.getByText("Passkeys are now required", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -99,7 +104,7 @@ test("sign-in recovers from code, verification and passkey failures", async ({ p
 	await page.route("**/api/auth/passkey/generate-authenticate-options*", (route) => route.fulfill({ status: 500, json: {} }));
 	await page.goto("/login");
 	await page.getByRole("button", { name: "Sign in with a passkey", exact: true }).click();
-	await expect(page.getByText(/Passkey sign-in didn.t finish/)).toBeVisible();
+	await expect(page.getByText(/Passkey didn.t finish/)).toBeVisible();
 	await page.getByLabel("Email address", { exact: true }).fill("someone@example.test");
 	await page.getByRole("button", { name: "Send sign-in code", exact: true }).click();
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
@@ -254,7 +259,7 @@ test("event log offers ways out of an empty result", async ({ page }) => {
 	await mockEventList(page, seed);
 	for (const way of [/^Show all statuses/, /^Clear search/, /^Last 30 days/, /^All methods/, /^All statuses/, /^Clear all$/]) {
 		await page.goto("/events?tab=progress&q=zzzz&range=24h&method=PUT&status=queued");
-		await expect(page.getByText(/No events match/)).toBeVisible();
+		await expect(page.getByRole("heading", { name: "No events match these filters", exact: true })).toBeVisible();
 		await page.getByRole("button", { name: way }).last().click();
 	}
 });
@@ -486,7 +491,15 @@ test("audit log filters entries, opens one, loads more and reports a failed refr
 	await pickNth(page, page.getByRole("button", { name: /Action$/ }), 1);
 	await page.getByRole("button", { name: "Clear all", exact: true }).click();
 	await page.getByRole("searchbox", { name: "Search actions, people or resources" }).fill("zzzzzz");
+	// Filters run on the server, so wait for the unfiltered page before loading older entries after it.
+	const unfiltered = page.waitForResponse((response) => {
+		const params = new URL(response.url()).searchParams;
+
+		return /\/api\/v1\/audit\?/.test(response.url()) && !params.has("q") && !params.has("cursor");
+	});
 	await page.getByRole("button", { name: "Clear all filters", exact: true }).click();
+	await unfiltered;
+	await expect(page.getByRole("button", { name: "Clear all filters", exact: true })).toHaveCount(0);
 	await page.getByRole("button", { name: "Load more", exact: true }).click();
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Load more", exact: true })).toHaveCount(0);
@@ -513,6 +526,8 @@ test("project members change a role with retry and undo, edit permissions and in
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await expect(page.getByText(/is now an? Operator/)).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
+	// Undo saves in the background; the row shows the earlier role once it is back.
+	await expect(page.getByRole("button", { name: /Role for Project Viewer Reviewer/ })).toHaveText("Viewer");
 	await closeToasts(page);
 	await rowAction(page, "Actions for Project Viewer Reviewer", "Edit permissions");
 	const permissions = page.getByRole("dialog", { name: /Permissions for/ });
@@ -541,7 +556,9 @@ test("project members change a role with retry and undo, edit permissions and in
 	await page.getByRole("tab", { name: /Invited/ }).click();
 	await rowAction(page, "Actions for first@example.test", "Revoke invitation");
 	await page.getByRole("alertdialog").getByRole("button", { name: "Revoke invitation", exact: true }).click();
-	await expect(page.getByRole("alertdialog")).toHaveCount(0);
+	// Toasts are alert dialogs too, so check the confirmation itself and the revoked row.
+	await expect(page.getByRole("alertdialog", { name: "Revoke the invitation for first@example.test?" })).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Actions for first@example.test", exact: true })).toHaveCount(0);
 });
 
 test("workspace invitations can target selected projects", async ({ page }) => {
@@ -606,7 +623,7 @@ test("notification rules recommend, pause, email and edit with retry and undo", 
 	const dialog = page.getByRole("dialog", { name: "Edit notification rule", exact: true });
 	await dialog.getByRole("textbox", { name: "Failed operations" }).fill("3");
 	await pickNth(page, dialog.getByRole("button", { name: /Time window/ }), 1);
-	await dialog.getByRole("tab", { name: "Error", exact: true }).first().click();
+	await dialog.getByRole("radio", { name: "Error", exact: true }).click();
 	await pickNth(page, dialog.getByRole("button", { name: /Resolve/ }), 1);
 	await pickNth(page, dialog.getByRole("button", { name: /Repeat at most every/ }), 1);
 	await dialog.getByRole("checkbox", { name: /Email/ }).press("Space");
@@ -666,6 +683,7 @@ test("targets reorder with retry, leave rotation with undo and open a connection
 	await failOnce(page, "**/api/v1/targets/*", "PATCH");
 	await act("Primary app", /^Move down/);
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByRole("alertdialog", { name: "Priority changed" })).toBeVisible();
 	await closeToasts(page);
 	await act("Primary app", /^Move up/);
 	await closeToasts(page);
@@ -899,7 +917,7 @@ test("onboarding recovers from a failed load, a taken slug and a failed create, 
 	await page.goto("/onboarding");
 	await expect(page.getByRole("heading", { name: "Organization setup unavailable", exact: true })).toBeVisible();
 	loading = false;
-	await page.getByRole("button", { name: "Retry setup", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await page.getByRole("button", { name: "Create organization", exact: true }).click();
 	await expect(page.getByText("Enter a name for your organization.")).toBeVisible();
 	await page.getByLabel("Organization name").fill("Acme Company");
@@ -948,14 +966,18 @@ test("an invitation recovers from a failed load and a failed accept, and handles
 	await expect(page.getByLabel("Sign-in code")).toBeVisible();
 	invitation = { status: 404, email: me.user.email };
 	await page.goto("/invitations/gone-token");
-	await expect(page.getByText("This invitation can’t be used")).toBeVisible();
+	await expect(page.getByRole("heading", { name: "This invitation link doesn’t work" })).toBeVisible();
 });
 
 test("a project recovers from a failed 24 hour summary and opens the new route dialog", async ({ page }) => {
 	const demo = await seedDemo(page);
 	await failOnce(page, new RegExp("/api/v1/overview\\?endpointId="));
+	// Until the first event is delivered the project shows its setup checklist; put it away to see the 24 hour numbers.
+	await page.addInitScript((key) => window.localStorage.setItem(key, "1"), "payloadbay:project-setup-done:" + demo.project.id);
 	await page.goto("/projects/" + demo.project.id);
+	await expect(page.getByRole("heading", { name: "Couldn't load the last 24 hours", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Couldn't load the last 24 hours", exact: true })).toHaveCount(0);
 	await page.getByRole("button", { name: "New route", exact: true }).click();
 	const newRoute = page.getByRole("dialog", { name: "New route", exact: true });
 	await newRoute.getByRole("textbox", { name: "Name", exact: true }).fill("Payments");

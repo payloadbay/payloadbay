@@ -280,7 +280,7 @@ export function SetupChecklist({ steps, onDismiss, headerAction }: SetupChecklis
 		<Card className='h-full gap-0 p-0'>
 			<Card.Header className='flex flex-row flex-wrap items-center justify-between gap-3 px-4 pt-4 pb-3 sm:px-5'>
 				<Card.Title className='text-lg'>{complete ? "Your first event went through" : setupChecklistTitle}</Card.Title>
-				<span className='flex shrink-0 items-center gap-2'>
+				<span className='flex max-w-full flex-wrap items-center gap-2'>
 					<span className='text-muted text-sm tabular-nums'>
 						{done} of {steps.length}
 					</span>

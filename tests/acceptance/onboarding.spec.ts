@@ -51,7 +51,7 @@ test("FT06b a verified new customer creates an organization through the mobile s
 		await expect(page.getByRole("heading", { name: "Organization setup unavailable", exact: true })).toBeVisible();
 		await captureBrowserCoverage(page);
 		onboardingUnavailable = false;
-		await page.getByRole("button", { name: "Retry setup", exact: true }).click();
+		await page.getByRole("button", { name: "Try again", exact: true }).click();
 		await page.getByLabel("Organization name").fill("Customer company");
 		await page.getByRole("button", { name: "Create organization", exact: true }).click();
 		await expect(page).toHaveURL(f.url + "/");

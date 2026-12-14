@@ -22,7 +22,7 @@ export async function chooseOption(control: Locator, choice: string | { label?: 
 export async function applyIngressTemplate(page: Page, id: string) {
 	await page.getByRole("button", { name: "Templates", exact: true }).click();
 	await page
-		.getByRole("menu", { name: "Ingress templates", exact: true })
+		.getByRole("menu", { name: "Templates", exact: true })
 		.locator("[data-key=" + JSON.stringify(id) + "]")
 		.click();
 	const confirm = page.getByRole("alertdialog", { name: /^Replace the ingress script/ });
