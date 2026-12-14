@@ -490,7 +490,7 @@ test("overview aggregates exact traffic and keeps projects outside membership pr
 		assert.equal(summary.recent.length, 1);
 		assert.equal(summary.recent[0].project_id, scope.project);
 		const execution = summary.recent[0].id;
-		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation) VALUES($1,'delivery','fixture','{}',1)", [execution]);
+		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,generation) VALUES($1,'delivery','fixture',1)", [execution]);
 		await db.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,started_at,ended_at,status_code) VALUES($1,'delivery',1,1,now()-interval '2 seconds',now()-interval '1 second',500),($1,'delivery',2,1,now(),now(),204)", [execution]);
 		const { listEvents } = await import("../../packages/domain/src/events.ts");
 		const attempts = await listEvents(pool, { userId: "fixture-owner" }, { projectId: scope.project, view: "attempts", limit: 1 });
@@ -557,7 +557,7 @@ test("overview counts the events the Needs attention tab lists, and none when ev
 		assert.equal(executions.length, 4);
 
 		const attempt = async (execution: string, number: number, status: number | null) => {
-			await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation) VALUES($1,'delivery','fixture','{}',1) ON CONFLICT DO NOTHING", [execution]);
+			await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,generation) VALUES($1,'delivery','fixture',1) ON CONFLICT DO NOTHING", [execution]);
 			await db.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,started_at,ended_at,status_code) VALUES($1,'delivery',$2,1,now()-interval '2 seconds',now()-interval '1 second',$3)", [execution, number, status]);
 		};
 

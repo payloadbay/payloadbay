@@ -112,7 +112,6 @@ const serverEnv = {
 	PAYLOADBAY_ENCRYPTION_KEY: "fixture-encryption-key-32-characters",
 	PAYLOADBAY_BOOTSTRAP_SECRET: "fixture-bootstrap-key-32-characters",
 	PAYLOADBAY_EXECUTOR_TOKEN: "fixture-executor-token-32-characters",
-	PAYLOADBAY_BROKER_SECRET: "fixture-broker-secret-32-characters",
 };
 
 test("U204 complete server configuration receives bounded defaults", () => {
@@ -227,7 +226,6 @@ test("U310 configuration cannot advertise unsupported body or header limits", ()
 		PAYLOADBAY_ENCRYPTION_KEY: "11".repeat(32),
 		PAYLOADBAY_BOOTSTRAP_SECRET: "fixture-setup-secret-32-characters",
 		PAYLOADBAY_EXECUTOR_TOKEN: "fixture-executor-token-32-characters",
-		PAYLOADBAY_BROKER_SECRET: "fixture-broker-secret-32-characters",
 		EXECUTOR_URL: "http://localhost:8080",
 	};
 	const { readServerConfig } = require("../../packages/domain/src/config.ts");

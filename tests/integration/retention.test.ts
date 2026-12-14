@@ -39,7 +39,7 @@ test("RT02 maintenance prunes only provably old completed events and preserves o
 		await db.query("INSERT INTO payloadbay.receipt(event_id,ack_response_digest,accepted_at) VALUES($1,'fixture',statement_timestamp()-interval '40 days')", [old]);
 		await db.query("INSERT INTO payloadbay.dispatch(execution_id,endpoint_id,generation,job_key,claim_deadline_at) VALUES($1,$2,1,'fixture-retained',statement_timestamp()-interval '40 days')", [original, scope.endpoint]);
 		await db.query("INSERT INTO payloadbay.replay_key(actor,event_id,key,input_digest,execution_id) VALUES('fixture-owner',$1,'retained-replay','fixture',$2)", [old, replay]);
-		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,state,generation) VALUES($1,'primary','fixture','{}','succeeded',1)", [original]);
+		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,state,generation) VALUES($1,'primary','fixture','succeeded',1)", [original]);
 		const attempt = (await db.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,started_at,ended_at,status_code,response_body) VALUES($1,'primary',1,1,statement_timestamp()-interval '40 days',statement_timestamp()-interval '40 days',200,$2) RETURNING id", [original, Buffer.from("synthetic historical response")])).rows[0].id;
 		await db.query("UPDATE payloadbay.managed_operation SET successful_attempt_id=$1 WHERE execution_id=$2", [attempt, original]);
 		const beforeFacts = (await db.query("SELECT id,metric,source_key,occurred_at FROM payloadbay.usage_fact ORDER BY id")).rows;

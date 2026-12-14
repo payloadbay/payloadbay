@@ -327,20 +327,3 @@ INSERT INTO payloadbay.runner_credential_target(credential_id,target_id,project_
  ON CONFLICT DO NOTHING;
 UPDATE payloadbay.runner_credential SET target_id=NULL WHERE target_id IS NOT NULL AND project_id IS NOT NULL;
 GRANT DELETE ON payloadbay.runner_credential_target TO payloadbay_app;
-
--- Script destinations were removed: every route delivers through a target group (issue #161). Drop what still
--- points at one, finish executions that waited for scripted deliveries, and remove their queued delivery jobs.
-DELETE FROM payloadbay.runner_delivery WHERE destination_id IS NOT NULL;
-DELETE FROM payloadbay.runner_credential WHERE destination_id IS NOT NULL;
-DELETE FROM payloadbay.notification_rule WHERE destination_id IS NOT NULL;
-DELETE FROM payloadbay.destination;
-UPDATE payloadbay.managed_operation SET state='failed' WHERE state IN ('ready','queued','retry_wait')
- AND execution_id IN(SELECT id FROM payloadbay.execution WHERE state='delivering');
-UPDATE payloadbay.execution SET state='failed_terminal',final_result='{"kind":"fail","reason":"script_destinations_removed"}'::jsonb
- WHERE state='delivering';
-DO $$
-BEGIN
- IF to_regclass('graphile_worker._private_jobs') IS NOT NULL THEN
-  DELETE FROM graphile_worker._private_jobs j USING graphile_worker._private_tasks t WHERE t.id=j.task_id AND t.identifier='deliver';
- END IF;
-END $$;

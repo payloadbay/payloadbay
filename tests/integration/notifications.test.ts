@@ -103,7 +103,7 @@ test("U178 opt-in threshold counts failed operations rather than retries", async
 		const execution = (await db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id) VALUES($1,$2,$3) RETURNING id", [event, scope.endpoint, scope.publication])).rows[0].id;
 
 		const operation = async (id: string, retries: number) => {
-			await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,state,generation) VALUES($1,$2,'fixture','{}','failed',1)", [execution, id]);
+			await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,state,generation) VALUES($1,$2,'fixture','failed',1)", [execution, id]);
 			for (let i = 0; i < retries; i++) await db.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,ended_at,status_code) VALUES($1,$2,$3,1,clock_timestamp(),500)", [execution, id, i + 1]);
 		};
 
@@ -136,7 +136,7 @@ test("U170 disabled rules resolve incidents without deleting history", async () 
 		const { seedEvent } = await import("../helpers/domain-fixtures.ts");
 		const event = await seedEvent(db, scope);
 		const execution = (await db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id) VALUES($1,$2,$3) RETURNING id", [event, scope.endpoint, scope.publication])).rows[0].id;
-		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation) VALUES($1,'main','fixture','{}',1)", [execution]);
+		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,generation) VALUES($1,'main','fixture',1)", [execution]);
 		await db.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,ended_at,status_code) VALUES($1,'main',1,1,clock_timestamp(),500)", [execution]);
 		const actor = { userId: "fixture-owner" };
 		const rule = await module.createNotificationRule(pool, actor, scope.project, { enabled: true, count: 1, windowSeconds: 60 });
@@ -176,7 +176,7 @@ test("U174 trusted notification producer fires at the first matching failure", a
 		const { seedEvent } = await import("../helpers/domain-fixtures.ts");
 		const event = await seedEvent(db, scope);
 		const execution = (await db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id) VALUES($1,$2,$3) RETURNING id", [event, scope.endpoint, scope.publication])).rows[0].id;
-		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation) VALUES($1,'main','fixture','{}',1)", [execution]);
+		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,generation) VALUES($1,'main','fixture',1)", [execution]);
 		const producer = module.startNotificationProducer!(pool, { intervalMs: 20 });
 		try {
 			await new Promise((resolve) => setTimeout(resolve, 60));
@@ -345,7 +345,7 @@ test("U316 continuous failure producer queues opted-in SMTP notifications", asyn
 		const config = fixtureConfig(fixture);
 		const event = await seedEvent(fixture.db, fixture.scope);
 		const execution = (await fixture.db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id) VALUES($1,$2,$3) RETURNING id", [event, fixture.scope.endpoint, fixture.scope.publication])).rows[0].id;
-		await fixture.db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation) VALUES($1,'first-failure','fixture','{}',1)", [execution]);
+		await fixture.db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,generation) VALUES($1,'first-failure','fixture',1)", [execution]);
 		await fixture.db.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,ended_at,status_code) VALUES($1,'first-failure',1,1,clock_timestamp(),500)", [execution]);
 		const runner = await run({
 			pgPool: fixture.pool,
@@ -403,7 +403,7 @@ test("workspace rules aggregate descendant failures and keep subscriptions scope
 		);
 		const event = await seedEvent(db, scope);
 		const execution = (await db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id) VALUES($1,$2,$3) RETURNING id", [event, scope.endpoint, scope.publication])).rows[0].id;
-		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,state,generation) VALUES($1,'primary','fixture','{}','failed',1)", [execution]);
+		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,state,generation) VALUES($1,'primary','fixture','failed',1)", [execution]);
 		await db.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,ended_at,status_code) VALUES($1,'primary',1,1,clock_timestamp(),503)", [execution]);
 		const incidents = await evaluateFailureRules(pool);
 		assert.equal(incidents.length, 1);
@@ -697,7 +697,7 @@ test("U168 U175 U176 U177 opt-in thresholds exclude other routes and expired fai
 		async function failure(endpoint: string, publication: string, secondsAgo = 0) {
 			const event = await seedEvent(db, { endpoint, publication });
 			const execution = (await db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id) VALUES($1,$2,$3) RETURNING id", [event, endpoint, publication])).rows[0].id;
-			await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,state,generation) VALUES($1,'main','fixture','{}','failed',1)", [execution]);
+			await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,state,generation) VALUES($1,'main','fixture','failed',1)", [execution]);
 			await db.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,started_at,ended_at,status_code) VALUES($1,'main',1,1,clock_timestamp()-(($2::int+1)*interval '1 second'),clock_timestamp()-($2::int*interval '1 second'),503)", [execution, secondsAgo]);
 		}
 

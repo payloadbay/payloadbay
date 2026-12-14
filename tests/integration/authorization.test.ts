@@ -562,7 +562,7 @@ test("CF08 instance operations expose aggregate traffic without customer content
 		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','instance',$1,'custom',ARRAY['jobs.read'])", [scope.installation]);
 		const eventId = await seedEvent(db, scope);
 		const execution = (await db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id) VALUES($1,$2,$3) RETURNING id", [eventId, scope.endpoint, scope.publication])).rows[0].id;
-		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation) VALUES($1,'private-operation','fixture','{}',1)", [execution]);
+		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,generation) VALUES($1,'private-operation','fixture',1)", [execution]);
 		await db.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,status_code,ended_at) VALUES($1,'private-operation',1,1,503,clock_timestamp())", [execution]);
 		const result = await readJobAdministration(pool, { userId: "fixture-owner" }, scope.installation);
 		assert.equal(result.series.length, 24);

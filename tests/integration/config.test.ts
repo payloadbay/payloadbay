@@ -12,7 +12,6 @@ const env = {
 	PAYLOADBAY_ENCRYPTION_KEY: "fixture-encryption-key-32-characters",
 	PAYLOADBAY_BOOTSTRAP_SECRET: "fixture-bootstrap-key-32-characters",
 	PAYLOADBAY_EXECUTOR_TOKEN: "fixture-executor-token-32-characters",
-	PAYLOADBAY_BROKER_SECRET: "fixture-broker-secret-32-characters",
 };
 
 test("U211 public configuration contains no server credentials", () => {
@@ -23,7 +22,7 @@ test("U211 public configuration contains no server credentials", () => {
 		executorMode: "runc",
 		limits: { body: 1048576, headers: 16384 },
 	});
-	for (const secret of [env.BETTER_AUTH_SECRET, env.PAYLOADBAY_ENCRYPTION_KEY, env.PAYLOADBAY_BOOTSTRAP_SECRET, env.PAYLOADBAY_EXECUTOR_TOKEN, env.PAYLOADBAY_BROKER_SECRET]) assert.equal(JSON.stringify(publicValue).includes(secret), false);
+	for (const secret of [env.BETTER_AUTH_SECRET, env.PAYLOADBAY_ENCRYPTION_KEY, env.PAYLOADBAY_BOOTSTRAP_SECRET, env.PAYLOADBAY_EXECUTOR_TOKEN]) assert.equal(JSON.stringify(publicValue).includes(secret), false);
 });
 
 import { build } from "esbuild";
@@ -197,13 +196,13 @@ test("U319 base URL follows Coolify runtime precedence", () => {
 });
 
 test("EX01 a disabled executor needs no executor secrets and rejects script work with a clear error", async () => {
-	const { PAYLOADBAY_EXECUTOR_TOKEN: _token, PAYLOADBAY_BROKER_SECRET: _broker, ...withoutSecrets } = env;
+	const { PAYLOADBAY_EXECUTOR_TOKEN: _token, ...withoutSecrets } = env;
 	assert.throws(() => readServerConfig(withoutSecrets), { code: "configuration_required" }, "an enabled executor still requires its secrets");
 	const config = readServerConfig({ ...withoutSecrets, PAYLOADBAY_EXECUTOR: "disabled" });
 	assert.equal(config.executorEnabled, false);
 	assert.match(config.executorToken, /^[0-9a-f]{64}$/);
-	assert.notEqual(config.executorToken, config.brokerSecret, "derived secrets are distinct");
-	assert.equal(readServerConfig({ ...withoutSecrets, PAYLOADBAY_EXECUTOR: "disabled" }).brokerSecret, config.brokerSecret, "derived secrets are stable across restarts");
+	assert.notEqual(config.executorToken, env.BETTER_AUTH_SECRET, "the derived token is not the secret it comes from");
+	assert.equal(readServerConfig({ ...withoutSecrets, PAYLOADBAY_EXECUTOR: "disabled" }).executorToken, config.executorToken, "derived secrets are stable across restarts");
 	assert.equal(readServerConfig(env).executorEnabled, true);
 	assert.equal(readServerConfig({ ...env, PAYLOADBAY_EXECUTOR: "enabled" }).executorEnabled, true);
 	assert.throws(() => readServerConfig({ ...env, PAYLOADBAY_EXECUTOR: "maybe" }), { code: "configuration_required" });

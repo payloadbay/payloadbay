@@ -23,7 +23,7 @@ Store it outside Git with permissions limited to the operator. Configure:
 | `PUBLIC_URL`                                                                     | The externally reachable HTTPS origin used for links and sign-in                                                                    |
 | `POSTGRES_PASSWORD`                                                              | Database credential of the application container                                                                                    |
 | `BETTER_AUTH_SECRET`, `PAYLOADBAY_ENCRYPTION_KEY`, `PAYLOADBAY_BOOTSTRAP_SECRET` | Independent secrets of at least 32 characters; keep the encryption key with your recovery configuration                             |
-| `PAYLOADBAY_EXECUTOR_TOKEN`, `PAYLOADBAY_BROKER_SECRET`                          | Independent internal credentials of at least 32 characters; only for the stacks with scripts                                        |
+| `PAYLOADBAY_EXECUTOR_TOKEN`                                                      | Independent internal credential of at least 32 characters; only for the stacks with scripts                                         |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_FROM`                                            | SMTP transport for sign-in codes and notification email. For useSend instead, see [single container](single-container.md#configure) |
 | `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_SECURE`                                      | Optional SMTP authentication and implicit TLS selection                                                                             |
 

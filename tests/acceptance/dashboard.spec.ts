@@ -390,7 +390,7 @@ test("U116a the delivery alert opens a Needs attention list with the events it c
 		] as const) {
 			const event = (await pool.query("INSERT INTO payloadbay.event(endpoint_id,publication_id,original_body,accepted_body,headers,content_type) VALUES($1,$2,$3,$3,'{}','text/plain') RETURNING id", [route.id, publication.id, Buffer.from(state)])).rows[0].id;
 			const execution = (await pool.query('INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id,state,final_result) VALUES($1,$2,$3,$4,\'{"kind":"complete"}\') RETURNING id', [event, route.id, publication.id, state])).rows[0].id;
-			await pool.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation) VALUES($1,'primary','fixture','{}',1)", [execution]);
+			await pool.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,generation) VALUES($1,'primary','fixture',1)", [execution]);
 			for (const [index, status] of statuses.entries()) await pool.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,started_at,ended_at,status_code) VALUES($1,'primary',$2,1,now()-interval '2 seconds',now()-interval '1 second',$3)", [execution, index + 1, status]);
 		}
 	} finally {
@@ -425,7 +425,7 @@ test("U116 event inspector displays HTML payload as escaped text", async ({ page
 		const execution = (await pool.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id,state,final_result) VALUES($1,$2,$3,'succeeded','{\"kind\":\"complete\"}') RETURNING id", [event, route.id, publication.id])).rows[0].id;
 		await pool.query("UPDATE payloadbay.execution SET attempt_number=2 WHERE id=$1", [execution]);
 		await pool.query("INSERT INTO payloadbay.processing_attempt(execution_id,attempt_number,generation,state,started_at,ended_at,result) VALUES($1,1,1,'retry_wait',now()-interval '2 seconds',now()-interval '1 second','{\"kind\":\"retry\",\"reason\":\"Synthetic processing failure\"}'),($1,2,2,'succeeded',now()-interval '1 second',now(),'{\"kind\":\"complete\"}')", [execution]);
-		await pool.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation) VALUES($1,'primary','fixture','{}',1)", [execution]);
+		await pool.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,generation) VALUES($1,'primary','fixture',1)", [execution]);
 		await pool.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,started_at,ended_at,status_code,response_body) VALUES($1,'primary',1,1,now()-interval '1 second',now(),503,$2),($1,'primary',2,1,now(),now(),204,''::bytea)", [execution, Buffer.from("Receiver is offline")]);
 	} finally {
 		await pool.end();
@@ -1782,7 +1782,7 @@ test("U157b open attempt inspector refreshes when delivery completes", async ({ 
 	try {
 		const event = (await pool.query("INSERT INTO payloadbay.event(endpoint_id,publication_id,original_body,accepted_body,headers,content_type) VALUES($1,$2,''::bytea,''::bytea,'{}','application/json') RETURNING id", [route.id, publication.id])).rows[0];
 		const execution = (await pool.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id,state) VALUES($1,$2,$3,'running') RETURNING id", [event.id, route.id, publication.id])).rows[0];
-		await pool.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation) VALUES($1,'primary','fixture','{}',1)", [execution.id]);
+		await pool.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,generation) VALUES($1,'primary','fixture',1)", [execution.id]);
 		const attempt = (await pool.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation) VALUES($1,'primary',1,1) RETURNING id", [execution.id])).rows[0];
 		await page.goto(`/projects/${project.id}/events`);
 		await page.getByRole("grid", { name: "Stored events" }).getByRole("row").filter({ hasText: "Inspector completion" }).click();

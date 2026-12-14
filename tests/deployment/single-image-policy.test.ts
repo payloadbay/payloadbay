@@ -223,9 +223,8 @@ test("SI20 the hosted compose file pins the isolation properties and reaches the
 	assert.deepEqual(app.networks?.slice().sort(), ["data", "scripts"]);
 	assert.deepEqual(Object.keys(compose.networks).sort(), ["data", "scripts"]);
 	assert.equal(app.depends_on?.executor.condition, "service_healthy");
-	for (const secret of ["DATABASE_URL", "BETTER_AUTH_SECRET", "PAYLOADBAY_ENCRYPTION_KEY", "PAYLOADBAY_BOOTSTRAP_SECRET", "PAYLOADBAY_BROKER_SECRET", "SMTP_PASSWORD", "USESEND_API_KEY"]) assert.equal(executor.environment?.[secret], undefined, `the executor must not receive ${secret}`);
-	assert.deepEqual(Object.keys(executor.environment ?? {}).sort(), ["PAYLOADBAY_BROKER_URL", "PAYLOADBAY_DEPLOYMENT_MODE", "PAYLOADBAY_EXECUTOR_RUNTIME", "PAYLOADBAY_EXECUTOR_TOKEN"]);
-	assert.match(String(executor.environment?.PAYLOADBAY_BROKER_URL), /:8081\/broker$/);
+	for (const secret of ["DATABASE_URL", "BETTER_AUTH_SECRET", "PAYLOADBAY_ENCRYPTION_KEY", "PAYLOADBAY_BOOTSTRAP_SECRET", "SMTP_PASSWORD", "USESEND_API_KEY"]) assert.equal(executor.environment?.[secret], undefined, `the executor must not receive ${secret}`);
+	assert.deepEqual(Object.keys(executor.environment ?? {}).sort(), ["PAYLOADBAY_DEPLOYMENT_MODE", "PAYLOADBAY_EXECUTOR_RUNTIME", "PAYLOADBAY_EXECUTOR_TOKEN"]);
 	assert.match(JSON.stringify((executor as { healthcheck?: unknown }).healthcheck), /observedRuntime==='gvisor'/);
 });
 
