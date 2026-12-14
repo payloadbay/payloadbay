@@ -53,6 +53,24 @@ type IdentityRowProps = {
 };
 
 /** The address a code goes to (or the account in use), as a pill with one optional action. */
+/** An email address truncated in the middle: the start of the local part and the whole domain stay visible, the full value is in the tooltip. */
+export function EmailText({ email, className }: { email: string; className?: string }) {
+	const at = email.lastIndexOf("@");
+	if (at <= 0)
+		return (
+			<span className={cn("min-w-0 truncate", className)} title={email}>
+				{email}
+			</span>
+		);
+
+	return (
+		<span className={cn("flex min-w-0", className)} title={email}>
+			<span className='min-w-[3ch] truncate'>{email.slice(0, at)}</span>
+			<span className='max-w-[70%] shrink-0 truncate'>{email.slice(at)}</span>
+		</span>
+	);
+}
+
 export function IdentityRow({ email, icon, note, action, disabled = false }: IdentityRowProps) {
 	return (
 		<div className={cn("bg-surface-secondary flex min-h-11 min-w-0 items-center gap-2.5 rounded-full py-1.5 pr-1.5 pl-3.5", disabled && "opacity-60")}>
@@ -60,9 +78,7 @@ export function IdentityRow({ email, icon, note, action, disabled = false }: Ide
 				{icon ?? <IconMail size={16} />}
 			</span>
 			<span className='flex min-w-0 flex-1 items-baseline gap-1.5 text-sm'>
-				<span className='min-w-0 truncate font-medium' title={email}>
-					{email}
-				</span>
+				<EmailText email={email} className='font-medium' />
 				{note && <span className='text-muted shrink-0 text-xs'>· {note}</span>}
 			</span>
 			{action}

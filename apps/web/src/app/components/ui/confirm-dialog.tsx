@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { AlertDialog, Button, Input, Label, TextField } from "@heroui/react";
+import { AlertDialog, Button, Label, TextField } from "@heroui/react";
+import { PlainInput } from "@components/ui/plain-input";
 
 type ConfirmDialogProps = {
 	isOpen: boolean;
@@ -63,7 +64,7 @@ export function ConfirmDialog({ isOpen, onClose, title, children, confirmLabel, 
 									<Label>
 										Type <span className='text-foreground font-mono'>{typeToConfirm}</span> to confirm
 									</Label>
-									<Input variant='secondary' />
+									<PlainInput variant='secondary' />
 								</TextField>
 							)}
 						</AlertDialog.Body>

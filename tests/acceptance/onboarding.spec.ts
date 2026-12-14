@@ -68,7 +68,7 @@ test("FT06b a verified new customer creates an organization through the mobile s
 		await expect(page).toHaveURL(/\/projects\/[0-9a-f-]+$/);
 		await expect(page.getByRole("heading", { name: "First project", exact: true })).toBeVisible();
 		// The setup checklist asks for a destination before the first route.
-		await expect(page.getByRole("button", { name: "Create route", exact: true })).toBeDisabled();
+		await expect(page.getByRole("button", { name: "New route", exact: true })).toBeDisabled();
 		await page.getByRole("link", { name: "Add HTTP endpoint", exact: true }).click();
 		const newDestination = page.getByRole("dialog", { name: "New destination", exact: true });
 		await newDestination.getByLabel("Name", { exact: true }).fill("Customer app");
@@ -79,7 +79,7 @@ test("FT06b a verified new customer creates an organization through the mobile s
 		await addTarget.getByRole("button", { name: "Add target", exact: true }).click();
 		await expect(addTarget).toHaveCount(0);
 		await page.getByRole("link", { name: "First project", exact: true }).first().click();
-		await page.getByRole("button", { name: "Create route", exact: true }).click();
+		await page.getByRole("button", { name: "New route", exact: true }).click();
 		const newRoute = page.getByRole("dialog", { name: "New route", exact: true });
 		await newRoute.getByLabel("Name", { exact: true }).fill("First webhook");
 		await newRoute.getByRole("button", { name: "Create route", exact: true }).click();

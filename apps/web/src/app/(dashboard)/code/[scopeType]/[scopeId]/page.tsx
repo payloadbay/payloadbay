@@ -3,7 +3,8 @@
 import { use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Button, Chip, Description, Dropdown, FieldError, Input, Label, TextField, Tooltip } from "@heroui/react";
+import { Button, Chip, Description, Dropdown, FieldError, Label, TextField, Tooltip } from "@heroui/react";
+import { PlainInput } from "@components/ui/plain-input";
 import { IconChevronDown, IconCopy, IconGitFork, IconLock, IconRoute } from "@tabler/icons-react";
 import { Page } from "@components/ui/page-header";
 import { ErrorState, LoadingState } from "@components/ui/page-state";
@@ -582,7 +583,7 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 							isDisabled={busy}
 						>
 							<Label>Helper name</Label>
-							<Input variant='secondary' className='font-mono' />
+							<PlainInput variant='secondary' className='font-mono' />
 							<Description>Scripts import it as @shared/{name || "name"}.</Description>
 							<FieldError>{nameError}</FieldError>
 						</TextField>

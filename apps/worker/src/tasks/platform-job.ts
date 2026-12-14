@@ -28,6 +28,10 @@ type MailPayload = {
 	verificationHash?: string;
 	expiresAt?: string;
 	invitationId?: string;
+	/** Invitation mail: the invited place, who invited and with which role, for the subject and first line. */
+	scopeName?: string | null;
+	inviterName?: string | null;
+	role?: string | null;
 	url?: string;
 	userId?: string;
 	message?: EmailContent;
@@ -69,10 +73,15 @@ async function resolveMessage(pool: Pool, job: PlatformJob, data: MailPayload, c
 		if (!data.email || !data.url || !(await pool.query("SELECT 1 FROM payloadbay.invitation WHERE id=$1 AND state='pending' AND expires_at>clock_timestamp()", [data.invitationId])).rowCount) return null;
 		email = data.email;
 		kind = "auth.invitation";
+		// Older queued jobs carry no names; they keep the generic wording.
+		const place = typeof data.scopeName === "string" && data.scopeName ? data.scopeName : null;
+		const inviter = typeof data.inviterName === "string" && data.inviterName ? data.inviterName : null;
+		const role = typeof data.role === "string" && data.role !== "custom" ? data.role : null;
+		const subject = inviter && place ? `${inviter} invited you to ${place} on Payload Bay` : place ? `You're invited to ${place} on Payload Bay` : "You're invited to Payload Bay";
 		message = {
-			subject: "You're invited to Payload Bay",
-			title: "You're invited to Payload Bay",
-			paragraphs: ["You have been invited to join this Payload Bay installation.", "Sign in with this email address to review and accept your access. This invitation expires in seven days.", "If you did not expect this invitation, you can ignore it."],
+			subject,
+			title: subject,
+			paragraphs: [place ? `${inviter ?? "Someone"} invited you to join ${place}${role ? " as " + (/^[aeiou]/.test(role) ? "an " : "a ") + role : ""} on Payload Bay.` : "You have been invited to join this Payload Bay installation.", "Sign in with this email address to review and accept your access. This invitation expires in seven days.", "If you did not expect this invitation, you can ignore it."],
 			action: { label: "Review invitation", url: data.url },
 		};
 	} else if (job.kind === "channel_test") {

@@ -1,6 +1,7 @@
 "use client";
 
-import { Button, Checkbox, Disclosure, FieldError, Input, Label, ListBox, NumberField, Select, TextArea, TextField } from "@heroui/react";
+import { Button, Checkbox, Disclosure, FieldError, Label, ListBox, NumberField, Select, TextField } from "@heroui/react";
+import { PlainInput, PlainTextArea, plainFieldProps } from "@components/ui/plain-input";
 import { IconBrackets, IconPlus, IconTrash } from "@tabler/icons-react";
 import { conditionNodes, formatCondition, newCondition, newConditionGroup, operatorsFor, requestCondition, type ConditionField, type ConditionOperator, type RequestCondition } from "@contracts/ingress-policy";
 
@@ -57,7 +58,7 @@ export function RuleNumber({ label, value, onChange, min = 0, max = 1000000000 }
 		<NumberField variant='secondary' value={value} onChange={onChange} minValue={min} maxValue={max}>
 			<Label>{label}</Label>
 			<NumberField.Group>
-				<NumberField.Input />
+				<NumberField.Input {...plainFieldProps} />
 			</NumberField.Group>
 		</NumberField>
 	);
@@ -196,7 +197,7 @@ function ConditionNode({ value, onChange, onRemove, count, depth }: ConditionNod
 			{value.field === "header" && (
 				<TextField isInvalid={Boolean(headerError && value.header)} value={value.header ?? ""} onChange={(header) => onChange({ ...value, header })}>
 					<Label>Header name</Label>
-					<Input variant='secondary' placeholder='x-event-type' autoComplete='off' />
+					<PlainInput variant='secondary' placeholder='x-event-type' />
 					<FieldError>{headerError}</FieldError>
 				</TextField>
 			)}
@@ -212,12 +213,12 @@ function ConditionNode({ value, onChange, onRemove, count, depth }: ConditionNod
 				) : set ? (
 					<TextField value={Array.isArray(value.value) ? value.value.join("\n") : ""} onChange={(text) => onChange({ ...value, value: text.split("\n") })}>
 						<Label>Values (one per line)</Label>
-						<TextArea variant='secondary' rows={3} />
+						<PlainTextArea variant='secondary' rows={3} />
 					</TextField>
 				) : (
 					<TextField value={typeof value.value === "string" ? value.value : ""} onChange={(text) => onChange({ ...value, value: text })} isInvalid={Boolean(valueError && value.value)}>
 						<Label>{value.operator.endsWith("regex") ? "Regular expression" : value.operator.endsWith("wildcard") ? "Wildcard pattern" : "Comparison value"}</Label>
-						<Input variant='secondary' autoComplete='off' />
+						<PlainInput variant='secondary' />
 						<FieldError>{valueError}</FieldError>
 					</TextField>
 				))}

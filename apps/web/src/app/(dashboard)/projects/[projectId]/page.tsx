@@ -249,7 +249,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 									title: "Create a route",
 									done: routes.length > 0,
 									lockedReason: !hasDestination ? "Add a destination first, so the route has somewhere to send events." : canEditRoutes ? undefined : "Ask a project admin to create a route.",
-									actions: [{ label: "Create route", onPress: () => setCreatingRoute(true) }],
+									actions: [{ label: "New route", onPress: () => setCreatingRoute(true) }],
 								},
 								{
 									title: "Send a test event",
@@ -280,7 +280,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 							},
 							{
 								id: "destination",
-								label: "Forwards to",
+								label: "Delivers to",
 								width: 320,
 								render: (route) => <ForwardsTo route={route} destinations={destinations} />,
 							},
@@ -338,14 +338,14 @@ function ProjectKpis({ traffic, failed, routeCount, onRetry }: ProjectKpisProps)
 	return (
 		<BentoGrid>
 			<BentoGrid.Item span={3} mobile='half'>
-				<KPI title='Requests received' value={value(totals.ingress)} chart={<KPI.Chart data={series} dataKey='ingress' height={40} label='Requests per hour' />} description={`At ${pluralize(routeCount, "route")}`} />
+				<KPI title='Incoming requests' value={value(totals.ingress)} chart={<KPI.Chart data={series} dataKey='ingress' height={40} label='Incoming requests per hour' />} description={`At ${pluralize(routeCount, "route")}`} />
 			</BentoGrid.Item>
 			<BentoGrid.Item span={3} mobile='half'>
-				<KPI title='Events accepted' value={value(totals.accepted)} chart={<KPI.Chart data={series} dataKey='accepted' height={40} label='Accepted events per hour' />} description={totals.rejected ? `${pluralize(totals.rejected, "request")} rejected` : "No requests rejected"} />
+				<KPI title='Accepted' value={value(totals.accepted)} chart={<KPI.Chart data={series} dataKey='accepted' height={40} label='Accepted per hour' />} description={totals.rejected ? `${pluralize(totals.rejected, "request")} rejected` : "No requests rejected"} />
 			</BentoGrid.Item>
 			<BentoGrid.Item span={3} mobile='half'>
 				<KPI
-					title='Delivery attempts'
+					title='Outgoing attempts'
 					value={value(totals.deliveries)}
 					badge={
 						totals.failed > 0 ? (
@@ -354,7 +354,7 @@ function ProjectKpis({ traffic, failed, routeCount, onRetry }: ProjectKpisProps)
 							</Chip>
 						) : undefined
 					}
-					chart={<KPI.Chart data={series} dataKey='deliveries' height={40} label='Delivery attempts per hour' />}
+					chart={<KPI.Chart data={series} dataKey='deliveries' height={40} label='Outgoing attempts per hour' />}
 					segments={
 						totals.deliveries
 							? [
@@ -382,7 +382,7 @@ type ProjectAlertProps = {
 	onDismiss: () => void;
 };
 
-/** One alert from current state: a target that dropped out first (with the 24-hour cost), then failing deliveries. Clears itself when health recovers. */
+/** One alert from current state: a destination with no target first, then a target that dropped out (with the 24-hour cost), then failing deliveries. Clears itself when health recovers. */
 function ProjectAlert({ projectId, totals, routes, destinations, onDismiss }: ProjectAlertProps) {
 	const used = destinations.filter((destination) => routes.some((route) => route.forward_group_id === destination.id));
 	const broken = used.flatMap((destination) => destination.targets.filter(hasProblem).map((target) => ({ destination, target })));
@@ -394,6 +394,14 @@ function ProjectAlert({ projectId, totals, routes, destinations, onDismiss }: Pr
 	const eventsHref = "/projects/" + projectId + "/events?tab=attention&range=24h";
 	const destinationsHref = "/projects/" + projectId + "/targets";
 	const cost = failing ? `${failedEvents} of ${pluralize(totals?.events ?? 0, "event")} failed in the last 24 hours.` : "";
+
+	// A used destination without an enabled target can't deliver at all; its events wait, they haven't failed.
+	const empty = used.find((destination) => !destination.targets.some((target) => target.enabled));
+	if (empty) {
+		const route = routes.find((item) => item.forward_group_id === empty.id);
+
+		return <ProblemAlert status='warning' title={`${route?.name ?? "A route"} can't deliver: ${empty.name} has no ${empty.targets.length ? "active " : ""}targets`} cause={`New events wait up to ${formatDuration(empty.maxWaitSeconds)} for a target.`} action={{ label: empty.targets.length ? "Open destinations" : "Add target", href: destinationsHref }} onDismiss={onDismiss} />;
+	}
 
 	if (first) {
 		const { destination, target } = first;
@@ -428,11 +436,11 @@ function stateLabel(target: Target) {
 function ForwardsTo({ route, destinations, compact = false }: { route: Route; destinations: Destination[]; compact?: boolean }) {
 	const destination = destinations.find((item) => item.id === route.forward_group_id);
 
-	if (!route.forward_group_id) return <span className='text-warning truncate text-sm'>No target group</span>;
+	if (!route.forward_group_id) return <span className='text-warning truncate text-sm'>No destination</span>;
 	if (!destination) return <span className='truncate text-sm'>{route.forward_group_name}</span>;
 
 	const healthy = healthyCount(destination);
-	const total = destination.targets.length;
+	const total = destination.targets.filter((target) => target.enabled).length;
 
 	return (
 		<span className='flex min-w-0 items-center gap-2 text-sm'>
@@ -444,7 +452,7 @@ function ForwardsTo({ route, destinations, compact = false }: { route: Route; de
 				))}
 			</span>
 			<span className='text-muted shrink-0 text-xs'>
-				{total ? `${healthy} of ${total} healthy` : "No targets"}
+				{total ? `${healthy} of ${total} healthy` : destination.targets.length ? "All targets off" : "No targets"}
 				{!compact && ` · ${strategyLabels[destination.mode].chip}`}
 			</span>
 		</span>

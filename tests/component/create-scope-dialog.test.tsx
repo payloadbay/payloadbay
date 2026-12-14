@@ -31,7 +31,7 @@ test("a name with no letters or numbers is not submitted", async () => {
 	await type(input, "!!!");
 	await submit(form);
 	assert.equal(calls, 0);
-	assert.ok(document.body.textContent?.includes("Enter a URL slug."));
+	assert.ok(document.body.textContent?.includes("Enter a URL name."));
 });
 
 test("a second submit while the first is pending is ignored", async () => {

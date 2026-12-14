@@ -350,12 +350,15 @@ export function ResourceTable<T>({ label, rows, getId, columns: allColumns, getH
 						</>
 					);
 
-					const cardClass = cn("bg-surface flex min-h-[4.5rem] w-full min-w-0 items-center gap-3 rounded-2xl border border-border px-4 py-3 text-left transition-[transform,background-color] active:scale-[0.98] active:bg-surface-secondary", isHighlighted?.(row) && "shadow-[inset_2px_0_0_var(--accent)]");
+					// The card is the row frame: the checkbox, the tappable body and the ⋯ menu all sit inside it.
+					const frameClass = cn("bg-surface flex min-h-[4.5rem] w-full min-w-0 items-center rounded-2xl border border-border transition-colors has-[[data-row-body]:active]:bg-surface-secondary", isHighlighted?.(row) && "shadow-[inset_2px_0_0_var(--accent)]");
+					const bodyClass = cn("flex min-h-[4.5rem] w-full min-w-0 flex-1 items-center gap-3 rounded-2xl py-3 text-left transition-transform active:scale-[0.99]", selectable ? "ps-1" : "ps-4", renderMenu ? "pe-1" : "pe-4");
+					const chevronIcon = !renderMenu && <IconChevronRight size={18} aria-hidden='true' className='text-muted shrink-0' />;
 
 					return (
-						<li key={id} className='flex min-w-0 items-center gap-1'>
+						<li key={id} className={frameClass}>
 							{selectable && (
-								<Checkbox aria-label={`Select ${typeof card.title === "string" ? card.title : "row"}`} variant='secondary' isSelected={isSelected(id)} isDisabled={disabledKeys?.includes(id)} onChange={(next) => toggleMobile(id, next)} className='shrink-0 p-2' {...(disabledKeys?.includes(id) && disabledReason ? { title: disabledReason } : {})}>
+								<Checkbox aria-label={`Select ${typeof card.title === "string" ? card.title : "row"}`} variant='secondary' isSelected={isSelected(id)} isDisabled={disabledKeys?.includes(id)} onChange={(next) => toggleMobile(id, next)} className='shrink-0 ps-3 pe-1' {...(disabledKeys?.includes(id) && disabledReason ? { title: disabledReason } : {})}>
 									<Checkbox.Content>
 										<Checkbox.Control>
 											<Checkbox.Indicator />
@@ -364,19 +367,19 @@ export function ResourceTable<T>({ label, rows, getId, columns: allColumns, getH
 								</Checkbox>
 							)}
 							{href ? (
-								<Link href={href} className={cardClass}>
+								<Link href={href} data-row-body className={bodyClass}>
 									{body}
-									<IconChevronRight size={18} aria-hidden='true' className='text-muted shrink-0' />
+									{chevronIcon}
 								</Link>
 							) : onRowAction ? (
-								<button type='button' className={cardClass} onClick={() => onRowAction(row)}>
+								<button type='button' data-row-body className={bodyClass} onClick={() => onRowAction(row)}>
 									{body}
-									<IconChevronRight size={18} aria-hidden='true' className='text-muted shrink-0' />
+									{chevronIcon}
 								</button>
 							) : (
-								<div className={cardClass}>{body}</div>
+								<div className={bodyClass}>{body}</div>
 							)}
-							{renderMenu?.(row)}
+							{renderMenu && <span className='shrink-0 self-start pe-2 pt-2'>{renderMenu(row)}</span>}
 						</li>
 					);
 				})}

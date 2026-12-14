@@ -71,12 +71,12 @@ test("instance pages list administration and lead back to the organization", () 
 	expect(instance.kind).toBe("instance");
 	expect(instance.trail.map((segment) => segment.label)).toEqual(["Instance"]);
 	expect(instance.up).toEqual({ label: "Back to Org", href: "/" });
-	expect(groupItems(instance)[1]).toEqual(["instance-members", "instance-audit", "instance-jobs", "notification-modules", "installation"]);
+	expect(groupItems(instance)[1]).toEqual(["instance-members", "instance-audit", "instance-jobs", "notification-channels", "installation"]);
 
 	const channel = model("/admin/notification-channels/c1");
-	expect(channel.activeId).toBe("notification-modules");
-	expect(channel.pageLabel).toBe("Notification module");
-	expect(channel.pageParent).toEqual({ label: "Notification modules", href: "/admin/notification-channels" });
+	expect(channel.activeId).toBe("notification-channels");
+	expect(channel.pageLabel).toBe("Notification channel");
+	expect(channel.pageParent).toEqual({ label: "Notification channels", href: "/admin/notification-channels" });
 });
 
 test("a project page resolves its ancestry, its groups and the way up", () => {

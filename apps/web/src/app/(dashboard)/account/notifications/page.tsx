@@ -241,7 +241,7 @@ export default function NotificationPreferencesPage() {
 				<>
 					<Card>
 						<Card.Header>
-							<Card.Title>Where alerts reach you</Card.Title>
+							<Card.Title>Notification channels</Card.Title>
 						</Card.Header>
 						<Card.Content>
 							<BentoGrid>
@@ -250,7 +250,7 @@ export default function NotificationPreferencesPage() {
 								</BentoGrid.Item>
 								{channels.map((channel) => (
 									<BentoGrid.Item key={channel.id} span={4}>
-										<ChannelTile icon={channel.kind === "email" ? <IconMail /> : <IconWebhook />} name={channelName(channel)} detail={channel.id === "smtp" ? me.user.email : `${channel.kind === "email" ? "Email" : "HTTP"} module · v${channel.activeVersion}`} active={channel.enabled} />
+										<ChannelTile icon={channel.kind === "email" ? <IconMail /> : <IconWebhook />} name={channelName(channel)} detail={channel.id === "smtp" ? me.user.email : `${channel.kind === "email" ? "Email" : "Webhook"} · v${channel.activeVersion}`} active={channel.enabled} />
 									</BentoGrid.Item>
 								))}
 							</BentoGrid>

@@ -322,14 +322,14 @@ test("create-scope dialog keeps the primary action rightmost and reports a faile
 	await dialog.getByLabel("Name", { exact: true }).fill("Orders");
 	await expect(dialog.getByText("orders", { exact: true })).toBeVisible();
 	await dialog.getByRole("button", { name: "Edit", exact: true }).click();
-	await expect(dialog.getByLabel("URL slug", { exact: true })).toHaveValue("orders");
-	await dialog.getByLabel("URL slug", { exact: true }).fill("taken");
+	await expect(dialog.getByLabel("URL name", { exact: true })).toHaveValue("orders");
+	await dialog.getByLabel("URL name", { exact: true }).fill("taken");
 	const footer = dialog.locator("footer, .modal__footer").last();
 	await expect(footer.getByRole("button")).toHaveText(["Cancel", "Create workspace"]);
 	await footer.getByRole("button", { name: "Create workspace", exact: true }).click();
 	await expect(page.getByRole("alertdialog", { name: "Couldn't create the workspace", exact: true })).toContainText("That slug is already in use.");
 	await expect(dialog.getByLabel("Name", { exact: true })).toHaveValue("Orders");
-	await dialog.getByLabel("URL slug", { exact: true }).fill("orders-team");
+	await dialog.getByLabel("URL name", { exact: true }).fill("orders-team");
 	await footer.getByRole("button", { name: "Create workspace", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 	await expect(section.getByText("Created Orders", { exact: true })).toBeVisible();

@@ -2,7 +2,8 @@
 
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { Button, Card, Chip, CloseButton, Drawer, Dropdown, FieldError, Input, Label, ListBox, Modal, NumberField, Switch, Table, TextField, Tooltip } from "@heroui/react";
+import { Button, Card, Chip, CloseButton, Drawer, Dropdown, FieldError, Label, ListBox, Modal, NumberField, Switch, Table, TextField, Tooltip } from "@heroui/react";
+import { PlainInput, plainFieldProps } from "@components/ui/plain-input";
 import { IconChevronRight, IconFilter, IconFlask, IconGauge, IconGripVertical, IconLock, IconPlus, IconTemplate } from "@tabler/icons-react";
 import { Page } from "@components/ui/page-header";
 import { PageSection } from "@components/ui/page-section";
@@ -733,7 +734,7 @@ function RuleEditor({ editor, scopeNoun, scopeName, busy, onClose, onPickTemplat
 										}}
 									>
 										<Label>Name</Label>
-										<Input variant='secondary' placeholder={filter ? "Require signature" : "Burst guard"} />
+										<PlainInput variant='secondary' placeholder={filter ? "Require signature" : "Burst guard"} />
 										<FieldError>{nameError}</FieldError>
 									</TextField>
 
@@ -916,7 +917,7 @@ function TestRequestSheet({ isOpen, onClose, address, policy, snapshot }: TestRe
 							<RuleSelect label='Method' value={method} items={methods.map((key) => ({ key, label: key }))} onChange={setMethod} />
 							<TextField value={path} onChange={setPath} isInvalid={Boolean(pathError)}>
 								<Label>Path</Label>
-								<Input variant='secondary' className='font-mono text-sm' />
+								<PlainInput variant='secondary' className='font-mono text-sm' />
 								<FieldError>{pathError}</FieldError>
 							</TextField>
 						</div>
@@ -926,10 +927,10 @@ function TestRequestSheet({ isOpen, onClose, address, policy, snapshot }: TestRe
 							{headers.map((header, index) => (
 								<div key={header.id} className='grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2'>
 									<TextField aria-label={`Header ${index + 1} name`} value={header.name} onChange={(name) => setHeaders((rows) => rows.map((row) => (row.id === header.id ? { ...row, name } : row)))}>
-										<Input variant='secondary' placeholder='Name' className='font-mono text-sm' />
+										<PlainInput variant='secondary' placeholder='Name' className='font-mono text-sm' />
 									</TextField>
 									<TextField aria-label={`Header ${index + 1} value`} value={header.value} onChange={(value) => setHeaders((rows) => rows.map((row) => (row.id === header.id ? { ...row, value } : row)))}>
-										<Input variant='secondary' placeholder='Value' className='font-mono text-sm' />
+										<PlainInput variant='secondary' placeholder='Value' className='font-mono text-sm' />
 									</TextField>
 									<CloseButton aria-label={`Remove header ${header.name || index + 1}`} onPress={() => setHeaders((rows) => rows.filter((row) => row.id !== header.id))} />
 								</div>
@@ -943,7 +944,7 @@ function TestRequestSheet({ isOpen, onClose, address, policy, snapshot }: TestRe
 						<NumberField variant='secondary' value={bodySize} minValue={0} maxValue={1000000000} onChange={(value) => setBodySize(Number.isFinite(value) ? value : 0)}>
 							<Label>Body size (bytes)</Label>
 							<NumberField.Group>
-								<NumberField.Input />
+								<NumberField.Input {...plainFieldProps} />
 							</NumberField.Group>
 						</NumberField>
 

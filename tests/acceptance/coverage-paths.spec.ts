@@ -149,8 +149,8 @@ test("notification modules pause from the list, retry and undo", async ({ page }
 	await expect(page.getByText("Fixture module paused", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
 	await expect.poll(() => state.enabled).toBe(true);
-	await page.getByRole("button", { name: "New module", exact: true }).click();
-	await expect(page.getByRole("dialog", { name: "New module", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "New channel", exact: true }).click();
+	await expect(page.getByRole("dialog", { name: "New channel", exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(page.getByRole("dialog")).toHaveCount(0);
 });
@@ -891,12 +891,12 @@ test("onboarding recovers from a failed load, a taken slug and a failed create, 
 	await expect(page.getByText("Enter a name for your organization.")).toBeVisible();
 	await page.getByLabel("Organization name").fill("Acme Company");
 	await page.getByRole("button", { name: "Edit", exact: true }).click();
-	await page.getByLabel("Slug", { exact: true }).fill("-Bad");
+	await page.getByLabel("URL name", { exact: true }).fill("-Bad");
 	await page.getByRole("button", { name: "Create organization", exact: true }).click();
 	await expect(page.getByText("Use lowercase letters, numbers and dashes.").first()).toBeVisible();
-	await page.getByLabel("Slug", { exact: true }).fill("acme");
+	await page.getByLabel("URL name", { exact: true }).fill("acme");
 	await page.getByRole("button", { name: "Create organization", exact: true }).click();
-	await expect(page.getByText("This slug is taken.")).toBeVisible();
+	await expect(page.getByText("Another organization uses this URL name.")).toBeVisible();
 	await page.getByRole("button", { name: "Use acme-2", exact: true }).click();
 	await page.getByRole("button", { name: "Create organization", exact: true }).click();
 	await page.getByRole("button", { name: "Try again", exact: true }).click();

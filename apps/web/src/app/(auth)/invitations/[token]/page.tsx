@@ -15,9 +15,14 @@ import { AuthPanel } from "@components/auth-panel";
 import { AuthCardSkeleton, AuthHeader, IdentityRow } from "@components/auth-card";
 import { CodeRequestFailure, sendSignInCode } from "@components/auth-code-step";
 
-type InvitationGrant = { scope: { type: string; id: string }; role: string };
+type InvitationGrant = { scope: { type: string; id: string; name?: string | null }; role: string };
 
-type Invitation = { email: string; expiresAt: string; grants: InvitationGrant[] };
+type Invitation = {
+	email: string;
+	expiresAt: string;
+	grants: InvitationGrant[];
+	invitedBy?: string | null;
+};
 
 type LoadState = { state: "loading" } | { state: "not-found" } | { state: "error"; message: string } | { state: "ready"; invitation: Invitation; me: MeProfile | null };
 
@@ -66,12 +71,14 @@ function broadestGrant(grants: InvitationGrant[]) {
 	return [...grants].sort((a, b) => scopeOrder.indexOf(a.scope.type) - scopeOrder.indexOf(b.scope.type))[0];
 }
 
-/** "a project", "an organization"; scope names aren't part of the invitation API yet. */
+/** The broadest invited place by name ("admin-flows"); "a project" only when the name is unknown. */
 function invitationTarget(grants: InvitationGrant[]) {
-	const broadest = broadestGrant(grants)?.scope.type ?? "instance";
-	if (broadest === "instance") return "Payload Bay";
+	const broadest = broadestGrant(grants);
+	const type = broadest?.scope.type ?? "instance";
+	if (type === "instance") return "Payload Bay";
+	if (broadest?.scope.name) return broadest.scope.name;
 
-	return `${/^[aeiou]/.test(broadest) ? "an" : "a"} ${broadest}`;
+	return `${/^[aeiou]/.test(type) ? "an" : "a"} ${type}`;
 }
 
 function landingPath(grants: InvitationGrant[]) {
@@ -109,10 +116,15 @@ function InvitationSummary({ invitation }: { invitation: Invitation }) {
 					<div key={grant.scope.type + grant.scope.id} className='grid grid-cols-[4.75rem_minmax(0,1fr)] items-center gap-2.5 py-2.5'>
 						<dt className='text-muted'>{scopeName(grant.scope.type)}</dt>
 						<dd className='flex min-w-0 items-center gap-1.5'>
+							{grant.scope.name && (
+								<span className='min-w-0 truncate font-medium' title={grant.scope.name}>
+									{grant.scope.name}
+								</span>
+							)}
 							<Chip size='sm' variant='soft' color='accent' className='shrink-0'>
 								<Chip.Label>{roleName(grant.role)}</Chip.Label>
 							</Chip>
-							{description && (
+							{description && !grant.scope.name && (
 								<small className='text-muted min-w-0 truncate text-xs' title={description}>
 									{description}
 								</small>
@@ -121,6 +133,14 @@ function InvitationSummary({ invitation }: { invitation: Invitation }) {
 					</div>
 				);
 			})}
+			{invitation.invitedBy && (
+				<div className='grid grid-cols-[4.75rem_minmax(0,1fr)] items-center gap-2.5 py-2.5'>
+					<dt className='text-muted'>Invited by</dt>
+					<dd className='min-w-0 truncate' title={invitation.invitedBy}>
+						{invitation.invitedBy}
+					</dd>
+				</div>
+			)}
 			<div className='grid grid-cols-[4.75rem_minmax(0,1fr)] items-center gap-2.5 py-2.5'>
 				<dt className='text-muted'>Expires</dt>
 				<dd className='min-w-0 truncate'>

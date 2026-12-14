@@ -53,7 +53,7 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 	const [templates, setTemplates] = useState<Partial<Record<Stage, string>>>({});
 
 	const editable = can("code.edit");
-	const groupName = route.forwardGroupName ?? "its target group";
+	const groupName = route.forwardGroupName ?? "its destination";
 	const description = route.forwardGroupId ? `Optional scripts that check each request and prepare each event before it's delivered to ${groupName}.` : "Code that runs for every event this route receives.";
 	const shown = stages;
 

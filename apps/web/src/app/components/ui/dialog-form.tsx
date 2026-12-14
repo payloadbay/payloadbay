@@ -1,7 +1,11 @@
 "use client";
 
 import { useState, type FormEvent, type ReactNode } from "react";
-import { Button, FieldError, Form, Input, Label, ListBox, Modal, Select, TextField, toast } from "@heroui/react";
+import { Button, FieldError, Form, Label, ListBox, Modal, Select, TextField, toast } from "@heroui/react";
+import { PlainInput } from "@components/ui/plain-input";
+import { SlugField, slugify, slugPattern, slugHint } from "@components/ui/slug-field";
+
+export { slugify };
 
 export interface DialogFooterProps {
 	/** Primary action label. It is always the rightmost control. */
@@ -59,13 +63,6 @@ export interface CreateScopeDialogProps {
 	nameLabel?: string;
 }
 
-export function slugify(value: string) {
-	return value
-		.toLowerCase()
-		.replace(/[^a-z0-9]+/g, "-")
-		.replace(/^-|-$/g, "");
-}
-
 /** One create dialog for organizations, workspaces and projects: parent choice, name, derived slug and the shared footer. */
 export function CreateScopeDialog({ isOpen, onClose, ...props }: CreateScopeDialogProps) {
 	const [busy, setBusy] = useState(false);
@@ -107,8 +104,8 @@ function CreateScopeContent({ scope, onClose, onCreate, parents, parentLabel = "
 			return;
 		}
 
-		if (!slug) {
-			setSlugError("Enter a URL slug.");
+		if (!slugPattern.test(slug)) {
+			setSlugError(slug ? slugHint : "Enter a URL name.");
 			setEditingSlug(true);
 
 			return;
@@ -132,7 +129,7 @@ function CreateScopeContent({ scope, onClose, onCreate, parents, parentLabel = "
 				<Modal.Heading>New {scope}</Modal.Heading>
 			</Modal.Header>
 			<Modal.Body>
-				<Form id={formId} onSubmit={submit} className='flex flex-col gap-4'>
+				<Form id={formId} autoComplete='off' onSubmit={submit} className='flex flex-col gap-4'>
 					{parents && (
 						<Select variant='secondary' fullWidth id={formId + "-parent"} aria-label={parentAriaLabel} value={parent} onChange={(key) => setParent(String(key ?? ""))}>
 							<Label htmlFor={formId + "-parent"}>{parentLabel}</Label>
@@ -167,33 +164,19 @@ function CreateScopeContent({ scope, onClose, onCreate, parents, parentLabel = "
 						maxLength={100}
 					>
 						<Label>{nameLabel}</Label>
-						<Input variant='secondary' />
+						<PlainInput />
 						<FieldError>{nameError}</FieldError>
 					</TextField>
-					{editingSlug ? (
-						<TextField
-							value={slug}
-							isInvalid={Boolean(slugError)}
-							onChange={(next) => {
-								setSlug(next);
-								setSlugError("");
-							}}
-							pattern='[a-z0-9][a-z0-9-]*'
-							maxLength={63}
-						>
-							<Label>URL slug</Label>
-							<Input variant='secondary' className='font-mono' />
-							<FieldError>{slugError || "Use lowercase letters, numbers and hyphens."}</FieldError>
-						</TextField>
-					) : (
-						<p className='text-muted flex min-w-0 items-center gap-1 text-xs'>
-							<span className='shrink-0'>URL slug:</span>
-							<span className='text-foreground min-w-0 truncate font-mono'>{slug || "—"}</span>
-							<Button size='sm' variant='ghost' className='h-6 shrink-0 px-2' onPress={() => setEditingSlug(true)}>
-								Edit
-							</Button>
-						</p>
-					)}
+					<SlugField
+						value={slug}
+						editing={editingSlug}
+						onEdit={() => setEditingSlug(true)}
+						error={slugError}
+						onChange={(next) => {
+							setSlug(next);
+							setSlugError("");
+						}}
+					/>
 				</Form>
 			</Modal.Body>
 			<DialogFooter form={formId} busy={busy} submitLabel={`Create ${scope}`} onCancel={onClose} />

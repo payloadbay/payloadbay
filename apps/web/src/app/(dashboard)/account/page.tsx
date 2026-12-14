@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useEffect, useCallback, type ReactNode } from "react";
 import { AlertDialog, Avatar, Button, Card, Chip, FieldError, Form, Input, Label, Modal, Skeleton, Switch, TextField } from "@heroui/react";
+import { PlainInput } from "@components/ui/plain-input";
 import { IconChevronRight, IconDevices, IconFingerprint, IconKey, IconLogin, IconLogout, IconMail, IconPlus } from "@tabler/icons-react";
 import { Page } from "@components/ui/page-header";
 import { ErrorState } from "@components/ui/page-state";
@@ -491,7 +492,7 @@ export default function AccountPage() {
 							<Modal.Body className='flex flex-col gap-4'>
 								<TextField value={passkeyName} onChange={setPasskeyName} maxLength={100} autoFocus>
 									<Label>Passkey name</Label>
-									<Input variant='secondary' placeholder='For example: Work laptop' />
+									<PlainInput placeholder='For example: Work laptop' />
 								</TextField>
 							</Modal.Body>
 							<DialogFooter submit busy={passkeyBusy} submitLabel='Add passkey' onCancel={() => setAddingPasskey(false)} />

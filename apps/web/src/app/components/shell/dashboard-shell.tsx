@@ -203,6 +203,10 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 
 		const inScope = (scopeIds: string[]) => (scope ? scopeIds.includes(scope.id) : true) || (scopeIds[0] === model.kind && (model.kind === "instance" || model.kind === "account"));
 
+		const organizationId = model.currentOrganization?.id;
+
+		const inWideScope = (scopeIds: string[]) => !organizationId || scopeIds.includes(organizationId) || scopeIds[0] === "instance" || scopeIds[0] === "account";
+
 		return [
 			...routes.map((route) => ({
 				id: "r-" + route.id,
@@ -212,14 +216,20 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 				kind: "place" as const,
 				inScope: true,
 			})),
-			...model.searchLinks.map((link) => ({
-				id: link.id,
-				label: link.label,
-				icon: <link.icon />,
-				context: link.kind === "page" ? "Page · " + link.context : link.context,
-				kind: link.kind,
-				inScope: inScope(link.scopeIds),
-			})),
+			...model.searchLinks.map((link) => {
+				const here = inScope(link.scopeIds);
+
+				// Pages of other places lead with the place ("Shop webhooks › Destinations"), so equal page names stay apart.
+				return {
+					id: link.id,
+					label: link.kind === "page" && !here ? link.context + " › " + link.label : link.label,
+					icon: <link.icon />,
+					context: link.kind === "page" ? (here ? "Page · " + link.context : "Page") : link.context,
+					kind: link.kind,
+					inScope: here,
+					inWideScope: inWideScope(link.scopeIds),
+				};
+			}),
 			{
 				id: "action-copy-link",
 				label: "Copy link to this page",
@@ -237,7 +247,7 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 				inScope: true,
 			},
 		];
-	}, [routes, model.searchLinks, model.currentProject?.name, model.kind, scope]);
+	}, [routes, model.searchLinks, model.currentProject?.name, model.currentOrganization?.id, model.kind, scope]);
 
 	function navigate(href: string) {
 		setSearchOpen(false);
@@ -299,11 +309,12 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 				onOpenChange={onNavigationOpenChange}
 				onClosed={onNavigationClosed}
 				navigation={(collapsed, placement) => <ShellNavigation model={model} data={state} collapsed={collapsed} placement={placement} recentProjectIds={recentProjectIds} onNavigate={navigate} />}
-				header={(toggleNavigation) => (
+				header={(toggleNavigation, navigationExpanded) => (
 					<ShellHeader
 						{...scopeBar}
 						me={state.me}
 						preview={preview}
+						navigationExpanded={navigationExpanded}
 						onToggleNavigation={toggleNavigation}
 						onSearch={() => {
 							setWidened(false);

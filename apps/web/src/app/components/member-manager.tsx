@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Avatar, Button, Checkbox, FieldError, Form, Input, Label, ListBox, Modal, Select, Tabs, Tag, TagGroup, TextField, Tooltip } from "@heroui/react";
+import { Avatar, Button, Checkbox, FieldError, Form, Label, ListBox, Modal, Select, Tabs, Tag, TagGroup, TextField, Tooltip } from "@heroui/react";
+import { PlainInput } from "@components/ui/plain-input";
 import { IconLock, IconUserPlus, IconUsers } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
@@ -597,7 +598,7 @@ function InviteDialog({ isOpen, onClose, scope, scopeName, held, onSent }: Invit
 											</TagGroup.List>
 										</TagGroup>
 									)}
-									<Input variant='secondary' type='email' name='email' autoComplete='email' placeholder='name@example.com' onKeyDown={onKeyDown} aria-label='Email address' />
+									<PlainInput variant='secondary' type='email' name='email' placeholder='name@example.com' onKeyDown={onKeyDown} aria-label='Email address' />
 									{emailError ? <FieldError>{emailError}</FieldError> : <p className='text-muted text-xs'>Separate with commas or press Enter.</p>}
 								</TextField>
 

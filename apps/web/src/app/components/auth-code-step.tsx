@@ -314,9 +314,14 @@ export function CodeStep({ email, sentAt, lead, label = "Sign-in code", submitLa
 							</Button>
 							<div className='text-muted flex items-center justify-center gap-1 text-[0.8125rem]'>
 								<span>Didn&apos;t get it?</span>
-								<Button size='sm' variant='ghost' className='text-accent h-7 px-1.5 text-[0.8125rem] tabular-nums' isDisabled={busy || cooldown > 0} onPress={() => void resend()}>
-									{cooldown > 0 ? `Resend in ${cooldown}s` : "Resend code"}
-								</Button>
+								{/* While waiting, the countdown is plain readable text; it becomes a link only once it can be used. */}
+								{cooldown > 0 ? (
+									<span className='px-1.5 tabular-nums'>Resend in {cooldown}s</span>
+								) : (
+									<Button size='sm' variant='ghost' className='text-accent h-7 px-1.5 text-[0.8125rem]' isDisabled={busy} onPress={() => void resend()}>
+										Resend code
+									</Button>
+								)}
 								<span className='sr-only' aria-live='polite'>
 									{cooldown > 0 ? "" : "You can request a new code now."}
 								</span>

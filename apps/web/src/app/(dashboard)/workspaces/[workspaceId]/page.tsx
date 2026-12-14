@@ -223,7 +223,6 @@ export default function WorkspacePage({ params }: { params: Promise<{ workspaceI
 				isOpen={open}
 				onClose={() => setOpen(false)}
 				parentId={workspaceId}
-				nameLabel='Project name'
 				onCreate={async ({ parentId, name, slug }) => {
 					const project = await api<{ id: string }>("/projects", { method: "POST", json: { parentId, name, slug } });
 					await reload();

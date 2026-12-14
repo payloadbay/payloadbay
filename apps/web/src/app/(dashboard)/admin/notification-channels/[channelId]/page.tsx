@@ -3,7 +3,8 @@
 import { use, useCallback, useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Button, Chip, Input, Label, ListBox, ScrollShadow, Select, Tabs, TextField, FieldError } from "@heroui/react";
+import { Button, Chip, Label, ListBox, ScrollShadow, Select, Tabs, TextField, FieldError } from "@heroui/react";
+import { PlainInput } from "@components/ui/plain-input";
 import { IconCircleCheck, IconGitFork, IconPlayerPause, IconPlayerPlay } from "@tabler/icons-react";
 
 import { useDashboard } from "@components/shell/dashboard-context";
@@ -35,7 +36,7 @@ type Channel = ChannelSummary & {
 
 type Preview = { decision: { kind: string }; logs: { level: string; message: string }[]; email: { html: string; text: string } | null };
 
-const kindLabels = { email: "Email", webhook: "HTTP" } as const;
+const kindLabels = { email: "Email", webhook: "Webhook" } as const;
 
 /** "Would send · Email" for a preview decision; a skipped alert says so. */
 function decisionLabel(kind: string) {
@@ -253,7 +254,7 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 	}
 
 	function runPreview() {
-		void act("Couldn't preview " + (name || "the module"), async () =>
+		void act("Couldn't preview " + (name || "the channel"), async () =>
 			setPreview(
 				await api("/notification-channels/preview", {
 					method: "POST",
@@ -278,12 +279,12 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 		});
 	}
 
-	if (loading) return <LoadingState label='Loading notification module…' size='page' />;
+	if (loading) return <LoadingState label='Loading notification channel…' size='page' />;
 	if (loadError && !channel)
 		return (
 			<ErrorState
 				size='page'
-				title="Couldn't load this module"
+				title="Couldn't load this channel"
 				description={loadError}
 				onRetry={() => {
 					setLoadError("");
@@ -293,7 +294,7 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 			/>
 		);
 
-	const title = channelId === "new" && !name ? "New notification module" : name || channel?.name || "Notification module";
+	const title = channelId === "new" && !name ? "New notification channel" : name || channel?.name || "Notification channel";
 	const activeRevision = channel?.revisions.find((revision) => revision.id === channel.activeRevisionId);
 	const status = channel?.builtin ? "Ships with Payload Bay" : forking ? "Fork of " + channel?.name : activeRevision ? "v" + activeRevision.version + " active · saved " + formatRelative(activeRevision.createdAt) : "Not published yet";
 
@@ -379,11 +380,11 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 
 	const list = (
 		<>
-			<h2 className='px-2 text-sm font-semibold'>Notification modules</h2>
+			<h2 className='px-2 text-sm font-semibold'>Notification channels</h2>
 			{modulesFailed ? (
 				<p className='text-muted px-2 text-sm'>Couldn&apos;t load the list.</p>
 			) : !modules ? (
-				<LoadingState label='Loading modules…' />
+				<LoadingState label='Loading channels…' />
 			) : (
 				<ul className='flex flex-col gap-0.5'>
 					{modules.map((module) => {
@@ -406,9 +407,9 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 	const editor = (
 		<>
 			{readOnly && <ReadOnlyNotice>Built-in template. Fork it to change the email; the original stays available.</ReadOnlyNotice>}
-			{forking && <ReadOnlyNotice>Publishing creates a new module. {channel?.name} stays unchanged.</ReadOnlyNotice>}
+			{forking && <ReadOnlyNotice>Publishing creates a new channel. {channel?.name} stays unchanged.</ReadOnlyNotice>}
 			<CodeEditor
-				label='Notification module source'
+				label='Notification channel source'
 				diagnostics={diagnostics}
 				value={source}
 				onChange={(next) => {
@@ -432,7 +433,7 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 		<>
 			<Tabs selectedKey={tab} onSelectionChange={(key) => setTab(String(key))} variant='secondary'>
 				<Tabs.ListContainer className='w-full'>
-					<Tabs.List aria-label='Module details' className='w-full'>
+					<Tabs.List aria-label='Channel details' className='w-full'>
 						<Tabs.Tab id='preview' className='min-w-0 flex-1'>
 							{kind === "webhook" ? "Test" : "Preview"}
 							<Tabs.Indicator />
@@ -466,17 +467,17 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 						maxLength={100}
 						isInvalid={Boolean(nameError)}
 					>
-						<Label>Module name</Label>
-						<Input variant='secondary' />
+						<Label>Name</Label>
+						<PlainInput variant='secondary' />
 						<FieldError>{nameError}</FieldError>
 					</TextField>
 					<dl className='flex flex-col gap-2'>
-						<InspectorRow label='Sends by'>{kindLabels[kind]}</InspectorRow>
+						<InspectorRow label='Type'>{kindLabels[kind]}</InspectorRow>
 						{channel && <InspectorRow label='Status'>{channel.enabled ? "Active" : "Paused"}</InspectorRow>}
 					</dl>
 					{channel && !channel.builtin && !forking && (
 						<div className='flex flex-col gap-2'>
-							<Select variant='secondary' aria-label='Module version' value={channel.selectedRevisionId ?? ""} isDisabled={busy || dirty} onChange={(key) => void act("Couldn't open that version", async () => receive(await api("/notification-channels/" + channel.id + "?revisionId=" + String(key ?? ""))))}>
+							<Select variant='secondary' aria-label='Channel version' value={channel.selectedRevisionId ?? ""} isDisabled={busy || dirty} onChange={(key) => void act("Couldn't open that version", async () => receive(await api("/notification-channels/" + channel.id + "?revisionId=" + String(key ?? ""))))}>
 								<Label>Version</Label>
 								<Select.Trigger>
 									<Select.Value />
@@ -564,7 +565,7 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 	return (
 		<Page title={title} meta={chips} actions={actions}>
 			{unsavedDialog}
-			<EditorPanes listLabel='Notification modules' fileOpen list={list} editor={editor} inspector={inspector} />
+			<EditorPanes listLabel='Notification channels' fileOpen list={list} editor={editor} inspector={inspector} />
 		</Page>
 	);
 }

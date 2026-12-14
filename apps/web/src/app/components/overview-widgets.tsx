@@ -270,10 +270,10 @@ export function RecentExecutions({ rows, description = "Latest processing runs a
 						label: "Status",
 						width: 190,
 						render: (row) => (
-							<>
+							<span className='flex min-w-0 flex-col items-start gap-0.5'>
 								<StatusChip domain='run' status={row.state} dot />
-								<span className='text-muted truncate text-xs'>Attempt {formatNumber(row.attempt_number)}</span>
-							</>
+								<span className='text-muted text-xs whitespace-nowrap'>Attempt {formatNumber(row.attempt_number)}</span>
+							</span>
 						),
 					},
 					{

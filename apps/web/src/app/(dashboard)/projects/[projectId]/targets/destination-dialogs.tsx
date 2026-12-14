@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Alert, Button, Checkbox, CheckboxGroup, Description, Disclosure, FieldError, Form, Input, Label, ListBox, Modal, Select, Spinner, TextArea, TextField } from "@heroui/react";
+import { Alert, Button, Checkbox, CheckboxGroup, Description, Disclosure, FieldError, Form, Label, ListBox, Modal, Select, Spinner, TextField } from "@heroui/react";
+import { PlainInput, PlainTextArea } from "@components/ui/plain-input";
 import { IconArrowDown, IconArrowUp, IconCircleCheck, IconPlugConnected, IconPlus, IconWorld, IconX } from "@tabler/icons-react";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { OptionCards } from "@components/ui/option-cards";
@@ -118,7 +119,7 @@ export function DestinationDialog({ projectId, destination, onClose, onSaved }: 
 	return (
 		<FormModal title={destination ? "Edit destination" : "New destination"} onClose={onClose} busy={busy}>
 			<Modal.Body>
-				<Form id='destination-form' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
+				<Form id='destination-form' autoComplete='off' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
 					<TextField
 						autoFocus
 						value={name}
@@ -130,7 +131,7 @@ export function DestinationDialog({ projectId, destination, onClose, onSaved }: 
 						maxLength={100}
 					>
 						<Label>Name</Label>
-						<Input variant='secondary' placeholder='Production app' />
+						<PlainInput variant='secondary' placeholder='Production app' />
 						<FieldError>{nameError}</FieldError>
 					</TextField>
 					<OptionCards
@@ -140,6 +141,7 @@ export function DestinationDialog({ projectId, destination, onClose, onSaved }: 
 						options={(Object.keys(strategyLabels) as Strategy[]).map((key) => ({
 							id: key,
 							title: strategyLabels[key].title,
+							description: strategyLabels[key].sentence,
 						}))}
 					/>
 					<DurationField label='Wait limit' value={maxWait} onChange={setMaxWait} units={[durationUnits.minutes, durationUnits.hours, durationUnits.days]} min={60} max={2592000} showError={submitted} />
@@ -272,7 +274,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 	return (
 		<FormModal title={target ? "Edit target" : "Add target"} subtitle={"To " + destination.name} onClose={onClose} busy={busy}>
 			<Modal.Body>
-				<Form id='target-form' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
+				<Form id='target-form' autoComplete='off' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
 					{!target && (
 						<OptionCards
 							label='Kind'
@@ -282,11 +284,13 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 								{
 									id: "http",
 									title: "HTTP endpoint",
+									description: "A public URL that receives POST requests",
 									icon: <IconWorld />,
 								},
 								{
 									id: "crane",
 									title: "Crane",
+									description: "An app on your machine, through the Crane CLI",
 									icon: <IconPlugConnected />,
 								},
 							]}
@@ -303,7 +307,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 						maxLength={100}
 					>
 						<Label>Name</Label>
-						<Input variant='secondary' placeholder={http ? "Staging" : "Office laptop"} />
+						<PlainInput variant='secondary' placeholder={http ? "Staging" : "Office laptop"} />
 						<FieldError>{errors.name}</FieldError>
 					</TextField>
 					{!http && (
@@ -317,7 +321,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 							maxLength={2048}
 						>
 							<Label>Local URL</Label>
-							<Input variant='secondary' placeholder='http://localhost:3000/webhooks' />
+							<PlainInput variant='secondary' placeholder='http://localhost:3000/webhooks' />
 							{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>Where the Crane sends events, as seen from the machine it runs on. Leave it empty to use PAYLOADBAY_CRANE_TARGET on that machine.</Description>}
 						</TextField>
 					)}
@@ -332,7 +336,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 								}}
 							>
 								<Label>Delivery URL</Label>
-								<Input variant='secondary' inputMode='url' placeholder='https://your-app.example/webhooks' />
+								<PlainInput variant='secondary' inputMode='url' placeholder='https://your-app.example/webhooks' />
 								{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>Events are sent here as POST requests.</Description>}
 							</TextField>
 							<TextField
@@ -344,7 +348,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 								}}
 							>
 								<Label>Health check URL</Label>
-								<Input variant='secondary' inputMode='url' placeholder='Same as the delivery URL' />
+								<PlainInput variant='secondary' inputMode='url' placeholder='Same as the delivery URL' />
 								{errors.healthUrl ? <FieldError>{errors.healthUrl}</FieldError> : <Description>Checked every {formatDuration(checkEvery)}. A 2xx keeps the target in rotation.</Description>}
 							</TextField>
 						</>
@@ -410,7 +414,7 @@ function HeaderField({ label, saved, value, error, onChange, clear, onClear }: H
 		<div className='flex flex-col gap-2'>
 			<TextField value={value} onChange={onChange} isInvalid={Boolean(error)}>
 				<Label>{label} (optional)</Label>
-				<TextArea variant='secondary' rows={2} placeholder={saved ? "Saved. Type new headers to replace them." : "Authorization: Bearer your-key"} autoComplete='off' spellCheck={false} className='font-mono' />
+				<PlainTextArea variant='secondary' rows={2} placeholder={saved ? "Saved. Type new headers to replace them." : "Authorization: Bearer your-key"} spellCheck={false} className='font-mono' />
 				{error ? <FieldError>{error}</FieldError> : <Description>One per line, as Name: value. Saved values stay hidden.</Description>}
 			</TextField>
 			{saved && (
@@ -864,14 +868,14 @@ function ConditionFields({ condition, onChange }: { condition: RoutingCondition;
 			{source !== "route" && (
 				<TextField value={condition.field ?? ""} onChange={(field) => onChange({ ...condition, field })} maxLength={200}>
 					<Label>{source === "header" ? "Header name" : "Field path"}</Label>
-					<Input variant='secondary' placeholder={source === "header" ? "x-preview" : "pull_request.number"} />
+					<PlainInput variant='secondary' placeholder={source === "header" ? "x-preview" : "pull_request.number"} />
 				</TextField>
 			)}
 			<Choice label='Condition' value={condition.operator} options={operators} onChange={(operator) => onChange({ ...condition, operator: operator as RoutingCondition["operator"] })} />
 			{condition.operator !== "exists" && (
 				<TextField value={condition.value ?? ""} onChange={(value) => onChange({ ...condition, value })} maxLength={1000}>
 					<Label>Value</Label>
-					<Input variant='secondary' />
+					<PlainInput variant='secondary' />
 				</TextField>
 			)}
 		</div>
@@ -1011,7 +1015,7 @@ export function RoutingDialog({ destination, addRule = false, onClose, onSaved }
 	return (
 		<FormModal title={"Routing for " + destination.name} onClose={onClose} busy={busy} wide>
 			<Modal.Body>
-				<Form id='routing-form' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
+				<Form id='routing-form' autoComplete='off' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
 					{rules.length === 0 && <p className='text-muted text-sm'>No rules yet. Every event follows the setting below.</p>}
 					<ol className='flex flex-col gap-4'>
 						{rules.map((rule, index) => (
@@ -1020,7 +1024,7 @@ export function RoutingDialog({ destination, addRule = false, onClose, onSaved }
 									<legend className='px-1 text-sm font-medium'>Rule {index + 1}</legend>
 									<TextField value={rule.name ?? ""} onChange={(name) => update(index, { name })} maxLength={100}>
 										<Label>Name (optional)</Label>
-										<Input variant='secondary' placeholder='Preview 42' />
+										<PlainInput variant='secondary' placeholder='Preview 42' />
 									</TextField>
 									<ConditionFields condition={rule.when} onChange={(when) => update(index, { when })} />
 									<ActionFields destination={destination} label='Then' action={rule.then} onChange={(then) => update(index, { then: then ?? { type: "first_healthy" } })} />

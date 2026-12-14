@@ -59,7 +59,7 @@ export function routingSummary(decision: Decision) {
 		return "The ingress script chose the target. Sent to " + (decision.targets ?? []).map((target) => target.name).join(", ") + ".";
 	}
 
-	const why = decision.source === "rule" ? "Rule " + ((decision.ruleIndex ?? 0) + 1) + (decision.ruleName ? ' "' + decision.ruleName + '"' : "") + " matched" : decision.source === "default" ? "No rule matched, so the default action applied" : "No rule matched, so the group setting applied";
+	const why = decision.source === "rule" ? "Rule " + ((decision.ruleIndex ?? 0) + 1) + (decision.ruleName ? ' "' + decision.ruleName + '"' : "") + " matched" : decision.source === "default" ? "No rule matched, so the default action applied" : "No rule matched, so the destination's strategy applied";
 	if (decision.unresolved) return why + ". A target will be picked at random once one is healthy.";
 	const targets = decision.targets === null ? (decision.action === "first_healthy" ? "the first healthy target" : "every target") : decision.targets.map((target) => target.name).join(", ") || "no target";
 	const copies = decision.copies.length ? ", with a copy to " + decision.copies.map((copy) => copy.name).join(", ") : "";

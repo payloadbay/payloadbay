@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useImperativeHandle, useMemo, useState, type FormEvent, type ReactNode, type Ref } from "react";
-import { Button, Card, Checkbox, Chip, Form, Input, InputGroup, Label, ListBox, Modal, SearchField, Select, TextArea, TextField } from "@heroui/react";
+import { Button, Card, Checkbox, Chip, Form, InputGroup, Label, ListBox, Modal, SearchField, Select, TextField } from "@heroui/react";
+import { PlainInput, PlainTextArea, plainFieldProps } from "@components/ui/plain-input";
 import { IconEye, IconEyeOff, IconFileImport, IconKey, IconPlus } from "@tabler/icons-react";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
@@ -528,7 +529,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 						{!routeMode && (
 							<Card.Header className='flex flex-row flex-wrap items-start justify-between gap-3'>
 								<div className='min-w-0 flex-[1_1_14rem]'>
-									<Card.Title>Secrets for this module</Card.Title>
+									<Card.Title>Secrets for this channel</Card.Title>
 									<Card.Description>
 										Scripts read them as <code className='font-mono text-xs'>ctx.secrets.NAME</code>
 									</Card.Description>
@@ -622,13 +623,13 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 								<Modal.Body className='flex flex-col gap-4'>
 									<TextField value={name} onChange={(next) => (setName(next), setNameError(""))} isDisabled={busy || Boolean(creating?.rebind)} isInvalid={Boolean(nameError)}>
 										<Label>Secret key</Label>
-										<Input variant='secondary' className='font-mono' autoComplete='off' data-1p-ignore='true' data-lpignore='true' data-bwignore='true' spellCheck={false} placeholder='API_KEY' />
+										<PlainInput variant='secondary' className='font-mono' spellCheck={false} placeholder='API_KEY' />
 										<p className={nameError ? "text-danger min-h-4 text-xs" : "text-muted min-h-4 truncate text-xs"}>{nameError || (name.trim() ? `Read as ctx.secrets.${name.trim()}` : "")}</p>
 									</TextField>
 									<TextField type={showValue ? "text" : "password"} value={value} onChange={(next) => (setValue(next), setValueError(""))} isDisabled={busy} isInvalid={Boolean(valueError)}>
 										<Label>Secret value</Label>
 										<InputGroup variant='secondary'>
-											<InputGroup.Input className='font-mono' autoComplete='off' data-1p-ignore='true' data-lpignore='true' data-bwignore='true' spellCheck={false} />
+											<InputGroup.Input {...plainFieldProps} className='font-mono' spellCheck={false} />
 											<InputGroup.Suffix>
 												<Button isIconOnly size='sm' variant='ghost' aria-label={showValue ? "Hide value" : "Show value"} onPress={() => setShowValue((shown) => !shown)}>
 													{showValue ? <IconEyeOff size={16} aria-hidden='true' /> : <IconEye size={16} aria-hidden='true' />}
@@ -668,7 +669,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 									<Modal.Body className='flex flex-col gap-4'>
 										<div className='flex flex-col gap-1.5'>
 											<Label htmlFor='environment-secret-import'>Environment text</Label>
-											<TextArea id='environment-secret-import' aria-label='Environment text' variant='secondary' value={environmentText} onChange={(event) => setEnvironmentText(event.target.value)} autoComplete='off' data-1p-ignore='true' data-lpignore='true' data-bwignore='true' spellCheck={false} className='min-h-48 font-mono' />
+											<PlainTextArea id='environment-secret-import' aria-label='Environment text' variant='secondary' value={environmentText} onChange={(event) => setEnvironmentText(event.target.value)} autoComplete='off' spellCheck={false} className='min-h-48 font-mono' />
 											<p className='text-muted text-xs'>KEY=value lines, up to 256 KiB in total and 8 KiB per value. Existing keys get a new version.</p>
 										</div>
 										{canUse && stageCheckboxes}
@@ -751,7 +752,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 									</Select>
 									<TextField value={binding?.key ?? ""} onChange={(key) => (setBinding((previous) => (previous ? { ...previous, key } : previous)), setBindingError(""))} isInvalid={Boolean(bindingError)}>
 										<Label>Script key</Label>
-										<Input variant='secondary' className='font-mono' />
+										<PlainInput variant='secondary' className='font-mono' />
 										<p className='text-danger min-h-4 text-xs'>{bindingError}</p>
 									</TextField>
 									{availability && stageCheckboxes}

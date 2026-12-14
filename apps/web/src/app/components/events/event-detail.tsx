@@ -841,10 +841,10 @@ function AttemptRow({ attempt, selected, onSelect, extra }: AttemptRowProps) {
 	return (
 		<button type='button' aria-pressed={selected} onClick={() => onSelect(attempt.id)} className={cn("hover:bg-default flex min-h-10 w-full min-w-0 items-center gap-3 rounded-xl px-3 py-1.5 text-left text-sm transition-colors", selected && "bg-accent-soft hover:bg-accent-soft")}>
 			<span className={cn("size-2 shrink-0 rounded-full", outcomeBar[outcome])} aria-hidden='true' />
-			<span className='w-12 shrink-0 tabular-nums'>#{formatNumber(attempt.number)}</span>
-			<span className={cn("shrink-0 font-medium", outcome === "failed" && "text-danger", outcome === "delivered" && "text-success")}>{attemptResult(attempt)}</span>
-			<span className='text-muted min-w-0 flex-1 truncate'>{extra ?? attempt.target_name ?? ""}</span>
-			<span className='text-muted shrink-0 text-xs tabular-nums'>{formatTime(attempt.started_at, { seconds: true })}</span>
+			<span className='w-12 shrink-0 tabular-nums max-sm:w-10'>#{formatNumber(attempt.number)}</span>
+			<span className={cn("min-w-0 truncate font-medium sm:shrink-0", outcome === "failed" && "text-danger", outcome === "delivered" && "text-success")}>{attemptResult(attempt)}</span>
+			<span className='text-muted min-w-0 flex-1 truncate max-sm:hidden'>{extra ?? attempt.target_name ?? ""}</span>
+			<span className='text-muted ml-auto shrink-0 text-xs tabular-nums'>{formatTime(attempt.started_at, { seconds: true })}</span>
 		</button>
 	);
 }
@@ -876,14 +876,15 @@ function AttemptGroupRow({ group, selectedId, onSelect }: { group: AttemptGroup;
 				<span className='shrink-0 tabular-nums'>
 					#{formatNumber(first.number)}–{formatNumber(last.number)}
 				</span>
-				<span className={cn("shrink-0 font-medium", group.outcome === "failed" && "text-danger", group.outcome === "delivered" && "text-success")}>
-					{attemptResult(first)} ×{formatNumber(group.attempts.length)}
+				<span className={cn("flex min-w-0 gap-1 font-medium sm:shrink-0", group.outcome === "failed" && "text-danger", group.outcome === "delivered" && "text-success")}>
+					<span className='min-w-0 truncate'>{attemptResult(first)}</span>
+					<span className='shrink-0'>×{formatNumber(group.attempts.length)}</span>
 				</span>
-				<span className='text-muted min-w-0 flex-1 truncate'>{first.target_name ?? ""}</span>
-				<span className='text-muted shrink-0 text-xs tabular-nums'>
+				<span className='text-muted min-w-0 flex-1 truncate max-sm:hidden'>{first.target_name ?? ""}</span>
+				<span className='text-muted shrink-0 text-xs tabular-nums max-sm:hidden'>
 					{formatTime(first.started_at)}–{formatTime(last.started_at)}
 				</span>
-				<IconChevronDown size={16} aria-hidden='true' className={cn("text-muted shrink-0 transition-transform", (expanded || containsSelected) && "rotate-180")} />
+				<IconChevronDown size={16} aria-hidden='true' className={cn("text-muted ml-auto shrink-0 transition-transform", (expanded || containsSelected) && "rotate-180")} />
 			</button>
 			{(expanded || containsSelected) && (
 				<ul className='border-border ml-4 flex min-w-0 flex-col gap-0.5 border-l pl-2'>

@@ -46,7 +46,7 @@ test("new route dialog asks for a name and a destination and closes from its foo
 	const dialog = document.querySelector("[role='dialog']");
 	assert.ok(dialog);
 	assert.match(dialog.textContent ?? "", /New route/);
-	assert.match(dialog.textContent ?? "", /Forwards to/);
+	assert.match(dialog.textContent ?? "", /Delivers to/);
 	const edit = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Edit");
 	assert.ok(edit);
 	await act(async () => edit.click());
@@ -126,7 +126,7 @@ test("new route dialog refuses a route without a target group and sends nothing"
 		const create = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Create route");
 		assert.ok(create);
 		await act(async () => create.click());
-		assert.match(dialog.textContent ?? "", /Choose the target group this route delivers to/);
+		assert.match(dialog.textContent ?? "", /Choose the destination this route delivers to/);
 		assert.equal(requests, 0);
 	} finally {
 		globalThis.fetch = original;

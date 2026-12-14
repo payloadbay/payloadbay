@@ -112,7 +112,7 @@ function organizationGroups(organization: OrganizationSummary): NavigationGroup[
 		{
 			id: "primary",
 			label: "",
-			items: [link("organization-overview", "Overview", "/", IconLayoutDashboard), link("projects", "Projects", "/projects", IconFolders), link("organization", "Workspaces", base, IconStack2, true, { matches: ["/workspaces"] }), link("events", "Events", "/events", IconActivity), link("organization-usage", "Usage and limits", base + "/usage", IconGauge, has(can, "metadata.read"))],
+			items: [link("organization-overview", "Overview", base, IconLayoutDashboard, true, { matches: ["/"] }), link("projects", "Projects", "/projects", IconFolders), link("organization", "Workspaces", "/workspaces", IconStack2), link("events", "Events", "/events", IconActivity), link("organization-usage", "Usage and limits", base + "/usage", IconGauge, has(can, "metadata.read"))],
 		},
 		{
 			id: "configure",
@@ -187,6 +187,11 @@ function routeGroups(project: ProjectSummary, routeId: string): NavigationGroup[
 	];
 }
 
+/** For people who only have access to single projects or workspaces: no organization and no instance rights. */
+function personalGroups(): NavigationGroup[] {
+	return [{ id: "primary", label: "", items: [link("personal-overview", "Overview", "/", IconLayoutDashboard), link("projects", "Projects", "/projects", IconFolders), link("events", "Events", "/events", IconActivity)] }];
+}
+
 function instanceGroups(me: MeProfile): NavigationGroup[] {
 	const can = me.permissions;
 
@@ -199,7 +204,7 @@ function instanceGroups(me: MeProfile): NavigationGroup[] {
 				link("instance-members", "Members", "/admin/members", IconUsers, has(can, "members.manage")),
 				link("instance-audit", "Audit log", "/admin/audit", IconClipboardList, has(can, "audit.read")),
 				link("instance-jobs", "Jobs and queues", "/admin/jobs", IconClockCog, has(can, "jobs.read")),
-				link("notification-modules", "Notification modules", "/admin/notification-channels", IconPlugConnected, has(can, "settings.manage"), { prefix: true }),
+				link("notification-channels", "Notification channels", "/admin/notification-channels", IconPlugConnected, has(can, "settings.manage"), { prefix: true }),
 				link("installation", "Installation", "/admin/installation", IconServerCog, has(can, "settings.manage")),
 			],
 		},
@@ -223,6 +228,8 @@ export function isCurrent(item: NavigationLink, pathname: string, section: strin
 
 export function buildNavigationModel({ data, pathname, search, routeName, preferredOrganizationId }: NavigationInput) {
 	const instanceAccess = has(data.me.permissions, ...instancePermissions) || data.organizations.length > 1;
+	// Without an organization or instance rights, "Instance" and "Organizations" mean nothing: show the user's own places instead.
+	const personal = !has(data.me.permissions, ...instancePermissions) && data.organizations.length === 0;
 
 	const routeId = routeIdFromPath(pathname);
 	const projectId = pathname.match(/^\/projects\/([^/]+)/)?.[1] ?? pathname.match(/^\/code\/project\/([^/]+)/)?.[1] ?? (pathname.startsWith("/code/endpoint/") ? search.get("projectId") : undefined);
@@ -243,7 +250,7 @@ export function buildNavigationModel({ data, pathname, search, routeName, prefer
 
 	const kind: ScopeKind = accountPage ? "account" : routeId && currentProject ? "route" : currentProject ? "project" : currentWorkspace ? "workspace" : currentOrganization && !instancePage ? "organization" : "instance";
 
-	const groups = (kind === "account" ? accountGroups() : kind === "route" && currentProject && routeId ? routeGroups(currentProject, routeId) : kind === "project" && currentProject ? projectGroups(currentProject) : kind === "workspace" && currentWorkspace ? workspaceGroups(currentWorkspace) : kind === "organization" && currentOrganization ? organizationGroups(currentOrganization) : instanceGroups(data.me))
+	const groups = (kind === "account" ? accountGroups() : kind === "route" && currentProject && routeId ? routeGroups(currentProject, routeId) : kind === "project" && currentProject ? projectGroups(currentProject) : kind === "workspace" && currentWorkspace ? workspaceGroups(currentWorkspace) : kind === "organization" && currentOrganization ? organizationGroups(currentOrganization) : personal && !instancePage ? personalGroups() : instanceGroups(data.me))
 		.map((group) => ({ ...group, items: group.items.filter((item) => item.visible) }))
 		.filter((group) => group.items.length > 0);
 
@@ -255,14 +262,14 @@ export function buildNavigationModel({ data, pathname, search, routeName, prefer
 
 	// Ancestors first; the deepest segment is the current scope. Workspaces a project-only member can't open are skipped.
 	const trail: ScopeSegment[] = [];
-	if (kind === "instance") trail.push({ kind: "instance", label: "Instance", href: "/organizations" });
+	if (kind === "instance") trail.push(personal && !instancePage ? { kind: "instance", label: "Payload Bay", href: "/" } : { kind: "instance", label: "Instance", href: "/organizations" });
 	if (kind === "account") trail.push({ kind: "account", label: data.me.user.name, href: "/account" });
 	if (currentOrganization && kind !== "instance" && kind !== "account")
 		trail.push({
 			kind: "organization",
 			id: currentOrganization.id,
 			label: currentOrganization.name,
-			href: kind === "organization" ? "/" : "/organizations/" + currentOrganization.id,
+			href: "/organizations/" + currentOrganization.id,
 		});
 	if (currentWorkspace && (kind === "workspace" || kind === "project" || kind === "route"))
 		trail.push({
@@ -287,7 +294,7 @@ export function buildNavigationModel({ data, pathname, search, routeName, prefer
 		});
 
 	// The page name follows the scope as a plain crumb unless the page is the scope's landing page.
-	// A detail page below a list item (a notification module) names the list as a link, then itself.
+	// A detail page below a list item (a notification channel) names the list as a link, then itself.
 	const extra = active && !active.prefix ? undefined : extraPageLabel(pathname);
 	const detail = Boolean(active?.prefix && extra && active.href.split("?")[0] !== pathname);
 	const pageLabel = detail ? extra?.label : active && active !== landing ? active.label : extra?.label;
@@ -351,8 +358,8 @@ function buildSearchLinks(data: DashboardData, organization: OrganizationSummary
 			context: "Organization",
 			scopeIds: [item.id],
 		});
-		// Overview, Projects and Events are instance-wide pages; list them once, for the organization in view.
-		pages(organizationGroups(item), item.name, [item.id], item.id === organization?.id ? ["organization"] : ["organization", "organization-overview", "projects", "events"]);
+		// The organization's Overview is the place itself. Projects, Workspaces and Events are instance-wide pages; list them once, for the organization in view.
+		pages(organizationGroups(item), item.name, [item.id], item.id === organization?.id ? ["organization-overview"] : ["organization", "organization-overview", "projects", "events"]);
 	}
 
 	for (const item of data.workspaces) {

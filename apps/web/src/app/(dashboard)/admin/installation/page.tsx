@@ -7,6 +7,7 @@ import { useUnsavedChanges } from "@components/unsaved-changes";
 import { installationPolicySettings, type InstallationPolicy } from "@contracts/installation";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Card, Chip, Link, Modal, TextField, Input, Label, Select, ListBox, NumberField, Description, FieldError } from "@heroui/react";
+import { PlainInput, plainFieldProps } from "@components/ui/plain-input";
 import { IconAdjustments, IconCode, IconDatabase, IconHeartbeat, IconLogin, IconMail, IconPencil, IconPlus, IconSend, IconShieldLock } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { DialogFooter } from "@components/ui/dialog-form";
@@ -124,7 +125,7 @@ const policyGroups: { title: string; fields: PolicyField[] }[] = [
 			},
 			{
 				key: "otpRequestLimit",
-				label: "Sign-in code requests per five minutes",
+				label: "Sign-in code requests per 5 minutes",
 				min: 1,
 				max: 100,
 				unit: 1,
@@ -200,7 +201,7 @@ function LimitGroup({ title, values }: LimitGroupProps) {
 			<h3 className='text-muted text-sm font-semibold'>{title}</h3>
 			{values.map(({ label, value }) => (
 				<div key={label} className='flex min-w-0 flex-col'>
-					<span className='text-muted truncate text-sm'>{label}</span>
+					<span className='text-muted text-sm'>{label}</span>
 					<span className='truncate font-medium tabular-nums'>{value}</span>
 				</div>
 			))}
@@ -652,10 +653,10 @@ export default function InstallationPage() {
 				}}
 			>
 				<Modal.Container placement='center'>
-					<Modal.Dialog aria-label={confirmRetention ? "Delete old event history?" : "Edit installation settings"} className='sm:max-w-2xl'>
+					<Modal.Dialog aria-label={confirmRetention ? "Delete old event history?" : "Edit limits and retention"} className='sm:max-w-2xl'>
 						<Modal.CloseTrigger />
 						<Modal.Header>
-							<Modal.Heading>{confirmRetention ? "Delete old event history?" : "Edit installation settings"}</Modal.Heading>
+							<Modal.Heading>{confirmRetention ? "Delete old event history?" : "Edit limits and retention"}</Modal.Heading>
 						</Modal.Header>
 						<Modal.Body className='flex flex-col gap-6'>
 							{policyDraft &&
@@ -672,7 +673,7 @@ export default function InstallationPage() {
 															<Label>{label}</Label>
 															<NumberField.Group>
 																<NumberField.DecrementButton />
-																<NumberField.Input />
+																<NumberField.Input {...plainFieldProps} />
 																<NumberField.IncrementButton />
 															</NumberField.Group>
 															{description && <Description>{description}</Description>}
@@ -690,7 +691,7 @@ export default function InstallationPage() {
 							isDisabled={!policyChanged}
 							variant={confirmRetention ? "danger" : "primary"}
 							cancelLabel={confirmRetention ? "Back to settings" : "Cancel"}
-							submitLabel={confirmRetention ? "Save and delete old events" : "Save settings"}
+							submitLabel={confirmRetention ? "Save and delete old events" : "Save"}
 							onCancel={() => {
 								if (confirmRetention) setConfirmRetention(false);
 								else setPolicyDraft(null);
@@ -714,7 +715,7 @@ export default function InstallationPage() {
 					<Modal.Dialog className='w-full sm:max-w-lg'>
 						<Modal.CloseTrigger />
 						<Modal.Header>
-							<Modal.Heading>{editing === "edit" ? `Edit ${oauthProviderNames[provider]}` : "Add sign-in provider"}</Modal.Heading>
+							<Modal.Heading>{editing === "edit" ? `Edit ${oauthProviderNames[provider]}` : "Add provider"}</Modal.Heading>
 						</Modal.Header>
 						<Modal.Body className='flex flex-col gap-4'>
 							<Select
@@ -756,7 +757,7 @@ export default function InstallationPage() {
 								isInvalid={Boolean(clientIdError)}
 							>
 								<Label>{provider === "tiktok" ? "Client key" : "Client ID"}</Label>
-								<Input variant='secondary' />
+								<PlainInput variant='secondary' />
 								<FieldError>{clientIdError}</FieldError>
 							</TextField>
 							{(provider === "cognito"
@@ -771,7 +772,7 @@ export default function InstallationPage() {
 							).map(([key, label]) => (
 								<TextField key={key} value={String(options[key as keyof OAuthClient] ?? "")} onChange={(value) => setOptions((old) => ({ ...old, [key]: value || undefined }))}>
 									<Label>{label}</Label>
-									<Input variant='secondary' />
+									<PlainInput variant='secondary' />
 								</TextField>
 							))}
 							{(provider === "paypal" || provider === "salesforce") && (
@@ -805,7 +806,7 @@ export default function InstallationPage() {
 								</div>
 							</div>
 						</Modal.Body>
-						<DialogFooter busy={saving} submitLabel='Save provider' onCancel={() => setEditing(null)} onSubmit={() => void saveProvider()} />
+						<DialogFooter busy={saving} submitLabel={editing === "edit" ? "Save provider" : "Add provider"} onCancel={() => setEditing(null)} onSubmit={() => void saveProvider()} />
 					</Modal.Dialog>
 				</Modal.Container>
 			</Modal.Backdrop>

@@ -214,12 +214,12 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 			title={route.name}
 			description={
 				<>
-					Ingress route{projectName ? ` in ${projectName}` : ""}
+					Route{projectName ? ` in ${projectName}` : ""}
 					{route.forwardGroupId && (
 						<>
-							{" · forwards to "}
+							{" · delivers to "}
 							<Link href={"/projects/" + projectId + "/targets"} className='text-foreground underline-offset-2 hover:underline'>
-								{route.forwardGroupName ?? "its target group"}
+								{route.forwardGroupName ?? "its destination"}
 							</Link>
 						</>
 					)}
@@ -302,7 +302,7 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 					title='Most deliveries from this route are failing'
 					cause={`${formatNumber(failed)} of ${pluralize(deliveries, "outgoing attempt")} failed in the last 24 hours.${troubled ? ` ${troubled.name} is ${resolveStatus(targetState(troubled).domain, targetState(troubled).status).label.toLowerCase()}.` : ""}`}
 					action={{ label: "Review failed attempts", href: "?section=events" }}
-					secondary={route.forwardGroupId ? { label: "Open target group", href: "/projects/" + projectId + "/targets" } : undefined}
+					secondary={route.forwardGroupId ? { label: "Open destination", href: "/projects/" + projectId + "/targets" } : undefined}
 				/>
 			)}
 
@@ -470,7 +470,7 @@ function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: 
 				</div>
 				{route.forwardGroupId && (
 					<Link href={"/projects/" + projectId + "/targets"} className='button button--sm button--ghost shrink-0'>
-						Target group
+						Destination
 					</Link>
 				)}
 			</Card.Header>
@@ -479,8 +479,8 @@ function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: 
 					<>
 						<Link href={"/projects/" + projectId + "/targets"} className='hover:bg-surface-secondary -mx-2 flex min-w-0 items-center gap-2 rounded-xl px-2 py-1.5'>
 							<span className='flex min-w-0 flex-1 flex-col'>
-								<span className='truncate text-sm font-medium'>{route.forwardGroupName ?? group?.name ?? "Target group"}</span>
-								<span className='text-muted text-xs'>Target group{group ? ` · ${pluralize(group.targets.length, "target")}` : ""}</span>
+								<span className='truncate text-sm font-medium'>{route.forwardGroupName ?? group?.name ?? "Destination"}</span>
+								<span className='text-muted text-xs'>Destination{group ? ` · ${pluralize(group.targets.length, "target")}` : ""}</span>
 							</span>
 							<IconChevronRight size={16} aria-hidden='true' className='text-muted shrink-0' />
 						</Link>
@@ -523,14 +523,14 @@ function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: 
 								})}
 							</ol>
 						)}
-						{targets.some((target) => target.kind === "crane") && <p className='text-muted mt-auto text-xs'>Crane targets receive events only while the crane app is connected.</p>}
+						{targets.some((target) => target.kind === "crane") && <p className='text-muted mt-auto text-xs'>Crane targets receive events only while the Crane app is connected.</p>}
 					</>
 				) : (
 					<>
-						<p className='text-muted text-sm'>This route has no target group, so the events it receives fail. Choose the target group it delivers to.</p>
+						<p className='text-muted text-sm'>This route has no destination, so the events it receives fail. Choose the destination it delivers to.</p>
 						{can("endpoints.configure") && (
 							<Button size='sm' variant='secondary' className='self-start' onPress={() => setEditing(true)}>
-								Choose target group
+								Choose destination
 							</Button>
 						)}
 					</>

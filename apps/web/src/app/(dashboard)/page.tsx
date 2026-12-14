@@ -216,7 +216,7 @@ function FirstRun({ canCreate, onCreate, admin }: { canCreate: boolean; onCreate
 														id: "channels",
 														href: "/admin/notification-channels",
 														leading: <IconTile icon={<IconPlugConnected size={16} />} />,
-														title: "Notification modules",
+														title: "Notification channels",
 													},
 												]
 											: []),

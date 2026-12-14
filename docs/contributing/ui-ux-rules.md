@@ -17,6 +17,7 @@ Before UI work, read this file, the component catalog (`apps/web/src/app/compone
 **Do**
 
 - Use HeroUI v3 (`@heroui/react`) controls and their semantic variants. Use `secondary` inputs inside cards and dialogs.
+- Use `PlainInput` / `PlainTextArea` for every text field that is not a credential (names, URLs, slugs, headers, search), so password managers don't offer logins there. Only sign-in, sign-up and secret fields use the bare `Input` with their real `autoComplete` token.
 - Use the shared component for each repeated pattern (see the catalog):
 
   | Pattern                             | Shared component                                      |
@@ -90,7 +91,7 @@ The single most common mistake was large message boxes pushed into the page, whi
 
 - Write one-line descriptions. Say what the user can do or what happened.
 - Use the resource's name instead of a generic word ("Acme", not "this resource").
-- Use the same name for a thing everywhere: page title, sidebar item, button and link. Use "New <thing>" for the button and the dialog title.
+- Use the same name for a thing everywhere: page title, sidebar item, button and link. Use "New <thing>" for the button that opens a create dialog and for the dialog title, and "Create <thing>" for its submit button.
 - Mark optional fields as optional. Leave required fields unmarked.
 - Put technical detail in `docs/` and link to it where it helps.
 
@@ -99,7 +100,7 @@ The single most common mistake was large message boxes pushed into the page, whi
 - Explain things that aren't on the page ("Installing your own instance?", "This instance is invite-only…").
 - Show internals: environment variable names (except where the user must set one, such as setup), queues, executors, containers, API routes.
 - Write paragraphs inside empty states or under titles.
-- Use red asterisks on every field, or a different title and button label for one dialog ("New project" / "Create project").
+- Use red asterisks on every field, or a different name for the trigger and the dialog title ("Create project" opening "New project").
 - Leave jargon such as "inherited from above" without showing where it is inherited from.
 
 ## 6. Status, numbers and time

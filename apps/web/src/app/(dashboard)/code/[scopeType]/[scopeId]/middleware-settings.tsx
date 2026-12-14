@@ -1,6 +1,7 @@
 "use client";
 
-import { Button, Chip, Description, FieldError, Input, Label, ListBox, NumberField, Select, Switch, TextField } from "@heroui/react";
+import { Button, Chip, Description, FieldError, Label, ListBox, NumberField, Select, Switch, TextField } from "@heroui/react";
+import { PlainInput, plainFieldProps } from "@components/ui/plain-input";
 import { IconArrowDown, IconArrowUp } from "@tabler/icons-react";
 import { InspectorRow } from "@components/code-editor-panes";
 import { StatusChip } from "@components/ui/status-chip";
@@ -107,7 +108,7 @@ export function MiddlewareSettings({ draft, onChange, binding, readOnly, isNew, 
 		<div className='flex flex-col gap-4'>
 			<TextField value={draft.name} onChange={(name) => onChange({ name })} maxLength={100} isInvalid={Boolean(nameError)} isDisabled={busy}>
 				<Label>Middleware name</Label>
-				<Input variant='secondary' className='font-mono' />
+				<PlainInput variant='secondary' className='font-mono' />
 				<FieldError>{nameError}</FieldError>
 			</TextField>
 			<SettingSelect
@@ -125,7 +126,7 @@ export function MiddlewareSettings({ draft, onChange, binding, readOnly, isNew, 
 					<Label>Position</Label>
 					<NumberField.Group>
 						<NumberField.DecrementButton />
-						<NumberField.Input aria-label='Middleware position' />
+						<NumberField.Input {...plainFieldProps} aria-label='Middleware position' />
 						<NumberField.IncrementButton />
 					</NumberField.Group>
 					<Description>0 runs first in {scopeName}.</Description>

@@ -40,8 +40,9 @@ test("not-found page shows a focused title and a link back", async () => {
 	const heading = container.querySelector("h3");
 	assert.equal(heading?.textContent, "Page not found");
 	assert.equal(document.activeElement, heading);
-	assert.equal(container.querySelector("a")?.getAttribute("href"), "/");
-	assert.equal(container.querySelectorAll("p").length, 0);
+	const back = [...container.querySelectorAll("a")].find((link) => link.textContent === "Go to Payload Bay");
+	assert.equal(back?.getAttribute("href"), "/");
+	assert.match(container.textContent ?? "", /The link may be old or mistyped\./);
 });
 
 test("loading page announces its status", async () => {

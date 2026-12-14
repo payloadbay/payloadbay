@@ -2,6 +2,7 @@
 
 import { useCallback, useState, type FormEvent } from "react";
 import { Button, Card, Checkbox, Chip, Label, ListBox, Modal, NumberField, Select, Switch, Tabs } from "@heroui/react";
+import { plainFieldProps } from "@components/ui/plain-input";
 import { IconBellBolt, IconPlus } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
@@ -196,7 +197,7 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 	}
 
 	function channelName(id: string) {
-		return id === "smtp" ? "Email" : (channels.find((channel) => channel.id === id)?.name ?? "HTTP module");
+		return id === "smtp" ? "Email" : (channels.find((channel) => channel.id === id)?.name ?? "Webhook");
 	}
 
 	function target(rule: Pick<Rule, "endpointId">) {
@@ -603,7 +604,7 @@ function RuleDialog({ isNew, draft, onChange, onSubmit, onClose, busy, projectSc
 										<span>Alert when</span>
 										<NumberField aria-label='Failed operations' variant='secondary' className='w-24' minValue={1} maxValue={1000000} value={draft.count} onChange={(count) => set({ count: Number.isFinite(count) ? count : 1 })}>
 											<NumberField.Group>
-												<NumberField.Input className='w-full min-w-0' />
+												<NumberField.Input {...plainFieldProps} className='w-full min-w-0' />
 											</NumberField.Group>
 										</NumberField>
 										<span>{draft.count === 1 ? "operation fails within" : "operations fail within"}</span>
@@ -678,7 +679,7 @@ function RuleDialog({ isNew, draft, onChange, onSubmit, onClose, busy, projectSc
 													<Checkbox.Indicator />
 												</Checkbox.Control>
 												<Label className='truncate'>{channel.name}</Label>
-												<span className='text-muted shrink-0 text-xs'>HTTP module</span>
+												<span className='text-muted shrink-0 text-xs'>Webhook</span>
 											</Checkbox.Content>
 										</Checkbox>
 									))}

@@ -259,10 +259,10 @@ test("DT06 a route can forward to a target group and the group lists the route t
 	const projectId = await seedProject(page);
 	const seeded = await seedGroup(page, projectId);
 	await page.goto("/projects/" + projectId);
-	await page.getByRole("button", { name: "Create route", exact: true }).click();
+	await page.getByRole("button", { name: "New route", exact: true }).click();
 	const dialog = page.getByRole("dialog", { name: "New route" });
 	await dialog.getByLabel("Name", { exact: true }).fill("Orders");
-	await chooseOption(dialog.getByRole("button", { name: /Forwards to/ }), { value: seeded.groupId });
+	await chooseOption(dialog.getByRole("button", { name: /Delivers to/ }), { value: seeded.groupId });
 	await dialog.getByRole("button", { name: "Create route", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Orders", level: 1 })).toBeVisible();
 	await expect(page.getByRole("link", { name: "Production", exact: true }).first()).toBeVisible();

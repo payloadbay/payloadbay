@@ -31,7 +31,7 @@ type RouteDeliveryOptionsDialogProps = {
 
 /**
  * Edit where the route delivers and its time to live: events older than it (from when they were received) are never
- * delivered. A route created before every route needed a target group gets its group here.
+ * delivered. A route created before every route needed a destination gets one here.
  */
 export function RouteDeliveryOptionsDialog({ route, onClose, onSaved }: RouteDeliveryOptionsDialogProps) {
 	const [limited, setLimited] = useState(Boolean(route.deliveryTtlSeconds));
@@ -92,8 +92,8 @@ export function RouteDeliveryOptionsDialog({ route, onClose, onSaved }: RouteDel
 							<Modal.Heading>Delivery options</Modal.Heading>
 						</Modal.Header>
 						<Modal.Body>
-							<Form id='route-delivery-form' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
-								<Select fullWidth variant='secondary' value={groupId || null} isInvalid={submitted && !groupId} isDisabled={groups === null} onChange={(key) => setGroupId(String(key ?? ""))} placeholder={groups?.length === 0 ? "Create a target group first" : "Choose a target group"}>
+							<Form id='route-delivery-form' autoComplete='off' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
+								<Select fullWidth variant='secondary' value={groupId || null} isInvalid={submitted && !groupId} isDisabled={groups === null} onChange={(key) => setGroupId(String(key ?? ""))} placeholder={groups?.length === 0 ? "Create a destination first" : "Choose a destination"}>
 									<Label>Delivers to</Label>
 									<Select.Trigger>
 										<Select.Value />
@@ -109,7 +109,7 @@ export function RouteDeliveryOptionsDialog({ route, onClose, onSaved }: RouteDel
 											))}
 										</ListBox>
 									</Select.Popover>
-									<FieldError>Choose the target group this route delivers to.</FieldError>
+									<FieldError>Choose the destination this route delivers to.</FieldError>
 								</Select>
 								<Checkbox variant='secondary' isSelected={limited} onChange={setLimited}>
 									<Checkbox.Content className='min-w-0'>

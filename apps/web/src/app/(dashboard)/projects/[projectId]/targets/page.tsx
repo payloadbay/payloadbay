@@ -351,6 +351,8 @@ function DestinationCard({ projectId, destination, routes, canEdit, onAddTarget,
 	const strategy = strategyLabels[destination.mode];
 	const healthy = healthyCount(destination);
 	const total = destination.targets.length;
+	// Turned-off targets are a choice, not a problem: the health chip counts only the active ones.
+	const active = destination.targets.filter((target) => target.enabled).length;
 	const receiving = receivingTarget(destination);
 	const problem = destination.targets.find(hasProblem);
 
@@ -366,10 +368,11 @@ function DestinationCard({ projectId, destination, routes, canEdit, onAddTarget,
 					<div className='flex min-w-0 flex-wrap items-center gap-2'>
 						<h2 className='min-w-0 truncate text-lg font-semibold'>{destination.name}</h2>
 						{total > 0 && (
-							<Chip size='sm' variant='soft' color={healthy === total ? "success" : healthy === 0 ? "danger" : "warning"} className='shrink-0'>
+							<Chip size='sm' variant='soft' color={active === 0 ? "default" : healthy === active ? "success" : healthy === 0 ? "danger" : "warning"} className='shrink-0'>
 								<span aria-hidden='true' className='size-1.5 rounded-full bg-current' />
 								<Chip.Label>
-									{healthy} of {pluralize(total, "target")} healthy
+									{active === 0 ? "All targets off" : `${healthy} of ${pluralize(active, "active target")} healthy`}
+									{active > 0 && total > active && ` · ${total - active} off`}
 								</Chip.Label>
 							</Chip>
 						)}

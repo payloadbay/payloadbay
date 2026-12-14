@@ -14,7 +14,7 @@ type EditorPanesProps = {
 	inspector?: ReactNode;
 	/** Below 1024 px only one of list and editor shows; pass true while a file is open. */
 	fileOpen: boolean;
-	/** Label for the list landmark: "Files", "Notification modules". */
+	/** Label for the list landmark: "Files", "Notification channels". */
 	listLabel: string;
 };
 

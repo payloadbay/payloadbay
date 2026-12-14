@@ -8,8 +8,7 @@ endpoint.
 
 ## Set up
 
-In the dashboard, open **Delivery targets** in the project, add a target to a group
-and choose "Crane". Set its **Local URL**, the address the Crane sends to as the
+In the dashboard, open **Destinations** in the project, add a target to a destination (the API calls it a target group) and choose "Crane". Set its **Local URL**, the address the Crane sends to as the
 Crane's host sees it, for example `http://localhost:3000/webhooks` on a laptop or
 `http://app:3000/payment/stripe` inside a compose network. The token is shown once
 with a copy button; use the key button on the target to replace or revoke it later.
@@ -201,7 +200,7 @@ A group tries its targets in `position` order, and a Crane target is healthy onl
 while its Crane is connected. Putting the Crane target first therefore already
 means "deliver to the Crane when it is connected, otherwise to the next healthy
 target". To state it independent of positions, give the group the default action
-`{ "type": "first_healthy", "preferKind": "crane" }` (dashboard: Edit routing,
+`{ "type": "first_healthy", "preferKind": "crane" }` (dashboard: Routing rules,
 "When no rule matches", Try first: Crane targets, when connected), or use that action
 in a rule, for example for events with a particular header.
 
@@ -227,5 +226,5 @@ attempts show the reason above in `network_error`.
   [Routing rules](../api.md#routing-rules).
 - The request body of a Crane target is bounded by the ingress limit. Its response
   body is never kept, only the status.
-- Crane targets are created in the dashboard under **Delivery targets** or through
+- Crane targets are created in the dashboard under **Destinations** or through
   the API.

@@ -13,6 +13,21 @@ type InvitationGrant = { scope: ScopeRef; role: "owner" | "admin" | "operator" |
 
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 
+/** The display name of an organization, workspace or project, so an invitee can tell which invitation this is. */
+async function scopeDisplayName(db: Pool | PoolClient, scope: ScopeRef): Promise<string | null> {
+	if (scope.type !== "organization" && scope.type !== "workspace" && scope.type !== "project") return null;
+	const row = (await db.query(`SELECT name FROM payloadbay.${scope.type} WHERE id::text=$1`, [scope.id])).rows[0];
+
+	return row?.name ?? null;
+}
+
+async function userDisplayName(db: Pool | PoolClient, userId: string | null | undefined): Promise<string | null> {
+	if (!userId) return null;
+	const row = (await db.query('SELECT name,email FROM auth."user" WHERE id=$1', [userId])).rows[0];
+
+	return row?.name || row?.email || null;
+}
+
 async function authorizeAdmission(db: Pool | PoolClient, actor: Actor, ancestry: ScopeRef[], userId?: string) {
 	if (userId) {
 		const admission = (await db.query("SELECT active FROM payloadbay.admission WHERE installation_id=$1 AND user_id=$2", [ancestry[0].id, userId])).rows[0];
@@ -71,9 +86,13 @@ export async function createInvitation(pool: Pool, actor: Actor, input: { scope:
 		}
 
 		const invitation = (await db.query("INSERT INTO payloadbay.invitation(installation_id,scope_type,scope_id,email,token_digest,grants,created_by,newly_admitted) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,expires_at", [ancestry[0].id, input.scope.type, input.scope.id, email, digest(token), JSON.stringify(input.grants), actor.userId, !admitted])).rows[0];
+		const broadest = input.grants.find((grant) => grant.scope.type === input.scope.type && grant.scope.id === input.scope.id) ?? input.grants[0];
 		const payload = {
 			email,
 			invitationId: invitation.id,
+			scopeName: await scopeDisplayName(db, input.scope),
+			inviterName: await userDisplayName(db, actor.userId),
+			role: broadest?.role ?? null,
 			url: new URL("/invitations/" + token, publicUrl).href,
 			channelSnapshot: await snapshotNotificationChannel(db, "smtp", publicUrl),
 		};
@@ -99,10 +118,17 @@ export async function listInvitations(pool: Pool, actor: Actor, scope: ScopeRef)
 
 export async function invitationDetails(pool: Pool, token: string) {
 	if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new AppError("not_found", 404, "Invitation unavailable");
-	const row = (await pool.query("SELECT email,state,expires_at,grants FROM payloadbay.invitation WHERE token_digest=$1", [digest(token)])).rows[0];
+	const row = (await pool.query("SELECT email,state,expires_at,grants,created_by FROM payloadbay.invitation WHERE token_digest=$1", [digest(token)])).rows[0];
 	if (!row || row.state !== "pending" || new Date(row.expires_at).getTime() <= Date.now()) throw new AppError("not_found", 404, "Invitation expired, cancelled or already accepted");
+	const grants = await Promise.all((row.grants as InvitationGrant[]).map(async (grant) => ({ ...grant, scope: { ...grant.scope, name: await scopeDisplayName(pool, grant.scope) } })));
 
-	return { email: row.email, expiresAt: row.expires_at, grants: row.grants };
+	// The token holder may see whom the invitation is from and the names of the places it opens, nothing else.
+	return {
+		email: row.email,
+		expiresAt: row.expires_at,
+		grants,
+		invitedBy: await userDisplayName(pool, row.created_by),
+	};
 }
 
 export async function acceptInvitation(pool: Pool, actor: Actor, token: string) {

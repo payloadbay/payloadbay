@@ -18,6 +18,7 @@
 		"tests/component/error-pages.test.tsx": "component",
 		"tests/component/shortcut-guards.test.tsx": "component",
 		"tests/component/api-cache.test.tsx": "component",
+		"tests/component/shared-primitives.test.tsx": "component",
 		"tests/unit/executor-isolation.test.ts": "unit",
 		"tests/unit/target-fetch.test.ts": "unit",
 		"tests/unit/target-allowlist.test.ts": "unit",

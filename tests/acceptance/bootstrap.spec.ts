@@ -175,7 +175,7 @@ test("mobile dashboard keeps account actions in the avatar menu and projects in 
 	await expect(page.getByText("long-reviewer-address@preview.payloadbay.test", { exact: true })).toBeHidden();
 	await page.setViewportSize({ width: 320, height: 740 });
 	await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-	const notificationBounds = await page.getByRole("button", { name: "Notifications", exact: true }).boundingBox();
+	const notificationBounds = await page.getByRole("button", { name: "Inbox", exact: true }).boundingBox();
 	expect(notificationBounds!.x + notificationBounds!.width).toBeLessThanOrEqual(320);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
@@ -275,8 +275,8 @@ test.describe("unavailable and empty states", () => {
 			await route.fulfill(unavailable ? { status: 503, json: { error: { code: "unavailable", message: "Service unavailable" } } } : { json: [] });
 		});
 		await page.goto("/");
-		await page.getByRole("button", { name: "Notifications", exact: true }).click();
-		const inbox = page.getByRole("dialog", { name: "Notifications", exact: true });
+		await page.getByRole("button", { name: "Inbox", exact: true }).click();
+		const inbox = page.getByRole("dialog", { name: "Inbox", exact: true });
 		await expect(inbox.getByText("Loading notifications", { exact: true })).toBeAttached();
 		await expect(inbox.getByText("No active notifications.", { exact: true })).toHaveCount(0);
 		release();

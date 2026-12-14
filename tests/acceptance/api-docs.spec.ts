@@ -136,7 +136,7 @@ test("K01 personal settings creates a show-once API key and revokes it", async (
 	await chooseOption(dialog.getByRole("button", { name: /Expires/ }), "7");
 	await dialog.getByText("Read only", { exact: true }).click();
 	await expect(dialog.getByRole("radio", { name: /^Read only/ })).toBeChecked();
-	await dialog.getByRole("button", { name: "Create key", exact: true }).click();
+	await dialog.getByRole("button", { name: "Create API key", exact: true }).click();
 	const secret = await revealedKey(page);
 	expect(/^pb_[A-Za-z0-9_-]{43}$/.test(secret)).toBe(true);
 	const response = await request.get("/api/v1/projects", { headers: { authorization: "Bearer " + secret } });
@@ -203,7 +203,7 @@ test("K02 organization settings automatically scopes a key to that organization"
 	await expect(dialog.getByLabel("Key scope", { exact: true })).toHaveCount(0);
 	await dialog.getByText("Read only", { exact: true }).click();
 	await expect(dialog.getByRole("radio", { name: /^Read only/ })).toBeChecked();
-	await dialog.getByRole("button", { name: "Create key", exact: true }).click();
+	await dialog.getByRole("button", { name: "Create API key", exact: true }).click();
 	const secret = await revealedKey(page);
 	const headers = { authorization: "Bearer " + secret };
 	const projects = await request.get("/api/v1/projects", { headers });
@@ -232,7 +232,7 @@ for (const level of ["workspace", "project"] as const) {
 		await dialog.getByLabel("Name", { exact: true }).fill("Context automation");
 		await dialog.getByText("Read only", { exact: true }).click();
 		await expect(dialog.getByRole("radio", { name: /^Read only/ })).toBeChecked();
-		await dialog.getByRole("button", { name: "Create key", exact: true }).click();
+		await dialog.getByRole("button", { name: "Create API key", exact: true }).click();
 		const secret = await revealedKey(page);
 		const authorization = { authorization: "Bearer " + secret };
 		const response = await request.get("/api/v1/projects", { headers: authorization });
@@ -264,7 +264,7 @@ test("K04 a custom personal key enforces its reduced permissions without changin
 	await expect(permission).toBeChecked();
 	await permission.press("Space");
 	await expect(permission).not.toBeChecked();
-	await dialog.getByRole("button", { name: "Create key", exact: true }).click();
+	await dialog.getByRole("button", { name: "Create API key", exact: true }).click();
 	const secret = await revealedKey(page);
 	const restricted = { authorization: "Bearer " + secret };
 	const visible = await request.get("/api/v1/projects", { headers: restricted });

@@ -88,7 +88,7 @@ function source(item: Notice): { label: string; href: string } | null {
  * The bell: a count badge coloured by the highest active severity, and a panel listing active
  * notifications with Acknowledge and Snooze.
  */
-export function NotificationInbox({ scope, label = "Notifications" }: { scope?: Scope; label?: string }) {
+export function NotificationInbox({ scope, label = "Inbox" }: { scope?: Scope; label?: string }) {
 	const descriptionId = useId();
 
 	const closeControlId = useId();
@@ -195,7 +195,7 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 								{items.length} active
 							</Chip>
 						)}
-						<Button id={closeControlId} isIconOnly size='sm' variant='ghost' aria-label='Close notifications' className='ml-auto' onPress={() => setOpen(false)}>
+						<Button id={closeControlId} isIconOnly size='sm' variant='ghost' aria-label='Close inbox' className='ml-auto' onPress={() => setOpen(false)}>
 							<IconX size={18} />
 						</Button>
 					</header>

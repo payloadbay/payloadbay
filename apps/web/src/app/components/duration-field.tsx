@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { Description, FieldError, Label, ListBox, NumberField, Select } from "@heroui/react";
+import { plainFieldProps } from "@components/ui/plain-input";
 import { formatDuration, splitDuration, type DurationUnit } from "@lib/duration";
 
 export type DurationFieldProps = {
@@ -40,7 +41,7 @@ export function DurationField({ label, value, onChange, units, min, max, descrip
 					<Label>{label}</Label>
 					<NumberField.Group>
 						<NumberField.DecrementButton />
-						<NumberField.Input />
+						<NumberField.Input {...plainFieldProps} />
 						<NumberField.IncrementButton />
 					</NumberField.Group>
 					<FieldError>{error}</FieldError>

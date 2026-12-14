@@ -2,6 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { Button, Chip, Kbd, Modal, SearchField } from "@heroui/react";
+import { plainFieldProps } from "@components/ui/plain-input";
 import { IconActivity, IconCornerDownLeft, IconSearch, IconWorldSearch } from "@tabler/icons-react";
 import { Autocomplete, Header, Menu, MenuItem, MenuSection } from "react-aria-components";
 import { useReducedMotion } from "motion/react";
@@ -21,6 +22,8 @@ export type CommandItem = {
 	kind?: "place" | "page" | "action";
 	/** Inside the current scope. Ignored when there is no scope tag. */
 	inScope?: boolean;
+	/** Inside the wider scope (`wideLabel`, the organization). `false` lists it under "Other organizations". */
+	inWideScope?: boolean;
 };
 
 export type CommandSearchProps = {
@@ -57,7 +60,7 @@ function rank(item: CommandItem, query: string): Ranked | null {
 	let score = 0;
 	if (label === query) score = 100;
 	else if (label.startsWith(query)) score = 80;
-	else if (label.split(/[\s/·-]+/).some((word) => word.startsWith(query))) score = 60;
+	else if (label.split(/[\s/·›-]+/).some((word) => word.startsWith(query))) score = 60;
 	else if (label.includes(query)) score = 40;
 	else if (item.context?.toLowerCase().includes(query)) score = 20;
 	if (score) return { item, score };
@@ -120,7 +123,8 @@ function sections(items: CommandItem[], query: string, scope: CommandSearchProps
 		{ id: "best", label: "Best match", rows: best },
 		{ id: "scope", label: inScopeLabel, rows: rest.filter((row) => row.item.kind !== "action" && scoped(row.item)).slice(0, 8) },
 		{ id: "actions", label: "Actions", rows: rest.filter((row) => row.item.kind === "action").slice(0, 6) },
-		{ id: "elsewhere", label: wideLabel ? "Elsewhere in " + wideLabel : "Elsewhere", rows: rest.filter((row) => row.item.kind !== "action" && !scoped(row.item)).slice(0, 8) },
+		{ id: "elsewhere", label: wideLabel ? "Elsewhere in " + wideLabel : "Elsewhere", rows: rest.filter((row) => row.item.kind !== "action" && !scoped(row.item) && row.item.inWideScope !== false).slice(0, 8) },
+		{ id: "other", label: "Other organizations", rows: rest.filter((row) => row.item.kind !== "action" && !scoped(row.item) && row.item.inWideScope === false).slice(0, 6) },
 	].filter((section) => section.rows.length > 0);
 }
 
@@ -191,14 +195,14 @@ export function CommandSearch({ open, onOpenChange, items, onAction, hideLaunche
 					if (!value) setQuery("");
 				}}
 			>
-				<Modal.Container placement='top' size='lg' className='pt-[12vh] max-sm:p-0 max-sm:pt-0'>
-					<Modal.Dialog className='border-border bg-overlay flex max-h-[70dvh] w-[min(640px,calc(100vw-32px))] max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl border p-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:w-screen max-sm:rounded-none max-sm:border-0' aria-label='Search pages and resources'>
+				<Modal.Container placement='top' size='lg' className='pt-[12vh] max-sm:m-0 max-sm:w-full max-sm:items-stretch max-sm:p-0 max-sm:pt-0'>
+					<Modal.Dialog className='border-border bg-overlay flex max-h-[70dvh] w-[min(640px,calc(100vw-32px))] max-w-2xl flex-col gap-0 overflow-hidden rounded-2xl border p-0 max-sm:h-dvh max-sm:max-h-dvh max-sm:w-full max-sm:max-w-full max-sm:rounded-none max-sm:border-0' aria-label='Search pages and resources'>
 						<Modal.Heading className='sr-only'>Search pages and resources</Modal.Heading>
 						<Autocomplete inputValue={query} onInputChange={setQuery}>
 							<div className='border-separator flex shrink-0 items-center gap-2 border-b px-3'>
 								<IconSearch size={18} aria-hidden='true' className='text-muted shrink-0' />
 								{scope && (
-									<Chip size='sm' variant='soft' className='max-w-40 shrink-0'>
+									<Chip size='sm' variant='soft' className='max-w-40 shrink-0 max-sm:max-w-[40%]'>
 										{scope.icon}
 										<Chip.Label className='truncate'>{scope.label}</Chip.Label>
 									</Chip>
@@ -206,6 +210,7 @@ export function CommandSearch({ open, onOpenChange, items, onAction, hideLaunche
 								<SearchField aria-label='Search pages and resources' variant='secondary' autoFocus className='min-w-0 flex-1'>
 									<SearchField.Group className='h-12 rounded-none border-0 bg-transparent shadow-none focus-within:ring-0 data-[focus-within=true]:ring-0'>
 										<SearchField.Input
+											{...plainFieldProps}
 											className='h-full bg-transparent px-1 py-0 text-base sm:text-sm'
 											placeholder={scope ? "Search " + scope.label + " or type a command…" : "Search or type a command…"}
 											onKeyDownCapture={(event) => {

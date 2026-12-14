@@ -78,6 +78,8 @@ fields depend on the caller's permissions; the document does not expose internal
 tables as an automatically generated public SDK. Private errors use the shared
 safe envelope and correlation ID.
 
+A body that does not match the schema returns `400 invalid_input` with `error.fieldErrors`, a map from the field path to the schema's messages, for example `{ "groupId": ["Invalid input: expected string, received undefined"] }`. Submitted values are never echoed.
+
 ## Jobs and queues
 
 `GET /api/v1/jobs` requires `jobs.read` at instance scope. A project-level grant
@@ -143,9 +145,9 @@ pause a used route rather than delete its retained history.
 
 Every route delivers through a target group. `POST /api/v1/projects/{projectId}/endpoints`
 needs `groupId` next to `name` and `slug`, and publishes the route at once with empty
-(native) stages. Script destinations, the `/destinations` API and `ctx.destinations`
-were removed: a route that has no group yet (created before this change) fails each
-event with `no_target_group` until a group is chosen.
+(native) stages. A route that has no group yet (created before every route needed one) fails each event with `no_target_group` until a group is chosen.
+
+Changes: the earlier script-based destinations (the `/destinations` API and `ctx.destinations`) were removed. They are unrelated to the dashboard's **Destinations**, which are target groups.
 
 `PATCH /api/v1/endpoints/{endpointId}` with `If-Match` sets the route's delivery options: `deliveryTtlSeconds` (1 to 2,592,000, or `null` for no time to live) and `groupId`, the target group the route delivers to. Send either or both. It needs `endpoints.configure`, returns `{ id, deliveryTtlSeconds, groupId, version }` and is audited as `endpoint.delivery_options`. `GET /api/v1/endpoints/{endpointId}` returns `deliveryTtlSeconds`. An event older than the time to live is never delivered: it fails with reason `expired`.
 
@@ -195,16 +197,15 @@ execution fails with reason `set_target_needs_target_group`.
 Configuration uses the `destinations.configure` permission; reading uses
 `metadata.read`.
 
-The dashboard manages the same resources under **Delivery targets** in a project:
-create, edit and delete groups and targets, choose between delivering to the first
-healthy target or to every target, edit the group's routing rules (**Edit routing**:
-conditions, one-target, every-target, random, primary-plus-copy and Crane-first
-actions, and a default), see each target's state, last check and last
-status, and create, replace or revoke a Crane token (shown once, with a copy
-button). A route that forwards to a group is created from **Add ingress route** by
-choosing the group under "Deliver events to"; a group that a route uses lists that
-route. `GET /api/v1/projects/{projectId}/endpoints` and `GET /api/v1/endpoints/{endpointId}`
-carry `forward_group_id` / `forwardGroupId` (and the group name) for such routes.
+In the dashboard a target group is called a **destination**. The names map one to one:
+
+| Dashboard name | API resource | Path                                                                       |
+| -------------- | ------------ | -------------------------------------------------------------------------- |
+| Destination    | target group | `/api/v1/projects/{projectId}/target-groups`, `/api/v1/target-groups/{id}` |
+| Target         | target       | `/api/v1/target-groups/{groupId}/targets`, `/api/v1/targets/{id}`          |
+| Route          | endpoint     | `/api/v1/projects/{projectId}/endpoints`, `/api/v1/endpoints/{id}`         |
+
+The dashboard manages the same resources under **Destinations** in a project: create, edit and delete destinations and targets, choose between delivering to the first healthy target or to every target, edit a destination's routing rules (**Routing rules** in the destination's ⋯ menu: conditions, one-target, every-target, random, primary-plus-copy and Crane-first actions, and a default), see each target's state, last check and last status, and create, replace or revoke a Crane token (shown once, with a copy button). A route is created from **New route** by choosing its destination under "Delivers to"; a destination that a route uses lists that route. `GET /api/v1/projects/{projectId}/endpoints` and `GET /api/v1/endpoints/{endpointId}` carry `forward_group_id` / `forwardGroupId` (and the group name) for such routes.
 
 | Operation                                                                                                                                   | Purpose                                                                                                                                                                                                       |
 | ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

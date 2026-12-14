@@ -2,14 +2,15 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Card, FieldError, Form, Input, Label, Spinner, TextField, Description } from "@heroui/react";
+import { Button, Card, FieldError, Form, Label, Spinner, TextField } from "@heroui/react";
+import { PlainInput } from "@components/ui/plain-input";
 import { api, ApiFailure } from "@lib/api-client";
 import { authClient } from "@lib/auth-client";
 import { notify } from "@lib/feedback";
 import { resetApiCache } from "@lib/use-api-resource";
 import { ErrorState } from "@components/ui/page-state";
-import { slugify } from "@components/ui/dialog-form";
-import { AuthCardSkeleton, AuthHeader } from "@components/auth-card";
+import { SlugField, slugHint, slugify, slugPattern } from "@components/ui/slug-field";
+import { AuthCardSkeleton, AuthHeader, EmailText } from "@components/auth-card";
 
 type OnboardingStatus = {
 	authenticated: boolean;
@@ -17,8 +18,6 @@ type OnboardingStatus = {
 	registrationEnabled: boolean;
 	blocked: boolean;
 };
-
-const slugPattern = /^[a-z0-9][a-z0-9-]{0,62}$/;
 
 type OnboardingCheck = { redirect: string } | { error: string } | { account: string };
 
@@ -91,7 +90,7 @@ export default function OnboardingPage() {
 		} catch (cause) {
 			if (cause instanceof ApiFailure && cause.code === "slug_conflict") {
 				setEditingSlug(true);
-				setSlugError("This slug is taken.");
+				setSlugError("Another organization uses this URL name.");
 				setSuggestion(`${slug.slice(0, 61)}-2`);
 			} else notify.failed("Couldn't create the organization", { description: cause instanceof Error ? cause.message : undefined, retry: () => void create() });
 			setCreating(false);
@@ -102,7 +101,7 @@ export default function OnboardingPage() {
 		event.preventDefault();
 		if (creating) return;
 		const nameProblem = name.trim() ? "" : "Enter a name for your organization.";
-		const slugProblem = nameProblem || slugPattern.test(slug) ? "" : "Use lowercase letters, numbers and dashes.";
+		const slugProblem = nameProblem || slugPattern.test(slug) ? "" : slugHint;
 		setNameError(nameProblem);
 		setSlugError(slugProblem);
 		setSuggestion("");
@@ -125,8 +124,8 @@ export default function OnboardingPage() {
 		<>
 			<AuthHeader title='Create your organization' description='Usually your company or team name.' />
 			<Card.Content>
-				<Form validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submit}>
-					<div className='flex flex-col gap-1.5'>
+				<Form validationBehavior='aria' autoComplete='off' className='flex w-full flex-col items-stretch gap-4' onSubmit={submit}>
+					<div className={editingSlug ? "flex flex-col gap-4" : "flex flex-col gap-1.5"}>
 						<TextField
 							name='organization'
 							value={name}
@@ -141,42 +140,22 @@ export default function OnboardingPage() {
 							}}
 						>
 							<Label>Organization name</Label>
-							<Input variant='secondary' autoComplete='organization' />
+							<PlainInput variant='secondary' />
 							<FieldError>{nameError}</FieldError>
 						</TextField>
-						{!editingSlug && (
-							<p className='text-muted flex min-h-7 min-w-0 items-center gap-1.5 text-xs'>
-								<span className='shrink-0'>Slug</span>
-								<code className='text-foreground/90 min-w-0 truncate font-mono' title={slug}>
-									{slug || "—"}
-								</code>
-								{!creating && (
-									<Button size='sm' variant='ghost' className='text-accent h-7 shrink-0 px-1.5 text-xs' onPress={() => setEditingSlug(true)}>
-										Edit
-									</Button>
-								)}
-							</p>
-						)}
-					</div>
-
-					{editingSlug && (
-						<TextField
-							name='slug'
+						<SlugField
 							value={slug}
-							isInvalid={Boolean(slugError)}
+							editing={editingSlug}
+							onEdit={() => setEditingSlug(true)}
 							isReadOnly={creating}
-							maxLength={63}
+							error={slugError}
 							onChange={(next) => {
 								setSlug(next);
 								setSlugError("");
 								setSuggestion("");
 							}}
-						>
-							<Label>Slug</Label>
-							<Input variant='secondary' className='font-mono' spellCheck={false} />
-							<FieldError className='flex flex-wrap items-center gap-x-1'>
-								{slugError}
-								{suggestion && (
+							errorAction={
+								suggestion && (
 									<Button
 										size='sm'
 										variant='ghost'
@@ -189,11 +168,10 @@ export default function OnboardingPage() {
 									>
 										Use {suggestion}
 									</Button>
-								)}
-							</FieldError>
-							<Description>Lowercase letters, numbers and dashes.</Description>
-						</TextField>
-					)}
+								)
+							}
+						/>
+					</div>
 
 					<Button type='submit' fullWidth isPending={creating}>
 						{creating && <Spinner size='sm' color='current' />}
@@ -203,11 +181,9 @@ export default function OnboardingPage() {
 			</Card.Content>
 			{account && (
 				<Card.Footer className='border-separator text-muted flex min-w-0 items-center justify-between gap-3 border-t pt-4 text-xs'>
-					<span className='min-w-0 truncate'>
-						Signed in as{" "}
-						<b className='text-foreground font-medium' title={account}>
-							{account}
-						</b>
+					<span className='flex min-w-0 items-baseline gap-1'>
+						<span className='shrink-0'>Signed in as</span>
+						<EmailText email={account} className='text-foreground font-medium' />
 					</span>
 					<Button size='sm' variant='ghost' className='text-accent h-7 shrink-0 px-1.5 text-xs' isDisabled={creating || signingOut} onPress={() => void signOut()}>
 						Sign out

@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Alert, Button, Card, Chip, ComboBox, Input, Label, ListBox, ScrollShadow, Select, Switch, TextField } from "@heroui/react";
+import { Alert, Button, Card, Chip, ComboBox, Label, ListBox, ScrollShadow, Select, Switch, TextField } from "@heroui/react";
+import { PlainInput } from "@components/ui/plain-input";
 import { IconCircleCheck, IconCircleX, IconDeviceFloppy, IconPlayerPlay, IconPlus, IconSend, IconTrash } from "@tabler/icons-react";
 import Link from "next/link";
 import { exampleAssertionSource, type SavedScriptTestDefinition } from "@contracts/script-test";
@@ -341,7 +342,7 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 						}}
 					>
 						<Label>Test name</Label>
-						<Input variant='secondary' placeholder='e.g. Challenge request' />
+						<PlainInput variant='secondary' placeholder='e.g. Challenge request' />
 						<p className='text-danger min-h-4 text-xs'>{nameError}</p>
 					</TextField>
 					<Select
@@ -480,7 +481,7 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 										>
 											<Label>HTTP status</Label>
 											<ComboBox.InputGroup>
-												<Input aria-label='HTTP status' placeholder='e.g. 200' inputMode='numeric' />
+												<PlainInput aria-label='HTTP status' placeholder='e.g. 200' inputMode='numeric' />
 												<ComboBox.Trigger />
 											</ComboBox.InputGroup>
 											<ComboBox.Popover>
@@ -503,7 +504,7 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 											}}
 										>
 											<Label>Response body contains</Label>
-											<Input variant='secondary' placeholder='Optional' />
+											<PlainInput variant='secondary' placeholder='Optional' />
 										</TextField>
 									</div>
 								)}
@@ -613,7 +614,7 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 												</ListBox>
 											</Select.Popover>
 										</Select>
-										<Input aria-label='Search execution logs' placeholder='Search logs…' variant='secondary' value={logSearch} onChange={(event) => setLogSearch(event.target.value)} className='min-w-0 flex-[1_1_10rem]' />
+										<PlainInput aria-label='Search execution logs' placeholder='Search logs…' variant='secondary' value={logSearch} onChange={(event) => setLogSearch(event.target.value)} className='min-w-0 flex-[1_1_10rem]' />
 									</div>
 									{visibleLogs.length ? (
 										<ScrollShadow className='max-h-72'>

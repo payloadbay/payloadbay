@@ -9,17 +9,18 @@ type SecretRevealDialogProps = {
 	onClose: () => void;
 	/** "Save your API key" */
 	title: string;
-	/** What the secret is: "API key", "Crane token". */
+	/** What the secret is: "API key", "Crane token". Used as written, so product names keep their capitals. */
 	label: string;
+	/** The label mid-sentence when it differs ("signing secret" for "Signing secret"). Defaults to `label`. */
+	labelInSentence?: string;
 	secret: string;
 	/** Extra content under the value, for example a command that uses it. */
 	children?: ReactNode;
 };
 
 /** Shows a secret once: the value with Copy. It only closes through "I saved this …", so it can't be dismissed by accident. */
-export function SecretRevealDialog({ isOpen, onClose, title, label, secret, children }: SecretRevealDialogProps) {
-	// "Crane token" → "crane token", but "API key" keeps its capitals.
-	const inSentence = label.replace(/^[A-Z](?=[a-z])/, (letter) => letter.toLowerCase());
+export function SecretRevealDialog({ isOpen, onClose, title, label, labelInSentence, secret, children }: SecretRevealDialogProps) {
+	const inSentence = labelInSentence ?? label;
 
 	return (
 		<Modal isOpen={isOpen}>

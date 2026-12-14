@@ -331,3 +331,16 @@ test("UX82 provider requirements reject incomplete Cognito and unrecognized conf
 	expect(oauthClients.safeParse({ unknown: { clientId: "client" } }).success).toBe(false);
 	expect(oauthClients.safeParse({ discord: { clientId: "client", domain: "fixture.auth.us-east-1.amazoncognito.com" } }).success).toBe(false);
 });
+
+import { readJson } from "../../apps/web/src/app/lib/api/handler.ts";
+
+test("invalid input names the failing fields without echoing values", async () => {
+	const schema = { safeParse: () => ({ success: false as const, error: { issues: [{ path: ["groupId"], message: "Invalid input: expected string, received number" }] } }) };
+	const request = new Request("http://localhost/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "fixture-secret-value", groupId: 7 }) });
+	const failure = await readJson(request, schema).catch((error: unknown) => error);
+	const body = publicError(failure, "request-fields");
+	expect(body.error.code).toBe("invalid_input");
+	expect(body.error.message).toBe("Check the submitted values");
+	expect(Object.keys(body.error.fieldErrors ?? {})).toEqual(["groupId"]);
+	expect(JSON.stringify(body)).not.toContain("fixture-secret-value");
+});

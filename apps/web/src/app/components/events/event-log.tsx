@@ -664,7 +664,12 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 						onChange={(tab) => update({ tab: tab as QuickTabId })}
 						tabs={[
 							{ id: "all", label: "All", count: counts.all },
-							{ id: "attention", label: "Needs attention", count: counts.attention },
+							{
+								id: "attention",
+								label: "Needs attention",
+								shortLabel: "Attention",
+								count: counts.attention,
+							},
 							{ id: "progress", label: "In progress", count: counts.progress },
 						]}
 						className='w-full md:w-auto'

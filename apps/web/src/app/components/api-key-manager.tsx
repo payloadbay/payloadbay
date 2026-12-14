@@ -1,7 +1,8 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
-import { Button, Chip, FieldError, Form, Input, Label, ListBox, Modal, Select, TextField, Tooltip } from "@heroui/react";
+import { Button, Chip, FieldError, Form, Label, ListBox, Modal, Select, TextField, Tooltip } from "@heroui/react";
+import { PlainInput } from "@components/ui/plain-input";
 import { IconBook, IconKey } from "@tabler/icons-react";
 import Link from "next/link";
 import { useDashboard } from "@components/shell/dashboard-context";
@@ -237,7 +238,15 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 								<>
 									<span className='truncate'>{accessLabel(key.permissions, available)}</span>
 									<span>·</span>
-									<span className='shrink-0'>Expires {formatDate(key.expires_at)}</span>
+									<span className='shrink-0'>
+										{key.status === "revoked" && key.revoked_at ? (
+											<>
+												Revoked <RelativeTime value={key.revoked_at} />
+											</>
+										) : (
+											(key.status === "expired" ? "Expired " : "Expires ") + formatDate(key.expires_at)
+										)}
+									</span>
 								</>
 							),
 						})}
@@ -475,7 +484,7 @@ function CreateKeyDialog({ isOpen, onClose, scope, onCreated }: CreateKeyDialogP
 										isInvalid={Boolean(nameError)}
 									>
 										<Label>Name</Label>
-										<Input variant='secondary' placeholder='CI deploy' />
+										<PlainInput variant='secondary' placeholder='CI deploy' />
 										<FieldError>{nameError}</FieldError>
 									</TextField>
 									<Select variant='secondary' value={days} onChange={(key) => setDays(String(key ?? "90"))}>
@@ -530,7 +539,7 @@ function CreateKeyDialog({ isOpen, onClose, scope, onCreated }: CreateKeyDialogP
 								{permissionError && <p className='text-danger -mt-3 text-xs'>{permissionError}</p>}
 							</Form>
 						</Modal.Body>
-						<DialogFooter form='create-api-key' busy={busy} submitLabel='Create key' onCancel={close} />
+						<DialogFooter form='create-api-key' busy={busy} submitLabel='Create API key' onCancel={close} />
 					</Modal.Dialog>
 				</Modal.Container>
 			</Modal.Backdrop>

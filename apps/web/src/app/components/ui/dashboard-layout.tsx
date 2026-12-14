@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 import { Button, Drawer } from "@heroui/react";
 import { IconMenu2 } from "@tabler/icons-react";
 import { useReducedMotion } from "motion/react";
@@ -16,7 +16,8 @@ export type DashboardLayoutProps = {
 	navigation: (collapsed: boolean, placement: "sidebar" | "drawer") => ReactNode;
 	children: ReactNode;
 	brand: ReactNode;
-	header?: (toggleNavigation: () => void) => ReactNode;
+	/** Renders the top bar. `expanded` is the navigation state for `aria-expanded`: the sidebar on desktop, the drawer on phones. */
+	header?: (toggleNavigation: () => void, expanded: boolean) => ReactNode;
 	navigationLabel: string;
 	open: boolean;
 	onOpenChange: (open: boolean) => void;
@@ -28,8 +29,53 @@ export type DashboardLayoutProps = {
 	reduceMotion?: boolean;
 };
 
+const collapsedKey = "payloadbay:sidebar-collapsed";
+const desktopQuery = "(min-width: 768px)";
+const collapsedListeners = new Set<() => void>();
+
+function subscribeDesktop(onChange: () => void) {
+	const media = window.matchMedia(desktopQuery);
+	media.addEventListener("change", onChange);
+
+	return () => media.removeEventListener("change", onChange);
+}
+
+function subscribeCollapsed(onChange: () => void) {
+	collapsedListeners.add(onChange);
+
+	return () => void collapsedListeners.delete(onChange);
+}
+
+/** The icon rail is remembered across visits; storage can be unavailable (private mode), then the rail starts expanded. */
+function readCollapsed() {
+	try {
+		return window.localStorage.getItem(collapsedKey) === "true";
+	} catch {
+		return false;
+	}
+}
+
+function writeCollapsed(value: boolean) {
+	try {
+		window.localStorage.setItem(collapsedKey, String(value));
+	} catch {
+		// Not remembered when storage is unavailable.
+	}
+
+	for (const listener of collapsedListeners) listener();
+}
+
 export function DashboardLayout({ navigation, children, brand, header, navigationLabel, open, onClosed, onOpenChange: setOpen, fullscreen = true, pageScroll = false, side = "left", width = 240, mobileWidth = "min(80vw, 500px)", background = "var(--surface)", reduceMotion, className = "" }: DashboardLayoutProps) {
-	const [collapsed, setCollapsed] = useState(false);
+	const collapsed = useSyncExternalStore(subscribeCollapsed, readCollapsed, () => false);
+	const desktop = useSyncExternalStore(
+		subscribeDesktop,
+		() => window.matchMedia(desktopQuery).matches,
+		() => true,
+	);
+
+	function setCollapsed(update: (value: boolean) => boolean) {
+		writeCollapsed(update(readCollapsed()));
+	}
 
 	const systemReduced = useReducedMotion();
 
@@ -99,10 +145,10 @@ export function DashboardLayout({ navigation, children, brand, header, navigatio
 			</aside>
 			<header className={cn("col-start-1 row-start-1 flex h-[60px] min-w-0 items-center gap-3 border-b border-border bg-background p-3 md:col-start-2 group-data-[side=right]/layout:md:col-start-1", pageScroll && "sticky top-0 z-40 h-auto border-0 p-0")}>
 				{header ? (
-					header(toggleNavigation)
+					header(toggleNavigation, desktop ? !collapsed : open)
 				) : (
 					<>
-						<Button isIconOnly variant='ghost' size='sm' aria-label='Open navigation' className='md:hidden' onPress={toggleNavigation}>
+						<Button isIconOnly variant='ghost' size='sm' aria-label='Open navigation' aria-expanded={open} className='md:hidden' onPress={toggleNavigation}>
 							<IconMenu2 size={18} />
 						</Button>
 						<span className='font-medium'>{brand}</span>

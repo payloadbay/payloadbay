@@ -95,7 +95,11 @@ function KPIRoot({ title, value, description, trend, progress, icon, format, cha
 			{(description || progress !== undefined || segments) && (
 				<div data-kpi-footer='' className='-mb-1 flex flex-col items-stretch gap-2'>
 					{segments && <SegmentedMeter segments={segments} valueText={segmentsLabel ?? title} />}
-					{description && <p className='truncate text-xs text-muted'>{description}</p>}
+					{description && (
+						<p className='line-clamp-2 text-xs text-muted' title={typeof description === "string" ? description : undefined}>
+							{description}
+						</p>
+					)}
 					{progress !== undefined && (
 						<ProgressBar aria-label={`${title} progress`} value={progress}>
 							<ProgressBar.Track>

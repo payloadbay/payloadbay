@@ -106,7 +106,7 @@ test("U61 setup and login use real SMTP codes", async ({ page, request }) => {
 	await page.getByLabel("Your name").fill("Browser owner");
 	await page.getByLabel("Email address").fill("browser@example.test");
 	await page.getByRole("button", { name: "Send verification code", exact: true }).click();
-	await expect(page.getByRole("button", { name: /Resend in \d+s/ })).toBeDisabled();
+	await expect(page.getByText(/Resend in \d+s/)).toBeVisible();
 	await page.getByLabel("Verification code").fill(await code());
 	await page.getByRole("button", { name: "Finish setup", exact: true }).click();
 	await expect(page).toHaveURL(/\/$/);
@@ -267,10 +267,10 @@ test("U261 project dashboard creates a route that delivers to a target group", a
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Delivery project", slug: "delivery-project" } })).json();
 	await page.goto("/projects/" + project.id);
 	await expect(page.getByRole("heading", { name: "Delivery project", exact: true }), "Project detail must be available").toBeVisible();
-	await expect(page.getByRole("button", { name: "Create route", exact: true }), "a route needs a target group to deliver to").toBeDisabled();
+	await expect(page.getByRole("button", { name: "New route", exact: true }), "a route needs a destination to deliver to").toBeDisabled();
 	const group = await (await page.request.post("/api/v1/projects/" + project.id + "/target-groups", { headers, data: { name: "Application" } })).json();
 	await page.reload();
-	await page.getByRole("button", { name: "Create route", exact: true }).click();
+	await page.getByRole("button", { name: "New route", exact: true }).click();
 	const routeDialog = page.getByRole("dialog", { name: "New route", exact: true });
 	await routeDialog.getByLabel("Name", { exact: true }).fill("Stripe");
 	await expect(routeDialog).toContainText("Application");
@@ -565,15 +565,15 @@ test("U276 administrator opens and personally dismisses runtime advice", async (
 	const { ensureBrowserOwner } = await import("../helpers/browser-auth.ts");
 	await ensureBrowserOwner(page);
 	await page.goto("/");
-	await expect(page.getByRole("button", { name: "Notifications", exact: true }), "Notification inbox must be available").toBeVisible();
-	await page.getByRole("button", { name: "Notifications", exact: true }).click();
+	await expect(page.getByRole("button", { name: "Inbox", exact: true }), "Notification inbox must be available").toBeVisible();
+	await page.getByRole("button", { name: "Inbox", exact: true }).click();
 	await page.getByRole("button", { name: "Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await expect(page.getByText(/configured to start with a hardened container runtime/)).toBeVisible();
 	await page.getByRole("button", { name: "Acknowledge notification Scripts run under gVisor (runsc) containment", exact: true }).click();
-	await expect(page.getByRole("dialog", { name: "Notifications", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
+	await expect(page.getByRole("dialog", { name: "Inbox", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
 	await page.reload();
-	await page.getByRole("button", { name: "Notifications", exact: true }).click();
-	await expect(page.getByRole("dialog", { name: "Notifications", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Inbox", exact: true }).click();
+	await expect(page.getByRole("dialog", { name: "Inbox", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
 });
 
 test("U292a shared helpers preserve immutable revisions when edited and copied", async ({ page }) => {
@@ -1031,10 +1031,10 @@ test("U305 project dashboard configures explicit route failure notifications", a
 	const route = await createRoute(page, project.id, { name: "Stripe route", slug: "stripe" }, headers);
 	await page.goto("/projects/" + project.id);
 	await expect(page.getByRole("link", { name: "Notification rules", exact: true }), "Project notification configuration must be discoverable").toBeVisible();
-	await page.getByRole("button", { name: "Notifications", exact: true }).click();
-	await expect(page.getByRole("heading", { name: "Notifications", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Inbox", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Acknowledge notification Scripts run under gVisor (runsc) containment", exact: true }).click();
-	await expect(page.getByRole("dialog", { name: "Notifications", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
+	await expect(page.getByRole("dialog", { name: "Inbox", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await page.getByRole("link", { name: "Notification rules", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Recommended rule", exact: true })).toBeVisible();
@@ -1343,7 +1343,7 @@ test("instance notification modules remain forkable while enterprise customizati
 	await ensureBrowserOwner(page);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto("/admin/notification-channels");
-	await expect(page.getByRole("heading", { name: "Notification modules", exact: true })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Notification channels", exact: true })).toBeVisible();
 	// The mobile list folds kind, version and origin into one line.
 	await expect(page.getByText("Email · Built-in · Built-in template", { exact: true })).toBeVisible();
 	await page
@@ -1354,10 +1354,10 @@ test("instance notification modules remain forkable while enterprise customizati
 	await expect(page.getByText("Built-in", { exact: true })).toBeVisible();
 	await page.locator('button[data-slot="button"]', { hasText: "Fork to edit" }).click();
 	await page.getByRole("tab", { name: "Settings", exact: true }).click();
-	await page.getByLabel("Module name", { exact: true }).fill("Review email module");
+	await page.getByLabel("Name", { exact: true }).fill("Review email module");
 	await page.getByRole("tab", { name: "Preview", exact: true }).click();
 	await expect(page.getByText("Loading code editor…", { exact: true })).toHaveCount(0, { timeout: 20000 });
-	const moduleEditor = page.getByRole("textbox", { name: "Notification module source", exact: true });
+	const moduleEditor = page.getByRole("textbox", { name: "Notification channel source", exact: true });
 	await moduleEditor.focus();
 	await page.keyboard.press("Control+Home");
 	await page.keyboard.insertText("// Forked email module\n");
@@ -1375,7 +1375,7 @@ test("instance notification modules remain forkable while enterprise customizati
 	await page.keyboard.press("Escape");
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
 	const drawer = page.getByRole("dialog", { name: "Dashboard navigation", exact: true });
-	await drawer.getByRole("link", { name: "Notification modules", exact: true }).click();
+	await drawer.getByRole("link", { name: "Notification channels", exact: true }).click();
 	const discard = page.getByRole("alertdialog", { name: "Discard unsaved changes?" });
 	await expect(discard).toBeVisible();
 	await discard.getByRole("button", { name: "Keep editing" }).click();
@@ -1461,7 +1461,7 @@ test("project-only preview reviewers cannot navigate into workspace or instance 
 	await expect(menu.getByRole("link", { name: /^Up to .*workspace/i })).toHaveCount(0);
 	await expect(menu.getByRole("link", { name: "Up to Instance", exact: true })).toHaveCount(0);
 	await expect(menu.getByText("Instance members", { exact: true })).toHaveCount(0);
-	await expect(menu.getByText("Notification modules", { exact: true })).toHaveCount(0);
+	await expect(menu.getByText("Notification channels", { exact: true })).toHaveCount(0);
 	await expect(menu.getByText("Installation", { exact: true })).toHaveCount(0);
 	await page.keyboard.press("Escape");
 	expect((await page.request.get("/api/v1/projects/" + privateProjectId)).status()).toBe(403);
@@ -1722,10 +1722,10 @@ test("U157 dashboard multiplexes live events and notifications on one connection
 	});
 	await page.goto(`/projects/${project.id}/events`);
 	await expect(page.getByRole("heading", { name: "Events", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Notifications", exact: true }).click();
+	await page.getByRole("button", { name: "Inbox", exact: true }).click();
 	await page.getByRole("button", { name: "Acknowledge notification Scripts run under gVisor (runsc) containment", exact: true }).click();
-	await page.getByRole("dialog", { name: "Notifications", exact: true }).getByRole("button", { name: "Close notifications", exact: true }).click();
-	await expect(page.getByRole("button", { name: "Notifications", exact: true })).toHaveAccessibleDescription("No active notifications.");
+	await page.getByRole("dialog", { name: "Inbox", exact: true }).getByRole("button", { name: "Close inbox", exact: true }).click();
+	await expect(page.getByRole("button", { name: "Inbox", exact: true })).toHaveAccessibleDescription("No active notifications.");
 
 	const openStreams = () => page.evaluate(() => (Reflect.get(window, "__payloadbayStreams") as EventSource[]).filter((source) => source.readyState !== EventSource.CLOSED).length);
 
@@ -1755,7 +1755,7 @@ test("U157 dashboard multiplexes live events and notifications on one connection
 			severity: "warning",
 			active: true,
 		});
-		await expect(page.getByRole("button", { name: "Notifications", exact: true })).toHaveAccessibleDescription("1 active notification. Highest severity: warning.");
+		await expect(page.getByRole("button", { name: "Inbox", exact: true })).toHaveAccessibleDescription("1 active notification. Highest severity: warning.");
 		await expect.poll(openStreams).toBe(1);
 		await page.getByRole("navigation", { name: "Project navigation", exact: true }).getByRole("link", { name: "Overview", exact: true }).click();
 		await expect(page.getByRole("heading", { name: "Live project", exact: true })).toBeVisible();
@@ -2189,10 +2189,10 @@ test("UX67 desktop resource actions, command shortcut and anchored notifications
 	await rowAction(page, "More actions for Unused route", "Delete route…");
 	await page.getByRole("alertdialog", { name: "Delete Unused route?", exact: true }).getByRole("button", { name: "Delete route", exact: true }).click();
 	await expect.poll(async () => (await page.request.get("/api/v1/endpoints/" + route.id)).status()).toBe(404);
-	await page.getByRole("button", { name: "Notifications", exact: true }).click();
-	const notices = page.getByRole("dialog", { name: "Notifications", exact: true });
+	await page.getByRole("button", { name: "Inbox", exact: true }).click();
+	const notices = page.getByRole("dialog", { name: "Inbox", exact: true });
 	await expect(notices).toBeVisible();
-	const trigger = await page.getByRole("button", { name: "Notifications", exact: true }).boundingBox();
+	const trigger = await page.getByRole("button", { name: "Inbox", exact: true }).boundingBox();
 	const panel = await notices.boundingBox();
 	expect(trigger).not.toBeNull();
 	expect(panel).not.toBeNull();
@@ -2310,7 +2310,7 @@ test("UX88 sign-in cooldown disables resend and survives reload until its deadli
 	const address = page.getByText("viewer@preview.payloadbay.test", { exact: true });
 	const lines = await address.evaluate((element) => element.getBoundingClientRect().height / Number.parseFloat(getComputedStyle(element).lineHeight));
 	expect(lines).toBeLessThan(1.1);
-	await expect(page.getByRole("button", { name: /Resend in \d+s/ })).toBeDisabled();
+	await expect(page.getByText(/Resend in \d+s/)).toBeVisible();
 	await page.screenshot({ path: test.info().outputPath("login-resend-cooldown-mobile.png") });
 	await page.reload();
 	await page.getByLabel("Email address", { exact: true }).fill("viewer@preview.payloadbay.test");

@@ -7,6 +7,13 @@ const nextConfig: NextConfig = {
 	experimental: { serverSourceMaps: testCoverage },
 	// The static CI lane type-checks everything; a test build only needs the compiled app.
 	typescript: { ignoreBuildErrors: testCoverage },
+	// The dashboard calls target groups "Destinations"; their page lives at /targets.
+	async redirects() {
+		return [
+			{ source: "/projects/:projectId/destinations", destination: "/projects/:projectId/targets", permanent: true },
+			{ source: "/projects/:projectId/destinations/:rest*", destination: "/projects/:projectId/targets", permanent: true },
+		];
+	},
 	webpack(config) {
 		// Minification can inline imported bodies across source boundaries, leaving
 		// executed handlers without a remappable V8 function range. Coverage builds

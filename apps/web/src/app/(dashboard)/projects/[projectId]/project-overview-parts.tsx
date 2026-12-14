@@ -2,9 +2,11 @@
 
 import { useState, type FormEvent, type ReactNode } from "react";
 import Link from "next/link";
-import { Button, Card, FieldError, Form, Input, Label, ListBox, Modal, ProgressBar, Select, TextField, Tooltip } from "@heroui/react";
+import { Button, Card, FieldError, Form, Label, ListBox, Modal, ProgressBar, Select, TextField, Tooltip } from "@heroui/react";
+import { PlainInput } from "@components/ui/plain-input";
 import { IconCheck } from "@tabler/icons-react";
-import { DialogFooter, slugify } from "@components/ui/dialog-form";
+import { DialogFooter } from "@components/ui/dialog-form";
+import { SlugField, slugify, slugHint, slugPattern } from "@components/ui/slug-field";
 import { strategyLabels, type Destination } from "@components/destinations-shared";
 import { api, ApiFailure } from "@lib/api-client";
 import { notify } from "@lib/feedback";
@@ -31,8 +33,8 @@ export function NewRouteDialog({ projectId, destinations, onClose, onCreated }: 
 		if (busy) return;
 		const next: typeof errors = {};
 		if (!name.trim()) next.name = "Enter a name.";
-		if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(slug)) next.slug = "Use lowercase letters, numbers and dashes.";
-		if (!forwardTo) next.group = "Choose the target group this route delivers to.";
+		if (!slugPattern.test(slug)) next.slug = slugHint;
+		if (!forwardTo) next.group = "Choose the destination this route delivers to.";
 		setErrors(next);
 		if (next.slug) setEditingSlug(true);
 		if (Object.keys(next).length) return;
@@ -66,7 +68,7 @@ export function NewRouteDialog({ projectId, destinations, onClose, onCreated }: 
 							<Modal.Heading>New route</Modal.Heading>
 						</Modal.Header>
 						<Modal.Body>
-							<Form id='new-route' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
+							<Form id='new-route' autoComplete='off' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
 								<TextField
 									autoFocus
 									value={name}
@@ -79,44 +81,31 @@ export function NewRouteDialog({ projectId, destinations, onClose, onCreated }: 
 									}}
 								>
 									<Label>Name</Label>
-									<Input variant='secondary' placeholder='Payments' />
+									<PlainInput placeholder='Payments' />
 									<FieldError>{errors.name}</FieldError>
 								</TextField>
-								{editingSlug ? (
-									<TextField
-										value={slug}
-										isInvalid={Boolean(errors.slug)}
-										maxLength={63}
-										onChange={(value) => {
-											setSlug(value);
-											setErrors((current) => ({ ...current, slug: undefined }));
-										}}
-									>
-										<Label>URL name</Label>
-										<Input variant='secondary' className='font-mono' />
-										<FieldError>{errors.slug}</FieldError>
-									</TextField>
-								) : (
-									<p className='text-muted flex min-w-0 items-center gap-2 text-sm'>
-										<span className='shrink-0'>URL name</span>
-										<span className='text-foreground min-w-0 truncate font-mono'>{slug || "—"}</span>
-										<Button size='sm' variant='ghost' onPress={() => setEditingSlug(true)} className='shrink-0'>
-											Edit
-										</Button>
-									</p>
-								)}
+								<SlugField
+									value={slug}
+									editing={editingSlug}
+									onEdit={() => setEditingSlug(true)}
+									error={errors.slug}
+									onChange={(value) => {
+										setSlug(value);
+										setErrors((current) => ({ ...current, slug: undefined }));
+									}}
+								/>
 								<Select
 									fullWidth
 									variant='secondary'
 									value={forwardTo || null}
 									isInvalid={Boolean(errors.group)}
-									placeholder='Choose a target group'
+									placeholder='Choose a destination'
 									onChange={(key) => {
 										setForwardTo(String(key ?? ""));
 										setErrors((current) => ({ ...current, group: undefined }));
 									}}
 								>
-									<Label>Forwards to</Label>
+									<Label>Delivers to</Label>
 									<Select.Trigger>
 										<Select.Value />
 										<Select.Indicator />

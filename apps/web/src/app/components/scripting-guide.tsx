@@ -39,14 +39,14 @@ export function ScriptingGuide() {
 							<section>
 								<h3 className='font-semibold'>2. Choose what happens</h3>
 								<p className='text-muted mt-1 text-sm'>
-									<code>ctx.accept(...)</code> stores the event and queues processing before sending your response. <code>ctx.respondOnly(...)</code> replies without queueing delivery, useful for verification challenges. <code>ctx.reject(...)</code> rejects the request. On a route that delivers to a target group, call <code>ctx.setTarget(&quot;name&quot;)</code> before accepting or completing to choose the target, and pass <code>{"{ event: { body, contentType } }"}</code> to{" "}
+									<code>ctx.accept(...)</code> stores the event and queues processing before sending your response. <code>ctx.respondOnly(...)</code> replies without queueing delivery, useful for verification challenges. <code>ctx.reject(...)</code> rejects the request. On a route that delivers to a destination, call <code>ctx.setTarget(&quot;name&quot;)</code> before accepting or completing to choose the target, and pass <code>{"{ event: { body, contentType } }"}</code> to{" "}
 									<code>ctx.complete</code> to deliver a different body. Read the raw bytes and headers through <code>ctx.request</code>; verify signatures in your own code.
 								</p>
 							</section>
 							<section>
 								<h3 className='font-semibold'>3. Process the stored event</h3>
 								<p className='text-muted mt-1 text-sm'>
-									The separate processing script runs from the queue after the event is stored. Return <code>ctx.complete()</code> to hand the event to the route&apos;s target group, <code>ctx.complete({"{ event: { body, contentType } }"})</code> to deliver a different body, or <code>ctx.retry(...)</code> or <code>ctx.fail(...)</code> to deliver nothing. Payload Bay delivers to the group afterwards and retries failed attempts without running the script again. Direct fetch is disabled.
+									The separate processing script runs from the queue after the event is stored. Return <code>ctx.complete()</code> to hand the event to the route&apos;s destination, <code>ctx.complete({"{ event: { body, contentType } }"})</code> to deliver a different body, or <code>ctx.retry(...)</code> or <code>ctx.fail(...)</code> to deliver nothing. Payload Bay delivers to the destination afterwards and retries failed attempts without running the script again. Direct fetch is disabled.
 								</p>
 							</section>
 							<section>
