@@ -32,7 +32,8 @@ type CommonTargetInput = {
 export type HttpTargetInput = CommonTargetInput & {
 	kind?: "http";
 	deliveryUrl: string;
-	healthUrl: string;
+	/** Defaults to the delivery URL, checked for reachability (any answer below 500). */
+	healthUrl?: string;
 	healthHeaders?: Record<string, string>;
 	healthTimeoutMs?: number;
 };
@@ -298,7 +299,7 @@ export async function addTarget(pool: Pool, actor: Actor, encryptionKey: string,
 	if (kind === "crane" && ["healthUrl", "healthHeaders", "healthTimeoutMs"].some((field) => field in input)) throw new AppError("invalid_target", 400, "A Crane target has no health check; it is healthy while its Crane is connected");
 	const craneUrl = kind === "crane" ? (input as CraneTargetInput).deliveryUrl : undefined;
 	const deliveryUrl = http ? httpUrl(http.deliveryUrl, "delivery") : craneUrl ? httpUrl(craneUrl, "local") : null;
-	const healthUrl = http ? httpUrl(http.healthUrl, "health check") : null;
+	const healthUrl = http ? (http.healthUrl ? httpUrl(http.healthUrl, "health check") : deliveryUrl) : null;
 	const delivery = headerMap(input.deliveryHeaders);
 	const health = headerMap(http?.healthHeaders);
 	const interval = bounded(input.healthIntervalSeconds, 15, 2, 3600, "Health interval");
@@ -338,7 +339,9 @@ export async function updateTarget(pool: Pool, actor: Actor, encryptionKey: stri
 		const deliveryUrl = input.deliveryUrl === undefined ? current.delivery_url : input.deliveryUrl === null ? null : httpUrl(input.deliveryUrl, current.kind === "crane" ? "local" : "delivery");
 		// A Crane shared by several targets learns each target's address from its URL, so a shared target keeps one.
 		if (current.kind === "crane" && deliveryUrl === null && current.delivery_url !== null && (await db.query("SELECT 1 FROM payloadbay.runner_credential_target b WHERE b.credential_id=(SELECT credential_id FROM payloadbay.runner_credential_target WHERE target_id=$1) HAVING count(*)>1", [targetId])).rowCount) throw new AppError("crane_url_required", 409, "This target shares a Crane with other targets, so it needs a local URL");
-		const healthUrl = input.healthUrl === undefined ? current.health_url : httpUrl(input.healthUrl, "health check");
+		// A check of the delivery URL follows the delivery URL when it changes.
+		const followsDelivery = current.kind === "http" && current.health_url === current.delivery_url;
+		const healthUrl = input.healthUrl === undefined ? (followsDelivery ? deliveryUrl : current.health_url) : httpUrl(input.healthUrl, "health check");
 		// Supplying headers replaces them; an empty object removes them.
 		const deliveryHeaders = input.deliveryHeaders === undefined ? current.delivery_headers : ((headers) => headers && encryptPrivate(headers, encryptionKey))(headerMap(input.deliveryHeaders));
 		const healthHeaders = input.healthHeaders === undefined ? current.health_headers : ((headers) => headers && encryptPrivate(headers, encryptionKey))(headerMap(input.healthHeaders));
@@ -717,6 +720,7 @@ async function broadcastEvent(pool: Pool, options: ForwardOptions, context: Forw
 
 type ProbeRow = {
 	id: string;
+	delivery_url: string | null;
 	health_url: string;
 	health_headers: Buffer | null;
 	health_timeout_ms: number;
@@ -724,47 +728,118 @@ type ProbeRow = {
 	healthy: boolean;
 };
 
+const probeColumns = "id,delivery_url,health_url,health_headers,health_timeout_ms,health_interval_seconds,healthy";
+
+/**
+ * Whether a probe answer keeps the target in rotation. A separate health URL must answer 2xx. When the check uses the
+ * delivery URL itself, any answer below 500 counts: most webhook handlers refuse a GET with 404 or 405 and are still up.
+ */
+export function probePassed(target: Pick<ProbeRow, "delivery_url" | "health_url">, status: number) {
+	if (target.health_url === target.delivery_url) return status < 500;
+
+	return status >= 200 && status < 300;
+}
+
+/** Run one health check and store its result. */
+async function probeTarget(pool: Pool, encryptionKey: string, target: ProbeRow, signal?: AbortSignal) {
+	let status: number | undefined;
+	let error: string | null = null;
+	try {
+		const headers = target.health_headers ? decryptPrivate<Record<string, string>>(target.health_headers, encryptionKey) : {};
+		const timeout = AbortSignal.timeout(target.health_timeout_ms);
+		const response = await targetFetch(target.health_url, {
+			method: "GET",
+			headers,
+			signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+		});
+		status = response.status;
+		await response.body?.cancel().catch(() => {});
+		if (!probePassed(target, status)) error = "http_" + status;
+	} catch (failure) {
+		if (isBlockedTarget(failure)) logBlockedTarget(target.health_url);
+		error = "unreachable";
+	}
+
+	const healthy = error === null;
+	await pool.query(
+		`UPDATE payloadbay.target SET healthy=$2,last_checked_at=clock_timestamp(),last_status=$3,last_error=$4,
+ consecutive_failures=CASE WHEN $2 THEN 0 ELSE consecutive_failures+1 END,
+ health_changed_at=CASE WHEN healthy<>$2 THEN clock_timestamp() ELSE health_changed_at END,
+ next_check_at=clock_timestamp()+health_interval_seconds*interval '1 second' WHERE id=$1`,
+		[target.id, healthy, status ?? null, error],
+	);
+}
+
 /** Probe every target whose check is due. Claiming is lease-based so several workers never probe the same target at once. */
 export async function probeDueTargets(pool: Pool, encryptionKey: string, options: { limit?: number; signal?: AbortSignal } = {}) {
 	const claimed = (
 		await pool.query(
 			`UPDATE payloadbay.target SET next_check_at=clock_timestamp()+make_interval(secs=>health_timeout_ms/1000.0+5)
  WHERE id IN (SELECT id FROM payloadbay.target WHERE enabled AND kind='http' AND next_check_at<=clock_timestamp() ORDER BY next_check_at LIMIT $1 FOR UPDATE SKIP LOCKED)
- RETURNING id,health_url,health_headers,health_timeout_ms,health_interval_seconds,healthy`,
+ RETURNING ${probeColumns}`,
 			[options.limit ?? 20],
 		)
 	).rows as ProbeRow[];
 
-	await Promise.all(
-		claimed.map(async (target) => {
-			let status: number | undefined;
-			let error: string | null = null;
-			try {
-				const headers = target.health_headers ? decryptPrivate<Record<string, string>>(target.health_headers, encryptionKey) : {};
-				const timeout = AbortSignal.timeout(target.health_timeout_ms);
-				const response = await targetFetch(target.health_url, {
-					method: "GET",
-					headers,
-					signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
-				});
-				status = response.status;
-				await response.body?.cancel().catch(() => {});
-				if (status < 200 || status >= 300) error = "http_" + status;
-			} catch (failure) {
-				if (isBlockedTarget(failure)) logBlockedTarget(target.health_url);
-				error = "unreachable";
-			}
-
-			const healthy = error === null;
-			await pool.query(
-				`UPDATE payloadbay.target SET healthy=$2,last_checked_at=clock_timestamp(),last_status=$3,last_error=$4,
- consecutive_failures=CASE WHEN $2 THEN 0 ELSE consecutive_failures+1 END,
- health_changed_at=CASE WHEN healthy<>$2 THEN clock_timestamp() ELSE health_changed_at END,
- next_check_at=clock_timestamp()+health_interval_seconds*interval '1 second' WHERE id=$1`,
-				[target.id, healthy, status ?? null, error],
-			);
-		}),
-	);
+	await Promise.all(claimed.map((target) => probeTarget(pool, encryptionKey, target, options.signal)));
 
 	return claimed.length;
+}
+
+async function httpTargetFor(pool: Pool, actor: Actor, targetId: string) {
+	const row = (await pool.query("SELECT * FROM payloadbay.target WHERE id=$1", [targetId])).rows[0];
+	if (!row) throw new AppError("not_found", 404, "Target unavailable");
+	await groupFor(pool, actor, row.group_id, "destinations.configure");
+	if (row.kind !== "http") throw new AppError("unsupported_target", 409, "Only HTTP targets can be checked or tested from here; a Crane target is healthy while its Crane is connected");
+
+	return row;
+}
+
+/** Run a target's health check now instead of waiting for its interval, and return the target with the result. */
+export async function checkTargetNow(pool: Pool, actor: Actor, encryptionKey: string, targetId: string) {
+	const row = await httpTargetFor(pool, actor, targetId);
+	await probeTarget(pool, encryptionKey, row as ProbeRow);
+
+	return loadTarget(pool, targetId);
+}
+
+/** The body of a test event. It is sent to one target and never stored as an event. */
+export const testEventBody = { type: "payloadbay.test", message: "Test event from Payload Bay" };
+
+/**
+ * Send one sample JSON event to a single HTTP target with its delivery headers, the way a real delivery is sent. Nothing
+ * is stored and the target's health does not change. Returns the answer so the dashboard can show it.
+ */
+export async function sendTestEvent(pool: Pool, actor: Actor, encryptionKey: string, targetId: string) {
+	const row = await httpTargetFor(pool, actor, targetId);
+	const headers = new Headers(storedDeliveryHeaders(row, encryptionKey) ?? {});
+	headers.set("content-type", "application/json");
+	headers.set("x-payloadbay-test", "true");
+	const body = Buffer.from(JSON.stringify({ ...testEventBody, sentAt: new Date().toISOString() }));
+	const started = performance.now();
+	try {
+		const response = await targetFetch(row.delivery_url, {
+			method: "POST",
+			headers,
+			body,
+			signal: AbortSignal.timeout(row.delivery_timeout_ms),
+		});
+		const text = (await response.text().catch(() => "")).slice(0, 500);
+
+		return {
+			delivered: response.status >= 200 && response.status < 300,
+			status: response.status,
+			durationMs: Math.round(performance.now() - started),
+			body: text,
+		};
+	} catch (failure) {
+		if (isBlockedTarget(failure)) logBlockedTarget(row.delivery_url);
+
+		return {
+			delivered: false,
+			status: null,
+			durationMs: Math.round(performance.now() - started),
+			error: failure instanceof Error && failure.name === "TimeoutError" ? "timeout" : "unreachable",
+		};
+	}
 }

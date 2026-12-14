@@ -268,7 +268,8 @@ test("U261 project dashboard creates a route that delivers to a target group", a
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Delivery project", slug: "delivery-project" } })).json();
 	await page.goto("/projects/" + project.id);
 	await expect(page.getByRole("heading", { name: "Delivery project", exact: true }), "Project detail must be available").toBeVisible();
-	await expect(page.getByRole("button", { name: "New route", exact: true }), "a route needs a destination to deliver to").toBeDisabled();
+	// Without a destination the checklist starts there and the route step waits for it.
+	await expect(page.getByRole("button", { name: "Create route", exact: true }), "a route needs a destination to deliver to").toBeDisabled();
 	const group = await (await page.request.post("/api/v1/projects/" + project.id + "/target-groups", { headers, data: { name: "Application" } })).json();
 	await page.reload();
 	await page.getByRole("button", { name: "New route", exact: true }).click();
@@ -2224,7 +2225,8 @@ test("UX68 route traffic recovers an outage and live counts stay specific to tha
 	const retry = page.getByRole("button", { name: "Try again", exact: true });
 	unavailable = false;
 	await retry.click();
-	await expect(page.getByRole("img", { name: "Incoming requests in the last 24 hours: 0", exact: true })).toBeVisible();
+	// A route without requests yet shows how to send the first one instead of empty charts.
+	await expect(page.getByText("Waiting for the first request", { exact: true })).toBeVisible();
 	const received = await page.request.post("/ingress/" + endpoint.ingress_key, { data: { type: "preview.traffic.updated" } });
 	expect(received.status()).toBe(202);
 	await expect(page.getByRole("img", { name: "Incoming requests in the last 24 hours: 1", exact: true })).toBeVisible();

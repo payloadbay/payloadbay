@@ -96,9 +96,9 @@ export function AccountMenu({ me, instanceAccess, collapsed }: { me: MeProfile; 
 					<Separator />
 					<Dropdown.Section aria-label='More'>
 						{instanceAccess ? (
-							<Dropdown.Item id='instance' textValue='Instance administration' href='/organizations'>
+							<Dropdown.Item id='instance' textValue='All organizations' href='/organizations'>
 								<InstanceIcon size={18} aria-hidden='true' />
-								<Label>Instance administration</Label>
+								<Label>All organizations</Label>
 							</Dropdown.Item>
 						) : null}
 						<Dropdown.Item id='api-docs' textValue='API documentation' href='/docs/api'>
@@ -112,7 +112,7 @@ export function AccountMenu({ me, instanceAccess, collapsed }: { me: MeProfile; 
 					</Dropdown.Section>
 					<Separator />
 					<Dropdown.Section aria-label='Session'>
-						<Dropdown.Item className='text-danger' variant='danger' id='sign-out' textValue='Sign out' onAction={() => void signOut()}>
+						<Dropdown.Item id='sign-out' textValue='Sign out' onAction={() => void signOut()}>
 							<IconLogout size={18} aria-hidden='true' />
 							<Label>Sign out</Label>
 						</Dropdown.Item>

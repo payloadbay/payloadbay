@@ -21,10 +21,14 @@ export type Route = {
 	id: string;
 	projectId: string;
 	name: string;
+	/** The route key that routing rules test. */
+	slug?: string;
 	version: number;
 	activePublicationId: string | null;
 	permissions: Permission[];
 	ingressUrl?: string;
+	/** False when the route has history or related settings, so it can only be paused. Only for people who may configure it. */
+	deletable?: boolean;
 	forwardGroupId?: string | null;
 	forwardGroupName?: string | null;
 	/** Time to live of the route's events in seconds; null when they never expire. */

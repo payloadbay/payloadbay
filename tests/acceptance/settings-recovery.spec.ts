@@ -261,11 +261,12 @@ test("UX50 resource collections create scoped projects and preserve their lists 
 	await page.keyboard.press("Escape");
 	await expect(dialog).toHaveCount(0);
 	await page.goto("/projects/" + project.id);
-	await page.getByRole("link", { name: "Add HTTP endpoint", exact: true }).click();
+	await page.getByRole("button", { name: "Add HTTP endpoint", exact: true }).click();
 	dialog = page.getByRole("dialog", { name: "New destination", exact: true });
-	await dialog.getByLabel("Name", { exact: true }).fill("Cancelled destination");
+	await dialog.getByLabel("Name (optional)", { exact: true }).fill("Cancelled destination");
 	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
+	await page.goto("/projects/" + project.id + "/targets");
 	await page.getByRole("button", { name: "New destination", exact: true }).first().click();
 	await expect(dialog).toBeVisible();
 	await page.keyboard.press("Escape");

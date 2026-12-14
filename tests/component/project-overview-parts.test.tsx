@@ -42,7 +42,30 @@ test("setup checklist counts finished steps and shows actions only for the curre
 
 test("new route dialog asks for a name and a destination and closes from its footer", async () => {
 	let closed = 0;
-	await render(<NewRouteDialog projectId='project-1' destinations={[{ id: "group-1", name: "Production", mode: "single" } as unknown as Destination]} onClose={() => closed++} onCreated={() => undefined} />);
+	await render(
+		<NewRouteDialog
+			projectId='project-1'
+			destinations={[
+				{
+					id: "group-1",
+					name: "Production",
+					mode: "single",
+					targets: [
+						{
+							id: "target-1",
+							name: "Production",
+							kind: "http",
+							enabled: true,
+							position: 0,
+							health: { healthy: true, lastCheckedAt: "2026-01-01T00:00:00Z" },
+						},
+					],
+				} as unknown as Destination,
+			]}
+			onClose={() => closed++}
+			onCreated={() => undefined}
+		/>,
+	);
 	const dialog = document.querySelector("[role='dialog']");
 	assert.ok(dialog);
 	assert.match(dialog.textContent ?? "", /New route/);
@@ -50,7 +73,7 @@ test("new route dialog asks for a name and a destination and closes from its foo
 	const edit = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Edit");
 	assert.ok(edit);
 	await act(async () => edit.click());
-	assert.ok([...dialog.querySelectorAll("label")].some((label) => label.textContent === "URL name"));
+	assert.ok([...dialog.querySelectorAll("label")].some((label) => label.textContent === "Route key"));
 	const create = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Create route");
 	assert.ok(create);
 	await act(async () => create.click());
@@ -72,7 +95,7 @@ async function type(input: HTMLInputElement, value: string) {
 	});
 }
 
-test("new route dialog derives the URL name, accepts an edited one and creates the route", async () => {
+test("new route dialog derives the route key, accepts an edited one and creates the route", async () => {
 	const original = globalThis.fetch;
 	const requests: string[] = [];
 	globalThis.fetch = (async (url: string) => {
@@ -82,7 +105,30 @@ test("new route dialog derives the URL name, accepts an edited one and creates t
 	}) as unknown as typeof fetch;
 	try {
 		const created: string[] = [];
-		await render(<NewRouteDialog projectId='project-1' destinations={[{ id: "group-1", name: "Production", mode: "single" } as unknown as Destination]} onClose={() => undefined} onCreated={(id) => created.push(id)} />);
+		await render(
+			<NewRouteDialog
+				projectId='project-1'
+				destinations={[
+					{
+						id: "group-1",
+						name: "Production",
+						mode: "single",
+						targets: [
+							{
+								id: "target-1",
+								name: "Production",
+								kind: "http",
+								enabled: true,
+								position: 0,
+								health: { healthy: true, lastCheckedAt: "2026-01-01T00:00:00Z" },
+							},
+						],
+					} as unknown as Destination,
+				]}
+				onClose={() => undefined}
+				onCreated={(id) => created.push(id)}
+			/>,
+		);
 		const dialog = document.querySelector("[role='dialog']");
 		assert.ok(dialog);
 		const name = dialog.querySelector<HTMLInputElement>("input");
@@ -108,7 +154,7 @@ test("new route dialog derives the URL name, accepts an edited one and creates t
 	}
 });
 
-test("new route dialog refuses a route without a target group and sends nothing", async () => {
+test("new route dialog without a destination asks for the app's URL inline and sends nothing until it is valid", async () => {
 	const original = globalThis.fetch;
 	let requests = 0;
 	globalThis.fetch = (async () => {
@@ -126,7 +172,8 @@ test("new route dialog refuses a route without a target group and sends nothing"
 		const create = [...dialog.querySelectorAll("button")].find((button) => button.textContent === "Create route");
 		assert.ok(create);
 		await act(async () => create.click());
-		assert.match(dialog.textContent ?? "", /Choose the destination this route delivers to/);
+		assert.match(dialog.textContent ?? "", /New HTTP endpoint/);
+		assert.match(dialog.textContent ?? "", /Enter a URL that starts with http/);
 		assert.equal(requests, 0);
 	} finally {
 		globalThis.fetch = original;

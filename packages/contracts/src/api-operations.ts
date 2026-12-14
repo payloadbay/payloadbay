@@ -95,6 +95,8 @@ export const apiOperations = [
 	["delete", "/api/v1/targets/{targetId}"],
 	["post", "/api/v1/targets/{targetId}/crane"],
 	["delete", "/api/v1/targets/{targetId}/crane"],
+	["post", "/api/v1/targets/{targetId}/test"],
+	["post", "/api/v1/targets/{targetId}/check"],
 	["get", "/api/v1/projects/{projectId}/crane-credentials"],
 	["post", "/api/v1/projects/{projectId}/crane-credentials"],
 	["get", "/api/v1/crane-credentials/{credentialId}"],
@@ -141,4 +143,7 @@ export const apiOperations = [
  * onboarding, opening and accepting an invitation link, preview rendering and the dashboard overview. They stay in
  * the route-parity check but are left out of the published API reference, like the Better Auth routes.
  */
+/** Operations kept for existing clients; the OpenAPI document marks them deprecated. */
+export const deprecatedOperations: ReadonlySet<string> = new Set(["post /api/v1/projects/{projectId}/forward-endpoints"]);
+
 export const internalOperations: ReadonlySet<string> = new Set(["get /api/v1/bootstrap", "post /api/v1/bootstrap", "get /api/v1/onboarding", "post /api/v1/onboarding", "get /api/v1/invitations/token/{token}", "post /api/v1/invitations/accept", "post /api/v1/email-settings/preview", "post /api/v1/notification-channels/preview", "get /api/v1/overview", "get /api/v1/me/access"]);

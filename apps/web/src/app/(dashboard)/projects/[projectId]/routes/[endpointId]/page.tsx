@@ -51,7 +51,7 @@ function message(cause: unknown, fallback: string) {
 export default function RoutePage({ params }: { params: Promise<{ projectId: string; endpointId: string }> }) {
 	const { projectId, endpointId } = use(params);
 
-	const requested = useSearchParams().get("section") ?? "overview";
+	const requested = useSearchParams().get("section") || "overview";
 	const section = (sections as readonly string[]).includes(requested) ? (requested as Section) : null;
 
 	const [route, setRouteState] = useState<Route | null>(null);
@@ -276,7 +276,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 	if (loading) return <LoadingState label='Loading route…' size='page' />;
 
 	if (!route) {
-		if (loadError?.status === 404) return <NotFoundState title='Route not found' backHref={"/projects/" + projectId} backLabel='Back to project' />;
+		if (loadError?.status === 404 || loadError?.status === 400) return <NotFoundState title='Route not found' backHref={"/projects/" + projectId} backLabel='Back to project' />;
 		if (loadError?.status === 403) return <NoAccessState title="You don't have access to this route" />;
 
 		return <ErrorState size='page' title="Couldn't load this route" description={loadError?.message} onRetry={() => void reload()} />;

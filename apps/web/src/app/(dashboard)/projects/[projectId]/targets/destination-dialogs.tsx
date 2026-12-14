@@ -3,15 +3,17 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Button, Checkbox, CheckboxGroup, Description, Disclosure, FieldError, Form, Label, ListBox, Modal, Select, TextField } from "@heroui/react";
 import { PlainInput, PlainTextArea } from "@components/ui/plain-input";
-import { IconArrowDown, IconArrowUp, IconPlugConnected, IconPlus, IconWorld, IconX } from "@tabler/icons-react";
+import { IconArrowDown, IconArrowUp, IconCode, IconPlugConnected, IconPlus, IconWorld, IconX } from "@tabler/icons-react";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { OptionCards } from "@components/ui/option-cards";
 import { DurationField, durationError } from "@components/duration-field";
+import { GiveUpField, isHttpUrl, StrategyCards } from "./new-destination";
 import { strategyLabels, type Destination, type Strategy, type Target } from "@components/destinations-shared";
 import { api, ApiFailure } from "@lib/api-client";
 import { durationUnits, formatDuration } from "@lib/duration";
 import { notify } from "@lib/feedback";
 import { parseHeaderLines } from "@lib/header-lines";
+import Link from "next/link";
 import { describeAction, describeCondition, lowerFirst, type RoutingAction, type RoutingCondition, type RoutingRule } from "@lib/routing";
 import { craneDisplayName, type CraneCredential } from "@lib/crane";
 import { pluralize } from "@lib/format";
@@ -19,16 +21,6 @@ import { resolveStatus } from "@lib/status";
 
 export function failureMessage(cause: unknown, fallback: string) {
 	return cause instanceof Error ? cause.message : fallback;
-}
-
-function isHttpUrl(value: string) {
-	try {
-		const parsed = new URL(value);
-
-		return parsed.protocol === "http:" || parsed.protocol === "https:";
-	} catch {
-		return false;
-	}
 }
 
 /**
@@ -57,7 +49,7 @@ export function FormModal({ title, subtitle, onClose, busy, wide, children }: Fo
 			}}
 		>
 			<Modal.Backdrop>
-				<Modal.Container placement='auto' size={wide ? "cover" : "lg"}>
+				<Modal.Container placement='auto' size='lg'>
 					<Modal.Dialog aria-label={title} className={"max-h-[calc(100dvh-2rem)] w-full overflow-y-auto " + (wide ? "max-w-3xl" : "max-w-lg")}>
 						<Modal.CloseTrigger />
 						<Modal.Header>
@@ -132,17 +124,8 @@ export function DestinationDialog({ projectId, destination, onClose, onSaved }: 
 						<PlainInput variant='secondary' placeholder='Production app' />
 						<FieldError>{nameError}</FieldError>
 					</TextField>
-					<OptionCards
-						label='Strategy'
-						value={strategy}
-						onChange={(next) => setStrategy(next as Strategy)}
-						options={(Object.keys(strategyLabels) as Strategy[]).map((key) => ({
-							id: key,
-							title: strategyLabels[key].title,
-							description: strategyLabels[key].sentence,
-						}))}
-					/>
-					<DurationField label='Wait limit' value={maxWait} onChange={setMaxWait} units={[durationUnits.minutes, durationUnits.hours, durationUnits.days]} min={60} max={2592000} showError={submitted} />
+					<StrategyCards value={strategy} onChange={setStrategy} />
+					<GiveUpField value={maxWait} onChange={setMaxWait} showError={submitted} />
 				</Form>
 			</Modal.Body>
 			<DialogFooter form='destination-form' busy={busy} submitLabel={destination ? "Save destination" : "Create destination"} onCancel={onClose} />
@@ -156,7 +139,7 @@ type TargetDialogProps = {
 	projectId: string;
 	destination: Destination;
 	target?: Target;
-	/** The kind to start with for a new target, such as the one chosen on the project overview. */
+	/** The kind for a new target, such as the one chosen on the project overview. The kind cards stay hidden then. */
 	initialKind?: Target["kind"];
 	/** The project's Cranes, so a new Crane target can join a running one instead of getting its own token. */
 	cranes?: CraneCredential[];
@@ -173,19 +156,42 @@ function priorityOptions(others: Target[]) {
 	}));
 }
 
+/** The kinds a target can have, each with its outcome in one line. A new kind adds an entry here and its fields below. */
+export const targetKindOptions = [
+	{
+		id: "http",
+		title: "HTTP endpoint",
+		description: "A public URL that receives POST requests",
+		icon: <IconWorld />,
+	},
+	{
+		id: "crane",
+		title: "Crane",
+		description: "An app on your machine or private network, through a Crane",
+		icon: <IconPlugConnected />,
+	},
+];
+
+export const targetKindNames: Record<Target["kind"], string> = { http: "HTTP endpoint", crane: "Crane" };
+
+type Authentication = "keep" | "none" | "bearer" | "custom";
+
+type HealthMode = "delivery" | "custom";
+
 export function TargetDialog({ projectId, destination, target, initialKind, cranes = [], onClose, onSaved }: TargetDialogProps) {
 	const others = destination.targets.filter((item) => item.id !== target?.id);
 	const currentRank = target ? destination.targets.findIndex((item) => item.id === target.id) + 1 : others.length + 1;
 
-	const [kind, setKind] = useState<"http" | "crane">(target?.kind ?? initialKind ?? "http");
+	const [kind, setKind] = useState<Target["kind"]>(target?.kind ?? initialKind ?? "http");
 	const [name, setName] = useState(target?.name ?? "");
 	const [rank, setRank] = useState(currentRank);
 	const [deliveryUrl, setDeliveryUrl] = useState(target?.deliveryUrl ?? "");
+	const [healthMode, setHealthMode] = useState<HealthMode>(target?.healthUrl && target.healthUrl !== target.deliveryUrl ? "custom" : "delivery");
 	const [healthUrl, setHealthUrl] = useState(target?.healthUrl && target.healthUrl !== target.deliveryUrl ? target.healthUrl : "");
-	const [deliveryHeaders, setDeliveryHeaders] = useState("");
-	const [healthHeaders, setHealthHeaders] = useState("");
-	const [clearDeliveryHeaders, setClearDeliveryHeaders] = useState(false);
-	const [clearHealthHeaders, setClearHealthHeaders] = useState(false);
+	const [authentication, setAuthentication] = useState<Authentication>(target?.hasDeliveryHeaders ? "keep" : "none");
+	const [bearer, setBearer] = useState("");
+	const [customHeaders, setCustomHeaders] = useState("");
+	const [alsoForChecks, setAlsoForChecks] = useState(target ? target.hasHealthHeaders : true);
 	const [checkEvery, setCheckEvery] = useState(target?.healthIntervalSeconds ?? 15);
 	const [healthTimeout, setHealthTimeout] = useState((target?.healthTimeoutMs ?? 5000) / 1000);
 	const [deliveryTimeout, setDeliveryTimeout] = useState((target?.deliveryTimeoutMs ?? 15000) / 1000);
@@ -193,8 +199,8 @@ export function TargetDialog({ projectId, destination, target, initialKind, cran
 		name?: string;
 		deliveryUrl?: string;
 		healthUrl?: string;
-		deliveryHeaders?: string;
-		healthHeaders?: string;
+		bearer?: string;
+		headers?: string;
 	}>({});
 	const [craneId, setCraneId] = useState(() => defaultCrane(cranes));
 	const [craneName, setCraneName] = useState("My laptop");
@@ -207,6 +213,15 @@ export function TargetDialog({ projectId, destination, target, initialKind, cran
 	const localUrlRequired = !target || Boolean(target.deliveryUrl);
 	const joinsCrane = !target && !http && craneId !== "new";
 
+	/** The headers sent with each event, or undefined to keep what is saved. */
+	function headersToSend(): Record<string, string> | undefined {
+		if (authentication === "keep") return undefined;
+		if (authentication === "none") return {};
+		if (authentication === "bearer") return { Authorization: "Bearer " + bearer.trim() };
+
+		return parseHeaderLines(customHeaders).headers;
+	}
+
 	function validate() {
 		const next: typeof errors = {};
 		if (!name.trim()) next.name = "Enter a name.";
@@ -216,11 +231,13 @@ export function TargetDialog({ projectId, destination, target, initialKind, cran
 
 		if (http) {
 			if (!isHttpUrl(deliveryUrl)) next.deliveryUrl = "Enter a URL that starts with http:// or https://.";
-			if (healthUrl && !isHttpUrl(healthUrl)) next.healthUrl = "Enter a URL that starts with http:// or https://.";
-			const delivery = parseHeaderLines(deliveryHeaders).error;
-			const health = parseHeaderLines(healthHeaders).error;
-			if (delivery) next.deliveryHeaders = delivery;
-			if (health) next.healthHeaders = health;
+			if (healthMode === "custom" && !isHttpUrl(healthUrl)) next.healthUrl = "Enter a URL that starts with http:// or https://.";
+			if (authentication === "bearer" && !bearer.trim()) next.bearer = "Enter the token your app expects.";
+			if (authentication === "custom") {
+				const parsed = parseHeaderLines(customHeaders);
+				if (parsed.error) next.headers = parsed.error;
+				else if (!Object.keys(parsed.headers).length) next.headers = "Enter at least one header, like Authorization: Bearer abc.";
+			}
 		}
 
 		setErrors(next);
@@ -240,17 +257,15 @@ export function TargetDialog({ projectId, destination, target, initialKind, cran
 			let json: Record<string, unknown> = common;
 			if (!http && (deliveryUrl || target?.deliveryUrl)) json = { ...common, deliveryUrl: deliveryUrl || null };
 			if (http) {
-				const delivery = parseHeaderLines(deliveryHeaders).headers;
-				const health = parseHeaderLines(healthHeaders).headers;
+				const headers = headersToSend();
 				json = {
 					...common,
 					deliveryUrl,
-					healthUrl: healthUrl || deliveryUrl,
+					healthUrl: healthMode === "custom" ? healthUrl : deliveryUrl,
 					healthIntervalSeconds: checkEvery,
 					healthTimeoutMs: Math.round(healthTimeout * 1000),
 					deliveryTimeoutMs: Math.round(deliveryTimeout * 1000),
-					...(Object.keys(delivery).length ? { deliveryHeaders: delivery } : clearDeliveryHeaders ? { deliveryHeaders: {} } : {}),
-					...(Object.keys(health).length ? { healthHeaders: health } : clearHealthHeaders ? { healthHeaders: {} } : {}),
+					...(headers ? { deliveryHeaders: headers, healthHeaders: alsoForChecks ? headers : {} } : target && target.hasHealthHeaders !== alsoForChecks && !alsoForChecks ? { healthHeaders: {} } : {}),
 				};
 			}
 
@@ -276,37 +291,20 @@ export function TargetDialog({ projectId, destination, target, initialKind, cran
 		} catch (cause) {
 			if (cause instanceof ApiFailure && cause.code === "name_conflict") setErrors({ name: "A target with this name already exists in this destination." });
 			else if (cause instanceof ApiFailure && cause.code === "crane_url_required") setErrors({ deliveryUrl: "This target shares its Crane with other targets, so it needs a local URL." });
+			else if (cause instanceof ApiFailure && cause.code === "invalid_target" && cause.message.endsWith("not allowed")) setErrors({ deliveryUrl: "This address isn't allowed on this instance." });
 			else notify.failed("Couldn't save the target", { description: failureMessage(cause, "Try again.") });
 		} finally {
 			setBusy(false);
 		}
 	}
 
+	const authOptions: Option[] = [...(target?.hasDeliveryHeaders ? [{ id: "keep", label: "Keep the saved headers" }] : []), { id: "none", label: "None" }, { id: "bearer", label: "Bearer token" }, { id: "custom", label: "Custom headers" }];
+
 	return (
-		<FormModal title={target ? "Edit target" : "Add target"} subtitle={"To " + destination.name} onClose={onClose} busy={busy}>
+		<FormModal title={target ? "Edit target" : "Add target"} subtitle={target ? `${targetKindNames[target.kind]} in ${destination.name}` : "To " + destination.name} onClose={onClose} busy={busy}>
 			<Modal.Body>
 				<Form id='target-form' autoComplete='off' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
-					{!target && (
-						<OptionCards
-							label='Kind'
-							value={kind}
-							onChange={(next) => setKind(next as "http" | "crane")}
-							options={[
-								{
-									id: "http",
-									title: "HTTP endpoint",
-									description: "A public URL that receives POST requests",
-									icon: <IconWorld />,
-								},
-								{
-									id: "crane",
-									title: "Crane",
-									description: "An app on your machine or private network, through a Crane",
-									icon: <IconPlugConnected />,
-								},
-							]}
-						/>
-					)}
+					{!target && !initialKind && <OptionCards label='Kind' value={kind} onChange={(next) => setKind(next as Target["kind"])} options={targetKindOptions} />}
 					<TextField
 						autoFocus
 						value={name}
@@ -360,21 +358,42 @@ export function TargetDialog({ projectId, destination, target, initialKind, cran
 								}}
 							>
 								<Label>Delivery URL</Label>
-								<PlainInput variant='secondary' inputMode='url' placeholder='https://your-app.example/webhooks' />
-								{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>Events are sent here as POST requests.</Description>}
+								<PlainInput mono variant='secondary' inputMode='url' placeholder='https://your-app.example/webhooks' />
+								{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>Events are sent here as POST requests, with the sender&apos;s original headers.</Description>}
 							</TextField>
-							<TextField
-								value={healthUrl}
-								isInvalid={Boolean(errors.healthUrl)}
+							<Choice
+								label='Authentication'
+								value={authentication}
+								options={authOptions}
 								onChange={(next) => {
-									setHealthUrl(next);
-									setErrors((current) => ({ ...current, healthUrl: undefined }));
+									setAuthentication(next as Authentication);
+									setErrors((current) => ({ ...current, bearer: undefined, headers: undefined }));
 								}}
-							>
-								<Label>Health check URL</Label>
-								<PlainInput variant='secondary' inputMode='url' placeholder='Same as the delivery URL' />
-								{errors.healthUrl ? <FieldError>{errors.healthUrl}</FieldError> : <Description>Checked every {formatDuration(checkEvery)}. A 2xx keeps the target in rotation.</Description>}
-							</TextField>
+							/>
+							{authentication === "bearer" && (
+								<TextField type='password' value={bearer} isInvalid={Boolean(errors.bearer)} onChange={setBearer}>
+									<Label>Token</Label>
+									<PlainInput mono variant='secondary' placeholder={target?.hasDeliveryHeaders ? "Replaces the saved headers" : "your-app-token"} />
+									{errors.bearer ? <FieldError>{errors.bearer}</FieldError> : <Description>Sent as Authorization: Bearer with each event. It can&apos;t be shown again after saving.</Description>}
+								</TextField>
+							)}
+							{authentication === "custom" && (
+								<TextField value={customHeaders} onChange={setCustomHeaders} isInvalid={Boolean(errors.headers)}>
+									<Label>Headers</Label>
+									<PlainTextArea mono variant='secondary' rows={2} placeholder='X-Api-Key: your-key' />
+									{errors.headers ? <FieldError>{errors.headers}</FieldError> : <Description>One per line, as Name: value. Saved values stay hidden.</Description>}
+								</TextField>
+							)}
+							{(authentication === "bearer" || authentication === "custom") && (
+								<Checkbox isSelected={alsoForChecks} onChange={setAlsoForChecks}>
+									<Checkbox.Control>
+										<Checkbox.Indicator />
+									</Checkbox.Control>
+									<Checkbox.Content>
+										<Label>Also send with health checks</Label>
+									</Checkbox.Content>
+								</Checkbox>
+							)}
 						</>
 					)}
 					{others.length > 0 && (
@@ -397,17 +416,38 @@ export function TargetDialog({ projectId, destination, target, initialKind, cran
 						</Select>
 					)}
 					{http && (
-						<Disclosure defaultExpanded={Boolean(target?.hasDeliveryHeaders || target?.hasHealthHeaders || errors.deliveryHeaders || errors.healthHeaders)} className='border-border rounded-xl border px-3 py-2'>
+						<Disclosure defaultExpanded={Boolean(errors.healthUrl) || healthMode === "custom"} className='border-border rounded-xl border px-3 py-2'>
 							<Disclosure.Heading>
 								<Disclosure.Trigger className='flex w-full items-center justify-between text-sm font-medium'>
-									Headers and timeouts
+									Health check and timeouts
 									<Disclosure.Indicator />
 								</Disclosure.Trigger>
 							</Disclosure.Heading>
 							<Disclosure.Content>
 								<Disclosure.Body className='flex flex-col gap-4 pt-3 pb-1'>
-									<HeaderField label='Headers sent with events' saved={Boolean(target?.hasDeliveryHeaders)} value={deliveryHeaders} error={errors.deliveryHeaders} onChange={setDeliveryHeaders} clear={clearDeliveryHeaders} onClear={setClearDeliveryHeaders} />
-									<HeaderField label='Headers sent with checks' saved={Boolean(target?.hasHealthHeaders)} value={healthHeaders} error={errors.healthHeaders} onChange={setHealthHeaders} clear={clearHealthHeaders} onClear={setClearHealthHeaders} />
+									<Choice
+										label='Health check'
+										value={healthMode}
+										options={[
+											{ id: "delivery", label: "Check the delivery URL", description: "A GET that gets any answer below 500 keeps the target in rotation" },
+											{ id: "custom", label: "Check a separate health URL", description: "A GET to it must answer 2xx" },
+										]}
+										onChange={(next) => setHealthMode(next as HealthMode)}
+									/>
+									{healthMode === "custom" && (
+										<TextField
+											value={healthUrl}
+											isInvalid={Boolean(errors.healthUrl)}
+											onChange={(next) => {
+												setHealthUrl(next);
+												setErrors((current) => ({ ...current, healthUrl: undefined }));
+											}}
+										>
+											<Label>Health check URL</Label>
+											<PlainInput mono variant='secondary' inputMode='url' placeholder='https://your-app.example/health' />
+											{errors.healthUrl ? <FieldError>{errors.healthUrl}</FieldError> : <Description>Checked with a GET every {formatDuration(checkEvery)}. A 2xx keeps the target in rotation.</Description>}
+										</TextField>
+									)}
 									<DurationField label='Check every' value={checkEvery} onChange={setCheckEvery} units={[durationUnits.seconds, durationUnits.minutes]} min={2} max={3600} showError={submitted} />
 									<DurationField label='Wait for a check' value={healthTimeout} onChange={setHealthTimeout} units={[durationUnits.seconds]} min={1} max={30} showError={submitted} />
 									<DurationField label='Wait for a delivery' value={deliveryTimeout} onChange={setDeliveryTimeout} units={[durationUnits.seconds]} min={1} max={60} showError={submitted} />
@@ -419,39 +459,6 @@ export function TargetDialog({ projectId, destination, target, initialKind, cran
 			</Modal.Body>
 			<DialogFooter form='target-form' busy={busy} submitLabel={target ? "Save target" : kind === "crane" && !joinsCrane ? "Add and get token" : "Add target"} onCancel={onClose} />
 		</FormModal>
-	);
-}
-
-/** Write-only headers: saved values are never shown, a new entry replaces them. */
-type HeaderFieldProps = {
-	label: string;
-	saved: boolean;
-	value: string;
-	error?: string;
-	onChange: (next: string) => void;
-	clear: boolean;
-	onClear: (next: boolean) => void;
-};
-
-function HeaderField({ label, saved, value, error, onChange, clear, onClear }: HeaderFieldProps) {
-	return (
-		<div className='flex flex-col gap-2'>
-			<TextField value={value} onChange={onChange} isInvalid={Boolean(error)}>
-				<Label>{label} (optional)</Label>
-				<PlainTextArea variant='secondary' rows={2} placeholder={saved ? "Saved. Type new headers to replace them." : "Authorization: Bearer your-key"} spellCheck={false} className='font-mono' />
-				{error ? <FieldError>{error}</FieldError> : <Description>One per line, as Name: value. Saved values stay hidden.</Description>}
-			</TextField>
-			{saved && (
-				<Checkbox isSelected={clear} onChange={onClear}>
-					<Checkbox.Control>
-						<Checkbox.Indicator />
-					</Checkbox.Control>
-					<Checkbox.Content>
-						<Label>Remove the saved headers</Label>
-					</Checkbox.Content>
-				</Checkbox>
-			)}
-		</div>
 	);
 }
 
@@ -601,23 +608,46 @@ type RoutingOverviewProps = {
 	destination: Destination;
 	canEdit: boolean;
 	onEdit: (addRule: boolean) => void;
+	/** Show only the rules that can match this route (its slug). */
+	routeSlug?: string;
+	/** Routes whose current scripts can pick the target themselves, which skips these rules. */
+	scriptRoutes?: { name: string; href: string }[];
 };
 
+/** Whether a rule can match events of the route with this slug: every rule that doesn't test the route, and the route rules it passes. */
+export function ruleCanMatchRoute(rule: RoutingRule, slug: string) {
+	if (rule.when.source !== "route") return true;
+	const value = rule.when.value ?? "";
+	if (rule.when.operator === "equals") return slug === value;
+	if (rule.when.operator === "not_equals") return slug !== value;
+	if (rule.when.operator === "contains") return slug.includes(value);
+
+	return true;
+}
+
 /** The card footer: one line while there are no rules, the rules in plain language once there are. */
-export function RoutingOverview({ destination, canEdit, onEdit }: RoutingOverviewProps) {
+export function RoutingOverview({ destination, canEdit, onEdit, routeSlug, scriptRoutes = [] }: RoutingOverviewProps) {
 	const nameOf = nameOfTarget(destination);
-	const empty = destination.routingRules.length === 0 && !destination.defaultAction;
+	const rules = routeSlug === undefined ? destination.routingRules : destination.routingRules.filter((rule) => ruleCanMatchRoute(rule, routeSlug));
+	const empty = rules.length === 0 && !destination.defaultAction;
 	const editable = canEdit && destination.targets.length > 0;
+	const hidden = destination.routingRules.length - rules.length;
 
 	return (
 		<section aria-label={"Routing rules for " + destination.name} className='flex min-w-0 flex-col gap-2'>
 			<div className='flex min-w-0 flex-wrap items-center justify-between gap-2'>
 				<p className='min-w-0 text-sm'>
 					<span className='font-medium'>Routing rules</span>
-					{empty && <span className='text-muted'> · None. Add a rule to send events to different targets, for example by event type.</span>}
+					{empty && (
+						<span className='text-muted'>
+							{" "}
+							· None. Every event follows the {destination.mode === "single" ? "failover order" : "strategy"}
+							{routeSlug === undefined ? " above" : ""}.
+						</span>
+					)}
 				</p>
 				{editable && (
-					<Button size='sm' variant='secondary' onPress={() => onEdit(empty)}>
+					<Button size='sm' variant='secondary' onPress={() => onEdit(destination.routingRules.length === 0 && !destination.defaultAction)}>
 						{empty && <IconPlus size={16} aria-hidden='true' />}
 						{empty ? "Add rule" : "Edit rules"}
 					</Button>
@@ -626,7 +656,7 @@ export function RoutingOverview({ destination, canEdit, onEdit }: RoutingOvervie
 			{!empty && (
 				<>
 					<ol className='flex list-decimal flex-col gap-1 pl-5 text-sm'>
-						{destination.routingRules.map((rule, index) => (
+						{rules.map((rule, index) => (
 							<li key={index} className='wrap-anywhere'>
 								{rule.name && <span className='font-medium'>{rule.name}: </span>}
 								If {lowerFirst(describeCondition(rule.when))}, {lowerFirst(describeAction(rule.then, nameOf))}.
@@ -636,11 +666,33 @@ export function RoutingOverview({ destination, canEdit, onEdit }: RoutingOvervie
 					<p className='text-sm'>Otherwise: {lowerFirst(destination.defaultAction ? describeAction(destination.defaultAction, nameOf) : strategyLabels[destination.mode].sentence)}.</p>
 				</>
 			)}
+			{hidden > 0 && <p className='text-muted text-xs'>{hidden === 1 ? "1 rule applies only to other routes." : `${hidden} rules apply only to other routes.`}</p>}
+			{scriptRoutes.length > 0 && (
+				<p className='text-warning flex min-w-0 items-start gap-1.5 text-xs'>
+					<IconCode size={14} aria-hidden='true' className='mt-0.5 shrink-0' />
+					<span className='min-w-0'>
+						{scriptRoutes.map((route, index) => (
+							<span key={route.href}>
+								{index > 0 && ", "}
+								<Link href={route.href} className='underline underline-offset-2'>
+									{route.name}
+								</Link>
+							</span>
+						))}
+						{scriptRoutes.length === 1 ? "'s script" : "' scripts"} can pick the target and skip these rules.
+					</span>
+				</p>
+			)}
 		</section>
 	);
 }
 
-type Option = { id: string; label: string; disabled?: boolean };
+type Option = {
+	id: string;
+	label: string;
+	description?: string;
+	disabled?: boolean;
+};
 
 type ChoiceProps = {
 	label: string;
@@ -661,7 +713,14 @@ function Choice({ label, value, onChange, options }: ChoiceProps) {
 				<ListBox>
 					{options.map((option) => (
 						<ListBox.Item key={option.id} id={option.id} textValue={option.label} isDisabled={option.disabled}>
-							{option.label}
+							{option.description ? (
+								<span className='flex min-w-0 flex-col'>
+									<span>{option.label}</span>
+									<span className='text-muted text-xs'>{option.description}</span>
+								</span>
+							) : (
+								option.label
+							)}
 							<ListBox.ItemIndicator />
 						</ListBox.Item>
 					))}
@@ -742,8 +801,23 @@ function ConditionFields({ condition, onChange, routes = [] }: { condition: Rout
 	);
 }
 
+/** Each action with its outcome in one line. In a Failover destination "first healthy target" is what the strategy does already, and says so. */
 function actionOptions(destination: Destination, withStrategy: boolean): Option[] {
-	return [...(withStrategy ? [{ id: "group", label: "Follow the strategy (" + strategyLabels[destination.mode].chip + ")" }] : []), { id: "first_healthy", label: "Send to the first healthy target" }, { id: "target", label: "Send to one specific target" }, { id: "all", label: "Send to every target" }, { id: "random_healthy", label: "Send to one healthy target at random" }, { id: "primary_copy", label: "Send to a main target and copy to others", disabled: destination.targets.length < 2 }];
+	const failover = destination.mode === "single";
+
+	return [
+		...(withStrategy ? [{ id: "group", label: "Follow the strategy (" + strategyLabels[destination.mode].chip + ")", description: strategyLabels[destination.mode].sentence }] : []),
+		{ id: "first_healthy", label: "Send to the first healthy target" + (withStrategy && failover ? " (same as the strategy)" : ""), description: "The next target takes over when one fails; can try Crane targets first" },
+		{ id: "target", label: "Send to one specific target", description: "The event waits for that target; no other takes over" },
+		{ id: "all", label: "Send to every target", description: "Each target gets a copy, retried on its own" },
+		{ id: "random_healthy", label: "Send to one healthy target at random", description: "Spreads events across the healthy targets" },
+		{
+			id: "primary_copy",
+			label: "Send to a main target and copy to others",
+			description: destination.targets.length < 2 ? "Needs at least two targets" : "Only the main target decides whether the event is delivered",
+			disabled: destination.targets.length < 2,
+		},
+	];
 }
 
 type ActionFieldsProps = {

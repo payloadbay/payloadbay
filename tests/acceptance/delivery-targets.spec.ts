@@ -67,7 +67,8 @@ test("DT01 target groups list their targets in priority order with kind, state a
 	await seedGroup(page, projectId);
 	await page.reload();
 	await expect(page.getByRole("heading", { name: "Production", level: 2 })).toBeVisible();
-	await expect(page.getByText(/First healthy target by priority · waits up to/)).toBeVisible();
+	await expect(page.getByText("Failover", { exact: true }).first()).toBeVisible();
+	await expect(page.getByText(/^Gives up after /).first()).toBeVisible();
 	const grid = page.getByRole("grid", { name: "Targets in Production" });
 	const rows = grid.getByRole("row");
 	await expect(rows.nth(1)).toContainText("Primary app");
@@ -92,21 +93,23 @@ test("DT02 a broadcast group with an HTTP target and a Crane target is created f
 
 	await page.getByRole("button", { name: "New destination" }).first().click();
 	const groupDialog = page.getByRole("dialog", { name: "New destination" });
-	await groupDialog.getByLabel("Name", { exact: true }).fill("Everywhere");
+	// One dialog creates the destination with its first HTTP target; the strategy waits under More options.
+	await groupDialog.getByLabel("Your app's webhook URL", { exact: true }).fill(process.env.PAB_TEST_HTTP_URL + "/delivery");
+	await groupDialog.getByLabel("Name (optional)", { exact: true }).fill("Everywhere");
+	await groupDialog.getByRole("button", { name: "More options" }).click();
 	await expect(groupDialog.getByRole("radio", { name: /^Failover/ })).toBeChecked();
 	await groupDialog.getByText("Send to all", { exact: true }).click();
 	await expect(groupDialog.getByRole("radio", { name: /^Send to all/ })).toBeChecked();
 	await groupDialog.getByRole("button", { name: "Create destination" }).click();
 	await expect(page.getByRole("heading", { name: "Everywhere", level: 2 })).toBeVisible();
-	await expect(page.getByText(/Every target, each retried on its own · waits up to/)).toBeVisible();
-	await expect(page.getByText("No targets yet")).toBeVisible();
+	await expect(page.getByText("Send to all", { exact: true }).first()).toBeVisible();
 
 	await page.getByRole("button", { name: "Add target" }).first().click();
 	const http = page.getByRole("dialog", { name: "Add target" });
 	await http.getByLabel("Name", { exact: true }).fill("Web app");
 	await http.getByLabel("Delivery URL").fill(process.env.PAB_TEST_HTTP_URL + "/delivery");
-	await http.getByRole("button", { name: "Headers and timeouts" }).click();
-	await http.getByLabel("Headers sent with events").fill("Authorization: Bearer secret-value");
+	await chooseOption(http.getByRole("button", { name: /Authentication/ }), { label: "Bearer token" });
+	await http.getByLabel("Token", { exact: true }).fill("secret-value");
 	await http.getByRole("button", { name: "Add target", exact: true }).click();
 	await expect(http).toHaveCount(0);
 	const grid = page.getByRole("grid", { name: "Targets in Everywhere" });
@@ -163,8 +166,9 @@ test("DT02 a broadcast group with an HTTP target and a Crane target is created f
 
 	const groups = await (await page.request.get("/api/v1/projects/" + projectId + "/target-groups")).json();
 	expect(groups[0].mode).toBe("broadcast");
-	expect(groups[0].targets).toHaveLength(2);
+	expect(groups[0].targets).toHaveLength(3);
 	expect(groups[0].targets).toMatchObject([
+		{ name: "Everywhere", kind: "http", hasDeliveryHeaders: false },
 		{ name: "Web app", kind: "http", hasDeliveryHeaders: true },
 		{
 			name: "Laptop",
@@ -185,14 +189,14 @@ test("DT03 groups and targets are edited, headers stay hidden and duplicate name
 	await group.getByLabel("Name", { exact: true }).fill("Staging");
 	await group.getByText("Send to all", { exact: true }).click();
 	await expect(group.getByRole("radio", { name: /^Send to all/ })).toBeChecked();
-	await chooseOption(group.getByRole("button", { name: /Wait limit unit/ }), { label: "hours" });
-	await group.getByRole("textbox", { name: "Wait limit" }).fill("48");
-	await group.getByRole("textbox", { name: "Wait limit" }).press("Tab");
+	await chooseOption(group.getByRole("button", { name: /Give up after unit/ }), { label: "hours" });
+	await group.getByRole("textbox", { name: "Give up after" }).fill("48");
+	await group.getByRole("textbox", { name: "Give up after" }).press("Tab");
 	await group.getByRole("button", { name: "Save destination" }).click();
 	await expect(page.getByRole("heading", { name: "Staging", level: 2 })).toBeVisible();
-	await expect(page.getByText("Waits up to 2 days")).toBeVisible();
+	await expect(page.getByText("Gives up after 2 days")).toBeVisible();
 	await expect.poll(async () => (await (await page.request.get("/api/v1/projects/" + projectId + "/target-groups")).json())[0].maxWaitSeconds).toBe(172800);
-	await expect(page.getByText(/Every target, each retried on its own · waits up to/)).toBeVisible();
+	await expect(page.getByText("Send to all", { exact: true }).first()).toBeVisible();
 
 	await chooseAction(page, "Primary app", /^Edit target/);
 	const edit = page.getByRole("dialog", { name: "Edit target" });
@@ -203,11 +207,11 @@ test("DT03 groups and targets are edited, headers stay hidden and duplicate name
 	await expect(edit.getByLabel("Name", { exact: true })).toHaveAttribute("aria-invalid", "true");
 	await edit.getByLabel("Name", { exact: true }).fill("Main app");
 	await chooseOption(edit.getByRole("button", { name: /Priority/ }), { label: "2 · after Office laptop" });
-	await edit.getByRole("button", { name: "Headers and timeouts" }).click();
-	await edit.getByLabel("Headers sent with events").fill("not a header");
+	await chooseOption(edit.getByRole("button", { name: /Authentication/ }), { label: "Custom headers" });
+	await edit.getByLabel("Headers", { exact: true }).fill("not a header");
 	await edit.getByRole("button", { name: "Save target" }).click();
 	await expect(edit.getByText(/Line 1 needs a header name/)).toBeVisible();
-	await edit.getByLabel("Headers sent with events").fill("X-Env: preview");
+	await edit.getByLabel("Headers", { exact: true }).fill("X-Env: preview");
 	await edit.getByRole("button", { name: "Save target" }).click();
 	await expect(edit).toHaveCount(0);
 	const grid = page.getByRole("grid", { name: "Targets in Staging" });
@@ -216,8 +220,8 @@ test("DT03 groups and targets are edited, headers stay hidden and duplicate name
 	await expect(page.getByText("X-Env")).toHaveCount(0);
 
 	await chooseAction(page, "Main app", /^Edit target/);
-	await expect(page.getByRole("dialog", { name: "Edit target" }).getByLabel("Headers sent with events")).toHaveValue("");
-	await expect(page.getByRole("dialog", { name: "Edit target" }).getByRole("checkbox", { name: "Remove the saved headers" })).toBeVisible();
+	// Saved headers stay hidden; the dialog offers to keep them.
+	await expect(page.getByRole("dialog", { name: "Edit target" }).getByRole("button", { name: /Authentication/ })).toContainText("Keep the saved headers");
 });
 
 test("DT04 deleting targets, revoking a Crane token and deleting a group each ask first", async ({ page }) => {

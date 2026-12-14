@@ -89,7 +89,7 @@ test("a project page resolves its ancestry, its groups and the way up", () => {
 	expect(project.pageLabel).toBe("Destinations");
 	expect(project.up).toEqual({ label: "Up to Space", href: "/workspaces/w1" });
 	expect(groupItems(project)).toEqual([
-		["project-overview", "project-targets", "project-events"],
+		["project-overview", "project-routes", "project-targets", "project-events"],
 		["project-code", "project-protection", "project-notifications"],
 		["project-members", "project-api-keys", "project-audit"],
 	]);

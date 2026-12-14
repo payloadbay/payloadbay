@@ -1,10 +1,10 @@
 "use client";
 
 import { use, useCallback, useEffect, useMemo, useState } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Chip } from "@heroui/react";
-import { IconPlugConnected, IconPlus, IconRoute, IconTerminal2, IconWorld } from "@tabler/icons-react";
+import { IconPlugConnected, IconPlus, IconRoute, IconSend, IconTerminal2, IconWorld } from "@tabler/icons-react";
+import Link from "next/link";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { CopyableValue } from "@components/ui/copyable-value";
 import { KPI } from "@components/ui/display";
@@ -16,7 +16,7 @@ import { ProblemAlert } from "@components/ui/problem-alert";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { ResourceTable } from "@components/ui/resource-table";
 import { StatusChip } from "@components/ui/status-chip";
-import { hasProblem, healthyCount, isHealthy, receivingTarget, strategyLabels, targetHealth, type Destination, type Target } from "@components/destinations-shared";
+import { canDeliver, destinationHref, hasProblem, healthyCount, receivingTarget, strategyLabels, targetHealth, type Destination, type Target } from "@components/destinations-shared";
 import { api, ApiFailure } from "@lib/api-client";
 import { useApiResource } from "@lib/use-api-resource";
 import { formatDuration } from "@lib/duration";
@@ -25,8 +25,10 @@ import { formatPercent, pluralize } from "@lib/format";
 import { resolveStatus } from "@lib/status";
 import { cn } from "@lib/cn";
 import type { ProjectSummary } from "@types";
+import { NewRouteDialog, SetupChecklist, TargetDots, type SetupStep } from "./project-overview-parts";
+import { NewDestinationDialog } from "./targets/new-destination";
 import { ScopeActionsMenu } from "@components/scope-actions-menu";
-import { NewRouteDialog, SetupChecklist } from "./project-overview-parts";
+import { sendTestRequest, testCurl } from "@lib/curl";
 
 type Route = {
 	id: string;
@@ -97,6 +99,9 @@ function publicationOf(route: Route) {
 /** How long the alert stays dismissed. */
 const dismissMs = 24 * 60 * 60 * 1000;
 
+/** Remembers in this browser that a project's setup checklist was finished and put away. */
+const setupDoneKey = (projectId: string) => "payloadbay:project-setup-done:" + projectId;
+
 export default function ProjectPage({ params }: { params: Promise<{ projectId: string }> }) {
 	const { projectId } = use(params);
 
@@ -122,20 +127,27 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 
 	const [ingressUrls, setIngressUrls] = useState<Map<string, string>>(new Map());
 
-	const [creatingRoute, setCreatingRoute] = useState(false);
-	const [routeDestination, setRouteDestination] = useState<string | undefined>(undefined);
+	const [creatingRoute, setCreatingRoute] = useState<{ destinationId?: string | null; fromLink?: boolean } | null>(null);
+	const [creatingDestination, setCreatingDestination] = useState(false);
+	const [sendingTest, setSendingTest] = useState(false);
 	const [dismissedAt, setDismissedAt] = useState<number | null>(null);
+	const [setupPutAway, setSetupPutAway] = useState(false);
 
-	// Destinations links here with ?new=route&destination=<id> to create a route for that destination.
-	useEffect(() => {
-		const query = new URLSearchParams(window.location.search);
-		if (query.get("new") !== "route") return;
-		/* eslint-disable react-hooks/set-state-in-effect -- the query is only known in the browser */
-		setRouteDestination(query.get("destination") ?? undefined);
-		setCreatingRoute(true);
-		/* eslint-enable react-hooks/set-state-in-effect */
-		window.history.replaceState(null, "", window.location.pathname);
-	}, []);
+	// The setup checklist stays until an event was delivered: any delivered event of this project counts, not only the last 24 hours.
+	const hasDeliverable = (destinationsResource.data ?? []).some(canDeliver);
+	const watchDelivery = routes.length > 0 && hasDeliverable && !setupPutAway;
+
+	const deliveredResource = useApiResource<{ items: unknown[] }>(watchDelivery ? "/projects/" + projectId + "/events?limit=1&state=delivered" : null);
+	const receivedResource = useApiResource<{ items: unknown[] }>(watchDelivery ? "/projects/" + projectId + "/events?limit=1" : null);
+
+	const deliveredOnce = Boolean(deliveredResource.data?.items.length);
+	const receivedOnce = Boolean(receivedResource.data?.items.length);
+	const { refresh: refreshDelivered } = deliveredResource;
+	// Only a project that was waiting for its first event during this visit shows the finished checklist; older projects skip it.
+	const [sawWaiting, setSawWaiting] = useState(false);
+
+	if (!sawWaiting && deliveredResource.data && !deliveredOnce) setSawWaiting(true);
+	const { refresh: refreshReceived } = receivedResource;
 
 	const loadTraffic = useCallback(async (nextRoutes: Route[]) => {
 		setTrafficFailed(false);
@@ -171,6 +183,17 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 		void loadIngressUrls(routesResource.data);
 	}, [routesResource.data, canConfigureRoutes, loadIngressUrls]);
 
+	// While the checklist waits for the first event, look again every few seconds so the last step ticks off on its own.
+	useEffect(() => {
+		if (!watchDelivery || deliveredOnce) return;
+		const timer = window.setInterval(() => {
+			void refreshDelivered();
+			void refreshReceived();
+		}, 5000);
+
+		return () => window.clearInterval(timer);
+	}, [watchDelivery, deliveredOnce, refreshDelivered, refreshReceived]);
+
 	function retry() {
 		void projectResource.refresh();
 		void routesResource.refresh();
@@ -181,7 +204,22 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 		const stored = Number(window.localStorage.getItem("payloadbay:project-alert-dismissed:" + projectId));
 		// eslint-disable-next-line react-hooks/set-state-in-effect -- a dismissal is stored in the browser for 24 hours
 		if (stored && Date.now() - stored < dismissMs) setDismissedAt(stored);
+		setSetupPutAway(window.localStorage.getItem(setupDoneKey(projectId)) === "1");
 	}, [projectId]);
+
+	// Links open the New route dialog directly: ?new=route[&destination=<id>], for example from a destination's card.
+	const [handledQuery, setHandledQuery] = useState(false);
+
+	if (!handledQuery && project && destinationsResource.data && typeof window !== "undefined") {
+		setHandledQuery(true);
+		const query = new URLSearchParams(window.location.search);
+		if (query.get("new") === "route" && project.permissions.includes("endpoints.configure")) setCreatingRoute({ destinationId: query.get("destination"), fromLink: Boolean(query.get("destination")) });
+		if (query.get("new") === "destination" && project.permissions.includes("destinations.configure")) setCreatingDestination(true);
+	}
+
+	useEffect(() => {
+		if (handledQuery && window.location.search) window.history.replaceState(null, "", window.location.pathname);
+	}, [handledQuery]);
 
 	if (loading)
 		return (
@@ -203,14 +241,15 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 				/>
 			</Page>
 		);
-	if (failureStatus === 404) return <NotFoundState title='Project not found' backHref='/' backLabel='Back to overview' />;
+	if (failureStatus === 404 || failureStatus === 400) return <NotFoundState title='Project not found' backHref='/projects' backLabel='Go to projects' />;
 	if (!project) return <ErrorState size='page' title='Project unavailable' description={failure?.message} onRetry={retry} />;
 
 	const canEditRoutes = project.permissions.includes("endpoints.configure");
 	const canEditDestinations = project.permissions.includes("destinations.configure");
 	const targetCount = destinations.reduce((sum, destination) => sum + destination.targets.length, 0);
-	const hasDestination = destinations.length > 0;
-	const setup = routes.length === 0 || !hasDestination;
+	const emptyDestination = destinations.find((destination) => !canDeliver(destination));
+	const setupComplete = sawWaiting && routes.length > 0 && hasDeliverable && deliveredOnce;
+	const setup = !setupPutAway && (routes.length === 0 || !hasDeliverable || (deliveredResource.data !== undefined && !deliveredOnce) || setupComplete);
 	const totals = traffic?.project.totals ?? emptyTotals;
 	const destinationsHref = "/projects/" + projectId + "/targets";
 
@@ -220,19 +259,84 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 		setDismissedAt(now);
 	}
 
+	function putSetupAway() {
+		window.localStorage.setItem(setupDoneKey(projectId), "1");
+		setSetupPutAway(true);
+	}
+
 	const firstRoute = routes[0];
 	const firstIngressUrl = firstRoute ? ingressUrls.get(firstRoute.id) : undefined;
 
 	async function copyCurl(url: string) {
 		try {
-			await navigator.clipboard.writeText(`curl -X POST '${url}' -H 'content-type: application/json' -d '{"test":true}'`);
-			notify.done("cURL command copied");
+			await navigator.clipboard.writeText(testCurl(url));
+			notify.done("curl command copied", { description: "Run it in a terminal to send a test event." });
 		} catch {
 			notify.failed("Couldn't copy the command", { description: "Open the route and copy its receiving URL instead." });
 		}
 	}
 
-	const description = setup ? undefined : [pluralize(routes.length, "route"), pluralize(destinations.length, "destination"), pluralize(targetCount, "target")].join(" · ");
+	async function sendTest(url: string) {
+		setSendingTest(true);
+		try {
+			const result = await sendTestRequest(url);
+			if (!result.ok) notify.failed(`The receiving URL answered HTTP ${result.status}`, { description: "Open the route to see why.", retry: () => void sendTest(url) });
+			void refreshReceived();
+			void refreshDelivered();
+		} catch (cause) {
+			notify.failed("Couldn't send the test event", { description: cause instanceof Error ? cause.message : undefined, retry: () => void sendTest(url) });
+		} finally {
+			setSendingTest(false);
+		}
+	}
+
+	const description = setup && routes.length === 0 ? undefined : [pluralize(routes.length, "route"), pluralize(destinations.length, "destination"), pluralize(targetCount, "target")].join(" · ");
+
+	const destinationStep: SetupStep = emptyDestination
+		? {
+				title: `Add a target to ${emptyDestination.name}`,
+				description: emptyDestination.targets.length ? "Its targets are all turned off, so events would wait." : "It has no target yet, so events would wait.",
+				done: hasDeliverable,
+				lockedReason: canEditDestinations ? undefined : "Ask a project admin to add a target.",
+				actions: [{ label: "Add target", href: destinationsHref + "?addTarget=" + emptyDestination.id + "&from=project", icon: <IconPlus size={16} aria-hidden='true' /> }],
+			}
+		: {
+				title: "Add a destination",
+				description: "Your app's webhook URL, where Payload Bay delivers events.",
+				done: hasDeliverable,
+				lockedReason: canEditDestinations ? undefined : "Ask a project admin to add a destination.",
+				actions: [
+					{ label: "Add HTTP endpoint", onPress: () => setCreatingDestination(true), icon: <IconWorld size={16} aria-hidden='true' /> },
+					{ label: "Connect a Crane", href: destinationsHref + "/cranes/new", icon: <IconPlugConnected size={16} aria-hidden='true' /> },
+				],
+			};
+
+	const testActions = firstIngressUrl
+		? [
+				{ label: sendingTest ? "Sending…" : "Send test event", icon: <IconSend size={16} aria-hidden='true' />, onPress: () => void sendTest(firstIngressUrl) },
+				{ label: "Copy curl", icon: <IconTerminal2 size={16} aria-hidden='true' />, onPress: () => void copyCurl(firstIngressUrl) },
+			]
+		: firstRoute
+			? [{ label: "Open " + firstRoute.name, href: "/projects/" + projectId + "/routes/" + firstRoute.id }]
+			: [{ label: "Send test event" }];
+
+	const steps: SetupStep[] = [
+		destinationStep,
+		{
+			title: "Create a route",
+			description: "Gives you a receiving URL for your webhook provider.",
+			done: routes.length > 0,
+			lockedReason: !hasDeliverable ? "Add a destination first, so the route has somewhere to send events." : canEditRoutes ? undefined : "Ask a project admin to create a route.",
+			actions: [{ label: "Create route", icon: <IconPlus size={16} aria-hidden='true' />, onPress: () => setCreatingRoute({}) }],
+		},
+		{
+			title: "Send a test event",
+			description: receivedOnce ? "Received. Waiting for it to be delivered…" : firstRoute ? `Waiting for the first request to ${firstRoute.name}…` : "See it arrive in your app.",
+			done: deliveredOnce,
+			lockedReason: routes.length === 0 ? "Create a route first." : undefined,
+			actions: deliveredOnce ? [] : testActions,
+		},
+	];
 
 	return (
 		<Page
@@ -242,8 +346,8 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 			actions={
 				<>
 					<RefreshHint isRefreshing={refreshing} />
-					{canEditRoutes && !setup && hasDestination && (
-						<Button variant='secondary' onPress={() => setCreatingRoute(true)}>
+					{canEditRoutes && (
+						<Button variant='primary' onPress={() => setCreatingRoute({})}>
 							<IconPlus size={18} aria-hidden='true' />
 							New route
 						</Button>
@@ -260,29 +364,15 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 				<BentoGrid>
 					<BentoGrid.Item span={12}>
 						<SetupChecklist
-							steps={[
-								{
-									title: "Add a destination",
-									done: hasDestination,
-									lockedReason: canEditDestinations ? undefined : "Ask a project admin to add a destination.",
-									actions: [
-										{ label: "Add HTTP endpoint", href: destinationsHref + "?new=destination&kind=http", icon: <IconWorld size={16} aria-hidden='true' /> },
-										{ label: "Connect a Crane", href: destinationsHref + "/cranes/new", icon: <IconPlugConnected size={16} aria-hidden='true' /> },
-									],
-								},
-								{
-									title: "Create a route",
-									done: routes.length > 0,
-									lockedReason: !hasDestination ? "Add a destination first, so the route has somewhere to send events." : canEditRoutes ? undefined : "Ask a project admin to create a route.",
-									actions: [{ label: "New route", onPress: () => setCreatingRoute(true) }],
-								},
-								{
-									title: "Send a test event",
-									done: totals.ingress > 0,
-									lockedReason: routes.length === 0 ? "Create a route first." : undefined,
-									actions: firstIngressUrl ? [{ label: "Copy curl", icon: <IconTerminal2 size={16} aria-hidden='true' />, onPress: () => void copyCurl(firstIngressUrl) }] : firstRoute ? [{ label: "Open " + firstRoute.name, href: "/projects/" + projectId + "/routes/" + firstRoute.id }] : [{ label: "Copy curl" }],
-								},
-							]}
+							steps={steps}
+							onDismiss={routes.length > 0 && hasDeliverable ? putSetupAway : undefined}
+							headerAction={
+								setupComplete && firstRoute ? (
+									<Link href={"/projects/" + projectId + "/routes/" + firstRoute.id + "?section=events"} className='button button--sm button--secondary'>
+										View event
+									</Link>
+								) : undefined
+							}
 						/>
 					</BentoGrid.Item>
 				</BentoGrid>
@@ -291,7 +381,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 			)}
 
 			{routes.length > 0 && (
-				<PageSection title='Routes'>
+				<PageSection title='Routes' id='routes'>
 					<ResourceTable
 						label='Routes'
 						rows={routes}
@@ -331,12 +421,30 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 				<NewRouteDialog
 					projectId={projectId}
 					destinations={destinations}
-					initialDestinationId={routeDestination}
-					initialName={destinations.find((destination) => destination.id === routeDestination)?.name}
-					onClose={() => setCreatingRoute(false)}
+					initialDestinationId={creatingRoute.destinationId}
+					initialName={creatingRoute.fromLink ? destinations.find((destination) => destination.id === creatingRoute.destinationId)?.name : undefined}
+					onClose={() => setCreatingRoute(null)}
+					onDestinationCreated={() => void destinationsResource.refresh()}
 					onCreated={(routeId) => {
-						setCreatingRoute(false);
+						setCreatingRoute(null);
 						router.push("/projects/" + projectId + "/routes/" + routeId);
+					}}
+				/>
+			)}
+
+			{creatingDestination && (
+				<NewDestinationDialog
+					projectId={projectId}
+					onClose={() => setCreatingDestination(false)}
+					onCrane={() => router.push(destinationsHref + "/cranes/new")}
+					onCreated={(created) => {
+						setCreatingDestination(false);
+						destinationsResource.mutate((current = []) => [...current, created]);
+						void destinationsResource.refresh();
+						const first = created.targets[0];
+						if (first) void api("/targets/" + first.id + "/check", { method: "POST" }).catch(() => undefined);
+						// The next step is the route: open it right away, pointed at the new destination.
+						if (canEditRoutes) setCreatingRoute({ destinationId: created.id });
 					}}
 				/>
 			)}
@@ -427,7 +535,7 @@ function ProjectAlert({ projectId, totals, routes, destinations, onDismiss }: Pr
 	if (empty) {
 		const route = routes.find((item) => item.forward_group_id === empty.id);
 
-		return <ProblemAlert status='warning' title={`${route?.name ?? "A route"} can't deliver: ${empty.name} has no ${empty.targets.length ? "active " : ""}targets`} cause={`New events wait up to ${formatDuration(empty.maxWaitSeconds)} for a target.`} action={{ label: empty.targets.length ? "Open destinations" : "Add target", href: destinationsHref }} onDismiss={onDismiss} />;
+		return <ProblemAlert status='warning' title={`${route?.name ?? "A route"} can't deliver: ${empty.name} has no ${empty.targets.length ? "active " : ""}targets`} cause={`New events wait up to ${formatDuration(empty.maxWaitSeconds)} for a target.`} action={empty.targets.length ? { label: "Open destination", href: destinationHref(projectId, empty.id) } : { label: "Add target", href: destinationsHref + "?addTarget=" + empty.id }} onDismiss={onDismiss} />;
 	}
 
 	if (first) {
@@ -441,7 +549,7 @@ function ProjectAlert({ projectId, totals, routes, destinations, onDismiss }: Pr
 				status={receiving || destination.mode === "broadcast" ? (failing ? "danger" : "warning") : "danger"}
 				title={`Priority ${index} target is ${stateLabel(target)}`}
 				cause={[`${target.name} is ${stateLabel(target)}.`, consequence, cost].filter(Boolean).join(" ")}
-				action={target.kind === "crane" ? { label: "Reconnect Crane", href: destinationsHref + "?crane=" + target.id } : { label: "Open destinations", href: destinationsHref }}
+				action={target.kind === "crane" ? { label: "Reconnect Crane", href: destinationsHref + "?crane=" + target.id } : { label: "Open destination", href: destinationHref(projectId, destination.id) }}
 				secondary={failing ? { label: "View failed events", href: eventsHref } : undefined}
 				onDismiss={onDismiss}
 			/>
@@ -463,7 +571,13 @@ function stateLabel(target: Target) {
 function ForwardsTo({ route, destinations, compact = false }: { route: Route; destinations: Destination[]; compact?: boolean }) {
 	const destination = destinations.find((item) => item.id === route.forward_group_id);
 
-	if (!route.forward_group_id) return <span className='text-warning truncate text-sm'>No destination</span>;
+	if (!route.forward_group_id)
+		return (
+			<Chip size='sm' variant='soft' color='danger' className='shrink-0'>
+				<span aria-hidden='true' className='size-1.5 rounded-full bg-current' />
+				<Chip.Label>No destination</Chip.Label>
+			</Chip>
+		);
 	if (!destination) return <span className='truncate text-sm'>{route.forward_group_name}</span>;
 
 	const healthy = healthyCount(destination);
@@ -473,12 +587,8 @@ function ForwardsTo({ route, destinations, compact = false }: { route: Route; de
 		<span className='flex min-w-0 items-center gap-2 text-sm'>
 			{compact && <span aria-hidden='true'>→</span>}
 			<span className={cn("min-w-0 truncate", !compact && "font-medium")}>{destination.name}</span>
-			<span aria-hidden='true' className='flex shrink-0 items-center gap-0.5'>
-				{destination.targets.map((target) => (
-					<span key={target.id} className={cn("size-2 rounded-full", isHealthy(target) ? "bg-success" : hasProblem(target) ? "bg-danger" : "bg-default")} />
-				))}
-			</span>
-			<span className='text-muted shrink-0 text-xs'>
+			<TargetDots destination={destination} />
+			<span className={cn("shrink-0 text-xs", total ? "text-muted" : "text-warning")}>
 				{total ? `${healthy} of ${total} healthy` : destination.targets.length ? "All targets off" : "No targets"}
 				{!compact && ` · ${strategyLabels[destination.mode].chip}`}
 			</span>

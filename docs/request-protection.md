@@ -95,7 +95,7 @@ A route delivers only through its target group: the processing script returns
 different body, and the group's delivery retries and fails over without running the
 script again. Notification modules use a separate restricted HTTP transport.
 
-**Time to live.** A route can set a time to live (`PATCH /api/v1/endpoints/{endpointId}` with `deliveryTtlSeconds`, or Delivery options on the route overview). It counts from when Payload Bay received the event. An event that has not been delivered when it passes is never delivered, also not on a retry or when a Crane reconnects: it fails with reason `expired`. A delivery already in flight finishes.
+**Time to live.** A route can set a time to live (`PATCH /api/v1/endpoints/{endpointId}` with `deliveryTtlSeconds`, or Delivery settings on the route overview). It counts from when Payload Bay received the event. An event that has not been delivered when it passes is never delivered, also not on a retry or when a Crane reconnects: it fails with reason `expired`. A delivery already in flight finishes.
 
 Instance shared-code pages are unavailable. Customer helpers and middleware
 remain within their organization boundary. An instance role alone grants no

@@ -154,7 +154,7 @@ function projectGroups(project: ProjectSummary): NavigationGroup[] {
 		{
 			id: "primary",
 			label: "",
-			items: [link("project-overview", "Overview", base, IconLayoutDashboard), link("project-targets", "Destinations", base + "/targets", IconArrowsExchange, has(can, "metadata.read"), { prefix: true }), link("project-events", "Events", base + "/events", IconActivity, has(can, "metadata.read"))],
+			items: [link("project-overview", "Overview", base, IconLayoutDashboard), link("project-routes", "Routes", base + "#routes", IconRoute, has(can, "metadata.read")), link("project-targets", "Destinations", base + "/targets", IconArrowsExchange, has(can, "metadata.read"), { prefix: true }), link("project-events", "Events", base + "/events", IconActivity, has(can, "metadata.read"))],
 		},
 		{
 			id: "configure",
@@ -369,7 +369,7 @@ function buildSearchLinks(data: DashboardData, organization: OrganizationSummary
 			label: item.name,
 			icon: scopeIcons.workspace,
 			kind: "place",
-			context: "Workspace · " + (organizationName.get(item.organization_id) ?? "Organization"),
+			context: organizationName.has(item.organization_id) ? "Workspace · " + organizationName.get(item.organization_id) : "Workspace",
 			scopeIds: [item.id, item.organization_id],
 		});
 		pages(workspaceGroups(item), item.name, [item.id, item.organization_id], ["workspace"]);
@@ -382,7 +382,8 @@ function buildSearchLinks(data: DashboardData, organization: OrganizationSummary
 			label: item.name,
 			icon: scopeIcons.project,
 			kind: "place",
-			context: "Project · " + (workspaceName.get(item.workspace_id) ?? "Workspace"),
+			// A project-only member may not know the workspace name; a generic word would read like data.
+			context: workspaceName.has(item.workspace_id) ? "Project · " + workspaceName.get(item.workspace_id) : "Project",
 			scopeIds: [item.id, item.workspace_id, item.organization_id],
 		});
 		for (const page of projectGroups(item).flatMap((group) => group.items)) {

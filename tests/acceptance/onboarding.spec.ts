@@ -67,20 +67,16 @@ test("FT06b a verified new customer creates an organization through the mobile s
 		await newProject.getByRole("button", { name: "Create project", exact: true }).click();
 		await expect(page).toHaveURL(/\/projects\/[0-9a-f-]+$/);
 		await expect(page.getByRole("heading", { name: "First project", exact: true })).toBeVisible();
-		// The setup checklist asks for a destination before the first route.
-		await expect(page.getByRole("button", { name: "New route", exact: true })).toBeDisabled();
-		await page.getByRole("link", { name: "Add HTTP endpoint", exact: true }).click();
+		// The setup checklist starts with the destination: the app's URL in one dialog, then the New route dialog follows with it chosen.
+		await expect(page.getByText("Get your first event through", { exact: true })).toBeVisible();
+		await page.getByRole("button", { name: "Add HTTP endpoint", exact: true }).click();
 		const newDestination = page.getByRole("dialog", { name: "New destination", exact: true });
-		await newDestination.getByLabel("Name", { exact: true }).fill("Customer app");
+		await newDestination.getByLabel("Your app's webhook URL", { exact: true }).fill("https://app.example.test/webhooks");
+		await newDestination.getByLabel("Name (optional)", { exact: true }).fill("Customer app");
 		await newDestination.getByRole("button", { name: "Create destination", exact: true }).click();
-		const addTarget = page.getByRole("dialog", { name: "Add target", exact: true });
-		await addTarget.getByLabel("Name", { exact: true }).fill("Production");
-		await addTarget.getByLabel("Delivery URL", { exact: true }).fill("https://app.example.test/webhooks");
-		await addTarget.getByRole("button", { name: "Add target", exact: true }).click();
-		await expect(addTarget).toHaveCount(0);
-		await page.getByRole("link", { name: "First project", exact: true }).first().click();
-		await page.getByRole("button", { name: "New route", exact: true }).click();
+		await expect(newDestination).toHaveCount(0);
 		const newRoute = page.getByRole("dialog", { name: "New route", exact: true });
+		await expect(newRoute).toContainText("Customer app");
 		await newRoute.getByLabel("Name", { exact: true }).fill("First webhook");
 		await newRoute.getByRole("button", { name: "Create route", exact: true }).click();
 		await expect(page).toHaveURL(/\/projects\/[0-9a-f-]+\/routes\/[0-9a-f-]+$/);

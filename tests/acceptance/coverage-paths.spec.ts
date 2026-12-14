@@ -367,7 +367,7 @@ test("a route sets and clears its time to live and retries a failed save", async
 	const ttlRow = page.getByRole("button", { name: "Change time to live", exact: true }).locator("..");
 	await expect(ttlRow).toContainText("Events never expire");
 	await page.getByRole("button", { name: "Change time to live", exact: true }).click();
-	const dialog = page.getByRole("dialog", { name: "Delivery options", exact: true });
+	const dialog = page.getByRole("dialog", { name: "Delivery settings", exact: true });
 	await dialog.getByText("Expire undelivered events", { exact: true }).click();
 	await page.keyboard.press("Escape");
 	await expect(dialog).toHaveCount(0);
@@ -377,7 +377,7 @@ test("a route sets and clears its time to live and retries a failed save", async
 	await dialog.getByRole("textbox", { name: "Time to live", exact: true }).fill("2");
 	await failOnce(page, "**/api/v1/endpoints/" + demo.route.id, "PATCH");
 	await dialog.getByRole("button", { name: "Save", exact: true }).click();
-	await expect(page.getByText("Couldn't save delivery options", { exact: true })).toBeVisible();
+	await expect(page.getByText("Couldn't save the delivery settings", { exact: true })).toBeVisible();
 	await dialog.getByRole("button", { name: "Save", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 	await expect(ttlRow).toContainText(/Events expire after 2 h/);
@@ -669,16 +669,16 @@ test("targets reorder with retry, leave rotation with undo and open a connection
 	await closeToasts(page);
 	await act("Primary app", /^Move up/);
 	await closeToasts(page);
-	await act("Backup app", /^Take out of rotation/);
-	await expect(page.getByText("Backup app is out of rotation")).toBeVisible();
+	await act("Backup app", /^Turn off/);
+	await expect(page.getByText("Backup app turned off")).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
-	await expect(page.getByText("Backup app is back in rotation")).toBeVisible();
+	await expect(page.getByText("Backup app turned on")).toBeVisible();
 	await closeToasts(page);
-	await act("Backup app", /^Take out of rotation/);
-	await expect(page.getByText("Backup app is out of rotation")).toBeVisible();
+	await act("Backup app", /^Turn off/);
+	await expect(page.getByText("Backup app turned off")).toBeVisible();
 	await closeToasts(page);
-	await act("Backup app", /^Put back in rotation/);
-	await expect(page.getByText("Backup app is back in rotation")).toBeVisible();
+	await act("Backup app", /^Turn on/);
+	await expect(page.getByText("Backup app turned on")).toBeVisible();
 	await closeToasts(page);
 	await act("Office laptop", /^Connect to a Crane/);
 	await page.getByRole("dialog", { name: "Connect Office laptop" }).getByRole("button", { name: "Cancel", exact: true }).click();
@@ -960,7 +960,7 @@ test("a project recovers from a failed 24 hour summary and opens the new route d
 	await newRoute.getByRole("textbox", { name: "Name", exact: true }).fill("Payments");
 	await expect(newRoute.getByText("payments", { exact: true })).toBeVisible();
 	await newRoute.getByRole("button", { name: "Edit", exact: true }).click();
-	await expect(newRoute.getByRole("textbox", { name: "URL name", exact: true })).toHaveValue("payments");
+	await expect(newRoute.getByRole("textbox", { name: "Route key", exact: true })).toHaveValue("payments");
 	await newRoute.getByRole("button", { name: "Cancel", exact: true }).click();
 });
 

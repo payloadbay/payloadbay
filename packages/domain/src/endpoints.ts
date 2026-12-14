@@ -19,7 +19,15 @@ export async function endpointFor(pool: Pool | PoolClient, actor: Actor, id: str
 export async function listEndpoints(pool: Pool, actor: Actor, projectId: string) {
 	await requirePermission(pool, actor, { type: "project", id: projectId }, "metadata.read");
 
-	return (await pool.query("SELECT e.id,e.name,e.slug,e.active_publication_id,e.paused,e.priority,e.config_version,e.forward_group_id,e.delivery_ttl_seconds,g.name AS forward_group_name FROM payloadbay.endpoint e LEFT JOIN payloadbay.target_group g ON g.id=e.forward_group_id WHERE e.project_id=$1 ORDER BY e.name,e.id LIMIT 200", [projectId])).rows;
+	// `script_sets_target`: the current version's scripts can pick the target themselves, which skips the destination's routing rules.
+	return (
+		await pool.query(
+			`SELECT e.id,e.name,e.slug,e.active_publication_id,e.paused,e.priority,e.config_version,e.forward_group_id,e.delivery_ttl_seconds,g.name AS forward_group_name,
+ EXISTS(SELECT 1 FROM payloadbay.publication p JOIN payloadbay.stage_revision r ON r.id IN (p.ingress_revision_id,p.processing_revision_id) WHERE p.id=e.active_publication_id AND r.body LIKE '%setTarget%') AS script_sets_target
+ FROM payloadbay.endpoint e LEFT JOIN payloadbay.target_group g ON g.id=e.forward_group_id WHERE e.project_id=$1 ORDER BY e.name,e.id LIMIT 200`,
+			[projectId],
+		)
+	).rows;
 }
 
 /**
@@ -47,9 +55,15 @@ type DeliveryInput = {
 	expectedVersion: number;
 };
 
-export async function createEndpoint(pool: Pool, actor: Actor, input: EndpointInput) {
+/**
+ * Create a route. The answer keeps its original snake case keys for existing clients and adds the camel case ones the rest
+ * of the API uses, the receiving URL when `publicUrl` is known, and `warnings: ["group_has_no_targets"]` when the
+ * destination has no enabled target yet, so its events would wait.
+ */
+export async function createEndpoint(pool: Pool, actor: Actor, input: EndpointInput, publicUrl?: string) {
 	const created = await createForwardEndpoint(pool, actor, input);
 	const row = (await pool.query("SELECT config_version FROM payloadbay.endpoint WHERE id=$1", [created.id])).rows[0];
+	const targets = (await pool.query("SELECT 1 FROM payloadbay.target WHERE group_id=$1 AND enabled LIMIT 1", [created.groupId])).rowCount;
 
 	return {
 		id: created.id,
@@ -57,9 +71,21 @@ export async function createEndpoint(pool: Pool, actor: Actor, input: EndpointIn
 		slug: created.slug,
 		config_version: row.config_version as number,
 		ingress_key: created.ingressKey,
+		version: row.config_version as number,
+		ingressKey: created.ingressKey,
+		...(publicUrl ? { ingressUrl: new URL("/ingress/" + created.ingressKey, publicUrl).href } : {}),
 		groupId: created.groupId,
 		publicationId: created.publicationId,
+		warnings: targets ? [] : ["group_has_no_targets"],
 	};
+}
+
+const historyQuery =
+	"SELECT 1 FROM payloadbay.publication p JOIN payloadbay.stage_revision i ON i.id=p.ingress_revision_id JOIN payloadbay.stage_revision r ON r.id=p.processing_revision_id WHERE p.endpoint_id=$1 AND (i.sdk_version<>'native' OR r.sdk_version<>'native' OR EXISTS(SELECT 1 FROM payloadbay.publication_archive a WHERE a.publication_id=p.id)) UNION ALL SELECT 1 FROM payloadbay.event WHERE endpoint_id=$1 UNION ALL SELECT 1 FROM payloadbay.notification_rule WHERE endpoint_id=$1 UNION ALL SELECT 1 FROM payloadbay.middleware_binding WHERE scope_type='endpoint' AND scope_id=$1 UNION ALL SELECT 1 FROM payloadbay.saved_script_test WHERE endpoint_id=$1 LIMIT 1";
+
+/** Whether a route has history or related settings that must be kept, so it can only be paused, not deleted. */
+export async function endpointHasHistory(db: Pool | PoolClient, id: string) {
+	return Boolean((await db.query(historyQuery, [id])).rowCount);
 }
 
 export async function getDraft(pool: Pool, actor: Actor, endpointId: string, stage: "ingress" | "processing") {
@@ -148,11 +174,7 @@ export async function deleteEndpoint(pool: Pool, actor: Actor, id: string, expec
 		if (!locked) throw new AppError("not_found", 404, "Ingress route unavailable");
 		if (locked.config_version !== expectedVersion) throw new AppError("version_conflict", 409, "Ingress route changed; reload before deleting");
 		// A route's own native publications (no script in either stage, as every new route starts with) are not history.
-		const used = await db.query(
-			"SELECT 1 FROM payloadbay.publication p JOIN payloadbay.stage_revision i ON i.id=p.ingress_revision_id JOIN payloadbay.stage_revision r ON r.id=p.processing_revision_id WHERE p.endpoint_id=$1 AND (i.sdk_version<>'native' OR r.sdk_version<>'native' OR EXISTS(SELECT 1 FROM payloadbay.publication_archive a WHERE a.publication_id=p.id)) UNION ALL SELECT 1 FROM payloadbay.event WHERE endpoint_id=$1 UNION ALL SELECT 1 FROM payloadbay.notification_rule WHERE endpoint_id=$1 UNION ALL SELECT 1 FROM payloadbay.middleware_binding WHERE scope_type='endpoint' AND scope_id=$1 UNION ALL SELECT 1 FROM payloadbay.saved_script_test WHERE endpoint_id=$1 LIMIT 1",
-			[id],
-		);
-		if (used.rowCount) throw new AppError("resource_in_use", 409, "This route has saved history or related settings. Pause delivery instead; its history must be preserved.");
+		if (await endpointHasHistory(db, id)) throw new AppError("resource_in_use", 409, "This route has saved history or related settings. Pause delivery instead; its history must be preserved.");
 		await db.query("DELETE FROM payloadbay.draft WHERE endpoint_id=$1", [id]);
 		await db.query("UPDATE payloadbay.endpoint SET active_publication_id=NULL WHERE id=$1", [id]);
 		await db.query("DELETE FROM payloadbay.publication WHERE endpoint_id=$1", [id]);

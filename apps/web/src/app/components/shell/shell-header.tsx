@@ -7,6 +7,7 @@ import { PreviewNotice } from "@components/preview-notice";
 import { NotificationInbox } from "@components/notification-inbox";
 import type { MeProfile } from "@types";
 import { ScopeBar, type ScopeBarProps } from "./shell-breadcrumbs";
+import { useIsMac } from "@components/ui/use-shortcuts";
 
 export type ShellHeaderProps = ScopeBarProps & {
 	me: MeProfile;
@@ -19,6 +20,8 @@ export type ShellHeaderProps = ScopeBarProps & {
 
 /** The top bar: navigation toggle, scope bar, search launcher (Ctrl K) and the notification bell. */
 export function ShellHeader({ me, preview, navigationExpanded, onToggleNavigation, onSearch, ...scopeBar }: ShellHeaderProps) {
+	const mac = useIsMac();
+
 	return (
 		<div className='bg-background w-full'>
 			{preview && <PreviewNotice />}
@@ -41,7 +44,8 @@ export function ShellHeader({ me, preview, navigationExpanded, onToggleNavigatio
 						<IconSearch size={16} aria-hidden='true' className='shrink-0' />
 						<span className='min-w-0 flex-1 truncate text-left max-xl:hidden'>Search or jump to…</span>
 						<Kbd className='shrink-0'>
-							<Kbd.Content>Ctrl K</Kbd.Content>
+							<Kbd.Abbr keyValue={mac ? "command" : "ctrl"} />
+							<Kbd.Content>K</Kbd.Content>
 						</Kbd>
 					</Button>
 					<Button isIconOnly variant='ghost' size='sm' aria-label='Search or jump to' aria-haspopup='dialog' className='text-muted md:hidden' onPress={onSearch}>

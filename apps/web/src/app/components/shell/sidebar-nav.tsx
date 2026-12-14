@@ -38,9 +38,11 @@ type ScopeCardProps = {
 	name: string;
 	collapsed: boolean;
 	drawer: boolean;
+	/** Only a card that opens the switcher shows the switcher chevron. */
+	switchable: boolean;
 };
 
-function ScopeCard({ kind, name, collapsed, drawer }: ScopeCardProps) {
+function ScopeCard({ kind, name, collapsed, drawer, switchable }: ScopeCardProps) {
 	return (
 		<>
 			<ScopeTile kind={kind} label={name} />
@@ -50,7 +52,7 @@ function ScopeCard({ kind, name, collapsed, drawer }: ScopeCardProps) {
 						<span className='text-muted text-[11px] leading-4 font-normal'>{scopeNames[kind]}</span>
 						<span className='truncate text-[13px] leading-5 font-semibold'>{name}</span>
 					</span>
-					{drawer ? <span className='bg-default text-muted shrink-0 rounded-full px-2 py-0.5 text-xs font-medium'>Switch</span> : <IconSelector size={16} aria-hidden='true' className='text-muted shrink-0' />}
+					{switchable && (drawer ? <span className='bg-default text-muted shrink-0 rounded-full px-2 py-0.5 text-xs font-medium'>Switch</span> : <IconSelector size={16} aria-hidden='true' className='text-muted shrink-0' />)}
 				</>
 			)}
 		</>
@@ -93,11 +95,11 @@ export function ShellNavigation({ model, data, collapsed, placement, recentProje
 			<div className='mb-2.5 shrink-0'>
 				{level && current ? (
 					<ScopeSwitcher level={level} data={data} model={model} recentProjectIds={recentProjectIds} label={"Switch " + scopeNames[current.kind].toLowerCase()} triggerClassName={cardClass}>
-						<ScopeCard kind={model.kind} name={model.scopeName} collapsed={collapsed} drawer={drawer} />
+						<ScopeCard kind={model.kind} name={model.scopeName} collapsed={collapsed} drawer={drawer} switchable />
 					</ScopeSwitcher>
 				) : (
 					<div className={cardClass}>
-						<ScopeCard kind={model.kind} name={model.scopeName} collapsed={collapsed} drawer={false} />
+						<ScopeCard kind={model.kind} name={model.scopeName} collapsed={collapsed} drawer={false} switchable={false} />
 					</div>
 				)}
 			</div>

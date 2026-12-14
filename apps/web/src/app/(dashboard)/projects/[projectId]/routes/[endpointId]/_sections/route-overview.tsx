@@ -1,16 +1,16 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
-import { Button, Card, Chip, FieldError, Form, Label, Modal, TextField } from "@heroui/react";
-import { IconChevronRight, IconPencil, IconPlayerPause, IconPlayerPlay, IconRocket, IconTerminal2, IconTrash } from "@tabler/icons-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Button, Card, Chip, Spinner } from "@heroui/react";
+import { IconChevronRight, IconPencil, IconPlayerPause, IconPlayerPlay, IconPlus, IconRocket, IconRoute, IconSend, IconTerminal2, IconTrash } from "@tabler/icons-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import type { TrafficSnapshot } from "@types";
 import { useLiveSubscription } from "@components/live-subscription";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
-import { DialogFooter } from "@components/ui/dialog-form";
-import { PlainInput } from "@components/ui/plain-input";
 import { CopyableValue } from "@components/ui/copyable-value";
+import { CodeBlock } from "@components/ui/content";
+import { destinationHref, type Destination } from "@components/destinations-shared";
 import { KPI } from "@components/ui/display";
 import { ErrorState } from "@components/ui/page-state";
 import { Page } from "@components/ui/page-header";
@@ -22,13 +22,14 @@ import { RowMenu } from "@components/ui/row-menu";
 import { StatusChip } from "@components/ui/status-chip";
 import { HistogramLegend, outcomeColors, TimeHistogram, type HistogramSeries } from "@components/ui/time-histogram";
 import { api } from "@lib/api-client";
+import { sendTestRequest, testCurl } from "@lib/curl";
 import { notify } from "@lib/feedback";
 import { formatPercent, formatNumber, pluralize } from "@lib/format";
 import { resolveStatus } from "@lib/status";
 import { cn } from "@lib/cn";
 import type { RouteWorkspace } from "./route-types";
-import { RouteDeliveryOptionsDialog, ttlSummary } from "./route-delivery-options";
-import { curlCommand } from "@components/events/event-model";
+import { deliveryLimit, RenameRouteDialog, RouteDeliveryOptionsDialog, ttlSummary } from "./route-delivery-options";
+import { RoutingDialog, RoutingOverview } from "@dashboard/projects/[projectId]/targets/destination-dialogs";
 
 type TrafficRow = TrafficSnapshot["series"][number] & {
 	responded?: number;
@@ -41,23 +42,9 @@ type RouteTraffic = Omit<TrafficSnapshot, "series"> & { series: TrafficRow[] };
 
 type RecentExecution = TrafficSnapshot["recent"][number];
 
-type GroupTarget = {
-	id: string;
-	name: string;
-	kind: "http" | "crane";
-	position: number;
-	enabled: boolean;
-	deliveryUrl: string | null;
-	crane?: { state: string; lastSeenAt: string | null };
-	health: { healthy: boolean; lastCheckedAt: string | null };
-};
+type GroupTarget = Destination["targets"][number];
 
-type TargetGroup = {
-	id: string;
-	name: string;
-	mode: "single" | "broadcast";
-	targets: GroupTarget[];
-};
+type TargetGroup = Destination;
 
 const incomingSeries: HistogramSeries[] = [
 	{ key: "accepted", label: "Accepted", color: outcomeColors.accepted },
@@ -101,8 +88,14 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 	const [trafficFailed, setTrafficFailed] = useState(false);
 	const [trafficRetry, setTrafficRetry] = useState(0);
 	const [group, setGroup] = useState<TargetGroup | null>(null);
+	const [groupVersion, setGroupVersion] = useState(0);
 	const [deleting, setDeleting] = useState(false);
 	const [renaming, setRenaming] = useState(false);
+
+	const changeRequested = useSearchParams().get("change") === "destination";
+
+	const [editing, setEditing] = useState<"destination" | "ttl" | null>(changeRequested && can("endpoints.configure") ? "destination" : null);
+	const [sendingTest, setSendingTest] = useState(false);
 
 	const activity = traffic?.id === endpointId ? traffic.data : null;
 
@@ -157,7 +150,7 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 		return () => {
 			active = false;
 		};
-	}, [projectId, route.forwardGroupId]);
+	}, [projectId, route.forwardGroupId, groupVersion]);
 
 	const currentPublication = history.find((publication) => publication.id === route.activePublicationId) ?? null;
 	const totals = activity?.totals ?? {};
@@ -166,19 +159,46 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 	const failed = totals.failed ?? 0;
 	const delivered = totals.delivered ?? 0;
 	// Based on events whose latest run is still failing or retrying, so the alert clears once they're delivered.
+	// Failed attempts alone don't count: a failover that worked has failed attempts but delivered events.
 	const failedEvents = totals.eventsFailed ?? 0;
 	const retryingEvents = totals.eventsRetrying ?? 0;
 	const heldEvents = totals.eventsHeld ?? 0;
 	const troubled = group?.targets.filter((target) => target.enabled).find(isTroubled);
+	const receiving = group?.mode === "single" ? group.targets.find((target) => target.enabled && !isTroubled(target) && targetState(target).status !== "unknown" && targetState(target).status !== "never_connected") : undefined;
+	const failedOver = failed > 0 && failedEvents === 0 && retryingEvents === 0;
+	const waiting = Boolean(activity && route.ingressUrl && ingress === 0 && (totals.executions ?? 0) === 0);
+
+	// The first delivery while the page is open is a moment worth saying, with the way to see it.
+	const deliveredBefore = useRef<number | null>(null);
+
+	useEffect(() => {
+		if (!activity) return;
+		if (deliveredBefore.current === 0 && delivered > 0) notify.done("First event delivered", { description: `${route.forwardGroupName ?? "Your app"} accepted it.`, action: { label: "View event", onPress: () => router.push("?section=events") } });
+		deliveredBefore.current = delivered;
+	}, [activity, delivered, route.forwardGroupName, router]);
+
 	const publishable = can("code.publish") && (changes?.count ?? 0) > 0;
 
 	async function copyCurl() {
 		if (!route.ingressUrl) return;
 		try {
-			await navigator.clipboard.writeText(curlCommand(route.ingressUrl));
-			notify.done("cURL command copied");
+			await navigator.clipboard.writeText(testCurl(route.ingressUrl));
+			notify.done("curl command copied", { description: "Run it in a terminal to send a test event." });
 		} catch {
 			notify.failed("Couldn't copy the command", { description: "Copy the receiving URL instead." });
+		}
+	}
+
+	async function sendTest() {
+		if (!route.ingressUrl) return;
+		setSendingTest(true);
+		try {
+			const result = await sendTestRequest(route.ingressUrl);
+			if (!result.ok) notify.failed(`The receiving URL answered HTTP ${result.status}`, { description: route.activePublicationId ? "Open Events to see why." : "Publish the route first.", retry: () => void sendTest() });
+		} catch (cause) {
+			notify.failed("Couldn't send the test event", { description: cause instanceof Error ? cause.message : undefined, retry: () => void sendTest() });
+		} finally {
+			setSendingTest(false);
 		}
 	}
 
@@ -215,7 +235,7 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 					{route.forwardGroupId && (
 						<>
 							{" · delivers to "}
-							<Link href={"/projects/" + projectId + "/targets"} className='text-foreground underline-offset-2 hover:underline'>
+							<Link href={destinationHref(projectId, route.forwardGroupId)} className='text-foreground underline-offset-2 hover:underline'>
 								{route.forwardGroupName ?? "its destination"}
 							</Link>
 						</>
@@ -226,7 +246,12 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 				<>
 					{publicationChip}
 					<span role='group' aria-label='Delivery state' className='flex min-w-0 items-center gap-2'>
-						{route.paused ? (
+						{!route.forwardGroupId ? (
+							<Chip size='sm' variant='soft' color='danger'>
+								<span aria-hidden='true' className='size-1.5 rounded-full bg-current' />
+								<Chip.Label>Not delivering</Chip.Label>
+							</Chip>
+						) : route.paused ? (
 							<>
 								<StatusChip domain='publication' status='paused' dot />
 								<span className='text-muted text-sm'>Delivery paused · requests are still received</span>
@@ -269,11 +294,30 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 									onAction: () => setRenaming(true),
 								},
 								{
+									id: "delivery",
+									label: "Delivery settings…",
+									description: "Destination and time to live",
+									icon: <IconRoute />,
+									onAction: () => setEditing("destination"),
+								},
+								...(can("endpoints.pause")
+									? [
+											{
+												id: "pause",
+												label: route.paused ? "Resume delivery" : "Pause delivery",
+												icon: route.paused ? <IconPlayerPlay /> : <IconPlayerPause />,
+												onAction: onToggleDelivery,
+											},
+										]
+									: []),
+								{
 									id: "delete",
 									label: "Delete route…",
 									icon: <IconTrash />,
 									danger: true,
 									onAction: () => setDeleting(true),
+									isDisabled: route.deletable === false,
+									description: route.deletable === false ? "It has events or history. Pause it instead." : undefined,
 								},
 							]}
 						/>
@@ -281,6 +325,8 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 				</>
 			}
 		>
+			{!route.forwardGroupId && <ProblemAlert title={`${route.name} has no destination`} cause='Every event it receives fails.' action={can("endpoints.configure") ? { label: "Choose destination", onPress: () => setEditing("destination") } : undefined} />}
+
 			{route.ingressUrl && (
 				<Card className='min-w-0'>
 					<Card.Content className='flex min-w-0 flex-col gap-2'>
@@ -293,7 +339,7 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 							</div>
 							<Button size='sm' variant='secondary' className='shrink-0 self-start sm:self-auto' onPress={() => void copyCurl()}>
 								<IconTerminal2 size={16} aria-hidden='true' />
-								Copy as cURL
+								Copy as curl
 							</Button>
 						</div>
 					</Card.Content>
@@ -308,8 +354,12 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 					title={failedEvents ? "Deliveries from this route failed" : "Deliveries from this route are retrying"}
 					cause={`${[failedEvents ? `${pluralize(failedEvents, "event")} failed` : "", retryingEvents ? `${pluralize(retryingEvents, "event")} retrying` : ""].filter(Boolean).join(", ")} in the last 24 hours.${troubled ? ` ${troubled.name} is ${resolveStatus(targetState(troubled).domain, targetState(troubled).status).label.toLowerCase()}.` : ""}${retryingEvents ? " Retrying events deliver on their own once the target works." : ""}`}
 					action={{ label: "Review events", href: "?section=events&tab=attention" }}
-					secondary={route.forwardGroupId ? { label: "Open destination", href: "/projects/" + projectId + "/targets" + (troubled ? `?target=${troubled.id}` : "") } : undefined}
+					secondary={route.forwardGroupId ? { label: "Open destination", href: troubled ? "/projects/" + projectId + "/targets?target=" + troubled.id : destinationHref(projectId, route.forwardGroupId) } : undefined}
 				/>
+			)}
+
+			{!route.paused && failedOver && troubled && receiving && (
+				<ProblemAlert status='warning' title={`${troubled.name} is ${resolveStatus(targetState(troubled).domain, targetState(troubled).status).label.toLowerCase()}, ${receiving.name} is receiving events`} cause={`Every event was delivered. ${pluralize(failed, "attempt")} to ${troubled.name} failed over in the last 24 hours.`} action={route.forwardGroupId ? { label: "Open destination", href: destinationHref(projectId, route.forwardGroupId) } : undefined} />
 			)}
 
 			{trafficFailed && !activity ? (
@@ -318,104 +368,166 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 				</Card>
 			) : (
 				<>
-					<div className='grid grid-cols-2 items-stretch gap-3 sm:gap-4 lg:grid-cols-5'>
-						<KPI title='Incoming requests' value={shown(ingress)} description={totals.errored ? `${pluralize(totals.errored, "ingress error")}` : "No ingress errors"} chart={<KPI.Chart data={sparkline("ingress")} height={40} label='Incoming requests per hour' />} />
-						<KPI title='Accepted' value={shown(totals.accepted ?? 0)} badge={ratioChip(totals.accepted ?? 0, "success")} description='Of incoming requests' chart={<KPI.Chart data={sparkline("accepted")} height={40} label='Accepted requests per hour' />} />
-						<KPI title='Rejected' value={shown(totals.rejected ?? 0)} badge={ratioChip(totals.rejected ?? 0, (totals.rejected ?? 0) > 0 ? "warning" : "default")} description='Of incoming requests' chart={<KPI.Chart data={sparkline("rejected")} height={40} color='var(--warning)' label='Rejected requests per hour' />} />
-						<KPI title='Executions' value={shown(totals.executions ?? 0)} description='Includes replays' chart={<KPI.Chart data={sparkline("executions")} height={40} label='Executions per hour' />} />
-						<div className='col-span-2 flex min-w-0 flex-col *:flex-1 lg:col-span-1'>
-							<KPI
-								title='Outgoing attempts'
-								value={shown(deliveries)}
-								badge={
-									deliveries > 0 ? (
-										<Chip size='sm' variant='soft' color={failed > 0 ? "danger" : "success"}>
-											{failed > 0 ? `${formatPercent(failed / deliveries)} failed` : "All delivered"}
-										</Chip>
-									) : undefined
-								}
-								segments={[
-									{ value: delivered, color: "success", label: "Delivered" },
-									{ value: failed, color: "danger", label: "Failed" },
-								]}
-								segmentsLabel={`${formatNumber(delivered)} of ${formatNumber(deliveries)} delivered`}
-								description={`${formatNumber(delivered)} delivered · ${formatNumber(failed)} failed`}
-								chart={<KPI.Chart data={sparkline("deliveries")} height={40} label='Outgoing attempts per hour' />}
-							/>
+					{waiting ? (
+						<div className='grid min-w-0 items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_336px]'>
+							<FirstRequestCard url={route.ingressUrl!} published={Boolean(route.activePublicationId)} sending={sendingTest} onSend={() => void sendTest()} />
+							<DeliveryCard workspace={workspace} group={group} onEdit={setEditing} onGroupChanged={() => setGroupVersion((value) => value + 1)} />
 						</div>
-					</div>
-
-					<div className='grid min-w-0 items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_336px]'>
-						<TrafficCard activity={activity} />
-						<DeliveryCard workspace={workspace} group={group} />
-					</div>
-
-					<div className='grid min-w-0 items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_336px]'>
-						<Card className='min-w-0'>
-							<Card.Header className='flex flex-row items-start justify-between gap-3'>
-								<div className='min-w-0'>
-									<Card.Title>Recent events</Card.Title>
-									<Card.Description>The latest events this route received</Card.Description>
+					) : (
+						<>
+							<div className='grid grid-cols-2 items-stretch gap-3 sm:gap-4 lg:grid-cols-5'>
+								<KPI title='Incoming requests' value={shown(ingress)} description={totals.errored ? `${pluralize(totals.errored, "ingress error")}` : "No ingress errors"} chart={<KPI.Chart data={sparkline("ingress")} height={40} label='Incoming requests per hour' />} />
+								<KPI title='Accepted' value={shown(totals.accepted ?? 0)} badge={ratioChip(totals.accepted ?? 0, "success")} description='Of incoming requests' chart={<KPI.Chart data={sparkline("accepted")} height={40} label='Accepted requests per hour' />} />
+								<KPI title='Rejected' value={shown(totals.rejected ?? 0)} badge={ratioChip(totals.rejected ?? 0, (totals.rejected ?? 0) > 0 ? "warning" : "default")} description='Of incoming requests' chart={<KPI.Chart data={sparkline("rejected")} height={40} color='var(--warning)' label='Rejected requests per hour' />} />
+								<KPI title='Executions' value={shown(totals.executions ?? 0)} description='Includes replays' chart={<KPI.Chart data={sparkline("executions")} height={40} label='Executions per hour' />} />
+								<div className='col-span-2 flex min-w-0 flex-col *:flex-1 lg:col-span-1'>
+									<KPI
+										title='Outgoing attempts'
+										value={shown(deliveries)}
+										badge={
+											deliveries > 0 ? (
+												<Chip size='sm' variant='soft' color={failedEvents > 0 ? "danger" : failed > 0 ? "warning" : "success"}>
+													{failedEvents > 0 ? `${formatPercent(failed / deliveries)} failed` : failed > 0 ? "Failed over" : "All delivered"}
+												</Chip>
+											) : undefined
+										}
+										segments={[
+											{ value: delivered, color: "success", label: "Delivered" },
+											{ value: failed, color: "danger", label: "Failed" },
+										]}
+										segmentsLabel={`${formatNumber(delivered)} of ${formatNumber(deliveries)} delivered`}
+										description={`${formatNumber(delivered)} delivered · ${formatNumber(failed)} failed`}
+										chart={<KPI.Chart data={sparkline("deliveries")} height={40} label='Outgoing attempts per hour' />}
+									/>
 								</div>
-								<Link href='?section=events' className='button button--sm button--ghost shrink-0'>
-									View all in Events
-								</Link>
-							</Card.Header>
-							<Card.Content>
-								<ResourceTable<RecentExecution>
-									label='Route recent events'
-									rows={activity?.recent ?? []}
-									isLoading={!activity}
-									getId={(row) => row.id}
-									getHref={(row) => `?section=events&event=${row.event_id}`}
-									columns={[
-										{
-											id: "status",
-											label: "Status",
-											render: (row) => (
-												<>
-													<StatusChip domain='event' status={row.status} />
-													{row.delivery_attempts > 0 && <span className='text-muted truncate text-xs'>{pluralize(row.delivery_attempts, "attempt")}</span>}
-												</>
-											),
-										},
-										{
-											id: "received",
-											label: "Received",
-											width: 140,
-											render: (row) => <RelativeTime value={row.created_at} />,
-										},
-									]}
-									mobile={(row) => ({
-										title: <StatusChip domain='event' status={row.status} />,
-										meta: <RelativeTime value={row.created_at} />,
-										detail: row.delivery_attempts > 0 ? pluralize(row.delivery_attempts, "attempt") : "Nothing sent yet",
-									})}
-									empty={<p className='text-muted py-6 text-center text-sm'>No events yet. They appear when this route receives a request.</p>}
-								/>
-							</Card.Content>
-						</Card>
-						<ConfigurationCard workspace={workspace} />
-					</div>
+							</div>
+
+							<div className='grid min-w-0 items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_336px]'>
+								<TrafficCard activity={activity} />
+								<DeliveryCard workspace={workspace} group={group} onEdit={setEditing} onGroupChanged={() => setGroupVersion((value) => value + 1)} />
+							</div>
+
+							<div className='grid min-w-0 items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_336px]'>
+								<Card className='min-w-0'>
+									<Card.Header className='flex flex-row items-start justify-between gap-3'>
+										<div className='min-w-0'>
+											<Card.Title>Recent events</Card.Title>
+											<Card.Description>The latest events this route received</Card.Description>
+										</div>
+										<Link href='?section=events' className='button button--sm button--ghost shrink-0'>
+											View all in Events
+										</Link>
+									</Card.Header>
+									<Card.Content>
+										<ResourceTable<RecentExecution>
+											label='Route recent events'
+											rows={activity?.recent ?? []}
+											isLoading={!activity}
+											getId={(row) => row.id}
+											getHref={(row) => `?section=events&event=${row.event_id}`}
+											columns={[
+												{
+													id: "status",
+													label: "Status",
+													render: (row) => (
+														<>
+															<StatusChip domain='event' status={row.status} />
+															{row.delivery_attempts > 0 && <span className='text-muted truncate text-xs'>{pluralize(row.delivery_attempts, "attempt")}</span>}
+														</>
+													),
+												},
+												{
+													id: "received",
+													label: "Received",
+													width: 140,
+													render: (row) => <RelativeTime value={row.created_at} />,
+												},
+											]}
+											mobile={(row) => ({
+												title: <StatusChip domain='event' status={row.status} />,
+												meta: <RelativeTime value={row.created_at} />,
+												detail: row.delivery_attempts > 0 ? pluralize(row.delivery_attempts, "attempt") : "Nothing sent yet",
+											})}
+											empty={<p className='text-muted py-6 text-center text-sm'>No events yet. They appear when this route receives a request.</p>}
+										/>
+									</Card.Content>
+								</Card>
+								<ConfigurationCard workspace={workspace} />
+							</div>
+						</>
+					)}
 				</>
 			)}
 
-			{renaming && (
-				<RenameRouteDialog
-					workspace={workspace}
-					onClose={() => setRenaming(false)}
-					onSaved={(name, version) => {
-						workspace.setRoute((previous) => ({ ...previous, name, version }));
-						setRenaming(false);
-						notify.done("Route renamed", { description: "The receiving URL stays the same." });
+			<ConfirmDialog isOpen={deleting} onClose={() => setDeleting(false)} title={`Delete ${route.name}?`} confirmLabel='Delete route' onConfirm={deleteRoute}>
+				{route.name}&apos;s receiving URL stops working. Senders get 404.
+			</ConfirmDialog>
+
+			{editing && (
+				<RouteDeliveryOptionsDialog
+					route={route}
+					focus={editing}
+					onClose={() => setEditing(null)}
+					onSaved={(saved) => {
+						const moved = saved.groupId !== route.forwardGroupId;
+						workspace.setRoute((previous) => ({
+							...previous,
+							deliveryTtlSeconds: saved.deliveryTtlSeconds,
+							forwardGroupId: saved.groupId,
+							forwardGroupName: saved.groupName,
+							version: saved.version,
+						}));
+						setEditing(null);
+						if (moved) setGroupVersion((value) => value + 1);
+						notify.done(moved ? `${route.name} delivers to ${saved.groupName ?? "no destination"}` : "Delivery settings saved", { description: "It applies to the next event." });
 					}}
 				/>
 			)}
 
-			<ConfirmDialog isOpen={deleting} onClose={() => setDeleting(false)} title={`Delete ${route.name}?`} confirmLabel='Delete route' onConfirm={deleteRoute}>
-				The receiving URL stops working. A route that already has events or published versions can&apos;t be deleted; pause delivery instead.
-			</ConfirmDialog>
+			{renaming && (
+				<RenameRouteDialog
+					route={route}
+					onClose={() => setRenaming(false)}
+					onSaved={(saved) => {
+						workspace.setRoute((previous) => ({ ...previous, name: saved.name, version: saved.version }));
+						setRenaming(false);
+						notify.done(`Renamed to ${saved.name}`, { description: "The receiving URL stays the same." });
+					}}
+				/>
+			)}
 		</Page>
+	);
+}
+
+type FirstRequestCardProps = {
+	url: string;
+	published: boolean;
+	sending: boolean;
+	onSend: () => void;
+};
+
+/** Takes the place of the empty charts until the route receives its first request. */
+function FirstRequestCard({ url, published, sending, onSend }: FirstRequestCardProps) {
+	return (
+		<Card className='min-w-0'>
+			<Card.Header>
+				<Card.Title>Waiting for the first request</Card.Title>
+				<Card.Description>{published ? "Point your webhook provider at the receiving URL, or send a test event now. This page updates when it arrives." : "Publish the route first, then send a test event. Until then the receiving URL answers 404."}</Card.Description>
+			</Card.Header>
+			<Card.Content className='flex min-w-0 flex-col gap-3'>
+				<div className='flex flex-wrap items-center gap-2'>
+					<Button size='sm' variant='primary' isDisabled={!published || sending} onPress={onSend}>
+						{sending ? <Spinner size='sm' color='current' /> : <IconSend size={16} aria-hidden='true' />}
+						Send test event
+					</Button>
+					<Link href='?section=playground' className='button button--sm button--ghost'>
+						Try a custom request in Playground
+					</Link>
+				</div>
+				<p className='text-muted text-xs'>Or run this in a terminal:</p>
+				<CodeBlock code={testCurl(url)} language='bash' />
+			</Card.Content>
+		</Card>
 	);
 }
 
@@ -467,11 +579,23 @@ function TrafficCard({ activity }: { activity: RouteTraffic | null }) {
 	);
 }
 
-function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: TargetGroup | null }) {
-	const { route, projectId, can, setRoute } = workspace;
-	const targets = [...(group?.targets ?? [])].sort((a, b) => a.position - b.position);
+type DeliveryCardProps = {
+	workspace: RouteWorkspace;
+	group: TargetGroup | null;
+	onEdit: (focus: "destination" | "ttl") => void;
+	onGroupChanged: () => void;
+};
 
-	const [editing, setEditing] = useState(false);
+function DeliveryCard({ workspace, group, onEdit, onGroupChanged }: DeliveryCardProps) {
+	const { route, projectId, can } = workspace;
+	const targets = [...(group?.targets ?? [])].sort((a, b) => a.position - b.position);
+	const limit = deliveryLimit(route.deliveryTtlSeconds, group);
+	const configurable = can("endpoints.configure");
+
+	// Scripts that call setTarget pick the target themselves, which skips the destination's routing rules.
+	const scriptSetsTarget = [workspace.current?.ingress_body, workspace.current?.processing_body].some((body) => body?.includes("setTarget"));
+
+	const [routing, setRouting] = useState<{ addRule: boolean } | null>(null);
 
 	return (
 		<Card className='min-w-0'>
@@ -480,22 +604,33 @@ function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: 
 					<Card.Title>Delivery</Card.Title>
 					{route.forwardGroupId && group && <Card.Description>{group.mode === "single" ? "Failover by priority" : "Send to every target"}</Card.Description>}
 				</div>
-				{route.forwardGroupId && (
-					<Link href={"/projects/" + projectId + "/targets"} className='button button--sm button--ghost shrink-0'>
-						Destination
-					</Link>
+				{configurable && route.forwardGroupId && (
+					<Button size='sm' variant='ghost' className='shrink-0' onPress={() => onEdit("destination")}>
+						Change destination
+					</Button>
 				)}
 			</Card.Header>
 			<Card.Content className='flex min-w-0 flex-1 flex-col gap-3'>
 				{route.forwardGroupId ? (
 					<>
-						<Link href={"/projects/" + projectId + "/targets"} className='hover:bg-surface-secondary -mx-2 flex min-w-0 items-center gap-2 rounded-xl px-2 py-1.5'>
+						<Link href={destinationHref(projectId, route.forwardGroupId)} className='hover:bg-surface-secondary -mx-2 flex min-w-0 items-center gap-2 rounded-xl px-2 py-1.5'>
 							<span className='flex min-w-0 flex-1 flex-col'>
 								<span className='truncate text-sm font-medium'>{route.forwardGroupName ?? group?.name ?? "Destination"}</span>
 								<span className='text-muted text-xs'>Destination{group ? ` · ${pluralize(group.targets.length, "target")}` : ""}</span>
 							</span>
 							<IconChevronRight size={16} aria-hidden='true' className='text-muted shrink-0' />
 						</Link>
+						{group && !group.targets.some((target) => target.enabled) && (
+							<div className='bg-warning-soft/40 flex min-w-0 flex-col gap-2 rounded-xl px-3 py-2.5'>
+								<p className='text-sm'>{group.targets.length ? `Every target of ${group.name} is off, so events can't be delivered.` : `${group.name} has no targets yet, so events can't be delivered.`}</p>
+								{can("destinations.configure") && (
+									<Link href={`/projects/${projectId}/targets?addTarget=${group.id}`} className='button button--sm button--secondary self-start'>
+										<IconPlus size={16} aria-hidden='true' />
+										Add target
+									</Link>
+								)}
+							</div>
+						)}
 						{targets.length > 0 && (
 							<ol aria-label='Targets' className='divide-separator flex min-w-0 flex-col divide-y'>
 								{targets.map((target, index) => {
@@ -535,13 +670,14 @@ function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: 
 								})}
 							</ol>
 						)}
+						{group && group.targets.length > 0 && <RoutingOverview destination={group} canEdit={can("destinations.configure")} onEdit={(addRule) => setRouting({ addRule })} routeSlug={route.slug} scriptRoutes={scriptSetsTarget ? [{ name: route.name, href: "?section=code" }] : []} />}
 						{targets.some((target) => target.kind === "crane") && <p className='text-muted mt-auto text-xs'>Crane targets receive events only while their Crane is connected.</p>}
 					</>
 				) : (
 					<>
 						<p className='text-muted text-sm'>This route has no destination, so the events it receives fail. Choose the destination it delivers to.</p>
-						{can("endpoints.configure") && (
-							<Button size='sm' variant='secondary' className='self-start' onPress={() => setEditing(true)}>
+						{configurable && (
+							<Button size='sm' variant='secondary' className='self-start' onPress={() => onEdit("destination")}>
 								Choose destination
 							</Button>
 						)}
@@ -551,28 +687,24 @@ function DeliveryCard({ workspace, group }: { workspace: RouteWorkspace; group: 
 					<span className='flex min-w-0 flex-col'>
 						<span className='text-sm font-medium'>Time to live</span>
 						<span className='text-muted truncate text-xs'>{ttlSummary(route.deliveryTtlSeconds)}</span>
+						{limit && <span className='text-muted text-xs'>{limit}</span>}
 					</span>
-					{can("endpoints.configure") && (
-						<Button size='sm' variant='ghost' className='shrink-0' aria-label='Change time to live' onPress={() => setEditing(true)}>
+					{configurable && (
+						<Button size='sm' variant='ghost' className='shrink-0' aria-label='Change time to live' onPress={() => onEdit("ttl")}>
 							Change
 						</Button>
 					)}
 				</div>
 			</Card.Content>
-			{editing && (
-				<RouteDeliveryOptionsDialog
-					route={route}
-					onClose={() => setEditing(false)}
-					onSaved={(saved) => {
-						setRoute((previous) => ({
-							...previous,
-							deliveryTtlSeconds: saved.deliveryTtlSeconds,
-							forwardGroupId: saved.groupId,
-							forwardGroupName: saved.groupName,
-							version: saved.version,
-						}));
-						setEditing(false);
-						notify.done(saved.deliveryTtlSeconds ? "Time to live saved" : "Events no longer expire");
+			{routing && group && (
+				<RoutingDialog
+					destination={group}
+					addRule={routing.addRule}
+					onClose={() => setRouting(null)}
+					onSaved={() => {
+						setRouting(null);
+						onGroupChanged();
+						notify.done("Routing rules saved", { description: "They apply to the next event." });
 					}}
 				/>
 			)}
@@ -664,75 +796,5 @@ function ConfigurationCard({ workspace }: { workspace: RouteWorkspace }) {
 				</ul>
 			</Card.Content>
 		</Card>
-	);
-}
-
-/** Renames a route; the slug and the receiving URL stay the same, so senders don't notice. */
-function RenameRouteDialog({ workspace, onClose, onSaved }: { workspace: RouteWorkspace; onClose: () => void; onSaved: (name: string, version: number) => void }) {
-	const { route, endpointId } = workspace;
-
-	const [name, setName] = useState(route.name);
-	const [error, setError] = useState("");
-	const [busy, setBusy] = useState(false);
-
-	async function save(event: React.FormEvent) {
-		event.preventDefault();
-		const trimmed = name.trim();
-		if (!trimmed) {
-			setError("Enter a name");
-
-			return;
-		}
-
-		setBusy(true);
-		try {
-			const saved = await api<{ name: string; version: number }>("/endpoints/" + endpointId, { method: "PATCH", version: route.version, json: { name: trimmed } });
-			onSaved(saved.name, saved.version);
-		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : "Couldn't rename the route");
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	return (
-		<Modal
-			isOpen
-			onOpenChange={(open) => {
-				if (!open && !busy) onClose();
-			}}
-		>
-			<Modal.Backdrop>
-				<Modal.Container placement='auto'>
-					<Modal.Dialog aria-label='Rename route' className='w-full max-w-md'>
-						<Modal.CloseTrigger />
-						<Modal.Header>
-							<Modal.Heading>Rename route</Modal.Heading>
-						</Modal.Header>
-						<Modal.Body>
-							<Form id='rename-route' onSubmit={(event) => void save(event)} validationBehavior='aria'>
-								<TextField
-									autoFocus
-									maxLength={100}
-									value={name}
-									onChange={(value) => {
-										setName(value);
-										setError("");
-									}}
-									isInvalid={Boolean(error)}
-									className='w-full'
-								>
-									<Label>Name</Label>
-									<PlainInput />
-									<FieldError>{error}</FieldError>
-								</TextField>
-							</Form>
-							<p className='text-muted mt-2 text-sm'>The slug and the receiving URL stay the same.</p>
-						</Modal.Body>
-						<DialogFooter submitLabel='Rename' form='rename-route' busy={busy} isDisabled={!name.trim() || name.trim() === route.name} />
-					</Modal.Dialog>
-				</Modal.Container>
-			</Modal.Backdrop>
-		</Modal>
 	);
 }

@@ -10,6 +10,7 @@ import { pluralize } from "@lib/format";
 import type { WorkspaceSummary } from "@types";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { CreateScopeDialog } from "@components/ui/dialog-form";
+import { rememberedOrganizationId } from "@components/shell/dashboard-shell";
 import { FilterBar } from "@components/ui/filter-bar";
 import { Page } from "@components/ui/page-header";
 import { EmptyState } from "@components/ui/page-state";
@@ -111,6 +112,7 @@ export default function WorkspacesPage() {
 				isOpen={open}
 				onClose={() => setOpen(false)}
 				parents={owned}
+				defaultParentId={owned.find((item) => item.id === rememberedOrganizationId())?.id}
 				parentLabel='Organization'
 				onCreate={async ({ parentId, name, slug }) => {
 					const workspace = await api<{ id: string }>("/workspaces", { method: "POST", json: { parentId, name, slug } });

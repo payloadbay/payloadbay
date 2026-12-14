@@ -44,13 +44,16 @@ const targetCommon = {
 	deliveryTimeoutMs: z.number().int().min(1000).max(60000).optional(),
 };
 
-/** An application reached over HTTP, with a health check the prober runs. */
+/**
+ * An application reached over HTTP, with a health check the prober runs. Without `healthUrl` the delivery URL is checked:
+ * any answer below 500 keeps the target in rotation. A separate health URL must answer 2xx.
+ */
 export const httpTargetInput = z
 	.object({
 		...targetCommon,
 		kind: z.literal("http").optional(),
 		deliveryUrl: url,
-		healthUrl: url,
+		healthUrl: url.optional(),
 		healthHeaders: headers.optional(),
 		healthTimeoutMs: z.number().int().min(200).max(30000).optional(),
 	})

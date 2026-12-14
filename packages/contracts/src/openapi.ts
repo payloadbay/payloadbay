@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { apiRequestSchemas, versionedOperations } from "./api-request-schemas.ts";
 import { errorEnvelope } from "./api.ts";
-import { apiOperations, internalOperations } from "./api-operations.ts";
+import { apiOperations, deprecatedOperations, internalOperations } from "./api-operations.ts";
 import { apiSummaries } from "./api-summaries.ts";
 import { configuredInstallationSettingsSchema, installationHealthSchema } from "./installation.ts";
 import { auditPageSchema } from "./audit.ts";
@@ -24,6 +24,7 @@ type Operation = {
 	}[];
 	requestBody?: unknown;
 	responses: Record<string, unknown>;
+	deprecated?: boolean;
 	"x-internal"?: true;
 };
 
@@ -113,6 +114,7 @@ export function openApiDocument({ includeInternal = false }: { includeInternal?:
 		}
 
 		if (internal) operation["x-internal"] = true;
+		if (deprecatedOperations.has(`${method} ${path}`)) operation.deprecated = true;
 		const key = `${method} ${path}`;
 		const input = apiRequestSchemas[key];
 		if (input) operation.requestBody = { required: true, content: { "application/json": { schema: z.toJSONSchema(input, { target: "draft-2020-12", io: "input" }) } } };
