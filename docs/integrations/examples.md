@@ -68,5 +68,6 @@ Notification channels customize how failure alerts are delivered. Administrators
   pinned version.
 - Sign-in codes and invitations always use trusted built-in email handling. Custom
   modules never receive those messages.
-- "Preview output" does not send anything. "Send published test" delivers a real
-  message to your own recipient; a Webhook channel may contact its configured endpoint.
+- "Preview" does not send anything. "Send test email" and "Send test to webhook" queue a
+  real message with the active version: email goes to your own address, a Webhook channel
+  contacts its configured endpoint. The result shows under Jobs and queues.

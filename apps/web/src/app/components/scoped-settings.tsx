@@ -1,12 +1,12 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { Checkbox, Chip, Label, Tooltip } from "@heroui/react";
+import { Checkbox, Chip, FieldError, Label, Tooltip } from "@heroui/react";
 import { IconArrowUpRight, IconFolder, IconLock, IconRoute, IconServer, IconStack2 } from "@tabler/icons-react";
 import Link from "next/link";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { cn } from "@lib/cn";
-import type { Permission } from "@contracts/permissions";
+import { permissionAppliesAt, permissionLabels, type Permission, type PermissionScopeType } from "@contracts/permissions";
 
 /** Every scope a settings page can belong to, from the instance down to a single route. */
 export type SettingsScopeType = "instance" | "organization" | "workspace" | "project" | "endpoint";
@@ -190,34 +190,7 @@ export function YouChip() {
 	);
 }
 
-export const permissionLabels: Record<Permission, string> = {
-	"metadata.read": "View events and configuration",
-	"payload.read": "Read event payloads",
-	"events.replay": "Replay events",
-	"endpoints.pause": "Pause routes",
-	"endpoints.configure": "Configure routes",
-	"destinations.configure": "Configure destinations",
-	"code.read": "Read code",
-	"code.edit": "Edit code",
-	"code.publish": "Publish code",
-	"code.test": "Test code without effects",
-	"code.test.effects": "Test code with real effects",
-	"secrets.use": "Use secrets in code",
-	"secrets.manage": "Manage secrets",
-	"members.manage": "Manage members",
-	"members.admit": "Admit people to the instance",
-	"ownership.transfer": "Transfer ownership",
-	"audit.read": "Read audit history",
-	"settings.manage": "Manage settings",
-	"tokens.manage": "Manage API keys",
-	"organizations.create": "Create organizations",
-	"workspaces.create": "Create workspaces",
-	"projects.create": "Create projects",
-	"notifications.read": "Read notifications",
-	"notifications.rules.manage": "Manage notification rules",
-	"jobs.read": "Read platform jobs",
-	"jobs.manage": "Manage platform jobs",
-};
+export { permissionLabels };
 
 /** Permissions grouped by area, so checklists read the same in every dialog. */
 export const permissionGroups: { label: string; permissions: Permission[] }[] = [
@@ -239,30 +212,45 @@ type PermissionChecklistProps = {
 	available: readonly Permission[];
 	/** Granted elsewhere: shown checked and locked. */
 	locked?: readonly Permission[];
+	/** Hides permissions that mean nothing at this level, such as creating organizations inside a project. */
+	scopeType?: PermissionScopeType;
 	isDisabled?: boolean;
+	/** One line under the list, in reserved space, when the choice is invalid. */
+	errorMessage?: string;
+};
+
+/** A few permissions have consequences worth one line under their name. */
+const permissionHints: Partial<Record<Permission, string>> = {
+	"code.test.effects": "Tests can send real requests and notifications",
+	"secrets.manage": "Can read and replace stored secrets",
+	"ownership.transfer": "Can make others owners and remove owners",
 };
 
 /**
- * Permissions grouped by area, each with an English label and its key in mono.
- * Shows only what the user may hand out; locked permissions come from a parent scope.
+ * Permissions grouped by area, each with a plain label; the API key is in a tooltip for API users.
+ * Shows only what the user may hand out at this level; locked permissions come from a parent scope.
  */
-export function PermissionChecklist({ label, selected, onChange, available, locked = [], isDisabled = false }: PermissionChecklistProps) {
+export function PermissionChecklist({ label, selected, onChange, available: offered, locked: inheritedFrom = [], scopeType, isDisabled = false, errorMessage }: PermissionChecklistProps) {
+	const applies = (permission: Permission) => !scopeType || permissionAppliesAt(permission, scopeType);
+
+	const available = offered.filter(applies);
+	const locked = inheritedFrom.filter(applies);
 	const groups = permissionGroups.map((group) => ({ ...group, permissions: group.permissions.filter((permission) => available.includes(permission) || locked.includes(permission)) })).filter((group) => group.permissions.length > 0);
 	const count = new Set([...selected, ...locked].filter((permission) => available.includes(permission) || locked.includes(permission))).size;
 	const total = new Set([...available, ...locked]).size;
 
 	return (
-		<fieldset className='flex min-w-0 flex-col gap-3'>
+		<fieldset className='flex min-w-0 flex-col gap-3' aria-invalid={errorMessage ? true : undefined}>
 			<legend className='mb-1 flex w-full items-center justify-between gap-2 text-sm font-medium'>
 				<span>{label}</span>
 				<span className='text-muted text-xs font-normal tabular-nums'>
 					{count} of {total} selected
 				</span>
 			</legend>
-			<div className='grid min-w-0 gap-4 sm:grid-cols-2'>
+			<div className='grid min-w-0 gap-4 md:grid-cols-2'>
 				{groups.map((group) => (
 					<div key={group.label} role='group' aria-label={group.label} className='flex min-w-0 flex-col gap-1.5'>
-						<p className='text-muted text-xs font-medium tracking-wide uppercase'>{group.label}</p>
+						<p className='text-muted text-xs font-medium'>{group.label}</p>
 						{group.permissions.map((permission) => {
 							const inherited = locked.includes(permission);
 
@@ -272,11 +260,16 @@ export function PermissionChecklist({ label, selected, onChange, available, lock
 										<Checkbox.Control>
 											<Checkbox.Indicator />
 										</Checkbox.Control>
-										<span className='flex min-w-0 flex-1 items-baseline justify-between gap-2'>
-											<Label className='min-w-0 truncate'>{permissionLabels[permission]}</Label>
-											<span aria-hidden='true' className='text-muted shrink-0 font-mono text-[0.6875rem]'>
-												{inherited ? "Inherited" : permission}
-											</span>
+										<span className='flex min-w-0 flex-1 flex-col'>
+											<Tooltip delay={600}>
+												<Tooltip.Trigger className='min-w-0'>
+													<Label className='block min-w-0 truncate'>{permissionLabels[permission]}</Label>
+												</Tooltip.Trigger>
+												<Tooltip.Content>
+													<span className='font-mono text-xs'>{permission}</span>
+												</Tooltip.Content>
+											</Tooltip>
+											{(inherited || permissionHints[permission]) && <span className='text-muted min-w-0 truncate text-xs'>{inherited ? "Set in a parent scope" : permissionHints[permission]}</span>}
 										</span>
 									</Checkbox.Content>
 								</Checkbox>
@@ -285,6 +278,7 @@ export function PermissionChecklist({ label, selected, onChange, available, lock
 					</div>
 				))}
 			</div>
+			<FieldError className='min-h-4 px-0'>{errorMessage}</FieldError>
 		</fieldset>
 	);
 }

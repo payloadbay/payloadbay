@@ -85,6 +85,7 @@ export const liveStatus = {
 	connecting: entry("Connecting…", "default"),
 	connected: entry("Live", "success"),
 	reconnecting: entry("Reconnecting…", "warning"),
+	offline: entry("Not live", "default"),
 	paused: entry("Paused", "default"),
 } satisfies Record<string, StatusEntry>;
 

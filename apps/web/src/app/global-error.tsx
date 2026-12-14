@@ -1,12 +1,15 @@
 "use client";
 
-import { ErrorState } from "@components/ui/page-state";
+import "@fontsource-variable/inter";
+import "@styles/globals.css";
+import { AppErrorScreen } from "@components/app-error-screen";
 
-export default function GlobalError({ reset }: { error: Error & { digest?: string }; reset: () => void }) {
+/** Replaces the root layout, so it loads the app's font and styles itself. */
+export default function GlobalError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
 	return (
 		<html lang='en' data-theme='dark'>
 			<body className='flex min-h-svh flex-col'>
-				<ErrorState size='screen' title='Something went wrong' onRetry={reset} focusTitle />
+				<AppErrorScreen digest={error.digest} reset={reset} />
 			</body>
 		</html>
 	);

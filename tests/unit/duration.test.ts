@@ -23,3 +23,13 @@ test("header lines become a header map and bad lines name the line", async () =>
 	expect(parseHeaderLines("ok: 1\nno colon here").error).toContain("Line 2");
 	expect(parseHeaderLines(": value").error).toContain("Line 1");
 });
+
+test("rule sentences use one wording for spans everywhere", async () => {
+	const { formatSpan, ruleSentence } = await import("../../apps/web/src/app/lib/format.ts");
+	expect(formatSpan(600)).toBe("10 minutes");
+	expect(formatSpan(3600)).toBe("1 hour");
+	expect(formatSpan(86400)).toBe("1 day");
+	expect(formatSpan(45)).toBe("45 seconds");
+	expect(ruleSentence({ count: 5, windowSeconds: 600 })).toBe("5 operations fail within 10 minutes");
+	expect(ruleSentence({ count: 1, windowSeconds: 300 })).toBe("1 operation fails within 5 minutes");
+});

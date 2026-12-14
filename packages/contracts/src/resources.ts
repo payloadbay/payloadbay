@@ -27,5 +27,16 @@ export const grantInput = z
 	})
 	.strict();
 
+/** Removes a person's direct access to one scope; access inherited from a parent stays. */
+export const memberRemovalInput = z
+	.object({
+		scope: scopeSchema,
+		userId: z.string().min(1).max(256),
+	})
+	.strict();
+
 /** Creation documentation excludes the instance scope rejected by the HTTP handler. */
 export const tokenCreationInput = tokenInput.safeExtend({ scope: z.union([z.object({ type: z.enum(["organization", "workspace", "project"]), id: z.uuid() }).strict(), z.object({ type: z.literal("personal") }).strict()]) });
+
+/** Renames an organization, workspace or project; its URL name stays. */
+export const resourceRenameInput = z.object({ name: z.string().trim().min(1).max(100) }).strict();

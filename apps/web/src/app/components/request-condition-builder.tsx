@@ -110,7 +110,7 @@ export function ConditionBuilder({ value, onChange }: { value: RequestCondition;
 				<Disclosure.Content>
 					<Disclosure.Body>
 						<pre className='mt-3 overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs'>
-							<code>{formatCondition(value)}</code>
+							<code>{formatCondition(value, { maskHeaderValues: true })}</code>
 						</pre>
 					</Disclosure.Body>
 				</Disclosure.Content>

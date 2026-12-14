@@ -1,7 +1,6 @@
 "use client";
 
 import { use, useCallback, useEffect, useRef, useState } from "react";
-import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button, Chip, Label, ListBox, ScrollShadow, Select, Tabs, TextField, FieldError } from "@heroui/react";
 import { PlainInput } from "@components/ui/plain-input";
@@ -18,9 +17,8 @@ import { useUnsavedChanges } from "@components/unsaved-changes";
 import type { CompilationDiagnostic } from "@contracts/compilation";
 import { api, ApiFailure } from "@lib/api-client";
 import { notify } from "@lib/feedback";
-import { useApiResource } from "@lib/use-api-resource";
+import { takeChannelName } from "@lib/pending-channel-name";
 import { formatNumber, formatRelative } from "@lib/format";
-import { cn } from "@lib/cn";
 import { formatScript } from "@lib/script-document";
 import { builtinEmailSource, webhookChannelSource } from "@contracts/notification-templates";
 import { emailBranding } from "@contracts/notification-channels";
@@ -47,10 +45,6 @@ function decisionLabel(kind: string) {
 	return "Would send · " + kind.charAt(0).toUpperCase() + kind.slice(1);
 }
 
-function moduleSummary(module: ChannelSummary) {
-	return [module.builtin ? "Built-in" : kindLabels[module.kind], module.builtin ? null : "v" + module.activeVersion, module.enabled ? "Active" : "Paused"].filter(Boolean).join(" · ");
-}
-
 export default function NotificationModulePage({ params }: { params: Promise<{ channelId: string }> }) {
 	const { channelId } = use(params);
 
@@ -61,22 +55,15 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 	const [channel, setChannel] = useState<Channel | null>(null);
 	const channelRef = useRef<Channel | null>(null);
 
-	const moduleList = useApiResource<ChannelSummary[]>("/notification-channels");
-
-	const modules = moduleList.data;
-	const modulesFailed = Boolean(moduleList.error) && !modules;
-	const refreshModules = moduleList.refresh;
-
-	const initialName = channelId === "new" ? (query.get("name") ?? "") : "";
 	const initialSource = channelId === "new" ? (query.get("kind") === "webhook" ? webhookChannelSource : builtinEmailSource) : "";
 
-	const [name, setName] = useState(initialName);
+	const [name, setName] = useState("");
 	const [source, setSource] = useState(initialSource);
 	const [sharedBindings, setSharedBindings] = useState<Record<string, string>>({});
 	const [secretBindings, setSecretBindings] = useState<Record<string, string>>({});
 	const [baseline, setBaseline] = useState(
 		JSON.stringify({
-			name: initialName,
+			name: "",
 			source: initialSource,
 			sharedBindings: {},
 			secretBindings: {},
@@ -127,6 +114,14 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 		);
 	}, []);
 
+	// The name from the New channel dialog counts as an unsaved change, so leaving the new channel asks first.
+	useEffect(() => {
+		if (channelId !== "new") return;
+		const pending = takeChannelName();
+		// Read after hydration (session storage doesn't exist on the server), then applied like any other loaded value.
+		if (pending) void Promise.resolve(pending).then(setName);
+	}, [channelId]);
+
 	useEffect(() => {
 		let active = true;
 		if (channelId === "new") return;
@@ -147,14 +142,6 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 			active = false;
 		};
 	}, [channelId, receive, attempt]);
-
-	// The list shows each module's version and status, so it follows changes made here.
-	const channelVersion = channel?.version;
-	const channelEnabled = channel?.enabled;
-
-	useEffect(() => {
-		if (channelVersion !== undefined) void refreshModules();
-	}, [channelVersion, channelEnabled, refreshModules]);
 
 	const builtinId = channel?.builtin ? channel.id : null;
 	const canTest = me.permissions.includes("code.test");
@@ -275,7 +262,11 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 		if (!channel) return;
 		void act("Couldn't send the test", async () => {
 			const queued = await api<{ recipient: string }>("/notification-channels/" + channel.id + "/test", { method: "POST" });
-			notify.done("Test sent", { description: "Queued a real test for " + queued.recipient + "." });
+			// The test is only queued here; delivery happens in the background and shows on Jobs and queues.
+			notify.done("Test queued", {
+				description: kind === "email" ? "A real test email goes to " + queued.recipient + " within a minute." : "A real test goes to the webhook within a minute.",
+				action: me.permissions.includes("jobs.read") ? { label: "View", onPress: () => router.push("/admin/jobs") } : undefined,
+			});
 		});
 	}
 
@@ -378,36 +369,11 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 		</>
 	);
 
-	const list = (
-		<>
-			<h2 className='px-2 text-sm font-semibold'>Notification channels</h2>
-			{modulesFailed ? (
-				<p className='text-muted px-2 text-sm'>Couldn&apos;t load the list.</p>
-			) : !modules ? (
-				<LoadingState label='Loading channels…' />
-			) : (
-				<ul className='flex flex-col gap-0.5'>
-					{modules.map((module) => {
-						const current = module.id === channel?.id && !forking;
-
-						return (
-							<li key={module.id}>
-								<Link href={"/admin/notification-channels/" + module.id} aria-current={current ? "page" : undefined} className={cn("hover:bg-default flex min-h-11 min-w-0 flex-col justify-center rounded-lg px-2 py-1.5", current && "bg-default")}>
-									<span className='truncate text-sm font-medium'>{module.name}</span>
-									<span className='text-muted truncate text-xs'>{moduleSummary(module)}</span>
-								</Link>
-							</li>
-						);
-					})}
-				</ul>
-			)}
-		</>
-	);
-
 	const editor = (
 		<>
 			{readOnly && <ReadOnlyNotice>Built-in template. Fork it to change the email; the original stays available.</ReadOnlyNotice>}
 			{forking && <ReadOnlyNotice>Publishing creates a new channel. {channel?.name} stays unchanged.</ReadOnlyNotice>}
+			{kind === "webhook" && !readOnly && !secretBindings.WEBHOOK_URL && <p className='text-muted text-sm'>Add WEBHOOK_URL under Secrets, then Preview.</p>}
 			<CodeEditor
 				label='Notification channel source'
 				diagnostics={diagnostics}
@@ -552,9 +518,9 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 					{channel && !forking && (
 						<div className='border-border flex flex-col gap-1 border-t pt-3'>
 							<Button variant='secondary' className='self-start' isDisabled={busy || dirty || !canSendTest} onPress={sendTest}>
-								{kind === "email" ? "Send test email" : "Send published test"}
+								{kind === "email" ? "Send test email" : "Send test to webhook"}
 							</Button>
-							<p className='text-muted text-xs'>{kind === "email" ? "Sends to " + me.user.email : "Sends the active version to its endpoint."}</p>
+							<p className='text-muted text-xs'>{kind === "email" ? "Sends a real test to " + me.user.email : "Sends a real test with the active version."}</p>
 						</div>
 					)}
 				</div>
@@ -565,7 +531,7 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 	return (
 		<Page title={title} meta={chips} actions={actions}>
 			{unsavedDialog}
-			<EditorPanes listLabel='Notification channels' fileOpen list={list} editor={editor} inspector={inspector} />
+			<EditorPanes listLabel='Notification channels' fileOpen editor={editor} inspector={inspector} />
 		</Page>
 	);
 }

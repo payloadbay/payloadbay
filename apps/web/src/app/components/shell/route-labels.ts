@@ -9,6 +9,8 @@ export function administrationLabel(pathname: string) {
 	if (pathname === "/admin/installation") return "Installation";
 	if (pathname === "/admin/audit") return "Audit log";
 	if (pathname === "/admin/jobs") return "Jobs and queues";
+	if (pathname === "/admin/notification-channels/smtp") return "Email";
+	if (pathname === "/admin/notification-channels/new") return "New channel";
 	if (pathname.startsWith("/admin/notification-channels/")) return "Notification channel";
 	if (pathname === "/admin/notification-channels") return "Notification channels";
 	if (pathname === "/admin/email") return "Instance customization";

@@ -548,7 +548,7 @@ function RuleList<T extends IngressRule | IngressRateRule>({ kind, label, items,
 							const index = items.indexOf(item);
 							const filter = "action" in item ? (item as IngressRule) : null;
 							const rate = "algorithm" in item ? (item as IngressRateRule) : null;
-							const detail = filter ? formatCondition(filter.condition) : rate ? rateSummary(rate) : "";
+							const detail = filter ? formatCondition(filter.condition, { maskHeaderValues: true }) : rate ? rateSummary(rate) : "";
 
 							return (
 								<Table.Row id={item.id} textValue={item.name} data-reorder-id={item.id} data-reorder-group={kind} className={ordering.visual?.source === item.id ? "opacity-50" : ordering.visual?.target === item.id ? "outline-accent outline-2" : undefined}>

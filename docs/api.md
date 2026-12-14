@@ -25,6 +25,39 @@ creation resource. Organization keys may additionally restrict workspaces. No
 instance-scoped keys can be created; the creation contract excludes that scope
 and the HTTP handler explicitly rejects it.
 
+A first request with a project key:
+
+```sh
+curl -H "Authorization: Bearer pb_..." https://payloadbay.example.com/api/v1/projects/<project-id>/endpoints
+```
+
+### Errors
+
+Every rejected request returns `{ "error": { "code", "message", "correlationId", ... } }`. `code` is stable; `reason` refines it where it helps a client decide what to do:
+
+| Status | `code`            | `reason`             | Meaning and next step                                                                                                    |
+| ------ | ----------------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| 400    | `invalid_input`   |                      | The body did not match the contract; `fieldErrors` maps each field path to its messages.                                 |
+| 401    | `unauthenticated` | `token_revoked`      | The key was revoked. Create a new key.                                                                                   |
+| 401    | `unauthenticated` | `token_expired`      | The key expired. Create a new key.                                                                                       |
+| 401    | `unauthenticated` |                      | No credentials, a malformed or unknown key, or inactive instance access.                                                 |
+| 403    | `forbidden`       | `missing_permission` | The key or person lacks a permission here. `permission` names it and `scope` names the place it was checked in.          |
+| 403    | `forbidden`       | `out_of_scope`       | The key belongs to another organization, workspace or project. Use a key created for this place, or a personal key.      |
+| 404    | `not_found`       |                      | The resource does not exist or is not visible to you.                                                                    |
+| 409    | `version_conflict` |                     | Someone changed the resource; read it again and retry with the current `If-Match` version.                               |
+
+### Members and invitations
+
+`DELETE /api/v1/members` with `{ "scope", "userId" }` removes a person's direct access to one scope; send `If-Match` with the membership version to avoid removing a grant that changed meanwhile. It needs `members.manage`, or it is your own `userId` (leaving, from a signed-in session only). Removing an owner needs `ownership.transfer`, and the last owner cannot be removed (`409 last_owner`). Access inherited from a parent stays.
+
+`GET /api/v1/members` is readable with `metadata.read`; inviting, changing and removing still need `members.manage`. Each member carries `inherited_role` and `inherited_from` when a parent scope grants access.
+
+`POST /api/v1/invitations` returns the invitation `url` to the inviter. `POST /api/v1/invitations/{id}/resend` sends a pending or expired invitation again with a new link and a 7 day expiry; the earlier link stops working.
+
+`GET /api/v1/tokens` for an organization, workspace or project lists every key of that scope with `created_by`; `DELETE /api/v1/tokens` revokes any of them for holders of `tokens.manage`.
+
+`PATCH /api/v1/{organizations|workspaces|projects}/{id}` with `{ "name" }` renames; `DELETE` on the same path archives.
+
 `POST /api/v1/notifications/{incidentId}/snooze` accepts `minutes` of 15, 60 or 1440. Snoozing hides that incident from your account inbox until expiry. It does
 not resolve the incident, change another recipient's inbox, suppress email
 subscriptions or mute a later incident. Dismissal remains a separate action.
@@ -106,6 +139,20 @@ workspace audit rights do not grant instance administration. Use `limit` (1–20
 default 50) and the opaque `nextCursor` to page through history. Cursors preserve
 timestamp precision and use the record identifier to order simultaneous actions.
 The dashboard exposes the same read-only collection under Administration → Audit log.
+
+Filters run on the server, so a match on an older page is found as well, and they combine with paging (send the same filters with `cursor`):
+
+| Parameter              | Meaning                                                                                                                                |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `scopeType`, `scopeId` | The organization, workspace or project whose log to read (with its children); instance when omitted.                                   |
+| `q`                    | Text in the action key (`membership.removed` or "membership removed"), the actor's name or email, or the recorded resource name or ID. |
+| `actor`                | One user ID, or `system`.                                                                                                              |
+| `operation`            | One action key.                                                                                                                        |
+| `scope`                | Only entries recorded on one scope, written `type:id`, for example `project:<id>`.                                                     |
+| `from`, `to`           | ISO 8601 times; `from` is inclusive and `to` exclusive.                                                                                |
+| `facets`               | `true` adds `facets: { actors, operations, scopes }`, every value in the unfiltered log of the scope, for building filter options.     |
+
+Invalid filters return `400 invalid_input` with `fieldErrors`. The dashboard keeps these filters in the page URL (`q`, `actor`, `operation`, `scope`, `range`).
 
 ### Installation configuration and service checks
 

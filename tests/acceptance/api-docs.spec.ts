@@ -7,13 +7,13 @@ import { resetBrowserData } from "../helpers/browser-data.ts";
 test.beforeEach(resetBrowserData);
 
 async function revealedKey(page: Page) {
-	const label = await page.getByRole("dialog", { name: "API key created", exact: true }).locator('[aria-label^="API key: "]').getAttribute("aria-label");
+	const label = await page.getByRole("dialog", { name: "Save your API key", exact: true }).locator('[aria-label^="API key: "]').getAttribute("aria-label");
 
 	return label!.slice("API key: ".length);
 }
 
 async function confirmKeySaved(page: Page) {
-	const dialog = page.getByRole("dialog", { name: "API key created", exact: true });
+	const dialog = page.getByRole("dialog", { name: "Save your API key", exact: true });
 	await dialog.getByRole("button", { name: "I saved this API key", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
 }

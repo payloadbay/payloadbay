@@ -18,6 +18,7 @@ import { useApiResource } from "@lib/use-api-resource";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { notify } from "@lib/feedback";
 import type { ChannelSummary } from "@domain/notification-channels";
+import { handOverChannelName } from "@lib/pending-channel-name";
 
 const origin = (channel: ChannelSummary) => (channel.builtin ? "Built-in template" : channel.originKey ? `Forked from ${channel.originKey === "smtp" ? "Email" : "a channel"}` : "Custom");
 
@@ -65,7 +66,8 @@ export default function NotificationChannelsPage() {
 			return;
 		}
 
-		router.push("/admin/notification-channels/new?kind=" + kind + "&name=" + encodeURIComponent(name.trim()));
+		handOverChannelName(name.trim());
+		router.push("/admin/notification-channels/new?kind=" + kind);
 	}
 
 	if (!me.permissions.includes("settings.manage"))
@@ -160,7 +162,7 @@ export default function NotificationChannelsPage() {
 					mobile={(channel) => ({
 						title: channel.name,
 						meta: <OnOffChip active={channel.enabled} />,
-						detail: `${channel.kind === "email" ? "Email" : "HTTP"} · ${channel.builtin ? "Built-in" : `v${channel.activeVersion}`} · ${origin(channel)}`,
+						detail: `${channel.kind === "email" ? "Email" : "Webhook"} · ${channel.builtin ? "Built-in" : `v${channel.activeVersion}`} · ${origin(channel)}`,
 						leading: channel.kind === "email" ? <IconMail size={20} aria-hidden='true' className='text-muted' /> : <IconWebhook size={20} aria-hidden='true' className='text-muted' />,
 					})}
 					empty={<EmptyState title='No notification channels yet' />}
@@ -208,13 +210,13 @@ export default function NotificationChannelsPage() {
 										{
 											id: "email",
 											title: "Email",
-											description: "Email content",
+											description: "Send a templated email to subscribers",
 											icon: <IconMail />,
 										},
 										{
 											id: "webhook",
 											title: "Webhook",
-											description: "Your own HTTP endpoint",
+											description: "POST JSON to a URL, for example Slack or PagerDuty",
 											icon: <IconWebhook />,
 										},
 									]}

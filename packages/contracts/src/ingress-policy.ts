@@ -285,11 +285,20 @@ export function matchesCondition(node: RequestCondition, request: ProtectionRequ
 	return negative ? !matches : matches;
 }
 
-export function formatCondition(node: RequestCondition): string {
-	if (node.kind === "group") return (node.negate ? "NOT " : "") + "(" + node.children.map(formatCondition).join(node.join === "all" ? " AND " : " OR ") + ")";
-	const field = node.field === "header" ? "headers[" + JSON.stringify(node.header ?? "") + "]" : node.field;
+/** Header values compared for equality are often shared tokens; lists show only their start and end. */
+function maskValue(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(maskValue);
+	if (typeof value !== "string" || value.length < 8) return value;
 
-	return field + " " + node.operator.replaceAll("_", " ") + (node.value === undefined || node.operator === "present" || node.operator === "missing" ? "" : " " + JSON.stringify(node.value)) + (node.ignoreCase ? " [ignore case]" : "");
+	return value.slice(0, 4) + "…" + value.slice(-3);
+}
+
+export function formatCondition(node: RequestCondition, options: { maskHeaderValues?: boolean } = {}): string {
+	if (node.kind === "group") return (node.negate ? "NOT " : "") + "(" + node.children.map((child) => formatCondition(child, options)).join(node.join === "all" ? " AND " : " OR ") + ")";
+	const field = node.field === "header" ? "headers[" + JSON.stringify(node.header ?? "") + "]" : node.field;
+	const masked = options.maskHeaderValues && node.field === "header" && ["equals", "not_equals", "in", "not_in"].includes(node.operator);
+
+	return field + " " + node.operator.replaceAll("_", " ") + (node.value === undefined || node.operator === "present" || node.operator === "missing" ? "" : " " + JSON.stringify(masked ? maskValue(node.value) : node.value)) + (node.ignoreCase ? " [ignore case]" : "");
 }
 
 export function evaluateFilters(policy: IngressPolicy, request: ProtectionRequest, budget = protectionEvaluationBudget()) {

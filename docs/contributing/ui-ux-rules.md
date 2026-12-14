@@ -205,7 +205,7 @@ Every screen has five designed states: loading, empty, filtered empty, error, no
 
 **Do**
 
-- Show a "Live" chip with a pause button. When the connection drops, show "Reconnecting…".
+- Show a "Live" chip with a pause button. When the connection drops, show "Reconnecting…"; after a few failed attempts in a row, show "Not live" instead of reconnecting forever.
 - Insert new rows at the top with a short highlight. While the user has scrolled, selected rows or paused, collect them in an "N new" pill instead.
 
 **Don't**

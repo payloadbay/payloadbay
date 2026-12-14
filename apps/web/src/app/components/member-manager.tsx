@@ -1,9 +1,11 @@
 "use client";
 
 import { useCallback, useMemo, useState, type FormEvent, type KeyboardEvent } from "react";
-import { Avatar, Button, Checkbox, FieldError, Form, Label, ListBox, Modal, Select, Tabs, Tag, TagGroup, TextField, Tooltip } from "@heroui/react";
+import { Avatar, Button, Checkbox, CheckboxGroup, FieldError, Form, Label, Link as HeroLink, ListBox, Modal, Select, Tabs, Tag, TagGroup, TextField, Tooltip } from "@heroui/react";
 import { PlainInput } from "@components/ui/plain-input";
 import { IconLock, IconUserPlus, IconUsers } from "@tabler/icons-react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
 import { EmptyState, ErrorState } from "@components/ui/page-state";
@@ -18,7 +20,9 @@ import { PermissionChecklist, ScopeName, YouChip, scopeNouns, useScopeLineage, t
 import { api } from "@lib/api-client";
 import { useApiResource } from "@lib/use-api-resource";
 import { notify } from "@lib/feedback";
-import { formatDate, pluralize } from "@lib/format";
+import { pluralize } from "@lib/format";
+import { RelativeTime } from "@components/ui/relative-time";
+import { StatusChip } from "@components/ui/status-chip";
 import type { Permission } from "@contracts/permissions";
 import type { ScopeRef } from "@domain/authorization";
 
@@ -29,6 +33,9 @@ type Member = {
 	role_preset: string;
 	permissions: Permission[];
 	inherited_permissions: Permission[];
+	/** The strongest role a parent scope gives this person, and where it is set. */
+	inherited_role: string | null;
+	inherited_from: { type: ScopeRef["type"]; id: string } | null;
 	version: number | null;
 };
 
@@ -36,6 +43,7 @@ type Invitation = {
 	id: string;
 	email: string;
 	expires_at: string;
+	expired?: boolean;
 	grants: { scope: ScopeRef; role: string; permissions: Permission[] }[];
 };
 
@@ -60,15 +68,27 @@ const roleLabels: Record<string, string> = {
 	inherited: "Inherited",
 };
 
+/** One line per role, matching the presets in `rolePermissions` and docs/permissions.md. */
 const roleDescriptions: Record<string, string> = {
 	owner: "Everything, including transferring ownership",
-	admin: "Members, settings, code and secrets",
-	operator: "Replay, pause routes, edit and publish code",
-	viewer: "Read events and configuration",
+	admin: "Everything except transferring ownership",
+	operator: "Read events and payloads, replay, pause routes, read and test code",
+	viewer: "See routes, events and alerts, not payloads",
 	custom: "Pick individual permissions",
 };
 
+const rolesGuideUrl = "https://github.com/payloadbay/payloadbay/blob/master/docs/permissions.md#roles-and-access";
+
 const inlineRoles = ["admin", "operator", "viewer"];
+
+/** The roles this person may hand out: Owner only with ownership transfer, and always last. */
+function roleOptions(held: readonly Permission[], { custom = true }: { custom?: boolean } = {}) {
+	return ["admin", "operator", "viewer", ...(custom ? ["custom"] : []), ...(held.includes("ownership.transfer") ? ["owner"] : [])];
+}
+
+function article(role: string) {
+	return role === "admin" || role === "operator" || role === "owner" ? "an" : "a";
+}
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -82,13 +102,21 @@ function message(cause: unknown, fallback: string) {
 	return cause instanceof Error ? cause.message : fallback;
 }
 
-/** Members of a scope: direct, inherited and invited people in one list. */
+/** Members of a scope: direct, inherited and invited people in one list. Everyone who can see the scope sees it; only `members.manage` changes it. */
 export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: ScopeRef; held?: Permission[] }) {
-	const { me, projects, workspaces } = useDashboard();
+	const { me, projects, workspaces, reload } = useDashboard();
+	const router = useRouter();
+
+	/** Your own access changed: refresh what the shell knows and go somewhere you can still open. */
+	async function leaveTo() {
+		await reload().catch(() => undefined);
+		router.push("/");
+	}
 
 	const scope = useMemo(() => chosen ?? { type: "instance" as const, id: me.instanceId }, [chosen, me.instanceId]);
 
 	const held = chosenHeld ?? me.permissions;
+	const canManage = held.includes("members.manage");
 
 	const lineage = useScopeLineage(scope.type === "instance" ? "instance" : scope.type, scope.id);
 
@@ -100,20 +128,22 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 	const [editing, setEditing] = useState<Member | null>(null);
 	const [inviting, setInviting] = useState(false);
 	const [revoking, setRevoking] = useState<Invitation | null>(null);
+	const [removing, setRemoving] = useState<Member | null>(null);
 	const [savingRole, setSavingRole] = useState<string | null>(null);
 
 	const query = "scopeType=" + scope.type + "&scopeId=" + scope.id;
 
 	const memberList = useApiResource<Member[]>("/members?" + query);
-	const invitationList = useApiResource<Invitation[]>("/invitations?" + query);
+	// Pending invitations are an admin concern; people who can only read the list don't load them.
+	const invitationList = useApiResource<Invitation[]>(canManage ? "/invitations?" + query : null);
 
 	const members = useMemo(() => memberList.data ?? [], [memberList.data]);
 
 	const invitations = useMemo(() => invitationList.data ?? [], [invitationList.data]);
 
-	const loading = memberList.isLoading || invitationList.isLoading;
-	const loadFailure = memberList.error ?? invitationList.error;
-	const loadError = !memberList.data || !invitationList.data ? (loadFailure ? message(loadFailure, "Members unavailable") : "") : "";
+	const loading = memberList.isLoading || (canManage && invitationList.isLoading);
+	const loadFailure = memberList.error ?? (canManage ? invitationList.error : null);
+	const loadError = !memberList.data || (canManage && !invitationList.data) ? (loadFailure ? message(loadFailure, "Members unavailable") : "") : "";
 	const isRefreshing = memberList.isRefreshing || invitationList.isRefreshing;
 	const refreshMembers = memberList.refresh;
 	const refreshInvitations = invitationList.refresh;
@@ -122,8 +152,8 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 	const read = useCallback(async () => ({ rows: await api<Member[]>("/members?" + query) }), [query]);
 
 	const refresh = useCallback(async () => {
-		await Promise.all([refreshMembers(), refreshInvitations()]);
-	}, [refreshMembers, refreshInvitations]);
+		await Promise.all([refreshMembers(), canManage ? refreshInvitations() : undefined]);
+	}, [refreshMembers, refreshInvitations, canManage]);
 
 	async function retry() {
 		await refresh();
@@ -154,6 +184,13 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 	const activeTab = showTabs ? tab : "all";
 
 	const visible = rows.filter((row) => activeTab === "all" || (activeTab === "invited" ? row.kind === "invitation" : row.kind === "member" && row.access === activeTab));
+
+	const owners = members.filter((member) => member.role_preset === "owner" || member.inherited_role === "owner");
+	const askName = owners.find((member) => member.user_id !== me.user.id)?.name;
+
+	function parentName(ref: Member["inherited_from"]) {
+		return (ref && parents.find((parent) => parent.type === ref.type && parent.id === ref.id)?.name) ?? parents.map((parent) => parent.name).join(" or ");
+	}
 
 	/** Saves a role and its preset permissions; the previous grant comes back with Undo. */
 	async function applyRole(userId: string, role: string, permissions: Permission[]) {
@@ -188,7 +225,7 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 				},
 			});
 			await refresh();
-			notify.done(`${member.name} is now ${role === "admin" || role === "operator" ? "an" : "a"} ${roleLabels[role]}`, {
+			notify.done(`${member.name} is now ${article(role)} ${roleLabels[role]}`, {
 				undo: () =>
 					void applyRole(member.user_id, previous.role, previous.permissions).catch((cause) => {
 						notify.failed("Couldn't undo the role change", { description: message(cause, "Try again.") });
@@ -210,6 +247,43 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 			notify.failed("Couldn't revoke the invitation", { description: message(cause, "Try again.") });
 			throw cause;
 		}
+	}
+
+	async function resend(invitation: Invitation) {
+		try {
+			const sent = await api<{ url: string }>("/invitations/" + invitation.id + "/resend", { method: "POST" });
+			await refresh();
+			notify.done(`Invitation sent again to ${invitation.email}`, { description: "The earlier link no longer works.", action: { label: "Copy link", onPress: () => void copyLink(sent.url) } });
+		} catch (cause) {
+			notify.failed("Couldn't resend the invitation", { description: message(cause, "Try again."), retry: () => void resend(invitation) });
+		}
+	}
+
+	/** Removes a direct grant. Undo restores it, except when you removed yourself and can no longer manage members. */
+	async function remove() {
+		if (!removing) return;
+		const member = removing;
+		const self = member.user_id === me.user.id;
+		try {
+			await api("/members", { method: "DELETE", version: member.version ?? undefined, json: { scope, userId: member.user_id } });
+		} catch (cause) {
+			notify.failed(self ? `Couldn't leave ${scopeName}` : `Couldn't remove ${member.name}`, { description: message(cause, "Try again.") });
+			throw cause;
+		}
+
+		if (self) {
+			await leaveTo();
+
+			return;
+		}
+
+		await refresh();
+		notify.done(`${member.name} was removed from ${scopeName}`, {
+			undo: () =>
+				void applyRole(member.user_id, member.role_preset, member.permissions).catch((cause) => {
+					notify.failed("Couldn't restore the access", { description: message(cause, "Try again.") });
+				}),
+		});
 	}
 
 	function grantScopeName(grant: Invitation["grants"][number]) {
@@ -234,13 +308,14 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 				<Tooltip delay={300}>
 					<Tooltip.Trigger className='text-muted inline-flex min-w-0 items-center gap-1.5'>
 						<IconLock size={14} aria-hidden='true' className='shrink-0' />
-						<span className='truncate'>Inherited</span>
+						<span className='truncate'>{roleLabels[member.inherited_role ?? ""] ?? "Inherited"}</span>
 					</Tooltip.Trigger>
-					<Tooltip.Content>Set in {parents.map((parent) => parent.name).join(" or ")}</Tooltip.Content>
+					<Tooltip.Content>Set in {parentName(member.inherited_from)}</Tooltip.Content>
 				</Tooltip>
 			);
 
-		if (member.role_preset === "owner") return <span>Owner</span>;
+		// Your own role and read-only lists show the role as text; changing your own role goes through the row menu.
+		if (member.role_preset === "owner" || !canManage || member.user_id === me.user.id) return <span className='truncate'>{roleLabels[member.role_preset] ?? member.role_preset}</span>;
 
 		return <RoleSelect member={member} isDisabled={savingRole === member.user_id} onChange={(role) => void changeRole(member, role)} />;
 	}
@@ -250,10 +325,11 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 			const names = row.invitation.grants.map(grantScopeName);
 
 			return (
-				<span className='flex min-w-0 flex-col'>
-					<span className='text-accent truncate text-sm font-medium'>Invited</span>
-					<span className='text-muted truncate text-xs'>
-						Expires {formatDate(row.invitation.expires_at)}
+				<span className='flex min-w-0 items-center gap-2'>
+					<StatusChip domain='access' status={row.invitation.expired ? "expired" : "pending"} />
+					<span className='text-muted min-w-0 truncate text-xs'>
+						{row.invitation.expired ? "Expired " : "Expires "}
+						<RelativeTime value={row.invitation.expires_at} />
 						{names.length > 0 && names[0] !== scopeName ? ` · ${names.join(", ")}` : ""}
 					</span>
 				</span>
@@ -261,6 +337,8 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 		}
 
 		if (row.access === "inherited") return <InheritedFrom parents={parents} />;
+
+		const stronger = row.member.inherited_role && (roleRank[row.member.inherited_role] ?? 0) > (roleRank[row.member.role_preset] ?? 0);
 
 		return (
 			<span className='flex min-w-0 items-center gap-1.5 text-sm'>
@@ -271,6 +349,11 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 						<ScopeName type={current.type} name={current.name} />
 					</>
 				)}
+				{stronger && (
+					<span className='text-muted min-w-0 truncate'>
+						· {roleLabels[row.member.inherited_role ?? ""]} via {parentName(row.member.inherited_from)}
+					</span>
+				)}
 			</span>
 		);
 	}
@@ -279,6 +362,12 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 		if (row.kind === "invitation")
 			return [
 				{
+					id: "resend",
+					label: "Resend invitation",
+					description: "Sends a new link that works for 7 days",
+					onAction: () => void resend(row.invitation),
+				},
+				{
 					id: "revoke",
 					label: "Revoke invitation",
 					danger: true,
@@ -286,16 +375,26 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 				},
 			];
 
-		const items: RowMenuItem[] = [
-			{
+		const self = row.member.user_id === me.user.id;
+		const items: RowMenuItem[] = [];
+
+		if (canManage)
+			items.push({
 				id: "permissions",
-				label: "Edit permissions",
+				label: self ? "Change your role" : "Edit permissions",
 				description: row.access === "inherited" ? `Adds access in ${scopeName}` : undefined,
 				onAction: () => setEditing(row.member),
-			},
-		];
+			});
 
 		if (row.access === "inherited") for (const parent of parents) items.push({ id: "open-" + parent.id, label: `Open in ${parent.name}`, href: parent.href + "/members" });
+
+		if (row.access === "direct" && row.member.version !== null && (canManage || self))
+			items.push({
+				id: "remove",
+				label: self ? `Leave ${scopeName}` : scope.type === "instance" ? "Remove instance role" : `Remove from ${scopeName}`,
+				danger: true,
+				onAction: () => setRemoving(row.member),
+			});
 
 		return items;
 	}
@@ -315,24 +414,27 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 		{
 			id: "access",
 			label: "Access",
-			width: 260,
+			width: 280,
 			render: renderAccess,
 		},
 	];
 
 	const title = scope.type === "instance" ? "Instance members" : "Members";
 
-	const inviteButton = (
+	const inviteButton = canManage ? (
 		<Button onPress={() => setInviting(true)}>
 			<IconUserPlus size={18} aria-hidden='true' />
 			Invite member
 		</Button>
-	);
+	) : undefined;
+
+	const removingSelf = removing?.user_id === me.user.id;
+	const inheritedNote = parents.length ? ` Access inherited from ${parents.map((parent) => parent.name).join(" or ")} stays.` : "";
 
 	return (
 		<Page
 			title={title}
-			description={`People with access to ${scopeName}`}
+			description={canManage ? `People with access to ${scopeName}` : `People with access to ${scopeName}. ${askName ? `Ask ${askName} to change access.` : "Ask an owner or admin to change access."}`}
 			actions={
 				!loading && !loadError ? (
 					<>
@@ -350,41 +452,54 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 				<EmptyState title='No members yet' description={`Invite people to work in ${scopeName}.`} icon={<IconUsers aria-hidden='true' />} action={inviteButton} />
 			) : (
 				<div className='flex min-w-0 flex-col gap-4'>
-					{showTabs && <QuickTabs label='Filter members by access' value={activeTab} onChange={(value) => setTab(value as AccessTab)} tabs={[{ id: "all", label: "All", count: counts.all }, { id: "direct", label: "Direct", count: counts.direct }, ...(scope.type === "instance" ? [] : [{ id: "inherited", label: "Inherited", count: counts.inherited }]), { id: "invited", label: "Invited", count: counts.invited }]} />}
+					{showTabs && <QuickTabs label='Filter members by access' value={activeTab} onChange={(value) => setTab(value as AccessTab)} tabs={[{ id: "all", label: "All", count: counts.all }, { id: "direct", label: "Direct", count: counts.direct }, ...(scope.type === "instance" ? [] : [{ id: "inherited", label: "Inherited", count: counts.inherited }]), ...(canManage ? [{ id: "invited", label: "Invited", count: counts.invited }] : [])]} />}
 					<ResourceTable
 						label={activeTab === "invited" ? "Pending invitations" : "Members"}
 						rows={visible}
 						getId={(row) => row.id}
 						columns={columns}
-						renderMenu={(row) => <RowMenu label={"Actions for " + (row.kind === "invitation" ? row.invitation.email : row.member.name)} items={menuItems(row)} />}
+						renderMenu={(row) => {
+							const items = menuItems(row);
+
+							return items.length ? <RowMenu label={"Actions for " + (row.kind === "invitation" ? row.invitation.email : row.member.name)} items={items} /> : null;
+						}}
 						mobile={(row) => ({
 							leading: <Avatar size='sm'>{<Avatar.Fallback>{initials(row.kind === "invitation" ? row.invitation.email : row.member.name)}</Avatar.Fallback>}</Avatar>,
 							title: row.kind === "invitation" ? row.invitation.email : row.member.name,
-							meta: row.kind === "invitation" ? "Invited" : row.access === "inherited" ? "Inherited" : (roleLabels[row.member.role_preset] ?? row.member.role_preset),
-							detail: row.kind === "invitation" ? `Expires ${formatDate(row.invitation.expires_at)}` : row.access === "inherited" ? `From ${parents.map((parent) => parent.name).join(" or ")}` : `Direct · ${scopeName}`,
+							meta: row.kind === "invitation" ? (row.invitation.expired ? "Expired" : "Invited") : row.access === "inherited" ? (roleLabels[row.member.inherited_role ?? ""] ?? "Inherited") : (roleLabels[row.member.role_preset] ?? row.member.role_preset),
+							detail: row.kind === "invitation" ? <RelativeTime value={row.invitation.expires_at} /> : row.access === "inherited" ? `From ${parentName(row.member.inherited_from)}` : `Direct · ${scopeName}`,
 						})}
 						empty={<EmptyState title={activeTab === "invited" ? "No pending invitations" : activeTab === "inherited" ? "Nobody inherits access" : "No direct members"} description={activeTab === "inherited" ? `Access set in ${parents.map((parent) => parent.name).join(" or ") || "a parent"} shows here.` : "Switch to All to see everyone."} />}
 					/>
 				</div>
 			)}
 
-			<InviteDialog
-				isOpen={inviting}
-				onClose={() => setInviting(false)}
-				scope={scope}
-				scopeName={scopeName}
-				held={held}
-				onSent={async () => {
-					await refresh();
-				}}
-			/>
+			{canManage && (
+				<InviteDialog
+					isOpen={inviting}
+					onClose={() => setInviting(false)}
+					scope={scope}
+					scopeName={scopeName}
+					held={held}
+					onSent={async () => {
+						await refresh();
+					}}
+				/>
+			)}
 
 			<PermissionsDialog
 				member={editing}
 				scope={scope}
 				held={held}
+				isSelf={editing?.user_id === me.user.id}
 				onClose={() => setEditing(null)}
-				onSaved={async (member) => {
+				onSaved={async (member, keptManage) => {
+					if (!keptManage) {
+						await leaveTo();
+
+						return;
+					}
+
 					await refresh();
 					notify.done(`Permissions saved for ${member.name}`);
 				}}
@@ -393,9 +508,30 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 			<ConfirmDialog isOpen={revoking !== null} onClose={() => setRevoking(null)} title={`Revoke the invitation for ${revoking?.email ?? ""}?`} confirmLabel='Revoke invitation' onConfirm={revoke}>
 				The invitation link stops working. You can invite them again later.
 			</ConfirmDialog>
+
+			<ConfirmDialog isOpen={removing !== null} onClose={() => setRemoving(null)} title={removingSelf ? `Leave ${scopeName}?` : scope.type === "instance" ? `Remove the instance role of ${removing?.name ?? ""}?` : `Remove ${removing?.name ?? ""} from ${scopeName}?`} confirmLabel={removingSelf ? `Leave ${scopeName}` : "Remove"} onConfirm={remove}>
+				{scope.type === "instance" ? (removingSelf ? "You lose your instance role. Access to organizations, workspaces and projects stays." : "They lose their instance role. Access to organizations, workspaces and projects stays.") : removingSelf ? `You lose access to its events, code and secrets.${inheritedNote} Someone who manages members has to add you again.` : `They lose access to its events, code and secrets.${inheritedNote}`}
+			</ConfirmDialog>
 		</Page>
 	);
 }
+
+async function copyLink(url: string) {
+	try {
+		await navigator.clipboard.writeText(url);
+		notify.done("Invite link copied");
+	} catch {
+		notify.failed("Couldn't copy the link", { description: "Copy it from the invitation email instead." });
+	}
+}
+
+const roleRank: Record<string, number> = {
+	owner: 4,
+	admin: 3,
+	operator: 2,
+	viewer: 1,
+	custom: 0,
+};
 
 function PersonCell({ name, detail, you = false }: { name: string; detail: string; you?: boolean }) {
 	return (
@@ -434,9 +570,10 @@ function InheritedFrom({ parents }: { parents: ScopeLevel[] }) {
 	);
 }
 
-/** The inline role choice for a direct member. Saves on choose. */
+/** The inline role choice for a direct member. Saves on choose. A custom grant shows as text: it is edited in the permissions dialog. */
 function RoleSelect({ member, isDisabled, onChange }: { member: Member; isDisabled: boolean; onChange: (role: string) => void }) {
-	const value = inlineRoles.includes(member.role_preset) ? member.role_preset : member.role_preset === "custom" ? "custom" : null;
+	if (member.role_preset === "custom") return <span className='truncate'>{roleLabels.custom}</span>;
+	const value = inlineRoles.includes(member.role_preset) ? member.role_preset : null;
 
 	return (
 		<Select aria-label={"Role for " + member.name} variant='secondary' className='w-36' value={value} placeholder='No role' isDisabled={isDisabled} onChange={(key) => key && onChange(String(key))}>
@@ -445,8 +582,8 @@ function RoleSelect({ member, isDisabled, onChange }: { member: Member; isDisabl
 				<Select.Indicator />
 			</Select.Trigger>
 			<Select.Popover>
-				<ListBox disabledKeys={["custom"]}>
-					{[...inlineRoles, ...(member.role_preset === "custom" ? ["custom"] : [])].map((role) => (
+				<ListBox>
+					{inlineRoles.map((role) => (
 						<ListBox.Item key={role} id={role} textValue={roleLabels[role]}>
 							{roleLabels[role]}
 							<ListBox.ItemIndicator />
@@ -455,6 +592,15 @@ function RoleSelect({ member, isDisabled, onChange }: { member: Member; isDisabl
 				</ListBox>
 			</Select.Popover>
 		</Select>
+	);
+}
+
+function CompareRolesLink() {
+	return (
+		<HeroLink href={rolesGuideUrl} target='_blank' rel='noreferrer' className='text-xs'>
+			Compare roles
+			<HeroLink.Icon />
+		</HeroLink>
 	);
 }
 
@@ -541,10 +687,12 @@ function InviteDialog({ isOpen, onClose, scope, scopeName, held, onSent }: Invit
 		const permissions = role === "custom" ? selected : (me.roles[role] ?? []);
 		setBusy(true);
 		const failed: string[] = [];
+		const links: { email: string; url: string }[] = [];
 		let reason = "";
 		for (const email of recipients) {
 			try {
-				await api("/invitations", { method: "POST", json: { scope, email, grants: targets.map((target) => ({ scope: target, role, permissions })) } });
+				const sent = await api<{ url?: string }>("/invitations", { method: "POST", json: { scope, email, grants: targets.map((target) => ({ scope: target, role, permissions })) } });
+				if (sent?.url) links.push({ email, url: sent.url });
 			} catch (cause) {
 				failed.push(email);
 				reason = message(cause, "Try again.");
@@ -563,10 +711,12 @@ function InviteDialog({ isOpen, onClose, scope, scopeName, held, onSent }: Invit
 
 		reset();
 		onClose();
+		// The new rows show the invitations; the toast only offers the link for sharing in chat.
+		if (links.length === 1) notify.done(`Invitation sent to ${links[0].email}`, { action: { label: "Copy link", onPress: () => void copyLink(links[0].url) } });
 	}
 
 	const count = pending.length;
-	const roleOptions = [...(held.includes("ownership.transfer") ? ["owner"] : []), "admin", "operator", "viewer", "custom"];
+	const roles = roleOptions(held);
 
 	return (
 		<Modal
@@ -602,18 +752,6 @@ function InviteDialog({ isOpen, onClose, scope, scopeName, held, onSent }: Invit
 									{emailError ? <FieldError>{emailError}</FieldError> : <p className='text-muted text-xs'>Separate with commas or press Enter.</p>}
 								</TextField>
 
-								<OptionCards
-									label='Role'
-									value={role}
-									onChange={(next) => {
-										setRole(next);
-										if (next !== "custom") setSelected(me.roles[next] ?? []);
-									}}
-									options={roleOptions.map((id) => ({ id, title: roleLabels[id], description: roleDescriptions[id] }))}
-								/>
-
-								{role === "custom" && <PermissionChecklist label='Permissions' available={held} selected={selected} onChange={(permission, checked) => setSelected((previous) => (checked ? [...new Set([...previous, permission])] : previous.filter((item) => item !== permission)))} />}
-
 								{scope.type !== "project" && (
 									<div className='flex min-w-0 flex-col gap-3'>
 										<Label id='invite-access-label'>Access</Label>
@@ -632,36 +770,74 @@ function InviteDialog({ isOpen, onClose, scope, scopeName, held, onSent }: Invit
 											</Tabs.ListContainer>
 										</Tabs>
 										{access === "projects" && (
-											<div className='flex min-w-0 flex-col gap-3' role='group' aria-label='Projects'>
-												{byWorkspace.map((workspace) => (
-													<div key={workspace.id} className='flex min-w-0 flex-col gap-1.5'>
-														<p className='text-muted truncate text-xs font-medium tracking-wide uppercase'>{workspace.name}</p>
-														{workspace.projects.map((project) => (
-															<Checkbox
-																variant='secondary'
-																key={project.id}
-																isSelected={projectIds.includes(project.id)}
-																onChange={(checked) => {
-																	setProjectError("");
-																	setProjectIds((previous) => (checked ? [...previous, project.id] : previous.filter((id) => id !== project.id)));
-																}}
-															>
-																<Checkbox.Content className='min-w-0'>
-																	<Checkbox.Control>
-																		<Checkbox.Indicator />
-																	</Checkbox.Control>
-																	<Label className='truncate'>{project.name}</Label>
-																</Checkbox.Content>
-															</Checkbox>
-														))}
-													</div>
-												))}
-												{!assignable.length && <p className='text-muted text-sm'>No projects you can manage.</p>}
-												{projectError && <p className='text-danger text-xs'>{projectError}</p>}
-											</div>
+											<CheckboxGroup
+												aria-label='Projects'
+												variant='secondary'
+												value={projectIds}
+												isInvalid={Boolean(projectError)}
+												onChange={(values) => {
+													setProjectError("");
+													setProjectIds(values);
+												}}
+												className='flex min-w-0 flex-col gap-3'
+											>
+												{byWorkspace.map((workspace) => {
+													const ids = workspace.projects.map((project) => project.id);
+													const all = ids.every((id) => projectIds.includes(id));
+
+													return (
+														<div key={workspace.id} className='flex min-w-0 flex-col gap-1.5'>
+															<div className='flex min-w-0 items-center justify-between gap-2'>
+																<p className='min-w-0 truncate text-sm font-medium'>{workspace.name}</p>
+																{ids.length > 1 && (
+																	<Button size='sm' variant='ghost' onPress={() => (setProjectError(""), setProjectIds((previous) => (all ? previous.filter((id) => !ids.includes(id)) : [...new Set([...previous, ...ids])])))}>
+																		{all ? "Clear" : "Select all"}
+																	</Button>
+																)}
+															</div>
+															{workspace.projects.map((project) => (
+																<Checkbox variant='secondary' key={project.id} value={project.id}>
+																	<Checkbox.Content className='min-w-0'>
+																		<Checkbox.Control>
+																			<Checkbox.Indicator />
+																		</Checkbox.Control>
+																		<Label className='truncate'>{project.name}</Label>
+																	</Checkbox.Content>
+																</Checkbox>
+															))}
+														</div>
+													);
+												})}
+												{!assignable.length && (
+													<p className='text-muted text-sm'>
+														No projects you can manage here yet.{" "}
+														{scope.type === "workspace" && (
+															<Link href={`/workspaces/${scope.id}`} className='text-accent hover:underline'>
+																Create a project
+															</Link>
+														)}
+													</p>
+												)}
+												<FieldError className='min-h-4'>{projectError}</FieldError>
+											</CheckboxGroup>
 										)}
 									</div>
 								)}
+
+								<div className='flex min-w-0 flex-col gap-1.5'>
+									<OptionCards
+										label='Role'
+										value={role}
+										onChange={(next) => {
+											setRole(next);
+											if (next !== "custom") setSelected(me.roles[next] ?? []);
+										}}
+										options={roles.map((id) => ({ id, title: roleLabels[id], description: roleDescriptions[id] }))}
+									/>
+									<CompareRolesLink />
+								</div>
+
+								{role === "custom" && <PermissionChecklist label='Permissions' scopeType={scope.type} available={held} selected={selected} onChange={(permission, checked) => setSelected((previous) => (checked ? [...new Set([...previous, permission])] : previous.filter((item) => item !== permission)))} />}
 							</Form>
 						</Modal.Body>
 						<DialogFooter form='invite-members' busy={busy} submitLabel={count > 1 ? `Send ${count} invitations` : "Send invitation"} onCancel={close} />
@@ -676,11 +852,14 @@ type PermissionsDialogProps = {
 	member: Member | null;
 	scope: ScopeRef;
 	held: Permission[];
+	/** Your own row: saving can take away your own access, so the dialog says so and offers no Undo. */
+	isSelf: boolean;
 	onClose: () => void;
-	onSaved: (member: Member) => Promise<void>;
+	/** `keptManage` is false when you just removed your own right to manage members. */
+	onSaved: (member: Member, keptManage: boolean) => Promise<void>;
 };
 
-function PermissionsDialog({ member, scope, held, onClose, onSaved }: PermissionsDialogProps) {
+function PermissionsDialog({ member, scope, held, isSelf, onClose, onSaved }: PermissionsDialogProps) {
 	const { me } = useDashboard();
 
 	const [role, setRole] = useState("viewer");
@@ -700,6 +879,10 @@ function PermissionsDialog({ member, scope, held, onClose, onSaved }: Permission
 		onClose();
 	}
 
+	const losesManage = isSelf && !selected.includes("members.manage") && !(member?.inherited_permissions ?? []).includes("members.manage");
+	const roles = roleOptions(held);
+	if (member?.role_preset === "owner" && !roles.includes("owner")) roles.push("owner");
+
 	async function save(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		if (!member) return;
@@ -718,7 +901,7 @@ function PermissionsDialog({ member, scope, held, onClose, onSaved }: Permission
 			setBusy(false);
 			setShown(null);
 			onClose();
-			await onSaved(member);
+			await onSaved(member, !losesManage);
 		} catch (cause) {
 			setBusy(false);
 			notify.failed("Couldn't save permissions", { description: message(cause, "Try again.") });
@@ -737,7 +920,7 @@ function PermissionsDialog({ member, scope, held, onClose, onSaved }: Permission
 					<Modal.Dialog className='flex max-h-[calc(100dvh-2rem)] w-full max-w-xl flex-col'>
 						<Modal.CloseTrigger />
 						<Modal.Header>
-							<Modal.Heading className='truncate'>Permissions for {member?.name}</Modal.Heading>
+							<Modal.Heading className='truncate'>{isSelf ? "Your role" : `Permissions for ${member?.name ?? ""}`}</Modal.Heading>
 						</Modal.Header>
 						<Modal.Body className='min-h-0 overflow-y-auto'>
 							<Form id='member-permissions' className='flex flex-col gap-5' onSubmit={(event) => void save(event)}>
@@ -759,7 +942,7 @@ function PermissionsDialog({ member, scope, held, onClose, onSaved }: Permission
 									</Select.Trigger>
 									<Select.Popover>
 										<ListBox>
-											{["owner", "admin", "operator", "viewer", "custom"].map((id) => (
+											{roles.map((id) => (
 												<ListBox.Item key={id} id={id} textValue={roleLabels[id]}>
 													<span className='flex min-w-0 flex-col'>
 														<span>{roleLabels[id]}</span>
@@ -771,8 +954,11 @@ function PermissionsDialog({ member, scope, held, onClose, onSaved }: Permission
 										</ListBox>
 									</Select.Popover>
 								</Select>
+								<CompareRolesLink />
+								{losesManage && <p className='text-warning text-sm'>You will lose access to members in this place. Another admin will have to restore it.</p>}
 								<PermissionChecklist
 									label='Permissions'
+									scopeType={scope.type}
 									available={held}
 									locked={member?.inherited_permissions ?? []}
 									selected={selected}
@@ -784,7 +970,7 @@ function PermissionsDialog({ member, scope, held, onClose, onSaved }: Permission
 								/>
 							</Form>
 						</Modal.Body>
-						<DialogFooter form='member-permissions' busy={busy} submitLabel='Save permissions' onCancel={close} />
+						<DialogFooter form='member-permissions' busy={busy} variant={losesManage ? "danger" : "primary"} submitLabel={losesManage ? "Save and lose access" : "Save permissions"} onCancel={close} />
 					</Modal.Dialog>
 				</Modal.Container>
 			</Modal.Backdrop>

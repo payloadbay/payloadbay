@@ -122,7 +122,7 @@ function organizationGroups(organization: OrganizationSummary): NavigationGroup[
 		{
 			id: "access",
 			label: "Access",
-			items: [link("organization-members", "Members", base + "/members", IconUsers, has(can, "members.manage")), link("organization-api-keys", "API keys", base + "/api-keys", IconKey, has(can, "tokens.manage")), link("organization-security", "Security", base + "/security", IconFingerprint, has(can, "members.manage")), link("organization-audit", "Audit log", base + "/audit", IconClipboardList, has(can, "audit.read"))],
+			items: [link("organization-members", "Members", base + "/members", IconUsers, has(can, "members.manage", "metadata.read")), link("organization-api-keys", "API keys", base + "/api-keys", IconKey, has(can, "tokens.manage")), link("organization-security", "Security", base + "/security", IconFingerprint, has(can, "members.manage")), link("organization-audit", "Audit log", base + "/audit", IconClipboardList, has(can, "audit.read"))],
 		},
 	];
 }
@@ -141,7 +141,7 @@ function workspaceGroups(workspace: WorkspaceSummary): NavigationGroup[] {
 		{
 			id: "access",
 			label: "Access",
-			items: [link("workspace-members", "Members", base + "/members", IconUsers, has(can, "members.manage")), link("workspace-api-keys", "API keys", base + "/api-keys", IconKey, has(can, "tokens.manage")), link("workspace-audit", "Audit log", base + "/audit", IconClipboardList, has(can, "audit.read"))],
+			items: [link("workspace-members", "Members", base + "/members", IconUsers, has(can, "members.manage", "metadata.read")), link("workspace-api-keys", "API keys", base + "/api-keys", IconKey, has(can, "tokens.manage")), link("workspace-audit", "Audit log", base + "/audit", IconClipboardList, has(can, "audit.read"))],
 		},
 	];
 }
@@ -164,7 +164,7 @@ function projectGroups(project: ProjectSummary): NavigationGroup[] {
 		{
 			id: "access",
 			label: "Access",
-			items: [link("project-members", "Members", base + "/members", IconUsers, has(can, "members.manage")), link("project-api-keys", "API keys", base + "/api-keys", IconKey, has(can, "tokens.manage")), link("project-audit", "Audit log", base + "/audit", IconClipboardList, has(can, "audit.read"))],
+			items: [link("project-members", "Members", base + "/members", IconUsers, has(can, "members.manage", "metadata.read")), link("project-api-keys", "API keys", base + "/api-keys", IconKey, has(can, "tokens.manage")), link("project-audit", "Audit log", base + "/audit", IconClipboardList, has(can, "audit.read"))],
 		},
 	];
 }

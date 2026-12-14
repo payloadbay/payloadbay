@@ -97,7 +97,10 @@ export async function sendSignInCode(email: string) {
 	startCodeCooldown(email);
 }
 
-type CodeCheck = "ok" | "invalid" | "expired";
+type CodeCheck = { result: "ok" | "invalid" | "expired" } | { result: "limited"; seconds: number };
+
+/** How long to wait after too many attempts when the server does not say. */
+const ATTEMPT_PAUSE_SECONDS = 30;
 
 /** Signs in with an emailed code. Wrong and expired codes are answers, not failures; anything else throws. */
 async function verifySignInCode(email: string, otp: string): Promise<CodeCheck> {
@@ -107,11 +110,16 @@ async function verifySignInCode(email: string, otp: string): Promise<CodeCheck> 
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ email, otp }),
 	});
-	if (response.ok) return "ok";
+	if (response.ok) return { result: "ok" };
+	if (response.status === 429) {
+		const seconds = Number(response.headers.get("Retry-After"));
+
+		return { result: "limited", seconds: Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : ATTEMPT_PAUSE_SECONDS };
+	}
 
 	const body = (await response.json().catch(() => null)) as { code?: string } | null;
-	if (body?.code === "OTP_EXPIRED" || body?.code === "TOO_MANY_ATTEMPTS") return "expired";
-	if (response.status >= 400 && response.status < 500 && response.status !== 429) return "invalid";
+	if (body?.code === "OTP_EXPIRED" || body?.code === "TOO_MANY_ATTEMPTS") return { result: "expired" };
+	if (response.status >= 400 && response.status < 500) return { result: "invalid" };
 	throw Error("Sign-in is unavailable right now. Try again in a moment.");
 }
 
@@ -126,6 +134,10 @@ type CodeStepProps = {
 	pendingLabel?: string;
 	/** Omit to lock the address (invitations): the row shows a lock instead of "Change". */
 	onChangeEmail?: () => void;
+	/** The line above the code field; defaults to wording that doesn't promise an email for unknown addresses. */
+	description?: string;
+	/** The tip in the card footer. */
+	footer?: string;
 	/** Sends a fresh code and updates `sentAt`; throws on failure. */
 	onResend: () => Promise<void>;
 	/** Runs once the code signed the user in: finish setup, navigate. Report its own failures, then throw to unlock the form. */
@@ -137,12 +149,14 @@ type CodeStepProps = {
  * itself, inline wrong/expired messages, a quiet resend link with a cooldown and
  * the spam tip in the footer.
  */
-export function CodeStep({ email, sentAt, lead, label = "Sign-in code", submitLabel = "Sign in", pendingLabel = "Signing in…", onChangeEmail, onResend, onVerified }: CodeStepProps) {
+export function CodeStep({ email, sentAt, lead, label = "Sign-in code", submitLabel = "Sign in", pendingLabel = "Signing in…", description = "If this address can sign in here, a 6-digit code is on its way to:", footer = "No email? Check spam. If you haven’t been invited yet, ask an admin of this instance for an invitation.", onChangeEmail, onResend, onVerified }: CodeStepProps) {
 	const [otp, setOtp] = useState("");
 	const [state, setState] = useState<"idle" | "verifying" | "invalid" | "expired">("idle");
 	const [resending, setResending] = useState(false);
 	const [resent, setResent] = useState(false);
 	const [now, setNow] = useState(() => Date.now());
+	const [pausedUntil, setPausedUntil] = useState(0);
+	const [tick, setTick] = useState(() => Date.now());
 
 	const input = useRef<HTMLInputElement>(null);
 	const autoSubmit = useRef<number | undefined>(undefined);
@@ -162,14 +176,34 @@ export function CodeStep({ email, sentAt, lead, label = "Sign-in code", submitLa
 
 	useEffect(() => () => window.clearTimeout(autoSubmit.current), []);
 
+	// After too many attempts, count down to the moment the code may be tried again.
+	useEffect(() => {
+		if (pausedUntil <= tick) return;
+		const timer = setInterval(() => setTick(Date.now()), 1000);
+
+		return () => clearInterval(timer);
+	}, [pausedUntil, tick]);
+
+	const pause = Math.max(0, Math.ceil((pausedUntil - tick) / 1000));
+
 	async function verify(value: string) {
 		window.clearTimeout(autoSubmit.current);
-		if (verifying.current || value.length !== 6) return;
+		if (verifying.current || value.length !== 6 || pausedUntil > Date.now()) return;
 		verifying.current = true;
 		setState("verifying");
 		setResent(false);
 		try {
-			const result = await verifySignInCode(email, value);
+			const check = await verifySignInCode(email, value);
+			if (check.result === "limited") {
+				// Too many tries: keep the typed code and count down instead of calling the service broken.
+				setState("idle");
+				setPausedUntil(Date.now() + check.seconds * 1000);
+				setTick(Date.now());
+
+				return;
+			}
+
+			const result = check.result;
 			if (result === "ok") {
 				try {
 					await onVerified();
@@ -201,7 +235,6 @@ export function CodeStep({ email, sentAt, lead, label = "Sign-in code", submitLa
 			setState("idle");
 			setResent(true);
 			setNow(Date.now());
-			notify.done("New code sent", { description: "Check " + email });
 			window.setTimeout(() => input.current?.focus());
 		} catch (cause) {
 			if (!(cause instanceof CodeRequestFailure && cause.rateLimited)) notify.failed("Couldn't send a new code", { description: cause instanceof Error ? cause.message : undefined, retry: () => void resend() });
@@ -220,7 +253,7 @@ export function CodeStep({ email, sentAt, lead, label = "Sign-in code", submitLa
 
 	return (
 		<>
-			<AuthHeader lead={lead} title='Check your email' description='Enter the 6-digit code we sent to:' />
+			<AuthHeader lead={lead} title='Check your email' description={description} />
 			<Card.Content>
 				<Form validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submit}>
 					<IdentityRow
@@ -265,18 +298,18 @@ export function CodeStep({ email, sentAt, lead, label = "Sign-in code", submitLa
 							autoFocus
 							isDisabled={busy}
 							isInvalid={state === "invalid" || state === "expired"}
-							className='mx-auto w-fit justify-center'
+							className='w-full'
 						>
-							<InputOTP.Group>
-								<InputOTP.Slot index={0} />
-								<InputOTP.Slot index={1} />
-								<InputOTP.Slot index={2} />
+							<InputOTP.Group className='flex-1'>
+								<InputOTP.Slot index={0} className='h-12' />
+								<InputOTP.Slot index={1} className='h-12' />
+								<InputOTP.Slot index={2} className='h-12' />
 							</InputOTP.Group>
-							<InputOTP.Separator />
-							<InputOTP.Group>
-								<InputOTP.Slot index={3} />
-								<InputOTP.Slot index={4} />
-								<InputOTP.Slot index={5} />
+							<InputOTP.Separator aria-hidden='true' className='bg-muted h-0.5 w-3 shrink-0 rounded-full' />
+							<InputOTP.Group className='flex-1'>
+								<InputOTP.Slot index={3} className='h-12' />
+								<InputOTP.Slot index={4} className='h-12' />
+								<InputOTP.Slot index={5} className='h-12' />
 							</InputOTP.Group>
 						</InputOTP>
 						<div className='min-h-4 text-xs leading-4'>
@@ -292,7 +325,13 @@ export function CodeStep({ email, sentAt, lead, label = "Sign-in code", submitLa
 									This code has expired. Codes last 5 minutes.
 								</p>
 							)}
-							{resent && state === "idle" && !expired && (
+							{pause > 0 && !expired && (
+								<p role='alert' className='text-danger flex items-start gap-1.5'>
+									<IconAlertCircle size={15} aria-hidden='true' className='mt-px shrink-0' />
+									Too many attempts. Try again in {pause}s.
+								</p>
+							)}
+							{resent && state === "idle" && !expired && pause === 0 && (
 								<p className='text-success flex items-start gap-1.5'>
 									<IconCircleCheck size={15} aria-hidden='true' className='mt-px shrink-0' />
 									New code sent. Earlier codes no longer work.
@@ -308,9 +347,9 @@ export function CodeStep({ email, sentAt, lead, label = "Sign-in code", submitLa
 						</Button>
 					) : (
 						<>
-							<Button type='submit' fullWidth isPending={state === "verifying"} isDisabled={otp.length !== 6 || resending}>
+							<Button type='submit' fullWidth isPending={state === "verifying"} isDisabled={otp.length !== 6 || resending || pause > 0}>
 								{state === "verifying" && <Spinner size='sm' color='current' />}
-								{state === "verifying" ? pendingLabel : submitLabel}
+								{state === "verifying" ? pendingLabel : pause > 0 ? `Try again in ${pause}s` : submitLabel}
 							</Button>
 							<div className='text-muted flex items-center justify-center gap-1 text-[0.8125rem]'>
 								<span>Didn&apos;t get it?</span>
@@ -330,7 +369,7 @@ export function CodeStep({ email, sentAt, lead, label = "Sign-in code", submitLa
 					)}
 				</Form>
 			</Card.Content>
-			<Card.Footer className='border-separator text-muted justify-center border-t pt-4 text-center text-xs'>Not in your inbox? Check spam, or search for “Payload Bay”.</Card.Footer>
+			<Card.Footer className='border-separator text-muted justify-center border-t pt-4 text-center text-xs'>{footer}</Card.Footer>
 		</>
 	);
 }

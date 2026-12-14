@@ -22,12 +22,15 @@ type MonoProps = {
 	mono?: boolean;
 };
 
-/** Add the mono classes to a className that may be a React Aria render function. */
-function withMono<T>(className: string | ((values: T) => string) | undefined, mono: boolean) {
-	if (!mono) return className;
-	if (typeof className === "function") return (values: T) => cn("font-mono", className(values));
+/** Placeholders are examples, so they stay clearly dimmer than typed values. */
+const placeholderClass = "placeholder:text-muted/60";
 
-	return cn("font-mono", className);
+/** Add the placeholder and mono classes to a className that may be a React Aria render function. */
+function withMono<T>(className: string | ((values: T) => string) | undefined, mono: boolean) {
+	const extra = cn(placeholderClass, mono && "font-mono");
+	if (typeof className === "function") return (values: T) => cn(extra, className(values));
+
+	return cn(extra, className);
 }
 
 export type PlainInputProps = ComponentProps<typeof Input> & MonoProps;

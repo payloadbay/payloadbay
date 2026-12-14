@@ -63,16 +63,30 @@ export async function authenticateToken(pool: Pool, secret: string): Promise<Act
 	};
 }
 
+/**
+ * Why a well-formed key was refused, so a client can tell a revoked or expired key from a typo. Only the holder
+ * of the secret can ask, and the answer names no resource.
+ */
+export async function tokenRejection(pool: Pool, secret: string): Promise<AppError | null> {
+	if (!/^pb_[A-Za-z0-9_-]{43}$/.test(secret)) return null;
+	const row = (await pool.query("SELECT revoked_at IS NOT NULL AS revoked,expires_at<=clock_timestamp() AS expired FROM payloadbay.api_token WHERE hash=$1", [hash(secret)])).rows[0];
+	if (row?.revoked) return new AppError("unauthenticated", 401, "This API key was revoked", { reason: "token_revoked" });
+	if (row?.expired) return new AppError("unauthenticated", 401, "This API key has expired", { reason: "token_expired" });
+
+	return null;
+}
+
 export async function listTokens(pool: Pool, actor: Actor, scope: ScopeRef) {
 	await requirePermission(pool, actor, scope, "tokens.manage");
 
-	return (await pool.query("SELECT id,name,permissions,workspace_ids,expires_at,revoked_at,created_at FROM payloadbay.api_token WHERE user_id=$1 AND scope_type=$2 AND scope_id=$3 AND NOT personal ORDER BY created_at DESC LIMIT 200", [actor.userId, scope.type, scope.id])).rows;
+	// Everyone who manages keys here sees every key of the scope with its creator, so a colleague's or a former member's key can be found and revoked.
+	return (await pool.query("SELECT t.id,t.name,t.permissions,t.workspace_ids,t.expires_at,t.revoked_at,t.created_at,t.user_id AS created_by_id,COALESCE(NULLIF(u.name,''),u.email) AS created_by FROM payloadbay.api_token t LEFT JOIN auth.\"user\" u ON u.id=t.user_id WHERE t.scope_type=$1 AND t.scope_id=$2 AND NOT t.personal ORDER BY t.created_at DESC LIMIT 200", [scope.type, scope.id])).rows;
 }
 
 export async function revokeToken(pool: Pool, actor: Actor, scope: ScopeRef, id: string) {
 	return transaction(pool, async (db) => {
 		await requirePermission(db, actor, scope, "tokens.manage");
-		const row = await db.query("UPDATE payloadbay.api_token SET revoked_at=clock_timestamp() WHERE id=$1 AND user_id=$2 AND scope_type=$3 AND scope_id=$4 AND NOT personal AND revoked_at IS NULL RETURNING id", [id, actor.userId, scope.type, scope.id]);
+		const row = await db.query("UPDATE payloadbay.api_token SET revoked_at=clock_timestamp() WHERE id=$1 AND scope_type=$2 AND scope_id=$3 AND NOT personal AND revoked_at IS NULL RETURNING id", [id, scope.type, scope.id]);
 		if (!row.rowCount) throw new AppError("not_found", 404, "Token unavailable");
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,$2,$3,'token.revoked',$4)", [actor.userId, scope.type, scope.id, id]);
 	});

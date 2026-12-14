@@ -5,7 +5,16 @@ export class AppError extends Error {
 		public readonly code: string,
 		public readonly status: number,
 		public readonly publicMessage: string,
-		public readonly details?: { diagnostics?: CompilationDiagnostic[]; fieldErrors?: Record<string, string[]> },
+		public readonly details?: {
+			diagnostics?: CompilationDiagnostic[];
+			fieldErrors?: Record<string, string[]>;
+			/** A finer, stable cause within `code`, such as `missing_permission`, `out_of_scope` or `token_revoked`. */
+			reason?: string;
+			/** The permission a `missing_permission` rejection needed. */
+			permission?: string;
+			/** The scope a permission was checked in. */
+			scope?: { type: string; id: string };
+		},
 	) {
 		super(publicMessage);
 	}
@@ -19,6 +28,9 @@ export function publicError(error: unknown, correlationId: string) {
 			correlationId,
 			...(error instanceof AppError && error.details?.diagnostics ? { diagnostics: error.details.diagnostics } : {}),
 			...(error instanceof AppError && error.details?.fieldErrors ? { fieldErrors: error.details.fieldErrors } : {}),
+			...(error instanceof AppError && error.details?.reason ? { reason: error.details.reason } : {}),
+			...(error instanceof AppError && error.details?.permission ? { permission: error.details.permission } : {}),
+			...(error instanceof AppError && error.details?.scope ? { scope: error.details.scope } : {}),
 		},
 	};
 }

@@ -1,6 +1,7 @@
 "use client";
 
 import { use, useCallback, useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Chip } from "@heroui/react";
 import { IconDeviceLaptop, IconPlus, IconRoute, IconTerminal2, IconWorld } from "@tabler/icons-react";
@@ -24,6 +25,7 @@ import { formatPercent, pluralize } from "@lib/format";
 import { resolveStatus } from "@lib/status";
 import { cn } from "@lib/cn";
 import type { ProjectSummary } from "@types";
+import { ScopeActionsMenu } from "@components/scope-actions-menu";
 import { NewRouteDialog, SetupChecklist } from "./project-overview-parts";
 
 type Route = {
@@ -178,7 +180,15 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 	if (failureStatus === 403)
 		return (
 			<Page title='Project'>
-				<NoAccessState title="You can't view this project" description='Ask a project admin to add you.' />
+				<NoAccessState
+					title="You can't view this project"
+					description='Ask an owner or admin of the project or its workspace to add you.'
+					action={
+						<Link href='/' className='button button--secondary'>
+							Back to overview
+						</Link>
+					}
+				/>
 			</Page>
 		);
 	if (failureStatus === 404) return <NotFoundState title='Project not found' backHref='/' backLabel='Back to overview' />;
@@ -226,12 +236,15 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 							New route
 						</Button>
 					)}
+					<ScopeActionsMenu type='project' id={projectId} name={project.name} permissions={project.permissions} parentHref={`/workspaces/${project.workspace_id}`} contents={routes.length ? `its ${pluralize(routes.length, "route")}` : undefined} onRenamed={() => void projectResource.refresh()} />
 				</>
 			}
 		>
 			{!setup && !dismissedAt && <ProjectAlert projectId={projectId} totals={traffic ? totals : null} routes={routes} destinations={destinations} onDismiss={dismissAlert} />}
 
-			{setup ? (
+			{setup && !canEditDestinations && !canEditRoutes ? (
+				<EmptyState title='Nothing set up yet' description={`An admin of ${project.name} adds the first destination and route. Events show here once they arrive.`} />
+			) : setup ? (
 				<BentoGrid>
 					<BentoGrid.Item span={12}>
 						<SetupChecklist

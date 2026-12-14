@@ -7,7 +7,7 @@ import { PlainInput } from "@components/ui/plain-input";
 import { api, ApiFailure } from "@lib/api-client";
 import { authClient } from "@lib/auth-client";
 import { notify } from "@lib/feedback";
-import { resetApiCache } from "@lib/use-api-resource";
+import { useSignOut } from "@components/shell/account-menu";
 import { ErrorState } from "@components/ui/page-state";
 import { SlugField, slugHint, slugify, slugPattern } from "@components/ui/slug-field";
 import { AuthCardSkeleton, AuthHeader, EmailText } from "@components/auth-card";
@@ -19,7 +19,7 @@ type OnboardingStatus = {
 	blocked: boolean;
 };
 
-type OnboardingCheck = { redirect: string } | { error: string } | { account: string };
+type OnboardingCheck = { redirect: string } | { error: string; account: string } | { account: string };
 
 /** Only a signed-out visitor belongs on sign-in; anyone else who can't create an organization goes to the app. */
 async function checkOnboarding(): Promise<OnboardingCheck> {
@@ -30,8 +30,11 @@ async function checkOnboarding(): Promise<OnboardingCheck> {
 		const session = await authClient.getSession().catch(() => null);
 
 		return { account: session?.data?.user.email ?? "" };
-	} catch (cause) {
-		return { error: cause instanceof Error ? cause.message : "Try again in a moment." };
+	} catch {
+		// Server messages ("Internal error") don't help here; the account footer stays so a wrong account can sign out.
+		const session = await authClient.getSession().catch(() => null);
+
+		return { error: "We couldn't check your account. Try again in a moment.", account: session?.data?.user.email ?? "" };
 	}
 }
 
@@ -55,6 +58,7 @@ export default function OnboardingPage() {
 			if ("redirect" in result) router.replace(result.redirect);
 			else if ("error" in result) {
 				setLoadError(result.error);
+				setAccount(result.account);
 				setState("error");
 			} else {
 				setAccount(result.account);
@@ -109,16 +113,35 @@ export default function OnboardingPage() {
 		if (!nameProblem && !slugProblem) void create();
 	}
 
+	const endSession = useSignOut();
+
 	async function signOut() {
 		setSigningOut(true);
-		await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => {});
-		resetApiCache();
-		router.replace("/login");
-		router.refresh();
+		if (!(await endSession())) setSigningOut(false);
 	}
 
+	const footer = account && (
+		<Card.Footer className='border-separator text-muted flex min-w-0 items-center justify-between gap-3 border-t pt-4 text-xs'>
+			<span className='flex min-w-0 items-baseline gap-1'>
+				<span className='shrink-0'>Signed in as</span>
+				<EmailText email={account} className='text-foreground font-medium' />
+			</span>
+			<Button size='sm' variant='ghost' className='text-accent h-7 shrink-0 px-1.5 text-xs' isPending={signingOut} isDisabled={creating || signingOut} onPress={() => void signOut()}>
+				{signingOut ? "Signing out…" : "Sign out"}
+			</Button>
+		</Card.Footer>
+	);
+
 	if (state === "loading") return <AuthCardSkeleton label='Checking your account…' />;
-	if (state === "error") return <ErrorState title='Organization setup unavailable' description={loadError} retryLabel='Retry setup' onRetry={() => void retry()} />;
+	if (state === "error")
+		return (
+			<>
+				<Card.Content>
+					<ErrorState title='Organization setup unavailable' description={loadError} onRetry={() => void retry()} />
+				</Card.Content>
+				{footer}
+			</>
+		);
 
 	return (
 		<>
@@ -141,7 +164,9 @@ export default function OnboardingPage() {
 						>
 							<Label>Organization name</Label>
 							<PlainInput variant='secondary' />
-							<FieldError>{nameError}</FieldError>
+							<div className='min-h-5'>
+								<FieldError className='px-0 leading-5'>{nameError}</FieldError>
+							</div>
 						</TextField>
 						<SlugField
 							value={slug}
@@ -179,17 +204,7 @@ export default function OnboardingPage() {
 					</Button>
 				</Form>
 			</Card.Content>
-			{account && (
-				<Card.Footer className='border-separator text-muted flex min-w-0 items-center justify-between gap-3 border-t pt-4 text-xs'>
-					<span className='flex min-w-0 items-baseline gap-1'>
-						<span className='shrink-0'>Signed in as</span>
-						<EmailText email={account} className='text-foreground font-medium' />
-					</span>
-					<Button size='sm' variant='ghost' className='text-accent h-7 shrink-0 px-1.5 text-xs' isDisabled={creating || signingOut} onPress={() => void signOut()}>
-						Sign out
-					</Button>
-				</Card.Footer>
-			)}
+			{footer}
 		</>
 	);
 }

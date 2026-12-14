@@ -101,7 +101,7 @@ export function DeliveryAlert({ overview, rulesHref, rulesLabel = "Set up failur
 }
 
 /** Shown while the figures on screen are stale. */
-export function StaleAlert({ updatedAt, onReconnect, liveStatus = "connected" }: { updatedAt: Date | null; onReconnect: () => void; liveStatus?: "connecting" | "connected" | "reconnecting" }) {
+export function StaleAlert({ updatedAt, onReconnect, liveStatus = "connected" }: { updatedAt: Date | null; onReconnect: () => void; liveStatus?: "connecting" | "connected" | "reconnecting" | "offline" }) {
 	const offline = liveStatus !== "connected";
 
 	return (

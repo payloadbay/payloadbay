@@ -1,7 +1,6 @@
-import type { Metadata } from "next";
 import { NotFoundState } from "@components/ui/page-state";
 
-export const metadata: Metadata = { title: "Page not found · Payload Bay" };
+export const metadata = { title: "Page not found" };
 
 /** An unmatched URL with one way back: `/` opens the overview when signed in and the sign-in page when not. */
 export default function NotFound() {

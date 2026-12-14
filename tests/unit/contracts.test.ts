@@ -344,3 +344,21 @@ test("invalid input names the failing fields without echoing values", async () =
 	expect(Object.keys(body.error.fieldErrors ?? {})).toEqual(["groupId"]);
 	expect(JSON.stringify(body)).not.toContain("fixture-secret-value");
 });
+
+test("permissions that only apply higher up are left out of lower scopes", async () => {
+	const { permissionAppliesAt, permissionLabels, permissions } = await import("../../packages/contracts/src/permissions.ts");
+	expect(permissionAppliesAt("organizations.create", "project")).toBe(false);
+	expect(permissionAppliesAt("jobs.read", "project")).toBe(false);
+	expect(permissionAppliesAt("projects.create", "workspace")).toBe(true);
+	expect(permissionAppliesAt("payload.read", "project")).toBe(true);
+	expect(permissions.every((permission) => permissionLabels[permission])).toBe(true);
+});
+
+test("audit filters accept a typed scope and UTC windows and reject loose values", async () => {
+	const { auditQuery } = await import("../../packages/contracts/src/audit.ts");
+	const id = "7d0b3f5e-1c2a-4b8e-9f00-000000000001";
+	expect(auditQuery.parse({ scope: "project:" + id, from: "2026-01-01T00:00:00Z", facets: "true" }).limit).toBe(50);
+	expect(auditQuery.safeParse({ scope: "team:" + id }).success).toBe(false);
+	expect(auditQuery.safeParse({ from: "yesterday" }).success).toBe(false);
+	expect(auditQuery.safeParse({ facets: "yes" }).success).toBe(false);
+});

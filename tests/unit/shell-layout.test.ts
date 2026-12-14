@@ -146,3 +146,9 @@ test("administration pages without a sidebar item are still labeled", () => {
 	expect(extraPageLabel("/projects")).toBeUndefined();
 	expect(extraPageLabel("/admin/notification-channels/c1")?.parent?.href).toBe("/admin/notification-channels");
 });
+
+test("notification channel crumbs name the built-in email channel and a new one", () => {
+	expect(administrationLabel("/admin/notification-channels/smtp")).toBe("Email");
+	expect(administrationLabel("/admin/notification-channels/new")).toBe("New channel");
+	expect(administrationLabel("/admin/notification-channels/c1")).toBe("Notification channel");
+});

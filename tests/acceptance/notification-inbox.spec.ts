@@ -16,7 +16,7 @@ test("U180 U181 notification attention describes severity and follows real scope
 	const attention = page.getByRole("button", { name: "Inbox", exact: true });
 	await attention.click();
 	const initial = page.getByRole("dialog", { name: "Inbox", exact: true });
-	await initial.getByRole("button", { name: "Acknowledge notification Scripts run under gVisor (runsc) containment", exact: true }).click();
+	await initial.getByRole("button", { name: "Dismiss notification Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await initial.getByRole("button", { name: "Close inbox", exact: true }).click();
 	await expect(attention).toHaveAccessibleDescription("No active notifications.");
 	const pool = database(process.env.DATABASE_URL!);
@@ -38,7 +38,7 @@ test("U180 U181 notification attention describes severity and follows real scope
 		for (const [index, severity] of (["critical", "warning", "info"] as const).entries()) {
 			await attention.click();
 			const dialog = page.getByRole("dialog", { name: "Inbox", exact: true });
-			await dialog.getByRole("button", { name: `Acknowledge notification Fixture ${severity} condition`, exact: true }).click();
+			await dialog.getByRole("button", { name: `Dismiss notification Fixture ${severity} condition`, exact: true }).click();
 			await expect(dialog.getByRole("button", { name: `Fixture ${severity} condition`, exact: true })).toHaveCount(0);
 			await dialog.getByRole("button", { name: "Close inbox", exact: true }).click();
 			await expect(dialog).toHaveCount(0);
@@ -75,7 +75,7 @@ test("UX72 notification snooze persists after navigation and returns after expir
 	await page.screenshot({ path: "/tmp/pab-mobile-review-snooze.png", animations: "disabled" });
 	await page
 		.getByRole("menu", { name: "Snooze notification " + subject, exact: true })
-		.getByRole("menuitem", { name: "One hour", exact: true })
+		.getByRole("menuitem", { name: "1 hour", exact: true })
 		.click();
 	await expect(dialog.getByRole("button", { name: subject, exact: true })).toHaveCount(0);
 	await page.reload();

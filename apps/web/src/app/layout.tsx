@@ -7,8 +7,8 @@ import "@fontsource-variable/inter";
 import "@styles/globals.css";
 
 export const metadata: Metadata = {
-	title: "Payload Bay",
-	description: "Payload Bay application",
+	title: { default: "Payload Bay", template: "%s · Payload Bay" },
+	description: "Receive, inspect and deliver webhooks.",
 };
 
 export default async function RootLayout({ children }: AppLayoutProps) {

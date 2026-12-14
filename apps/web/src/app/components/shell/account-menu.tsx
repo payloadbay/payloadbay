@@ -23,18 +23,28 @@ export function initialsOf(name: string) {
 }
 
 /** Signs out and returns to the sign-in page; a failure is a toast with Try again. */
-export function useSignOut() {
+/**
+ * The one sign-out: ends the session, clears cached data and, unless `stay` is set, opens sign-in.
+ * Resolves to whether it worked; a failure is reported with Try again.
+ */
+export function useSignOut({ stay = false }: { stay?: boolean } = {}) {
 	const router = useRouter();
 
-	return async function signOut() {
+	return async function signOut(): Promise<boolean> {
 		try {
 			const result = await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
 			if (!result.ok) throw Error("Sign-out failed");
 			resetApiCache();
-			router.replace("/login");
-			router.refresh();
+			if (!stay) {
+				router.replace("/login");
+				router.refresh();
+			}
+
+			return true;
 		} catch {
 			notify.failed("Couldn't sign out", { retry: () => void signOut() });
+
+			return false;
 		}
 	};
 }

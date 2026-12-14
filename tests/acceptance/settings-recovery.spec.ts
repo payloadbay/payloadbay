@@ -345,7 +345,7 @@ test("UX52 overview recovers a failed snapshot and exposes the hourly graph valu
 	await page.goto("/");
 	const failure = page.getByRole("alert").filter({ hasText: "Traffic summary unavailable" });
 	await expect(failure.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
-	await expect(failure).toContainText("Request failed");
+	await expect(failure).toContainText("The server didn't respond as expected");
 	unavailable = false;
 	await failure.getByRole("button", { name: "Try again", exact: true }).click();
 	const graph = page.getByRole("img", { name: /^24-hour traffic: .*incoming request/ });

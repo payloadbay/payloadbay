@@ -335,11 +335,8 @@ export default function InstallationPage() {
 	async function savePolicy() {
 		if (!data || !policyDraft) return;
 		const valid = installationPolicySettings.safeParse(policyDraft);
-		if (!valid.success) {
-			notify.failed("Some values are out of range", { description: "Check the highlighted fields." });
-
-			return;
-		}
+		// The fields already show what is out of range, and Save stays off until they are fixed.
+		if (!valid.success) return;
 
 		const previous = data.settings.eventRetentionDays;
 		if (!confirmRetention && policyDraft.eventRetentionDays > 0 && (previous === 0 || policyDraft.eventRetentionDays < previous)) {
@@ -390,10 +387,15 @@ export default function InstallationPage() {
 	async function saveRegistration(registrationPolicy: InstallationPolicy["registrationPolicy"]) {
 		if (!data || registrationPolicy === data.settings.configuration.settings.registrationPolicy) return;
 
+		const previous = data.settings.configuration.settings.registrationPolicy;
 		setRegistrationSaving(true);
 		try {
 			await api("/installation/settings", { method: "PUT", json: { version: data.settings.configuration.version, settings: { registrationPolicy } } });
 			await refreshSettings();
+			notify.done(registrationPolicy === "organization" ? "Open sign-up is on" : "Sign-up is invitation only", {
+				description: registrationPolicy === "organization" ? "Anyone who can reach this address can create an account and an organization." : "Only invited people can join.",
+				undo: () => void saveRegistrationAgain(previous),
+			});
 		} catch (cause) {
 			notify.failed("Couldn't change registration", { description: cause instanceof Error ? cause.message : undefined, retry: () => void saveRegistration(registrationPolicy) });
 		} finally {
@@ -401,9 +403,21 @@ export default function InstallationPage() {
 		}
 	}
 
+	/** Undo of a registration change: reads the latest version first, because the change itself bumped it. */
+	async function saveRegistrationAgain(registrationPolicy: InstallationPolicy["registrationPolicy"]) {
+		try {
+			const latest = await api<InstallationSettings>("/installation/settings");
+			await api("/installation/settings", { method: "PUT", json: { version: latest.configuration.version, settings: { registrationPolicy } } });
+			await refreshSettings();
+		} catch (cause) {
+			notify.failed("Couldn't undo the registration change", { description: cause instanceof Error ? cause.message : undefined });
+		}
+	}
+
 	function openProvider(name: OAuthProvider | null) {
 		const value = name ? data?.settings.configuration.settings.oauth[name] : undefined;
-		setProvider(name ?? "google");
+		const configuredNames = Object.keys(data?.settings.configuration.settings.oauth ?? {});
+		setProvider(name ?? (Object.keys(oauthProviderNames) as OAuthProvider[]).find((id) => !configuredNames.includes(id)) ?? "google");
 		setOptions(providerOptions(value));
 		setClientId(value?.clientId ?? "");
 		setClientIdError("");
@@ -688,7 +702,7 @@ export default function InstallationPage() {
 						</Modal.Body>
 						<DialogFooter
 							busy={policySaving}
-							isDisabled={!policyChanged}
+							isDisabled={!policyChanged || !installationPolicySettings.safeParse(policyDraft).success}
 							variant={confirmRetention ? "danger" : "primary"}
 							cancelLabel={confirmRetention ? "Back to settings" : "Cancel"}
 							submitLabel={confirmRetention ? "Save and delete old events" : "Save"}
@@ -738,13 +752,20 @@ export default function InstallationPage() {
 									<Select.Indicator />
 								</Select.Trigger>
 								<Select.Popover>
-									<ListBox>
-										{Object.entries(oauthProviderNames).map(([id, name]) => (
-											<ListBox.Item key={id} id={id} textValue={name}>
-												{name}
-												<ListBox.ItemIndicator />
-											</ListBox.Item>
-										))}
+									<ListBox disabledKeys={editing === "edit" ? [] : Object.keys(configured?.oauth ?? {})}>
+										{Object.entries(oauthProviderNames).map(([id, name]) => {
+											const added = editing !== "edit" && Boolean(configured?.oauth[id as OAuthProvider]);
+
+											return (
+												<ListBox.Item key={id} id={id} textValue={name}>
+													<span className='flex min-w-0 flex-col'>
+														<span>{name}</span>
+														{added && <span className='text-muted text-xs'>Already added, edit it from the list</span>}
+													</span>
+													<ListBox.ItemIndicator />
+												</ListBox.Item>
+											);
+										})}
 									</ListBox>
 								</Select.Popover>
 							</Select>
@@ -796,7 +817,7 @@ export default function InstallationPage() {
 							)}
 							<TextField value={clientSecret} onChange={setClientSecret}>
 								<Label>Client secret</Label>
-								<Input type='password' variant='secondary' autoComplete='new-password' placeholder={configured?.oauth[provider]?.secretConfigured ? "Leave blank to keep the saved secret" : "Enter the application secret"} />
+								<Input type='password' variant='secondary' autoComplete='off' data-1p-ignore data-lpignore='true' data-bwignore placeholder={configured?.oauth[provider]?.secretConfigured ? "Leave blank to keep the saved secret" : "Enter the application secret"} />
 							</TextField>
 							<div className='flex min-w-0 flex-col gap-1'>
 								<Label>Redirect address</Label>

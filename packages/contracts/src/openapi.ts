@@ -116,7 +116,7 @@ export function openApiDocument({ includeInternal = false }: { includeInternal?:
 		const key = `${method} ${path}`;
 		const input = apiRequestSchemas[key];
 		if (input) operation.requestBody = { required: true, content: { "application/json": { schema: z.toJSONSchema(input, { target: "draft-2020-12", io: "input" }) } } };
-		if (versionedOperations.has(key) || key === "put /api/v1/members")
+		if (versionedOperations.has(key) || key === "put /api/v1/members" || key === "delete /api/v1/members")
 			operation.parameters.push({
 				in: "header",
 				name: "if-match",

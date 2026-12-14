@@ -1,5 +1,5 @@
 import { test, expect } from "bun:test";
-import { ingressPolicy, evaluateFilters, filterTemplates, requestCondition, matchesCondition, newCondition, type RequestCondition } from "../../packages/contracts/src/ingress-policy.ts";
+import { ingressPolicy, evaluateFilters, filterTemplates, formatCondition, requestCondition, matchesCondition, newCondition, type RequestCondition } from "../../packages/contracts/src/ingress-policy.ts";
 
 const request = {
 	method: "POST",
@@ -115,4 +115,17 @@ test("regex matching rejects excessive aggregate work without negation bypass", 
 		value: "^purchase",
 	});
 	expect(matchesCondition(regular, { ...request, headers: { "x-load": "purchase.created" } })).toBe(true);
+});
+
+test("lists mask shared tokens compared in header conditions", () => {
+	const condition = {
+		kind: "condition",
+		field: "header",
+		header: "x-hook-token",
+		operator: "not_equals",
+		value: "tok_live_9f8e7d6c5b4a",
+	} as RequestCondition;
+	expect(formatCondition(condition)).toContain("tok_live_9f8e7d6c5b4a");
+	expect(formatCondition(condition, { maskHeaderValues: true })).toBe('headers["x-hook-token"] not equals "tok_…b4a"');
+	expect(formatCondition({ ...condition, operator: "contains", value: "application/json" } as RequestCondition, { maskHeaderValues: true })).toContain("application/json");
 });

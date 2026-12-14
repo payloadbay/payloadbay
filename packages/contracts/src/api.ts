@@ -21,5 +21,8 @@ export const errorEnvelope = z.object({
 			.max(20)
 			.optional(),
 		fieldErrors: z.record(z.string(), z.array(z.string())).optional(),
+		reason: z.enum(["missing_permission", "out_of_scope", "token_revoked", "token_expired"]).optional(),
+		permission: z.string().optional(),
+		scope: z.object({ type: z.string(), id: z.string() }).optional(),
 	}),
 });

@@ -470,7 +470,7 @@ test("audit log filters entries, opens one, loads more and reports a failed refr
 	await expect(page.getByRole("button", { name: /^Remove filter Actor/ })).toBeVisible();
 	await pickNth(page, page.getByRole("button", { name: /Action$/ }), 1);
 	await page.getByRole("button", { name: "Clear all", exact: true }).click();
-	await page.getByRole("searchbox", { name: "Search actions" }).fill("zzzzzz");
+	await page.getByRole("searchbox", { name: "Search actions, people or resources" }).fill("zzzzzz");
 	await page.getByRole("button", { name: "Clear all filters", exact: true }).click();
 	await page.getByRole("button", { name: "Load more", exact: true }).click();
 	await page.getByRole("button", { name: "Try again", exact: true }).click();

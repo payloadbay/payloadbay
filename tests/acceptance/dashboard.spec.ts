@@ -172,9 +172,10 @@ test("U62 dashboard hides projects outside inherited access", async ({ page }) =
 	await expect(page.getByRole("button", { name: "New project" })).toHaveCount(0);
 
 	await page.goto("/projects/" + visible.id + "/members");
-	await expect(page.getByRole("alert").filter({ hasText: "You do not have permission to manage project members." })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Members", exact: true })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Invite member" }), "viewers see the member list read only").toHaveCount(0);
 	await page.goto("/projects/00000000-0000-4000-8000-000000000000/members");
-	await expect(page.getByRole("alert").filter({ hasText: "Project unavailable." })).toBeVisible();
+	await expect(page.getByText("Project not found", { exact: true })).toBeVisible();
 });
 
 test("U63 member editing preserves presets and customized rights", async ({ page }) => {
@@ -569,7 +570,7 @@ test("U276 administrator opens and personally dismisses runtime advice", async (
 	await page.getByRole("button", { name: "Inbox", exact: true }).click();
 	await page.getByRole("button", { name: "Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await expect(page.getByText(/configured to start with a hardened container runtime/)).toBeVisible();
-	await page.getByRole("button", { name: "Acknowledge notification Scripts run under gVisor (runsc) containment", exact: true }).click();
+	await page.getByRole("button", { name: "Dismiss notification Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await expect(page.getByRole("dialog", { name: "Inbox", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
 	await page.reload();
 	await page.getByRole("button", { name: "Inbox", exact: true }).click();
@@ -1033,7 +1034,7 @@ test("U305 project dashboard configures explicit route failure notifications", a
 	await expect(page.getByRole("link", { name: "Notification rules", exact: true }), "Project notification configuration must be discoverable").toBeVisible();
 	await page.getByRole("button", { name: "Inbox", exact: true }).click();
 	await expect(page.getByRole("heading", { name: "Inbox", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Acknowledge notification Scripts run under gVisor (runsc) containment", exact: true }).click();
+	await page.getByRole("button", { name: "Dismiss notification Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await expect(page.getByRole("dialog", { name: "Inbox", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await page.getByRole("link", { name: "Notification rules", exact: true }).click();
@@ -1723,7 +1724,7 @@ test("U157 dashboard multiplexes live events and notifications on one connection
 	await page.goto(`/projects/${project.id}/events`);
 	await expect(page.getByRole("heading", { name: "Events", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Inbox", exact: true }).click();
-	await page.getByRole("button", { name: "Acknowledge notification Scripts run under gVisor (runsc) containment", exact: true }).click();
+	await page.getByRole("button", { name: "Dismiss notification Scripts run under gVisor (runsc) containment", exact: true }).click();
 	await page.getByRole("dialog", { name: "Inbox", exact: true }).getByRole("button", { name: "Close inbox", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Inbox", exact: true })).toHaveAccessibleDescription("No active notifications.");
 

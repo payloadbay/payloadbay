@@ -708,7 +708,7 @@ test("U236 revoking other sessions keeps the current one and revoking all sessio
 test("invitations keep project access pending until verified acceptance and support cancellation", async () => {
 	const { seedScope } = await import("../helpers/domain-fixtures.ts");
 	const { rolePermissions } = await import("../../packages/domain/src/authorization.ts");
-	const { createInvitation, acceptInvitation, cancelInvitation, invitationDetails, listInvitations } = await import("../../packages/domain/src/invitations.ts");
+	const { createInvitation, acceptInvitation, cancelInvitation, invitationDetails, listInvitations, resendInvitation } = await import("../../packages/domain/src/invitations.ts");
 	const { decryptPrivate } = await import("../../packages/domain/src/private-crypto.ts");
 	const { actorPermissions } = await import("../../packages/domain/src/membership.ts");
 	const { platformJobTask } = await import("../../apps/worker/src/tasks/platform-job.ts");
@@ -729,7 +729,10 @@ test("invitations keep project access pending until verified acceptance and supp
 			const job = (await f.db.query("SELECT * FROM payloadbay.platform_job WHERE kind='invitation_mail'")).rows[0];
 			const data = decryptPrivate<{ url: string }>(job.encrypted_payload, config.encryptionKey);
 			const token = new URL(data.url).pathname.split("/").at(-1)!;
-			assert.equal((await invitationDetails(f.pool, token)).email, invite.email);
+			const pending = await invitationDetails(f.pool, token);
+			assert.equal(pending.state, "pending");
+			assert.equal(pending.state === "pending" ? pending.email : null, invite.email);
+			assert.equal(pending.grants[0]?.scope.name, "Fixture");
 			await platformJobTask(f.pool, config)({ jobId: job.id, generation: job.generation });
 			assert.equal((await f.db.query("SELECT state FROM payloadbay.platform_job WHERE id=$1", [job.id])).rows[0].state, "succeeded");
 			await assert.rejects(acceptInvitation(f.pool, { userId: user.id }, token), { code: "invitation_identity" });
@@ -738,9 +741,28 @@ test("invitations keep project access pending until verified acceptance and supp
 			assert.equal((await actorPermissions(f.pool, { userId: user.id }, project)).has("events.replay"), true);
 			assert.equal((await actorPermissions(f.pool, { userId: user.id }, { type: "instance", id: scope.installation })).size, 0);
 			await assert.rejects(acceptInvitation(f.pool, { userId: user.id }, token), { code: "invitation_identity" });
+			const accepted = await invitationDetails(f.pool, token);
+			assert.equal(accepted.state, "accepted", "a used link says it was accepted and names the place to open");
+			assert.equal(accepted.grants[0]?.scope.name, "Fixture");
+			assert.equal("email" in accepted, false);
+			await assert.rejects(invitationDetails(f.pool, "A".repeat(43)), { code: "not_found", status: 404 });
 			const cancelled = await createInvitation(f.pool, actor, { scope: project, email: "cancelled@example.test", grants: [{ scope: project, role: "viewer", permissions: rolePermissions.viewer }] }, service, config.encryptionKey, config.publicUrl);
 			await cancelInvitation(f.pool, actor, cancelled.id);
-			assert.equal((await listInvitations(f.pool, actor, project)).length, 0);
+			const cancelledJob = (await f.db.query("SELECT encrypted_payload FROM payloadbay.platform_job WHERE job_key=$1", ["invitation:" + cancelled.id])).rows[0];
+			const cancelledToken = new URL(decryptPrivate<{ url: string }>(cancelledJob.encrypted_payload, config.encryptionKey).url).pathname.split("/").at(-1)!;
+			const closed = await invitationDetails(f.pool, cancelledToken);
+			assert.equal(closed.state, "cancelled");
+			assert.deepEqual(closed.grants, [], "a cancelled link names no places");
+			await f.db.query("UPDATE payloadbay.invitation SET state='pending',expires_at=clock_timestamp()-interval '1 day' WHERE id=$1", [cancelled.id]);
+			assert.equal((await invitationDetails(f.pool, cancelledToken)).state, "expired");
+			assert.deepEqual(
+				(await listInvitations(f.pool, actor, project)).map((row) => row.expired),
+				[true],
+				"an expired invitation stays listed as expired so it can be resent",
+			);
+			const resent = await resendInvitation(f.pool, actor, cancelled.id, config.encryptionKey, config.publicUrl);
+			assert.equal((await invitationDetails(f.pool, cancelledToken).catch(() => ({ state: "gone" }))).state, "gone", "the old link stops working");
+			assert.equal((await invitationDetails(f.pool, new URL(resent.url).pathname.split("/").at(-1)!)).state, "pending");
 			assert.equal((await f.db.query('SELECT a.active FROM payloadbay.admission a JOIN auth."user" u ON u.id=a.user_id WHERE u.email=$1', [cancelled.email])).rows[0].active, false);
 		} finally {
 			await service.close();

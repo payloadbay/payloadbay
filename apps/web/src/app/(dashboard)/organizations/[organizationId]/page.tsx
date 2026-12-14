@@ -13,6 +13,7 @@ import type { UsageReport } from "@contracts/usage";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { CreateScopeDialog } from "@components/ui/dialog-form";
+import { ScopeActionsMenu } from "@components/scope-actions-menu";
 import { Page } from "@components/ui/page-header";
 import { EmptyState, NotFoundState } from "@components/ui/page-state";
 import { ProblemAlert } from "@components/ui/problem-alert";
@@ -144,6 +145,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 							</Button>
 						)
 					)}
+					<ScopeActionsMenu type='organization' id={organizationId} name={organization.name} permissions={organization.permissions} parentHref='/organizations' contents={`its ${pluralize(inOrganization.length, "workspace")} and ${pluralize(orgProjects.length, "project")}`} />
 				</>
 			}
 		>

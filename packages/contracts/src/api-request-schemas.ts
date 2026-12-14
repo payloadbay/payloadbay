@@ -3,7 +3,7 @@ import { installationUpdateInput } from "./installation.ts";
 import { snoozeNotificationInput } from "./notifications.ts";
 import { z } from "zod";
 import { craneCompletion, craneCredentialTargetsInput } from "./crane.ts";
-import { resourceInput, tokenCreationInput, grantInput } from "./resources.ts";
+import { resourceInput, resourceRenameInput, tokenCreationInput, grantInput, memberRemovalInput } from "./resources.ts";
 import { forwardEndpointInput, targetGroupInput, targetGroupUpdateInput, targetInput, targetUpdateInput } from "./forwarding.ts";
 import { sharedVersionInput, sharedCopyInput, middlewareBindingInput, middlewareUpdateInput, middlewareOrderInput } from "./code.ts";
 import { notificationChannelInput, notificationChannelUpdate, notificationChannelPreview, emailSettingsInput } from "./notification-channels.ts";
@@ -44,6 +44,10 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"post /api/v1/invitations": invitationInput,
 	"post /api/v1/invitations/accept": invitationAcceptInput,
 	"put /api/v1/members": grantInput,
+	"delete /api/v1/members": memberRemovalInput,
+	"patch /api/v1/organizations/{organizationId}": resourceRenameInput,
+	"patch /api/v1/workspaces/{workspaceId}": resourceRenameInput,
+	"patch /api/v1/projects/{projectId}": resourceRenameInput,
 	"post /api/v1/middleware": middlewareBindingInput,
 	"patch /api/v1/middleware/{bindingId}": middlewareUpdateInput,
 	"post /api/v1/middleware/reorder": middlewareOrderInput,
