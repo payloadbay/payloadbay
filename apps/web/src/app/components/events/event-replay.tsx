@@ -105,7 +105,7 @@ export function EventReplayDialog({ detail, publications, isOpen, onOpenChange, 
 			cards.push({
 				id: latest.id,
 				title: `v${latest.version_number}`,
-				description: `Saved ${formatRelative(latest.created_at).toLowerCase()} · not published as active`,
+				description: `Saved ${formatRelative(latest.created_at).toLowerCase()} · not current`,
 				badge: chips(latest, latest.id),
 			});
 
@@ -235,7 +235,7 @@ export function BulkReplayDialog({ eventIds, routes, isOpen, onOpenChange, onRep
 
 	const title = `Replay ${pluralize(eventIds.length, "event")}`;
 
-	const options: OptionCard[] = [{ id: "original", title: "Original version of each event", description: "The version that first ran each event" }, { id: "current", title: "Active version of each route", description: "The version that handles new events now" }, ...(singleRoute ? [{ id: "selected", title: "Choose a specific version", description: "One version for every selected event" }] : [])];
+	const options: OptionCard[] = [{ id: "original", title: "Original version of each event", description: "The version that first ran each event" }, { id: "current", title: "Current version of each route", description: "The version that handles new events now" }, ...(singleRoute ? [{ id: "selected", title: "Choose a specific version", description: "One version for every selected event" }] : [])];
 
 	function changed<T>(set: (value: T) => void) {
 		return (value: T) => {

@@ -159,7 +159,15 @@ test("condition validation rejects unsafe patterns, invalid shapes and excessive
 	for (const template of filterTemplates) {
 		const rule = template.create();
 		assert.ok(ingressPolicy.safeParse({ enabled: true, rules: [rule] }).success);
-		assert.equal(evaluateFilters(ingressPolicy.parse({ enabled: true, rules: [rule] }), { ...request, headers: template.id === "browser-navigation" ? { "sec-fetch-dest": "document" } : { "user-agent": "Chrome/123" } }).action, "block");
+		const blocked: Record<string, ProtectionRequest> = {
+			"require-header": { ...request, headers: {} },
+			"only-post": { ...request, method: "GET" },
+			"only-json": { ...request, headers: { "content-type": "text/plain" } },
+			"limit-body-size": { ...request, bodySize: 2 * 1048576 },
+			"browser-navigation": { ...request, headers: { "sec-fetch-dest": "document" } },
+			"browser-clients": { ...request, headers: { "user-agent": "Chrome/123" } },
+		};
+		assert.equal(evaluateFilters(ingressPolicy.parse({ enabled: true, rules: [rule] }), blocked[template.id]).action, "block", template.id);
 	}
 });
 

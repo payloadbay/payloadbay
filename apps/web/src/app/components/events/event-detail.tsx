@@ -446,6 +446,21 @@ function EventAlert({ detail, status, canResume, resuming, onResume, onOutgoing 
 
 /* ------------------------------------------------------------------ Ingress */
 
+/** Where the deciding filter lives, as a link to the Request protection page that holds it. */
+function protectionScopeLabel(type: string) {
+	if (type === "endpoint") return "Set in this route's request protection";
+
+	return `Set in the ${type}'s request protection`;
+}
+
+function protectionHref(scope: { type: string; id: string }, detail: { projectId: string; endpointId: string }) {
+	if (scope.type === "endpoint") return `/projects/${detail.projectId}/routes/${detail.endpointId}/protection`;
+	if (scope.type === "project") return `/projects/${scope.id}/protection`;
+	if (scope.type === "workspace") return `/workspaces/${scope.id}/protection`;
+
+	return `/organizations/${scope.id}/protection`;
+}
+
 function protectionTitle(kind: string) {
 	if (kind === "rate_limit") return "Rate limit exceeded";
 	if (kind === "work_limit") return "Protection evaluation limit";
@@ -503,7 +518,9 @@ function IngressPanel({ detail, payload, canReadPayload, curl, onCopy }: Ingress
 							<section aria-label='Request protection result' className='bg-warning-soft flex flex-col gap-0.5 rounded-xl p-3 text-sm'>
 								<p className='font-semibold'>{protectionTitle(protection.kind)}</p>
 								<p>{protection.kind === "work_limit" ? "The request needs less costly regex conditions." : (protection.rule?.name ?? "Default block action")}</p>
-								<p className='text-muted capitalize'>{protection.scope.type === "endpoint" ? "Route" : protection.scope.type} policy</p>
+								<Link href={protectionHref(protection.scope, detail)} className='text-muted hover:underline'>
+									{protectionScopeLabel(protection.scope.type)}
+								</Link>
 							</section>
 						)}
 						{payload ? (

@@ -4,12 +4,13 @@ import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Chip } from "@heroui/react";
 import { IconDeviceFloppy, IconFileImport, IconPlus, IconRocket } from "@tabler/icons-react";
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import type { CompilationDiagnostic } from "@contracts/compilation";
 import type { Permission } from "@contracts/permissions";
 import type { ProjectSummary } from "@types";
 import { EventBrowser } from "@components/event-browser";
 import { SecretBindings, type SecretBindingsHandle } from "@components/secret-bindings";
+import { useDashboard } from "@components/shell/dashboard-context";
 import { useUnsavedChanges } from "@components/unsaved-changes";
 import { Page } from "@components/ui/page-header";
 import { ErrorState, LoadingState, NoAccessState, NotFoundState } from "@components/ui/page-state";
@@ -23,9 +24,12 @@ import { RoutePlayground } from "./_sections/route-playground";
 import { RoutePublications } from "./_sections/route-publications";
 import { RouteScripts } from "./_sections/route-scripts";
 import { RouteScriptTest, defaultSampleRequest, type SampleRequest } from "./_sections/route-script-test";
-import { draftChanges, stages, type Draft, type Drafts, type Publication, type PublishedSource, type Route, type RouteWorkspace, type Stage } from "./_sections/route-types";
+import { draftChanges, stages, type Draft, type Drafts, type DraftSource, type Publication, type PublishFailure, type PublishedSource, type Route, type RouteWorkspace, type Stage } from "./_sections/route-types";
 
-const sections = ["overview", "events", "playground", "code", "middleware", "test", "secrets", "history"] as const;
+const sections = ["overview", "events", "playground", "code", "test", "secrets", "versions"] as const;
+
+/** Older links: Publications became Versions, and Middleware has its own page in the route sidebar. */
+const legacySections: Record<string, string> = { history: "versions" };
 
 type Section = (typeof sections)[number];
 
@@ -51,8 +55,21 @@ function message(cause: unknown, fallback: string) {
 export default function RoutePage({ params }: { params: Promise<{ projectId: string; endpointId: string }> }) {
 	const { projectId, endpointId } = use(params);
 
-	const requested = useSearchParams().get("section") || "overview";
-	const section = (sections as readonly string[]).includes(requested) ? (requested as Section) : null;
+	const router = useRouter();
+	const search = useSearchParams();
+
+	const requested = search.get("section") || "overview";
+	const renamed = legacySections[requested] ?? requested;
+	const section = (sections as readonly string[]).includes(renamed) ? (renamed as Section) : requested === "middleware" ? "code" : null;
+
+	useEffect(() => {
+		if (requested === "middleware") router.replace("/code/endpoint/" + endpointId + "?projectId=" + projectId);
+		else if (legacySections[requested]) router.replace("?section=" + legacySections[requested]);
+	}, [requested, router, endpointId, projectId]);
+
+	const { me } = useDashboard();
+
+	const scriptsEnabled = me.scripts !== "disabled";
 
 	const [route, setRouteState] = useState<Route | null>(null);
 	const [projectName, setProjectName] = useState<string | null>(null);
@@ -65,6 +82,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 	const [loadError, setLoadError] = useState<{ message: string; status?: number } | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [diagnostics, setDiagnostics] = useState<CompilationDiagnostic[]>([]);
+	const [publishError, setPublishError] = useState<PublishFailure | null>(null);
 	const [testDirty, setTestDirty] = useState(false);
 	const [request, setRequest] = useState<SampleRequest>(defaultSampleRequest);
 
@@ -176,7 +194,8 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 
 		for (const slot of slots) {
 			const sent = draftsRef.current?.[slot] ?? drafts[slot];
-			const formatted = await formatScript(sent.body, slot === "ingress" ? undefined : slot, sent.shared_bindings);
+			// A half-written script still saves; the editor lists its problems, so formatting waits until it parses.
+			const formatted = await formatScript(sent.body, slot === "ingress" ? undefined : slot, sent.shared_bindings).catch(() => sent.body);
 			const value = await api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot, { method: "PATCH", version: sent.version, json: { body: formatted, sharedBindings: sent.shared_bindings, secretBindings: sent.secret_bindings } });
 			saved = { ...saved, [slot]: value };
 			// Keystrokes typed while the save was in flight stay; only the stored version moves on.
@@ -213,28 +232,33 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 	}
 
 	async function save(allStages = false, stage: Stage = "ingress") {
-		if (!drafts) return;
+		if (!drafts) return false;
 		setBusy(true);
 		setDiagnostics([]);
 		try {
 			await saveStages(allStages ? stages : [stage]);
+
+			return true;
 		} catch (cause) {
 			if (isConflict(cause)) {
 				await rebase();
 				failed("Couldn't save the draft", cause);
 			} else failed("Couldn't save the draft", cause, () => void save(allStages, stage));
+
+			return false;
 		} finally {
 			setBusy(false);
 		}
 	}
 
 	async function publish() {
-		if (!drafts || !route) return;
+		if (!drafts || !route) return false;
 		setBusy(true);
 		setDiagnostics([]);
+		setPublishError(null);
 		try {
 			const saved = await saveStages(stages);
-			if (!saved) return;
+			if (!saved) return false;
 			const result = await api<{ id: string; version: number }>("/endpoints/" + endpointId + "/publications", { method: "POST", json: { expectedVersion: route.version, draftVersions: { ingress: saved.ingress.version, processing: saved.processing.version } } });
 			setRouteState((previous) => (previous ? { ...previous, version: result.version, activePublicationId: result.id } : previous));
 			let published: Publication | undefined;
@@ -248,9 +272,39 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 			}
 
 			notify.done(published ? `Published v${published.version_number}` : "Published");
+
+			return true;
 		} catch (cause) {
 			if (isConflict(cause)) await rebase();
-			failed("Couldn't publish", cause);
+			// The failure stays next to the Publish button, with the lines that failed, instead of a toast that disappears.
+			const diagnosticsFound = cause instanceof ApiFailure ? (cause.diagnostics ?? []) : [];
+			setDiagnostics(diagnosticsFound);
+			setPublishError({ code: cause instanceof ApiFailure ? cause.code : "unknown", message: message(cause, "Try again in a moment."), diagnostics: diagnosticsFound });
+
+			return false;
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	/**
+	 * Replaces both drafts with the given source, for "Reset draft to vN" after a rollback and for its Undo.
+	 * Returns what the drafts held before, so the caller can offer Undo.
+	 */
+	async function writeDrafts(next: DraftSource): Promise<DraftSource | null> {
+		const before = savedSource;
+		if (!before) return null;
+		setBusy(true);
+		try {
+			const latest = await Promise.all(stages.map((slot) => api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot)));
+			for (const [index, slot] of stages.entries()) await api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot, { method: "PATCH", version: latest[index].version, json: { body: next[slot].body, sharedBindings: next[slot].shared_bindings, secretBindings: next[slot].secret_bindings } });
+			await reload();
+
+			return { ingress: before.ingress, processing: before.processing };
+		} catch (cause) {
+			notify.failed("Couldn't reset the draft", { description: message(cause, "Try again in a moment."), retry: () => void writeDrafts(next) });
+
+			return null;
 		} finally {
 			setBusy(false);
 		}
@@ -298,10 +352,13 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		dirty: draftsDirty,
 		busy,
 		diagnostics,
+		publishError,
+		scriptsEnabled,
 		can,
 		setDrafts,
 		save,
 		publish,
+		writeDrafts,
 		reload,
 		setRoute,
 		setHistory,
@@ -326,10 +383,10 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		<>
 			{unsavedDialog}
 			{section === "overview" && <RouteOverview workspace={workspace} onToggleDelivery={() => void toggleDelivery()} />}
-			{(section === "code" || section === "middleware") && <RouteScripts workspace={workspace} initialTab={section === "middleware" ? "middleware" : "ingress"} />}
+			{section === "code" && <RouteScripts workspace={workspace} />}
 			{section === "playground" && <RoutePlayground workspace={workspace} request={request} onRequestChange={updateRequest} />}
 			{section === "test" && <RouteScriptTest workspace={workspace} request={request} onRequestChange={updateRequest} onDirtyChange={setTestDirty} confirmDiscard={confirmDiscard} />}
-			{section === "history" && <RoutePublications workspace={workspace} />}
+			{section === "versions" && <RoutePublications workspace={workspace} />}
 			{section === "secrets" && <RouteSecrets workspace={workspace} />}
 		</>
 	);
@@ -338,7 +395,19 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 function RouteSecrets({ workspace }: { workspace: RouteWorkspace }) {
 	const { route, drafts, can, changes, dirty, busy } = workspace;
 
+	const router = useRouter();
+	const search = useSearchParams();
+
 	const secrets = useRef<SecretBindingsHandle>(null);
+
+	const prefill = search.get("new");
+
+	// "Add secret" links from Scripts and Versions arrive with the missing name, so the dialog opens ready to fill.
+	useEffect(() => {
+		if (!prefill || !drafts) return;
+		secrets.current?.openCreate(prefill);
+		router.replace("?section=secrets");
+	}, [prefill, drafts, router]);
 
 	const description = (
 		<>
@@ -355,8 +424,17 @@ function RouteSecrets({ workspace }: { workspace: RouteWorkspace }) {
 
 	const editable = can("code.edit");
 	const unpublished = changes?.secrets.length ?? 0;
-	const boundCount = new Set([...Object.keys(drafts.ingress.secret_bindings), ...Object.keys(drafts.processing.secret_bindings)]).size;
 	const locked = !editable || busy;
+
+	/** Secret changes go into the draft at once, like every other setting, and say plainly that they aren't live yet. */
+	async function changeBindings(update: (previous: Drafts) => Drafts) {
+		workspace.setDrafts(update);
+		if (!(await workspace.save(true))) return;
+		notify.done("Saved to the draft", {
+			description: route.activePublicationId ? "Not live until you publish a new version." : "Goes live when you publish the route.",
+			action: can("code.publish") ? { label: "Review and publish", onPress: () => router.push("?section=versions") } : undefined,
+		});
+	}
 
 	return (
 		<Page
@@ -369,13 +447,12 @@ function RouteSecrets({ workspace }: { workspace: RouteWorkspace }) {
 					</Chip>
 				) : route.activePublicationId && unpublished > 0 ? (
 					<Chip size='sm' variant='soft' color='warning'>
-						Draft · {pluralize(unpublished, "change")}
+						Draft · {pluralize(unpublished, "change")} not published
 					</Chip>
 				) : undefined
 			}
 			actions={
-				can("secrets.manage") &&
-				boundCount > 0 && (
+				can("secrets.manage") && (
 					<>
 						<Button variant='secondary' isDisabled={locked} onPress={() => secrets.current?.openImport()}>
 							<IconFileImport size={18} aria-hidden='true' />
@@ -394,27 +471,28 @@ function RouteSecrets({ workspace }: { workspace: RouteWorkspace }) {
 				draftKeys={route.activePublicationId ? changes?.secrets : undefined}
 				projectId={workspace.projectId}
 				bindings={drafts.ingress.secret_bindings}
-				onChange={(bindings) => workspace.setDrafts((previous) => ({ ...previous, ingress: { ...previous.ingress, secret_bindings: bindings } }))}
+				onChange={(bindings) => void changeBindings((previous) => ({ ...previous, ingress: { ...previous.ingress, secret_bindings: bindings } }))}
 				availability={{
 					bindings: { ingress: drafts.ingress.secret_bindings, processing: drafts.processing.secret_bindings },
-					onChange: (bindings) => workspace.setDrafts((previous) => ({ ingress: { ...previous.ingress, secret_bindings: bindings.ingress }, processing: { ...previous.processing, secret_bindings: bindings.processing } })),
+					onChange: (bindings) => void changeBindings((previous) => ({ ingress: { ...previous.ingress, secret_bindings: bindings.ingress }, processing: { ...previous.processing, secret_bindings: bindings.processing } })),
 				}}
+				currentEndpointId={workspace.endpointId}
 				canUse={can("secrets.use")}
 				canManage={can("secrets.manage")}
 				disabled={!editable || busy}
 				footer={
-					editable && (
+					editable &&
+					(dirty || (unpublished > 0 && route.activePublicationId)) && (
 						<div className='border-border flex min-w-0 flex-wrap items-center justify-between gap-3 border-t pt-3'>
-							<span className='text-muted min-w-0 flex-1 truncate text-sm'>{dirty ? "Unsaved changes" : unpublished > 0 && route.activePublicationId ? `${pluralize(unpublished, "unpublished change")} · ${changes?.secrets.join(", ")}` : "Draft saved"}</span>
+							<span className='text-muted min-w-0 flex-1 text-sm break-words'>{dirty ? "Unsaved changes" : `${pluralize(unpublished, "unpublished change")} · ${changes?.secrets.join(", ")}`}</span>
 							{dirty ? (
 								<Button size='sm' variant='secondary' isPending={busy} isDisabled={busy} onPress={() => void workspace.save(true)}>
 									<IconDeviceFloppy size={16} aria-hidden='true' />
 									Save draft
 								</Button>
 							) : (
-								unpublished > 0 &&
 								can("code.publish") && (
-									<Link href='?section=history' className='button button--sm button--secondary'>
+									<Link href='?section=versions' className='button button--sm button--secondary'>
 										<IconRocket size={16} aria-hidden='true' />
 										Review and publish
 									</Link>

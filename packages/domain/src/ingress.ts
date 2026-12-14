@@ -70,7 +70,7 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 		);
 		if (protection) {
 			protectionReason = protection.reason;
-			decision = { kind: "reject", response: { status: protection.status, body: protection.status === 429 ? "Too many requests" : "Request blocked", headers: { "content-type": "text/plain", ...(protection.retryAfter ? { "retry-after": String(protection.retryAfter) } : {}) } } };
+			decision = { kind: "reject", response: { status: protection.status, body: protection.status === 429 ? "Too many requests" : "Blocked by request protection", headers: { "content-type": "text/plain", ...(protection.retryAfter ? { "retry-after": String(protection.retryAfter) } : {}) } } };
 		} else if (route.forward_group_id && route.ingress_sdk === "native") {
 			// A target group route without an ingress script stores the request untouched and acknowledges it.
 			decision = ingressDecision.parse({

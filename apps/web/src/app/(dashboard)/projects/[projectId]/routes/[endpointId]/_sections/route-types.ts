@@ -16,6 +16,12 @@ export type Draft = {
 
 export type Drafts = Record<Stage, Draft>;
 
+/** What a draft holds, without its stored version: enough to write it back. */
+export type DraftSource = Record<Stage, Pick<Draft, "body" | "shared_bindings" | "secret_bindings">>;
+
+/** Why the last Publish failed, kept next to the button until the next try. */
+export type PublishFailure = { code: string; message: string; diagnostics: CompilationDiagnostic[] };
+
 export type Route = {
 	paused: boolean;
 	id: string;
@@ -38,6 +44,7 @@ export type Route = {
 export type Publication = {
 	id: string;
 	created_at: string;
+	created_by?: string;
 	version_number: number;
 	active: boolean;
 	archived: boolean;
@@ -48,8 +55,33 @@ export type PublishedSource = {
 	id: string;
 	ingress_body: string;
 	processing_body: string;
-	shared_versions: Partial<Record<Stage, { secrets?: Record<string, string> }>>;
+	shared_versions: Partial<Record<Stage, { secrets?: Record<string, string>; modules?: Record<string, string> }>>;
 };
+
+/** The drafts a published version was made from, for resetting the draft to it. */
+export function publishedDrafts(source: PublishedSource): DraftSource {
+	return {
+		ingress: { body: source.ingress_body, shared_bindings: source.shared_versions.ingress?.modules ?? {}, secret_bindings: source.shared_versions.ingress?.secrets ?? {} },
+		processing: { body: source.processing_body, shared_bindings: source.shared_versions.processing?.modules ?? {}, secret_bindings: source.shared_versions.processing?.secrets ?? {} },
+	};
+}
+
+/** Secret names a script reads as `ctx.secrets.NAME`, so a missing one can be named before publishing. */
+export function secretsRead(body: string): string[] {
+	const names = new Set<string>();
+	for (const match of body.matchAll(/ctx\.secrets(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[\s*["'`]([A-Za-z_][A-Za-z0-9_]*)["'`]\s*\])/g)) names.add(match[1] ?? match[2]);
+
+	return [...names].sort();
+}
+
+/** Secrets each stage reads but has no value for in the draft. */
+export function missingSecrets(drafts: Pick<Record<Stage, Pick<Draft, "body" | "secret_bindings">>, Stage>): { stage: Stage; name: string }[] {
+	return stages.flatMap((stage) =>
+		secretsRead(drafts[stage].body)
+			.filter((name) => !(name in drafts[stage].secret_bindings))
+			.map((name) => ({ stage, name })),
+	);
+}
 
 /** What differs between the saved draft and the current version. */
 export type DraftChanges = {
@@ -74,10 +106,18 @@ export type RouteWorkspace = {
 	dirty: boolean;
 	busy: boolean;
 	diagnostics: CompilationDiagnostic[];
+	/** The last Publish failure, shown next to the Publish button. */
+	publishError: PublishFailure | null;
+	/** False when this installation can't run scripts; Run test and Publish say so instead of failing. */
+	scriptsEnabled: boolean;
 	can: (permission: Permission) => boolean;
 	setDrafts: (update: (previous: Drafts) => Drafts) => void;
-	save: (allStages?: boolean, stage?: Stage) => Promise<void>;
-	publish: () => Promise<void>;
+	/** Saves the draft; resolves to whether it was stored. */
+	save: (allStages?: boolean, stage?: Stage) => Promise<boolean>;
+	/** Saves both drafts and publishes them; resolves to whether a new version went live. */
+	publish: () => Promise<boolean>;
+	/** Replaces both drafts and resolves to what they held before, for Undo. */
+	writeDrafts: (next: DraftSource) => Promise<DraftSource | null>;
 	reload: () => Promise<void>;
 	setRoute: (update: (previous: Route) => Route) => void;
 	setHistory: (history: Publication[]) => void;

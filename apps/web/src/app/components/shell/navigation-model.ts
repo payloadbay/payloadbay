@@ -117,7 +117,7 @@ function organizationGroups(organization: OrganizationSummary): NavigationGroup[
 		{
 			id: "configure",
 			label: "Configure",
-			items: [link("organization-code", "Shared code", "/code/organization/" + organization.id, IconCode, has(can, "code.read")), link("organization-protection", "Request protection", base + "/protection", IconShieldCheck, has(can, "endpoints.configure"))],
+			items: [link("organization-code", "Shared code", "/code/organization/" + organization.id, IconCode, has(can, "code.read")), link("organization-secrets", "Secrets", base + "/secrets", IconLockPassword, has(can, "secrets.use", "secrets.manage")), link("organization-protection", "Request protection", base + "/protection", IconShieldCheck, has(can, "endpoints.configure"))],
 		},
 		{
 			id: "access",
@@ -136,7 +136,7 @@ function workspaceGroups(workspace: WorkspaceSummary): NavigationGroup[] {
 		{
 			id: "configure",
 			label: "Configure",
-			items: [link("workspace-code", "Shared code", "/code/workspace/" + workspace.id, IconCode, has(can, "code.read")), link("workspace-protection", "Request protection", base + "/protection", IconShieldCheck, has(can, "endpoints.configure")), link("workspace-rules", "Notification rules", base + "/notifications", IconBellBolt, has(can, "notifications.rules.manage"))],
+			items: [link("workspace-code", "Shared code", "/code/workspace/" + workspace.id, IconCode, has(can, "code.read")), link("workspace-secrets", "Secrets", base + "/secrets", IconLockPassword, has(can, "secrets.use", "secrets.manage")), link("workspace-protection", "Request protection", base + "/protection", IconShieldCheck, has(can, "endpoints.configure")), link("workspace-rules", "Notification rules", base + "/notifications", IconBellBolt, has(can, "notifications.rules.manage"))],
 		},
 		{
 			id: "access",
@@ -159,7 +159,7 @@ function projectGroups(project: ProjectSummary): NavigationGroup[] {
 		{
 			id: "configure",
 			label: "Configure",
-			items: [link("project-code", "Shared code", "/code/project/" + project.id, IconCode, has(can, "code.read")), link("project-protection", "Request protection", base + "/protection", IconShieldCheck, has(can, "endpoints.configure")), link("project-notifications", "Notification rules", base + "/notifications", IconBellBolt, has(can, "notifications.rules.manage"))],
+			items: [link("project-code", "Shared code", "/code/project/" + project.id, IconCode, has(can, "code.read")), link("project-secrets", "Secrets", base + "/secrets", IconLockPassword, has(can, "secrets.use", "secrets.manage")), link("project-protection", "Request protection", base + "/protection", IconShieldCheck, has(can, "endpoints.configure")), link("project-notifications", "Notification rules", base + "/notifications", IconBellBolt, has(can, "notifications.rules.manage"))],
 		},
 		{
 			id: "access",
@@ -181,9 +181,10 @@ function routeGroups(project: ProjectSummary, routeId: string): NavigationGroup[
 		{
 			id: "build",
 			label: "Build",
-			items: [link("code", "Scripts", section("code"), IconBraces, has(can, "code.read")), link("middleware", "Middleware", "/code/endpoint/" + routeId + "?projectId=" + project.id, IconCode, has(can, "code.read")), link("test", "Script test", section("test"), IconTestPipe, has(can, "code.test")), link("secrets", "Secrets", section("secrets"), IconLockPassword, has(can, "secrets.use", "secrets.manage")), link("history", "Publications", section("history"), IconHistory, has(can, "code.read"))],
+			items: [link("code", "Scripts", section("code"), IconBraces, has(can, "code.read")), link("middleware", "Middleware", "/code/endpoint/" + routeId + "?projectId=" + project.id, IconCode, has(can, "code.read")), link("test", "Script test", section("test"), IconTestPipe, has(can, "code.test")), link("versions", "Versions", section("versions"), IconHistory, has(can, "code.read"))],
 		},
-		{ id: "configure", label: "Configure", items: [link("protection", "Request protection", address + "/protection", IconShieldCheck, has(can, "endpoints.configure"))] },
+		// Secrets and Request protection both decide who may call the route and with what credentials.
+		{ id: "configure", label: "Configure", items: [link("secrets", "Secrets", section("secrets"), IconLockPassword, has(can, "secrets.use", "secrets.manage")), link("protection", "Request protection", address + "/protection", IconShieldCheck, has(can, "endpoints.configure"))] },
 	];
 }
 
@@ -245,7 +246,8 @@ export function buildNavigationModel({ data, pathname, search, routeName, prefer
 	const fallbackOrganization = data.organizations.find((item) => item.id === preferredOrganizationId) ?? data.organizations[0];
 	const currentOrganization = data.organizations.find((item) => item.id === explicitOrganizationId) ?? (explicitOrganizationId || instancePage ? undefined : fallbackOrganization);
 
-	const routeSection = pathname.endsWith("/protection") && routeId ? "protection" : pathname.startsWith("/code/endpoint/") ? "middleware" : (search.get("section") ?? "overview");
+	const requestedSection = search.get("section") ?? "overview";
+	const routeSection = pathname.endsWith("/protection") && routeId ? "protection" : pathname.startsWith("/code/endpoint/") ? "middleware" : requestedSection === "history" ? "versions" : requestedSection;
 	const routeAddress = routeId && currentProject ? "/projects/" + currentProject.id + "/routes/" + routeId : "";
 
 	const kind: ScopeKind = accountPage ? "account" : routeId && currentProject ? "route" : currentProject ? "project" : currentWorkspace ? "workspace" : currentOrganization && !instancePage ? "organization" : "instance";

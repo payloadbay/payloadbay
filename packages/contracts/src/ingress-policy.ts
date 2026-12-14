@@ -308,6 +308,23 @@ export function evaluateFilters(policy: IngressPolicy, request: ProtectionReques
 	return rule ? { action: rule.action, rule: { id: rule.id, name: rule.name } } : { action: policy.defaultAction === "block" ? ("block" as const) : ("continue" as const), rule: null };
 }
 
+/** A blocking filter with one condition, for the common webhook templates. */
+function singleConditionRule(name: string, condition: Omit<Extract<RequestCondition, { kind: "condition" }>, "id" | "kind">): IngressRule {
+	return {
+		id: crypto.randomUUID(),
+		name,
+		enabled: true,
+		action: "block",
+		condition: {
+			id: crypto.randomUUID(),
+			kind: "group",
+			join: "all",
+			negate: false,
+			children: [{ id: crypto.randomUUID(), kind: "condition", ...condition }],
+		},
+	};
+}
+
 export const filterTemplates = [
 	{
 		id: "browser-navigation",
@@ -381,5 +398,53 @@ export const filterTemplates = [
 				],
 			},
 		}),
+	},
+	{
+		id: "require-header",
+		name: "Require a header",
+		description: "Blocks requests without the header your sender always sets. Change the header name to yours.",
+		create: (): IngressRule =>
+			singleConditionRule("Require a header", {
+				field: "header",
+				header: "authorization",
+				operator: "missing",
+				ignoreCase: false,
+			}),
+	},
+	{
+		id: "only-post",
+		name: "Only POST",
+		description: "Blocks every method except POST, which is what webhook senders use.",
+		create: (): IngressRule =>
+			singleConditionRule("Only POST", {
+				field: "method",
+				operator: "not_in",
+				value: ["POST"],
+				ignoreCase: false,
+			}),
+	},
+	{
+		id: "only-json",
+		name: "Only JSON",
+		description: "Blocks requests whose content type isn't application/json.",
+		create: (): IngressRule =>
+			singleConditionRule("Only JSON", {
+				field: "content_type",
+				operator: "not_starts_with",
+				value: "application/json",
+				ignoreCase: true,
+			}),
+	},
+	{
+		id: "limit-body-size",
+		name: "Limit body size",
+		description: "Blocks requests larger than 1 MB.",
+		create: (): IngressRule =>
+			singleConditionRule("Limit body size", {
+				field: "body_size",
+				operator: "gt",
+				value: 1048576,
+				ignoreCase: false,
+			}),
 	},
 ];

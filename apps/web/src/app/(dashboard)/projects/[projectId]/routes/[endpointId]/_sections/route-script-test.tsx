@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Alert, Button, Card, Chip, ComboBox, Label, ListBox, ScrollShadow, Select, Switch, TextField } from "@heroui/react";
+import { useEffect, useRef, useState } from "react";
+import { Alert, Button, Card, Chip, ComboBox, Label, ListBox, ScrollShadow, Select, Switch, TextField, Tooltip } from "@heroui/react";
 import { PlainInput } from "@components/ui/plain-input";
 import { IconCircleCheck, IconCircleX, IconDeviceFloppy, IconPlayerPlay, IconPlus, IconSend, IconTrash } from "@tabler/icons-react";
 import Link from "next/link";
@@ -12,12 +12,15 @@ import { HttpRequestEditor, bodyContentTypes, validateHttpBody, type BodyFormat 
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
 import { Page } from "@components/ui/page-header";
 import { RowMenu } from "@components/ui/row-menu";
-import { api } from "@lib/api-client";
+import { ProblemAlert } from "@components/ui/problem-alert";
+import { api, ApiFailure } from "@lib/api-client";
+import type { CompilationDiagnostic } from "@contracts/compilation";
 import { notify } from "@lib/feedback";
 import { formatElapsed, formatTime, pluralize } from "@lib/format";
 import { formatJsonResult } from "@lib/format-json-result";
 import { formatScript } from "@lib/script-document";
 import { RestrictedSection } from "./restricted-section";
+import { scriptsOffCodes, scriptsOffDocs, scriptsOffMessage } from "./route-publications";
 import { stageNames, type RouteWorkspace, type Stage } from "./route-types";
 
 /** The sample request shared by Playground and Script test. */
@@ -105,6 +108,9 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 	const [ranAt, setRanAt] = useState<Date | null>(null);
 	const [logLevel, setLogLevel] = useState("all");
 	const [logSearch, setLogSearch] = useState("");
+	const [runError, setRunError] = useState<{ message: string; retry: boolean; diagnostics: CompilationDiagnostic[] } | null>(null);
+
+	const resultCard = useRef<HTMLDivElement>(null);
 
 	const expectedStatus = /^[1-5]\d{2}$/.test(statusInput) ? Number(statusInput) : NaN;
 	const canTest = can("code.test");
@@ -252,8 +258,18 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 
 		setRunning(true);
 		setResult(null);
+		setRunError(null);
 		try {
-			if (!bodyless) validateHttpBody(request.format, request.body);
+			if (!bodyless) {
+				try {
+					validateHttpBody(request.format, request.body);
+				} catch (cause) {
+					setRunError({ message: cause instanceof Error ? cause.message : "The body isn't valid.", retry: false, diagnostics: [] });
+
+					return;
+				}
+			}
+
 			const response = await api<unknown>("/endpoints/" + endpointId + "/test", {
 				method: "POST",
 				json: {
@@ -269,13 +285,18 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 			setResult(unpackWire(response) as ScriptTestResult);
 			setRanAt(new Date());
 		} catch (cause) {
-			notify.failed("Couldn't run the test", { description: cause instanceof Error ? cause.message : undefined });
+			// The failure stays in the result card, with the lines that didn't compile, instead of a toast that disappears.
+			const code = cause instanceof ApiFailure ? cause.code : "";
+			const diagnostics = cause instanceof ApiFailure ? (cause.diagnostics ?? []) : [];
+			setRunError({ message: scriptsOffCodes.includes(code) ? scriptsOffMessage : cause instanceof Error ? cause.message : "The test didn't run.", retry: !scriptsOffCodes.includes(code) && !diagnostics.length && !(cause instanceof ApiFailure && cause.status < 500), diagnostics });
 		} finally {
 			setRunning(false);
+			// On a phone the result card is far below the Run button; bring it into view.
+			if (window.matchMedia("(max-width: 1023px)").matches) resultCard.current?.scrollIntoView({ behavior: "smooth", block: "start" });
 		}
 	}
 
-	const runSummary = result && ranAt ? `Ran ${stageNames[stage]} draft · ${formatTime(ranAt, { seconds: true })} · ${formatElapsed(result.durationMs)} · ${pluralize(result.middlewareCount, "middleware", "middleware")} · effects simulated` : "";
+	const runSummary = result && ranAt ? `Ran the ${stageNames[stage].toLowerCase()} draft · ${formatTime(ranAt, { seconds: true })} · ${formatElapsed(result.durationMs)} · ${pluralize(result.middlewareCount, "middleware", "middleware")}` : "";
 
 	const sendInPlayground = (
 		<Link href='?section=playground' className='button button--sm button--ghost shrink-0'>
@@ -300,15 +321,28 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 							Save test
 						</Button>
 					)}
-					<Button isPending={running} isDisabled={running} onPress={() => void run()}>
-						<IconPlayerPlay size={18} aria-hidden='true' />
-						Run test
-					</Button>
+					{workspace.scriptsEnabled ? (
+						<Button isPending={running} isDisabled={running} onPress={() => void run()}>
+							<IconPlayerPlay size={18} aria-hidden='true' />
+							Run test
+						</Button>
+					) : (
+						<Tooltip delay={0}>
+							<Button isDisabled>
+								<IconPlayerPlay size={18} aria-hidden='true' />
+								Run test
+							</Button>
+							<Tooltip.Content>{scriptsOffMessage}</Tooltip.Content>
+						</Tooltip>
+					)}
 				</>
 			}
 		>
+			{!workspace.scriptsEnabled && <ProblemAlert status='warning' title={scriptsOffMessage} cause='Tests need the same script runtime as live requests.' action={{ label: "How to turn scripts on", href: scriptsOffDocs }} />}
+
 			<Card className='min-w-0'>
-				<Card.Content className='flex min-w-0 flex-wrap items-start gap-3'>
+				{/* One wrapping row of compact controls; a column container would turn the flex basis into height. */}
+				<Card.Content className='flex min-w-0 flex-row flex-wrap items-end gap-3'>
 					<Select className='min-w-0 flex-[1_1_12rem]' variant='secondary' aria-label='Saved test' value={selectedTest?.id ?? ""} onChange={(key) => confirmDiscard(() => chooseSavedTest(String(key ?? "")))}>
 						<Label>Saved test</Label>
 						<Select.Trigger>
@@ -356,7 +390,7 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 							setDirty(true);
 						}}
 					>
-						<Label>Script stage</Label>
+						<Label>Script</Label>
 						<Select.Trigger>
 							<Select.Value />
 							<Select.Indicator />
@@ -375,7 +409,7 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 						</Select.Popover>
 					</Select>
 					<Switch
-						className='mt-7 shrink-0'
+						className='mb-2 shrink-0'
 						isSelected={includeMiddleware}
 						onChange={(value) => {
 							setIncludeMiddleware(value);
@@ -390,7 +424,7 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 						</Switch.Content>
 					</Switch>
 					{selectedTest && can("code.edit") && (
-						<div className='mt-6 shrink-0'>
+						<div className='mb-0.5 shrink-0'>
 							<RowMenu
 								label={`Actions for ${selectedTest.name}`}
 								items={[
@@ -417,10 +451,10 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 							secrets={secrets}
 							format={request.format}
 							method={stage === "ingress" ? request.method : undefined}
-							methodLabel='Synthetic HTTP method'
-							bodyLabel='Synthetic request body'
-							bodyTabLabel='Payload'
-							headersLabel='Synthetic headers'
+							methodLabel='Method'
+							bodyLabel='Body'
+							bodyTabLabel='Body'
+							headersLabel='Headers'
 							onBodyChange={(body) => {
 								onRequestChange({ body });
 								setDirty(true);
@@ -542,9 +576,38 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 					</Card.Content>
 				</Card>
 
-				<Card aria-label='Test result' className='min-w-0'>
+				<Card aria-label='Test result' className='min-w-0 scroll-mt-4' ref={resultCard}>
 					<Card.Content className='flex min-w-0 flex-1 flex-col'>
-						{!result ? (
+						{runError && !running ? (
+							<section aria-label='Test run failed' className='flex min-w-0 flex-col gap-3'>
+								<Alert status={workspace.scriptsEnabled ? "danger" : "warning"} className='items-center'>
+									<Alert.Indicator />
+									<Alert.Content className='min-w-0'>
+										<Alert.Title>Couldn&apos;t run the test</Alert.Title>
+										<Alert.Description>{runError.message}</Alert.Description>
+									</Alert.Content>
+									{runError.retry && (
+										<Button size='sm' variant='secondary' onPress={() => void run()}>
+											Try again
+										</Button>
+									)}
+								</Alert>
+								{runError.diagnostics.length > 0 && (
+									<ul aria-label='Compile problems' className='flex min-w-0 flex-col gap-1.5 text-sm'>
+										{runError.diagnostics.slice(0, 5).map((diagnostic, index) => (
+											<li key={index} className='flex min-w-0 items-baseline gap-2'>
+												<span className='min-w-0 flex-1 break-words'>
+													{stageNames[diagnostic.sourceId as Stage] ?? diagnostic.sourceId} script, line {diagnostic.line}: {diagnostic.message}
+												</span>
+												<Link href={`?section=code&stage=${diagnostic.sourceId}`} className='link shrink-0 text-xs'>
+													Open in Scripts
+												</Link>
+											</li>
+										))}
+									</ul>
+								)}
+							</section>
+						) : !result ? (
 							<p className='text-muted flex flex-1 items-center justify-center py-12 text-center text-sm'>{running ? "Running…" : "Run the test to see checks, the decision and logs."}</p>
 						) : (
 							<section aria-label='Synthetic test result' className='flex min-w-0 flex-col gap-4'>

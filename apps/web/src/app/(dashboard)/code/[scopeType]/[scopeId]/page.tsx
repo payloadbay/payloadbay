@@ -443,7 +443,7 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 					)}
 					<Button variant='secondary' className={`h-auto flex-col items-start gap-1 p-4 text-left ${isRoute ? "sm:col-span-2" : ""}`} isDisabled={!canWriteMiddleware} onPress={() => startMiddleware()}>
 						<span className='font-semibold'>New middleware</span>
-						<span className='text-muted text-sm font-normal'>Runs for every route, in order</span>
+						<span className='text-muted text-sm font-normal'>{isRoute ? "Runs before this route's scripts" : "Runs for every route, in order"}</span>
 					</Button>
 				</div>
 			</div>
@@ -517,8 +517,8 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 							</Tooltip>
 						)}
 						{!readOnly && (
-							<Button isDisabled={busy} onPress={() => void save()}>
-								{busy ? "Saving…" : saveLabel}
+							<Button isPending={busy} isDisabled={busy} onPress={() => void save()}>
+								{saveLabel}
 							</Button>
 						)}
 					</>

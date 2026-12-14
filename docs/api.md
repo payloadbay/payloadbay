@@ -177,6 +177,19 @@ it does not establish mailbox delivery. Configured `runc`/`runsc` modes are
 reported separately for the app and executor, without claiming host attestation.
 This administrative snapshot is not an end-to-end readiness or delivery test.
 
+The dashboard calls publications **Versions** (route sidebar, Build group; older `?section=history` links redirect there). The version that handles new events is the **current** one. Middleware for a route is edited on its own page, linked from the route sidebar and from Scripts.
+
+## Write, test and publish a script
+
+1. Save the draft per stage with `PATCH /api/v1/endpoints/{id}/drafts/{ingress|processing}`, with the draft's version in `If-Match` and a JSON body with `body`, `sharedBindings` (helper name to shared version id) and `secretBindings` (secret name to secret version id). A stale version returns 409.
+2. Try it with `POST /api/v1/endpoints/{id}/test`. Compile errors come back with `diagnostics` (stage, line, message). When the installation can't run scripts the request fails with `executor_disabled` or `executor_isolation_required`; `GET /api/v1/me` reports this up front as `scripts: "enabled" | "disabled"`.
+3. Publish both drafts as one new version with `POST /api/v1/endpoints/{id}/publications`, sending the route's `expectedVersion` and the `draftVersions` you saved. Publishing fails with the same executor errors or with compile `diagnostics`; nothing changes then.
+4. To roll back, make an older version current with `PATCH /api/v1/endpoints/{id}/publications` and `{ publicationId, expectedVersion }`. Rolling back does not change the drafts. The dashboard offers to reset both drafts to the version it makes current (on by default), by reading `GET /api/v1/endpoints/{id}/publications?id=...` and saving its bodies and bindings as the drafts, and shows Undo, which makes the previous version current again and restores the drafts.
+
+## Secrets
+
+`GET /api/v1/secrets?scopeType=...&scopeId=...` lists secret versions visible at that scope. Each version carries `used_by`: the routes whose draft (`draft: true`) or current version (`current: true`) binds it, limited to projects the caller can read. `DELETE /api/v1/secrets/{secretId}` revokes one version; the dashboard blocks revoking a version that a current version of a route still uses, and its **Delete secret** action revokes every version owned by that scope. Values are never returned after saving.
+
 Publication history supports activation and reversible archival through the same
 version-checked PATCH command. Supply `archived: true` to archive, `false` to
 restore, or omit it to activate. Active and latest versions cannot be archived;

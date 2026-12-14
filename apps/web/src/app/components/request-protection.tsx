@@ -4,10 +4,11 @@ import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { Button, Card, Chip, CloseButton, Drawer, Dropdown, FieldError, Label, ListBox, Modal, NumberField, Switch, Table, TextField, Tooltip } from "@heroui/react";
 import { PlainInput, plainFieldProps } from "@components/ui/plain-input";
-import { IconChevronRight, IconFilter, IconFlask, IconGauge, IconGripVertical, IconLock, IconPlus, IconTemplate } from "@tabler/icons-react";
+import { IconChevronRight, IconFilter, IconFlask, IconGauge, IconGripVertical, IconLock, IconPlus, IconSignature, IconTemplate } from "@tabler/icons-react";
+import { useRouter } from "next/navigation";
 import { Page } from "@components/ui/page-header";
 import { PageSection } from "@components/ui/page-section";
-import { ErrorState, LoadingState } from "@components/ui/page-state";
+import { ErrorState, LoadingState, NoAccessState } from "@components/ui/page-state";
 import { ProblemAlert } from "@components/ui/problem-alert";
 import { RowMenu } from "@components/ui/row-menu";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
@@ -95,7 +96,7 @@ type ActionChipProps = {
 function ActionChip({ action, muted = false }: ActionChipProps) {
 	return (
 		<Chip size='sm' variant='soft' color={muted ? "default" : action === "block" ? "danger" : "success"} className='shrink-0'>
-			<Chip.Label>{action === "block" ? "Block" : "Allow"}</Chip.Label>
+			<Chip.Label>{action === "block" ? "Block" : "Skip the rest"}</Chip.Label>
 		</Chip>
 	);
 }
@@ -118,6 +119,9 @@ export function RequestProtection({ scope, projectId }: RequestProtectionProps) 
 	const [editor, setEditor] = useState<Editor | null>(null);
 	const [deleting, setDeleting] = useState<{ kind: "filter" | "rate"; id: string; name: string } | null>(null);
 	const [testing, setTesting] = useState(false);
+	const [blockingByDefault, setBlockingByDefault] = useState(false);
+
+	const router = useRouter();
 
 	const address = "/" + plural[scope.type] + "/" + scope.id + "/protection";
 
@@ -177,6 +181,7 @@ export function RequestProtection({ scope, projectId }: RequestProtectionProps) 
 		});
 	}
 
+	if (!saved && resource.error instanceof ApiFailure && resource.error.status === 403) return <NoAccessState title="You can't change request protection here" description='Ask someone who can configure routes in this scope.' />;
 	if (!saved) return resource.error ? <ErrorState title='Request protection is unavailable.' description={resource.error.message} size='page' onRetry={() => void resource.refresh()} /> : <LoadingState label='Loading request protection…' size='page' />;
 
 	const policy = saved.policy;
@@ -238,6 +243,17 @@ export function RequestProtection({ scope, projectId }: RequestProtectionProps) 
 		}
 	}
 
+	// Signatures need the raw body and a secret, so they are checked in the route's ingress script, not here.
+	const signatureHref = scope.type === "endpoint" && projectId ? `/projects/${projectId}/routes/${scope.id}?section=code&templates=1` : null;
+	const signatureHint = "Signatures are checked in a route's ingress script. Open a route to add one.";
+
+	function chooseAdd(key: string) {
+		if (key === "template") setEditor({ kind: "templates" });
+		else if (key === "signature") {
+			if (signatureHref) router.push(signatureHref);
+		} else openFilter();
+	}
+
 	const addFilterMenu = (
 		<Dropdown>
 			<Button variant='secondary' isDisabled={policy.rules.length >= 100 || busy}>
@@ -245,7 +261,7 @@ export function RequestProtection({ scope, projectId }: RequestProtectionProps) 
 				Add filter
 			</Button>
 			<Dropdown.Popover placement='bottom end'>
-				<Dropdown.Menu aria-label='Add filter' onAction={(key) => (key === "template" ? setEditor({ kind: "templates" }) : openFilter())}>
+				<Dropdown.Menu aria-label='Add filter' disabledKeys={signatureHref ? [] : ["signature"]} onAction={(key) => chooseAdd(String(key))}>
 					<Dropdown.Item id='scratch' textValue='Create from scratch'>
 						<IconPlus size={16} aria-hidden='true' />
 						<Label>Create from scratch</Label>
@@ -253,6 +269,13 @@ export function RequestProtection({ scope, projectId }: RequestProtectionProps) 
 					<Dropdown.Item id='template' textValue='Start from a template'>
 						<IconTemplate size={16} aria-hidden='true' />
 						<Label>Start from a template</Label>
+					</Dropdown.Item>
+					<Dropdown.Item id='signature' textValue='Verify a provider signature'>
+						<IconSignature size={16} aria-hidden='true' />
+						<span className='flex min-w-0 flex-col'>
+							<Label>Verify a provider signature</Label>
+							<span className='text-muted text-xs'>{signatureHref ? "Opens the ingress script templates" : signatureHint}</span>
+						</span>
 					</Dropdown.Item>
 				</Dropdown.Menu>
 			</Dropdown.Popover>
@@ -284,7 +307,8 @@ export function RequestProtection({ scope, projectId }: RequestProtectionProps) 
 
 			{!policy.enabled && policy.rules.length > 0 && <ProblemAlert status='warning' title={`Filters in ${saved.name} are off`} cause='Requests skip these filters. Rate limits still apply.' action={{ label: "Turn on filters", onPress: () => void commit({ ...policy, enabled: true }, "Filters turned on") }} />}
 
-			<div className={cn("grid min-w-0 gap-4", !hasFilters && !hasLimits && "lg:grid-cols-2")}>
+			{/* Always one column, so the page keeps its shape when the first rule is added. */}
+			<div className='grid min-w-0 gap-4'>
 				<PageSection card className='h-full' icon={<IconFilter size={20} />} title='Request filters' description={hasFilters ? undefined : "Block or allow requests by method, path, header, content type or size."} actions={hasFilters ? addFilterMenu : undefined}>
 					{!hasFilters ? (
 						<div className='flex flex-wrap gap-2'>
@@ -296,6 +320,14 @@ export function RequestProtection({ scope, projectId }: RequestProtectionProps) 
 								<IconTemplate size={16} aria-hidden='true' />
 								Start from a template
 							</Button>
+							{signatureHref ? (
+								<Link href={signatureHref} className='button button--ghost'>
+									<IconSignature size={16} aria-hidden='true' />
+									Verify a provider signature
+								</Link>
+							) : (
+								<p className='text-muted basis-full text-xs'>{signatureHint}</p>
+							)}
 						</div>
 					) : (
 						<div className='flex min-w-0 flex-col gap-4'>
@@ -340,15 +372,17 @@ export function RequestProtection({ scope, projectId }: RequestProtectionProps) 
 									<div className='flex min-w-0 flex-wrap items-center justify-between gap-2 px-1 pt-2'>
 										<span className='text-muted text-sm'>When no filter matches</span>
 										<div className='w-40'>
+											{/* Blocking by default can stop every request, so it asks first; allowing is safe and saves at once. */}
 											<RuleSelect
 												label='When no filter matches'
+												hideLabel
 												disabled={busy}
 												value={policy.defaultAction}
 												items={[
 													{ key: "allow", label: "Allow" },
 													{ key: "block", label: "Block" },
 												]}
-												onChange={(value) => void commit({ ...policy, defaultAction: value === "block" ? "block" : "allow" }, value === "block" ? "Unmatched requests are blocked" : "Unmatched requests are allowed")}
+												onChange={(value) => (value === "block" ? setBlockingByDefault(true) : void commit({ ...policy, defaultAction: "allow" }, "Unmatched requests are allowed"))}
 											/>
 										</div>
 									</div>
@@ -419,6 +453,10 @@ export function RequestProtection({ scope, projectId }: RequestProtectionProps) 
 				}}
 			>
 				{deleting?.kind === "rate" ? `Requests to ${saved.name} are no longer counted by this limit.` : `Requests to ${saved.name} are no longer checked by this filter.`}
+			</ConfirmDialog>
+
+			<ConfirmDialog isOpen={blockingByDefault} onClose={() => setBlockingByDefault(false)} status='danger' title={`Block unmatched requests to ${saved.name}?`} confirmLabel='Block unmatched requests' onConfirm={() => commit({ ...policy, defaultAction: "block" }, "Unmatched requests are blocked")}>
+				{scope.type === "endpoint" ? "Requests to this route" : `Requests to every route in this ${noun}`} that no filter here matches get a 403. Add a filter that skips the rest for the requests you expect first. Right now unmatched requests are allowed.
 			</ConfirmDialog>
 
 			<TestRequestSheet isOpen={testing} onClose={() => setTesting(false)} address={address} policy={policy} snapshot={saved} />
@@ -563,7 +601,7 @@ function RuleList<T extends IngressRule | IngressRateRule>({ kind, label, items,
 										<span className='flex min-w-0 flex-col gap-0.5'>
 											<span className='flex min-w-0 items-center gap-2'>
 												<span className='text-muted w-4 shrink-0 text-xs tabular-nums'>{index + 1}</span>
-												<span className={cn("truncate text-sm font-medium", !item.enabled && "text-muted")}>{item.name}</span>
+												<span className={cn("line-clamp-2 min-w-0 text-sm font-medium break-words sm:truncate", !item.enabled && "text-muted")}>{item.name}</span>
 												{filter && (
 													<span className='sm:hidden'>
 														<ActionChip action={filter.action} muted={!item.enabled} />
@@ -734,7 +772,7 @@ function RuleEditor({ editor, scopeNoun, scopeName, busy, onClose, onPickTemplat
 										}}
 									>
 										<Label>Name</Label>
-										<PlainInput variant='secondary' placeholder={filter ? "Require signature" : "Burst guard"} />
+										<PlainInput variant='secondary' placeholder={filter ? "Require header" : "Burst guard"} />
 										<FieldError>{nameError}</FieldError>
 									</TextField>
 
@@ -746,7 +784,7 @@ function RuleEditor({ editor, scopeNoun, scopeName, busy, onClose, onPickTemplat
 												onChange={(action) => setDraft({ ...(draft as Extract<Editor, { kind: "filter" }>), value: { ...filter, action: action === "skip" ? "skip" : "block" } })}
 												options={[
 													{ id: "block", title: "Block", description: "Rejects with 403 and stops checking." },
-													{ id: "skip", title: "Allow", description: `Skips the remaining filters in ${scopeName}.` },
+													{ id: "skip", title: "Skip the rest", description: `Stops checking filters in ${scopeName}; parent filters and rate limits still apply.` },
 												]}
 											/>
 											<ConditionBuilder value={filter.condition} onChange={(condition) => setDraft({ ...(draft as Extract<Editor, { kind: "filter" }>), value: { ...filter, condition } })} />
@@ -826,7 +864,7 @@ type HeaderRow = { id: string; name: string; value: string };
 /** One level of the test trace: "Require signature matched → Block", "No filter matched", "No rules". */
 function traceLabel(item: TestResult["results"][number], rules: number) {
 	if (item.action === "block") return item.rule ? `${item.rule.name} matched → Block` : "No filter matched → Block";
-	if (item.action === "skip") return `${item.rule?.name ?? "A filter"} matched → Allow`;
+	if (item.action === "skip") return `${item.rule?.name ?? "A filter"} matched → Skip the rest`;
 
 	return rules === 0 ? "No rules" : "No filter matched";
 }
@@ -925,11 +963,13 @@ function TestRequestSheet({ isOpen, onClose, address, policy, snapshot }: TestRe
 						<fieldset className='flex min-w-0 flex-col gap-2'>
 							<legend className='mb-1 text-sm font-medium'>Headers</legend>
 							{headers.map((header, index) => (
-								<div key={header.id} className='grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2'>
+								<div key={header.id} className='grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2'>
 									<TextField aria-label={`Header ${index + 1} name`} value={header.name} onChange={(name) => setHeaders((rows) => rows.map((row) => (row.id === header.id ? { ...row, name } : row)))}>
+										{index === 0 && <Label>Name</Label>}
 										<PlainInput variant='secondary' placeholder='Name' className='font-mono text-sm' />
 									</TextField>
 									<TextField aria-label={`Header ${index + 1} value`} value={header.value} onChange={(value) => setHeaders((rows) => rows.map((row) => (row.id === header.id ? { ...row, value } : row)))}>
+										{index === 0 && <Label>Value</Label>}
 										<PlainInput variant='secondary' placeholder='Value' className='font-mono text-sm' />
 									</TextField>
 									<CloseButton aria-label={`Remove header ${header.name || index + 1}`} onPress={() => setHeaders((rows) => rows.filter((row) => row.id !== header.id))} />
@@ -961,7 +1001,8 @@ function TestRequestSheet({ isOpen, onClose, address, policy, snapshot }: TestRe
 										<Chip variant='soft' color={current.blocked ? "danger" : "success"} className='shrink-0'>
 											<Chip.Label>{current.blocked ? "Blocked · 403" : "Allowed"}</Chip.Label>
 										</Chip>
-										<span className='text-muted text-xs'>Checked without sending or using quota</span>
+										{current.blocked && deciding >= 0 && <span className='min-w-0 text-sm font-medium break-words'>{current.results[deciding].rule?.name ?? `Default action in ${names.get(current.results[deciding].scope.type + current.results[deciding].scope.id) ?? scopeNouns[current.results[deciding].scope.type]}`}</span>}
+										<span className='text-muted basis-full text-xs'>Checked without sending or using quota</span>
 									</div>
 									<ol className='flex min-w-0 flex-col gap-1'>
 										{current.results.map((item, index) => {

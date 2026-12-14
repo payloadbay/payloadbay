@@ -90,7 +90,7 @@ test("a project page resolves its ancestry, its groups and the way up", () => {
 	expect(project.up).toEqual({ label: "Up to Space", href: "/workspaces/w1" });
 	expect(groupItems(project)).toEqual([
 		["project-overview", "project-routes", "project-targets", "project-events"],
-		["project-code", "project-protection", "project-notifications"],
+		["project-code", "project-secrets", "project-protection", "project-notifications"],
 		["project-members", "project-api-keys", "project-audit"],
 	]);
 	expect(model("/projects/p1").pageLabel).toBeUndefined();
@@ -105,7 +105,12 @@ test("a route page lists route sections under the route's name", () => {
 	expect(route.routeAddress).toBe("/projects/p1/routes/r1");
 	expect(route.trail.at(-1)).toMatchObject({ kind: "route", label: "Orders", href: "/projects/p1/routes/r1?section=overview" });
 	expect(route.up).toEqual({ label: "Up to Proj", href: "/projects/p1" });
-	expect(groupItems(route)).toEqual([["overview", "events", "playground"], ["code", "middleware", "test", "secrets", "history"], ["protection"]]);
+	expect(groupItems(route)).toEqual([
+		["overview", "events", "playground"],
+		["code", "middleware", "test", "versions"],
+		["secrets", "protection"],
+	]);
+	expect(model("/projects/p1/routes/r1", { section: "history" }).routeSection).toBe("versions");
 	expect(model("/projects/p1/routes/r1").scopeName).toBe("Route");
 	expect(model("/projects/p1/routes/r1/protection").routeSection).toBe("protection");
 	expect(model("/code/endpoint/r1", { projectId: "p1" })).toMatchObject({ kind: "route", routeSection: "middleware" });

@@ -72,7 +72,7 @@ export function useUnsavedChanges(dirty: boolean) {
 							<AlertDialog.Icon status='warning' />
 							<AlertDialog.Heading>Discard unsaved changes?</AlertDialog.Heading>
 						</AlertDialog.Header>
-						<AlertDialog.Body>You have unsaved changes.</AlertDialog.Body>
+						<AlertDialog.Body>Edits since the last save are lost if you leave.</AlertDialog.Body>
 						<AlertDialog.Footer>
 							<Button variant='secondary' onPress={() => setPending(null)}>
 								Keep editing

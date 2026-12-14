@@ -2,18 +2,37 @@
 
 import { Button, Modal } from "@heroui/react";
 import { IconInfoCircle } from "@tabler/icons-react";
+import type { ReactNode } from "react";
+
+export const scriptingDocsUrl = "https://github.com/payloadbay/payloadbay/blob/master/docs/api.md#write-test-and-publish-a-script";
 
 const ingressExample = `export async function POST(ctx: IngressContext): Promise<IngressDecision> {
 	return ctx.accept({
 		event: { body: ctx.request.body, contentType: ctx.request.contentType },
 		response: { status: 202, body: "Accepted" },
 	});
-}
-
-export async function GET(ctx: IngressContext): Promise<IngressDecision> {
-	return ctx.respondOnly({ status: 200, body: "Endpoint ready" });
 }`;
 
+const processingExample = `return ctx.complete();`;
+
+const helperExample = `import { describe } from "@shared/DemoHelpers";
+
+const secret = ctx.secrets.SIGNING_SECRET;`;
+
+function Code({ children }: { children: ReactNode }) {
+	return <code className='bg-field-background rounded px-1 font-mono text-xs'>{children}</code>;
+}
+
+function Sample({ children }: { children: string }) {
+	// Long lines scroll inside the sample with a visible bar instead of being cut at the edge.
+	return (
+		<pre className='bg-field-background mt-2 overflow-x-auto rounded-lg p-3 font-mono text-xs [scrollbar-width:thin]' tabIndex={0}>
+			<code>{children}</code>
+		</pre>
+	);
+}
+
+/** A short reference next to the editor; the full lifecycle lives in the docs. */
 export function ScriptingGuide() {
 	return (
 		<Modal>
@@ -26,51 +45,39 @@ export function ScriptingGuide() {
 					<Modal.Dialog>
 						<Modal.CloseTrigger />
 						<Modal.Header>
-							<Modal.Heading>Writing Payload Bay scripts</Modal.Heading>
+							<Modal.Heading>Scripting guide</Modal.Heading>
 						</Modal.Header>
 						<Modal.Body className='flex flex-col gap-5'>
 							<section>
-								<h3 className='font-semibold'>1. Receive a request</h3>
-								<p className='text-muted mt-1 text-sm'>Export an async handler named GET, POST, PUT, PATCH, DELETE, HEAD or OPTIONS. Only exported methods run; other methods receive HTTP 405 with an Allow header.</p>
-								<pre className='bg-field mt-3 overflow-x-auto rounded-lg p-3 text-xs' tabIndex={0}>
-									<code>{ingressExample}</code>
-								</pre>
+								<h3 className='font-semibold'>Ingress script</h3>
+								<p className='text-muted mt-1 text-sm'>
+									Export a handler per HTTP method and answer with <Code>ctx.accept</Code>, <Code>ctx.respondOnly</Code> or <Code>ctx.reject</Code>.
+								</p>
+								<Sample>{ingressExample}</Sample>
 							</section>
 							<section>
-								<h3 className='font-semibold'>2. Choose what happens</h3>
+								<h3 className='font-semibold'>Processing script</h3>
 								<p className='text-muted mt-1 text-sm'>
-									<code>ctx.accept(...)</code> stores the event and queues processing before sending your response. <code>ctx.respondOnly(...)</code> replies without queueing delivery, useful for verification challenges. <code>ctx.reject(...)</code> rejects the request. On a route that delivers to a destination, call <code>ctx.setTarget(&quot;name&quot;)</code> before accepting or completing to choose the target, and pass <code>{"{ event: { body, contentType } }"}</code> to{" "}
-									<code>ctx.complete</code> to deliver a different body. Read the raw bytes and headers through <code>ctx.request</code>; verify signatures in your own code.
+									Runs for each accepted event. Return <Code>ctx.complete()</Code> to deliver it to the destination, or <Code>ctx.retry()</Code> or <Code>ctx.fail()</Code>. Call <Code>ctx.setTarget(&quot;name&quot;)</Code> first to pick the target.
 								</p>
-							</section>
-							<section>
-								<h3 className='font-semibold'>3. Process the stored event</h3>
-								<p className='text-muted mt-1 text-sm'>
-									The separate processing script runs from the queue after the event is stored. Return <code>ctx.complete()</code> to hand the event to the route&apos;s destination, <code>ctx.complete({"{ event: { body, contentType } }"})</code> to deliver a different body, or <code>ctx.retry(...)</code> or <code>ctx.fail(...)</code> to deliver nothing. Payload Bay delivers to the destination afterwards and retries failed attempts without running the script again. Direct fetch is disabled.
-								</p>
+								<Sample>{processingExample}</Sample>
 							</section>
 							<section>
 								<h3 className='font-semibold'>Helpers and secrets</h3>
 								<p className='text-muted mt-1 text-sm'>
-									Create helpers on the Shared code page. Import its real exports directly in Scripts: a named import, or use a default import when the helper exports a default. The editor suggests available modules and exports. Saving pins the selected helper revision; later helper edits do not change an existing publication. Bind secret versions by name and read them from <code>ctx.secrets.NAME</code>; never paste credentials into source.
+									Import helpers from Shared code and read values you add under Secrets as <Code>ctx.secrets.NAME</Code>.
 								</p>
-								<pre className='bg-field mt-3 overflow-x-auto rounded-lg p-3 text-xs' tabIndex={0}>
-									<code>{'import { describe } from "@shared/DemoHelpers";\n\nexport async function POST(ctx: IngressContext): Promise<IngressDecision> {\n\tctx.log.info(describe(ctx.request.body));\n\treturn ctx.accept({ event: { body: ctx.request.body, contentType: ctx.request.contentType }, response: { status: 202, body: "Accepted" } });\n}'}</code>
-								</pre>
+								<Sample>{helperExample}</Sample>
 							</section>
 							<section>
 								<h3 className='font-semibold'>Save, test, publish</h3>
-								<p className='text-muted mt-1 text-sm'>Requests with a valid ingress outcome are stored, including rejected and response-only requests. Only accepted events are queued for processing.</p>
-								<p className='text-muted mt-1 text-sm'>Save formats the file with the project’s Prettier rules. Script test uses synthetic input and simulated delivery. To test the live route, send an HTTP request to its receiving URL after publishing. Publishing activates both stages for new events; stored events retain their original version.</p>
-							</section>
-							<section>
-								<h3 className='font-semibold'>Read secret values</h3>
-								<p className='text-muted mt-1 text-sm'>
-									Create a secret key and value, then bind its version to a script key. Read it as <code>ctx.secrets.MY_KEY</code>. Keys are case-sensitive; missing keys are undefined. Values are available only when the script runs and are never written into its source. Dry tests use the synthetic secret values you supply.
-								</p>
+								<p className='text-muted mt-1 text-sm'>Save the draft, try it in Script test, then publish it as a new version under Versions.</p>
 							</section>
 						</Modal.Body>
 						<Modal.Footer>
+							<a href={scriptingDocsUrl} target='_blank' rel='noreferrer' className='button button--ghost'>
+								Read the full guide
+							</a>
 							<Button slot='close'>Got it</Button>
 						</Modal.Footer>
 					</Modal.Dialog>

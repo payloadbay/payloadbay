@@ -412,7 +412,7 @@ test("route versions compare drafts and published scripts line by line", async (
 	const published = await page.request.post("/api/v1/endpoints/" + seed.route.id + "/publications", { headers, data: { expectedVersion: seed.publication.version, draftVersions: { ingress: second, processing: 1 } } });
 	expect(published.status(), await published.text()).toBe(200);
 	await edit("// header two\n" + handler + "\n" + padding + "\n// footer two\n", second);
-	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=history");
+	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=versions");
 	const versions = page.getByRole("list", { name: "Versions", exact: true });
 	await versions.getByRole("button", { name: /^Draft/ }).click();
 	await expect(page.getByRole("region", { name: /^Changes in/ }).first()).toBeVisible();
@@ -427,8 +427,8 @@ test("route versions compare drafts and published scripts line by line", async (
 	await page.getByRole("button", { name: "Actions for v1", exact: true }).click();
 	await page.getByRole("menu", { name: "Actions for v1", exact: true }).getByRole("menuitem", { name: "Compare with current", exact: true }).click();
 	await expect(versions.getByRole("button", { name: /^v1/ })).toHaveAttribute("aria-pressed", "true");
-	await page.getByRole("button", { name: "Make v1 current", exact: true }).click();
-	const confirm = page.getByRole("alertdialog", { name: "Make v1 current?", exact: true });
+	await page.getByRole("button", { name: "Roll back to v1", exact: true }).click();
+	const confirm = page.getByRole("alertdialog", { name: "Roll back to v1?", exact: true });
 	await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(confirm).toHaveCount(0);
 	await expect(versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v3", exact: true }) })).toContainText("Current");
@@ -781,7 +781,6 @@ test("a whole matching selection replays through the real selection endpoint", a
 
 test("route middleware recovers from a failed load and lists each level", async ({ page }) => {
 	const demo = await seedDemo(page);
-	await page.goto("/projects/" + demo.project.id + "/routes/" + demo.route.id + "?section=code");
 	let failing = true;
 	await page.route(/\/api\/v1\/middleware\?/, async (route) => {
 		if (failing) {
@@ -789,9 +788,11 @@ test("route middleware recovers from a failed load and lists each level", async 
 			await route.fulfill({ status: 503, json: outage });
 		} else await route.continue();
 	});
-	await page.getByRole("tab", { name: /^Middleware/ }).click();
+	// Middleware has one place, its own page in the route sidebar; the old Scripts tab link redirects there.
+	await page.goto("/projects/" + demo.project.id + "/routes/" + demo.route.id + "?section=middleware");
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
-	await expect(page.getByText("Runs in this order, then the", { exact: false }).first()).toBeVisible();
+	await expect(page).toHaveURL(/\/code\/endpoint\//);
+	await expect(page.getByText("Ingress middleware", { exact: true }).first()).toBeVisible();
 });
 
 test("route secrets copy, rotate, change availability, remove and revoke", async ({ page }) => {
@@ -1031,7 +1032,7 @@ test("a replay recovers from a failed version list and a failed queue, and the p
 	const dialog = page.getByRole("dialog", { name: /^Replay \d+ events?$/ });
 	await failOnce(page, /\/api\/v1\/endpoints\/[^/]+\/publications$/);
 	await dialog.getByText("Original version of each event", { exact: true }).click();
-	await dialog.getByText("Active version of each route", { exact: true }).click();
+	await dialog.getByText("Current version of each route", { exact: true }).click();
 	await dialog.getByText("Choose a specific version", { exact: true }).click();
 	await closeToasts(page);
 	await dialog.getByText("Original version of each event", { exact: true }).click();

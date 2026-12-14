@@ -204,7 +204,7 @@ export function isNeedsAttention(status: string) {
 	return needsAttention.has(status);
 }
 
-/** Only accepted events run a handler, so only they can run again. */
+/** Only accepted events run the processing script, so only they can run again. */
 export function isAccepted(event: { ingressOutcome: string }) {
 	return event.ingressOutcome === "accept";
 }

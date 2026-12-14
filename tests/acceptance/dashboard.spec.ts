@@ -1,4 +1,4 @@
-import { chooseOption } from "../helpers/select-option.ts";
+import { applyIngressTemplate, chooseOption } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
 import { browserOrganization, createRoute, ensureBrowserInstallation } from "../helpers/browser-auth.ts";
 import { clearLoginCooldown, resetBrowserData } from "../helpers/browser-data.ts";
@@ -322,7 +322,7 @@ test("U75 copied template remains editable and leaves future copies unchanged", 
 	const first = await create("first");
 	const second = await create("second");
 	await page.goto("/projects/" + project.id + "/routes/" + first.id + "?section=code");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Ingress template") }), "unverified");
+	await applyIngressTemplate(page, "unverified");
 	const code = page.getByRole("textbox", { name: "Ingress code", exact: true });
 	await code.focus();
 	await page.keyboard.press("ControlOrMeta+A");
@@ -334,7 +334,7 @@ test("U75 copied template remains editable and leaves future copies unchanged", 
 	expect(saved.body).toContain("my custom copy");
 	expect(saved.body).not.toBe(unverifiedHttpTemplate.source);
 	await page.goto("/projects/" + project.id + "/routes/" + second.id + "?section=code");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Ingress template") }), "unverified");
+	await applyIngressTemplate(page, "unverified");
 	await expect(page.getByRole("textbox", { name: "Ingress code", exact: true })).toBeAttached();
 	await page.getByRole("button", { name: "Save draft", exact: true }).click();
 	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
@@ -351,7 +351,7 @@ test("U265 route editor binds an encrypted signing secret version", async ({ pag
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Secret project", slug: "secret-project" } })).json();
 	const route = await createRoute(page, project.id, { name: "Signed route", slug: "signed" }, headers);
 	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=code");
-	await chooseOption(page.getByRole("button", { name: new RegExp("Ingress template") }), "hmac");
+	await applyIngressTemplate(page, "hmac");
 	await page.getByRole("link", { name: "Secrets", exact: true }).click();
 	await expect(page.getByRole("button", { name: "New secret", exact: true }), "Secret version controls must be available").toBeVisible();
 	await page.getByRole("button", { name: "New secret", exact: true }).click();
@@ -364,7 +364,8 @@ test("U265 route editor binds an encrypted signing secret version", async ({ pag
 	await expect(signingSecret).toContainText("Ingress");
 	await expect(signingSecret).toContainText("Processing");
 	await expect(signingSecret).toContainText("v1");
-	await page.getByRole("button", { name: "Save draft", exact: true }).click();
+	// Secret changes save into the draft at once; publishing stays a separate step.
+	await expect(page.getByRole("alertdialog", { name: "Saved to the draft" })).toBeVisible();
 	await expect(page.getByText(/^1 unpublished change · /)).toBeVisible();
 	const draft = await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/ingress")).json();
 	const versions = await (await page.request.get("/api/v1/secrets?scopeType=project&scopeId=" + project.id)).json();
@@ -489,8 +490,8 @@ test("U116 event inspector displays HTML payload as escaped text", async ({ page
 	await selectionBar.getByRole("button", { name: "Replay 1 event…", exact: true }).click();
 	const replayDialog = page.getByRole("dialog", { name: "Replay 1 event", exact: true });
 	await expect(replayDialog).toContainText("Inspector route ×1");
-	await replayDialog.getByText("Active version of each route", { exact: true }).click();
-	await expect(replayDialog.getByRole("radio", { name: /Active version of each route/ })).toBeChecked();
+	await replayDialog.getByText("Current version of each route", { exact: true }).click();
+	await expect(replayDialog.getByRole("radio", { name: /Current version of each route/ })).toBeChecked();
 	await replayDialog.getByRole("button", { name: "Cancel", exact: true }).click();
 	await expect(replayDialog).not.toBeVisible();
 	expect((await (await page.request.get("/api/v1/events/" + entry.id)).json()).executions).toHaveLength(before);
@@ -740,7 +741,8 @@ test("U83 route editor binds helper version and supports editable file imports",
 	await page.keyboard.press("ControlOrMeta+A");
 	await page.keyboard.insertText('import { message } from "@shared/Messages";\nexport async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:200,body:message()}); }\nexport async function GET(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:200,body:"ready"}); }');
 	await page.getByRole("link", { name: "Review and publish", exact: true }).click();
-	await page.getByRole("button", { name: "Publish as v2", exact: true }).click();
+	await page.getByRole("button", { name: "Publish as v2…", exact: true }).click();
+	await page.getByRole("alertdialog", { name: "Publish v2?", exact: true }).getByRole("button", { name: "Publish v2", exact: true }).click();
 	await expect(page.getByRole("alertdialog", { name: "Published v2", exact: true })).toBeVisible({ timeout: 20000 });
 	const endpoint = await (await page.request.get("/api/v1/endpoints/" + route.id)).json();
 	const response = await page.request.post(endpoint.ingressUrl, { data: "fixture" });
@@ -811,11 +813,11 @@ test("U300 route editor tests unsaved ingress with synthetic fixture", async ({ 
 	await page.keyboard.press("ControlOrMeta+A");
 	await page.keyboard.insertText('export async function PATCH(ctx: IngressContext): Promise<IngressDecision> { ctx.log.info("Fixture processed"); ctx.log.warn("Review warning"); return ctx.respondOnly({status:200,body:"synthetic:"+new TextDecoder().decode(ctx.request.body)+":"+ctx.request.headers["x-review"]+":"+(ctx.secrets.MODE === "synthetic" ? "configured" : "missing")}); }');
 	await page.getByRole("link", { name: "Script test", exact: true }).click();
-	await chooseOption(page.getByRole("button", { name: new RegExp("Synthetic HTTP method") }), "PATCH");
+	await chooseOption(page.getByRole("button", { name: /Method$/ }), "PATCH");
 	await chooseOption(page.getByRole("button", { name: new RegExp("Body format") }), "plaintext");
 	for (const [tab, label, value] of [
-		["Payload", "Synthetic request body", "hello"],
-		["Headers", "Synthetic headers", '{"x-review":"review"}'],
+		["Body", "Body", "hello"],
+		["Headers", "Headers", '{"x-review":"review"}'],
 		["Secrets", "Synthetic secrets", '{"MODE":"synthetic"}'],
 	]) {
 		await page.getByRole("tab", { name: tab, exact: true }).click();
@@ -839,7 +841,7 @@ test("U300 route editor tests unsaved ingress with synthetic fixture", async ({ 
 	await page.getByRole("textbox", { name: "Search execution logs", exact: true }).fill("not-a-matching-message");
 	await expect(page.getByText("No logs match these filters.", { exact: true })).toBeVisible();
 	await page.getByRole("textbox", { name: "Search execution logs", exact: true }).clear();
-	await chooseOption(page.getByRole("button", { name: new RegExp("Script stage") }), "processing");
+	await chooseOption(page.getByRole("button", { name: /Script$/ }), "processing");
 	await page.getByRole("button", { name: "Run test", exact: true }).click();
 	await expect(page.getByLabel("Synthetic test result", { exact: true })).toContainText("complete", { timeout: 20000 });
 	const saved = await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/ingress")).json();
@@ -958,7 +960,8 @@ test("publishing reports success when the history refresh fails afterwards", asy
 	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=code");
 	await page.getByRole("link", { name: "Review and publish", exact: true }).click();
 	failHistory = true;
-	await page.getByRole("button", { name: "Publish as v2", exact: true }).click();
+	await page.getByRole("button", { name: "Publish as v2…", exact: true }).click();
+	await page.getByRole("alertdialog", { name: "Publish v2?", exact: true }).getByRole("button", { name: "Publish v2", exact: true }).click();
 	await expect(page.getByRole("alertdialog", { name: /^Published/ })).toBeVisible({ timeout: 20000 });
 	await expect(page.getByRole("alertdialog", { name: "Couldn't publish", exact: true })).toHaveCount(0);
 });
@@ -2087,17 +2090,17 @@ test("UX62 one secret inventory manages both stages and imports environment text
 	await dialog.getByRole("textbox", { name: "Environment text", exact: true }).fill('FIRST_KEY="synthetic first"\nSECOND_KEY=synthetic-second\n' + Array.from({ length: 40 }, (_, index) => `BULK_${index}=synthetic-${index}`).join("\n"));
 	await dialog.getByRole("button", { name: "Import secrets", exact: true }).click();
 	await expect(dialog).toHaveCount(0);
-	const imported = page.getByRole("alertdialog", { name: "Imported 42 secrets" });
-	await expect(imported).toContainText("Save the draft to keep them on this route.");
-	// The toast sits over the footer's Save draft button; with the pointer off it, it times out on its own.
+	const imported = page.getByRole("alertdialog", { name: "Saved to the draft" });
+	await expect(imported).toContainText("Not live until you publish a new version.");
+	// The toast sits over the footer; with the pointer off it, it times out on its own.
 	await page.mouse.move(0, 0);
 	await expect(imported).toHaveCount(0, { timeout: 15000 });
 	const inventory = page.getByRole("list", { name: "Secret inventory", exact: true });
 	const firstKey = inventory.getByRole("listitem").filter({ hasText: "FIRST_KEY" });
 	await expect(firstKey).toContainText("v1");
 	await expect(firstKey).toContainText("Ingress · Processing");
-	await page.getByRole("button", { name: "Save draft", exact: true }).click();
 	await expect(page.getByText(/unpublished change/)).toBeVisible();
+	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/processing")).json()).secret_bindings.FIRST_KEY).toBeTruthy();
 	await page.reload();
 	await expect(firstKey).toContainText("Ingress · Processing");
 	await rowAction(page, "Actions for FIRST_KEY", "Change availability…");
@@ -2108,8 +2111,7 @@ test("UX62 one secret inventory manages both stages and imports environment text
 	await availability.getByRole("button", { name: "Save", exact: true }).click();
 	await expect(availability).toHaveCount(0);
 	await expect(firstKey).not.toContainText("Processing");
-	await page.getByRole("button", { name: "Save draft", exact: true }).click();
-	await expect(page.getByText(/unpublished change/)).toBeVisible();
+	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/processing")).json()).secret_bindings.FIRST_KEY).toBeUndefined();
 	const ingress = await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/ingress")).json();
 	const processing = await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/processing")).json();
 	expect(ingress.secret_bindings.FIRST_KEY).toBeTruthy();
@@ -2413,7 +2415,7 @@ test.describe("mobile request protection", () => {
 		await dialog.getByLabel("Name", { exact: true }).fill("Trusted sender");
 		await dialog.getByLabel("Header name", { exact: true }).fill("x-sender");
 		await dialog.getByLabel("Comparison value", { exact: true }).fill("provider");
-		await dialog.getByText("Allow", { exact: true }).click();
+		await dialog.getByText("Skip the rest", { exact: true }).click();
 		await dialog.getByRole("button", { name: "Add group", exact: true }).click();
 		const nested = dialog.locator("fieldset[data-condition-group]").last();
 		await chooseOption(nested.getByRole("button", { name: /Match conditions/ }), "any");
@@ -2650,7 +2652,7 @@ test.describe("mobile request protection", () => {
 		await nested.getByRole("button", { name: "Add condition", exact: true }).click();
 		const extra = nested.locator("fieldset[data-condition-id]").last();
 		await chooseOption(extra.getByRole("button", { name: /Request field$/ }), "method");
-		await extra.getByLabel("Comparison value", { exact: true }).fill("GET");
+		await chooseOption(extra.getByRole("button", { name: /Method$/ }), "GET");
 		await extra.getByRole("button", { name: "Remove condition", exact: true }).click();
 		await nested.getByRole("button", { name: "Remove group", exact: true }).click();
 		await dialog.getByRole("button", { name: "Add filter", exact: true }).click();

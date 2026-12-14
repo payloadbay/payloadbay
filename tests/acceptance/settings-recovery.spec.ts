@@ -394,7 +394,7 @@ test("UX53 route keyboard saves and publication rollback preserve already queued
 	expect(secondResponse.status()).toBe(200);
 	const second = await secondResponse.json();
 	expect((await page.request.post(endpoint.ingressUrl, { data: "queued version fixture" })).status()).toBe(202);
-	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=history");
+	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=versions");
 	const versions = page.getByRole("list", { name: "Versions", exact: true });
 
 	const versionMenu = async (version: string) => {

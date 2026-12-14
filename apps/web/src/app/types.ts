@@ -10,6 +10,8 @@ export type MeProfile = {
 	instanceId: string;
 	permissions: Permission[];
 	roles: Record<string, Permission[]>;
+	/** Whether this installation can run scripts; older servers leave it out. */
+	scripts?: "enabled" | "disabled";
 };
 
 export type OrganizationSummary = {

@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useImperativeHandle, useMemo, useState, type FormEvent, type ReactNode, type Ref } from "react";
-import { Button, Card, Checkbox, Chip, Form, InputGroup, Label, ListBox, Modal, SearchField, Select, TextField } from "@heroui/react";
-import { PlainInput, PlainTextArea, plainFieldProps } from "@components/ui/plain-input";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode, type Ref } from "react";
+import { Button, Card, Checkbox, Chip, Form, Label, ListBox, Modal, SearchField, Select, TextField } from "@heroui/react";
+import Link from "next/link";
+import { PlainInput, PlainTextArea } from "@components/ui/plain-input";
 import { IconEye, IconEyeOff, IconFileImport, IconKey, IconPlus } from "@tabler/icons-react";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
@@ -15,12 +16,23 @@ import { pluralize } from "@lib/format";
 
 type ScopeType = "instance" | "organization" | "workspace" | "project";
 
+/** A route that reads a secret version, as `GET /secrets` reports it. */
+type SecretUse = {
+	endpoint_id: string;
+	endpoint_name: string;
+	project_id: string;
+	draft: boolean;
+	current: boolean;
+};
+
 type Version = {
 	id: string;
 	name: string;
 	version: number;
 	scope_type?: ScopeType;
+	scope_id?: string;
 	revoked_at: string | null;
+	used_by?: SecretUse[];
 };
 
 type Stage = "ingress" | "processing";
@@ -45,7 +57,8 @@ const keyPattern = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 
 /** Opens the dialogs from outside, for pages that put New secret and Import .env in their header. */
 export type SecretBindingsHandle = {
-	openCreate: () => void;
+	/** Opens New secret, optionally with the key filled in (a script reads it but it isn't set yet). */
+	openCreate: (name?: string) => void;
 	openImport: () => void;
 };
 
@@ -64,6 +77,10 @@ type SecretBindingsProps = {
 	disabled: boolean;
 	/** Shown under the table, such as the draft's save state. */
 	footer?: ReactNode;
+	/** The route this table belongs to, so "Used by" can name the other routes. */
+	currentEndpointId?: string;
+	/** Inventory of one scope's stored secrets, without binding them to anything (the Secrets page of a project, workspace or organization). */
+	store?: boolean;
 };
 
 type Row = {
@@ -82,7 +99,7 @@ type Row = {
  * The secrets a script can read, in one table: where each is stored, which stage reads it
  * and which version. Values are write-only: visible while typing, never read back.
  */
-export function SecretBindings({ ref, draftKeys = [], availability, projectId, scope, bindings, onChange, canUse, canManage, disabled, footer }: SecretBindingsProps) {
+export function SecretBindings({ ref, draftKeys = [], availability, projectId, scope, bindings, onChange, canUse, canManage, disabled, footer, currentEndpointId, store = false }: SecretBindingsProps) {
 	const scopeType = scope?.type ?? "project";
 	const scopeId = scope?.id ?? projectId;
 
@@ -106,6 +123,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 	const [bindingError, setBindingError] = useState("");
 	const [availabilityFor, setAvailabilityFor] = useState<Row | null>(null);
 	const [revoking, setRevoking] = useState<Version | null>(null);
+	const [deletingKey, setDeletingKey] = useState<string | null>(null);
 
 	const fetchVersions = useCallback(() => api<Version[]>("/secrets?scopeType=" + scopeType + "&scopeId=" + scopeId), [scopeType, scopeId]);
 
@@ -180,7 +198,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 	const visibleRows = rows.filter((row) => row.key.toLowerCase().includes(query.trim().toLowerCase()));
 
 	useImperativeHandle(ref, () => ({
-		openCreate: () => openCreate(),
+		openCreate: (prefillName?: string) => openCreate(prefillName ? { name: prefillName } : undefined),
 		openImport: () => {
 			setSelectedStages({ ingress: true, processing: true });
 			setEnvironmentText("");
@@ -258,12 +276,16 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 			const secret = await api<Version>("/secrets", { method: "POST", json: { scope: { type: scopeType, id: scopeId }, name: trimmed, value } });
 			await load();
 			const rebind = creating?.rebind;
-			if (canUse && rebind?.bound) bindKey(rebind.key, secret.id, rebind.stages);
-			else if (canUse && !rebind) bindKey(trimmed, secret.id, availability ? stageList.filter((stage) => selectedStages[stage]) : ["ingress"]);
 			setValue("");
 			setShowValue(false);
 			setCreating(null);
-			if (rebind) notify.done(`${trimmed} v${secret.version} created`, { description: rebind.bound ? "This route uses it once you save the draft." : undefined });
+			// A route switches to the new value in its draft; the page saves it and says it isn't live until published.
+			if (!store && canUse && rebind?.bound) bindKey(rebind.key, secret.id, rebind.stages);
+			else if (!store && canUse && !rebind) bindKey(trimmed, secret.id, availability ? stageList.filter((stage) => selectedStages[stage]) : ["ingress"]);
+			else if (rebind) {
+				const routes = (rebind.version?.used_by ?? []).length;
+				notify.done(`${trimmed} v${secret.version} created`, { description: routes ? `${pluralize(routes, "route")} keep using v${rebind.version?.version} until they switch to v${secret.version} and publish.` : undefined });
+			}
 		} catch (cause) {
 			notify.failed(`Couldn't create ${trimmed}`, { description: cause instanceof Error ? cause.message : undefined });
 		} finally {
@@ -279,11 +301,12 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 			const chosen = stageList.filter((stage) => selectedStages[stage]);
 			const next: StageBindings = { ingress: { ...stageBindings.ingress }, processing: { ...stageBindings.processing } };
 			for (const secret of imported) for (const stage of chosen) next[stage][secret.name] = secret.id;
-			if (canUse) setStageBindings(next);
 			setEnvironmentText("");
 			setImporting(false);
 			await load();
-			notify.done(`Imported ${pluralize(imported.length, "secret")}`, { description: canUse ? "Save the draft to keep them on this route." : undefined });
+			// On a route the page confirms the draft change; elsewhere nothing else reports the import.
+			if (!store && canUse) setStageBindings(next);
+			else notify.done(`Imported ${pluralize(imported.length, "secret")}`);
 		} catch (cause) {
 			notify.failed("Couldn't import the secrets", { description: cause instanceof Error ? cause.message : undefined });
 		} finally {
@@ -315,6 +338,25 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 		}
 	}
 
+	/** Deleting a secret revokes every version of its key in this scope; values can't come back. */
+	async function deleteSecret(key: string) {
+		const live = versionsOf(key).filter((version) => !version.revoked_at);
+		try {
+			for (const version of live) await api("/secrets/" + version.id, { method: "DELETE" });
+			await load();
+			notify.done(`${key} deleted`);
+		} catch (cause) {
+			await load();
+			notify.failed(`Couldn't delete ${key}`, { description: cause instanceof Error ? cause.message : undefined });
+			throw cause;
+		}
+	}
+
+	/** Versions of a key stored in this scope, the ones this page can delete. */
+	function versionsOf(key: string) {
+		return versions.filter((version) => version.name === key && (!version.scope_type || (version.scope_type === scopeType && (!version.scope_id || version.scope_id === scopeId))));
+	}
+
 	async function copyReference(key: string) {
 		try {
 			await navigator.clipboard.writeText(`ctx.secrets.${key}`);
@@ -329,14 +371,16 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 	function menuItems(row: Row, withAdd = true): RowMenuItem[] {
 		const items: RowMenuItem[] = [];
 
-		if (withAdd && !row.bound && canUse)
+		if (withAdd && !store && !row.bound && canUse)
 			items.push({
 				id: "add",
 				label: "Add to this route…",
 				isDisabled: locked || !row.version,
 				onAction: () => addToRoute(row),
 			});
-		if (canManage && row.version)
+		// The inventory of one scope changes only what that scope stores; inherited keys are managed where they live.
+		const ownScope = !store || !row.version?.scope_type || (row.version.scope_type === scopeType && (!row.version.scope_id || row.version.scope_id === scopeId));
+		if (canManage && row.version && ownScope)
 			items.push({
 				id: "rotate",
 				label: "Rotate value…",
@@ -368,7 +412,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 				isDisabled: locked,
 				onAction: () => remove(row),
 			});
-		if (canManage && row.version && !row.version.revoked_at)
+		if (canManage && row.version && ownScope && !row.version.revoked_at)
 			items.push({
 				id: "revoke",
 				label: `Revoke v${row.version.version}…`,
@@ -376,11 +420,51 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 				isDisabled: locked,
 				onAction: () => setRevoking(row.version!),
 			});
+		if (canManage && row.version && versionsOf(row.version.name).some((version) => !version.revoked_at))
+			items.push({
+				id: "delete",
+				label: "Delete secret…",
+				description: "Revokes every version",
+				danger: true,
+				isDisabled: locked,
+				onAction: () => setDeletingKey(row.version!.name),
+			});
 
 		return items;
 	}
 
 	const storedIn = (row: Row) => (row.version?.scope_type ? `Stored in ${scopeNames[row.version.scope_type]}` : "Stored in this project");
+
+	/** Routes that read a version, other than this one: "Used by Billing hook, Stripe hook". */
+	const otherUses = (version?: Version) => (version?.used_by ?? []).filter((use) => use.endpoint_id !== currentEndpointId);
+
+	const usedBy = (version?: Version) => {
+		const uses = otherUses(version);
+		if (!uses.length) return currentEndpointId ? "" : "Not used by any route";
+		const names = uses.slice(0, 2).map((use) => use.endpoint_name);
+		const more = uses.length > 2 ? ` and ${uses.length - 2} more` : "";
+
+		return `${currentEndpointId ? "Also used by" : "Used by"} ${names.join(", ")}${more}`;
+	};
+
+	/** Routes whose current version needs this secret; revoking it would break them, so it's blocked until they move off it. */
+	const liveUses = (list: Version[]) => list.flatMap((version) => (version.used_by ?? []).filter((use) => use.current).map((use) => ({ ...use, version: version.version })));
+
+	const routeLinks = (uses: (SecretUse & { version?: number })[]) => (
+		<ul className='flex flex-col gap-1'>
+			{uses.map((use) => (
+				<li key={use.endpoint_id + (use.version ?? "")}>
+					<Link href={`/projects/${use.project_id}/routes/${use.endpoint_id}?section=secrets`} className='link'>
+						{use.endpoint_name}
+					</Link>
+					<span className='text-muted'>
+						{use.version ? ` · v${use.version}` : ""}
+						{use.current ? " · current version" : " · draft"}
+					</span>
+				</li>
+			))}
+		</ul>
+	);
 
 	const versionCell = (row: Row) =>
 		row.version ? (
@@ -506,7 +590,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 	return (
 		<>
 			{routeEmpty ? (
-				<div className='grid min-w-0 items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_380px]'>
+				<div className={storedRows.length ? "grid min-w-0 items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_380px]" : "min-w-0"}>
 					<Card className='min-w-0 justify-center'>
 						<EmptyState
 							bare
@@ -517,16 +601,16 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 								</>
 							}
 							icon={<IconKey aria-hidden='true' />}
-							action={canManage ? <div className='flex flex-wrap justify-center gap-2'>{createButtons}</div> : undefined}
+							action={canManage && !ref ? <div className='flex flex-wrap justify-center gap-2'>{createButtons}</div> : undefined}
 						/>
 						{footer && <Card.Footer className='flex-col items-stretch'>{footer}</Card.Footer>}
 					</Card>
-					{storedCard}
+					{storedRows.length > 0 && storedCard}
 				</div>
 			) : (
 				<>
 					<Card className='min-w-0'>
-						{!routeMode && (
+						{!routeMode && !store && (
 							<Card.Header className='flex flex-row flex-wrap items-start justify-between gap-3'>
 								<div className='min-w-0 flex-[1_1_14rem]'>
 									<Card.Title>Secrets for this channel</Card.Title>
@@ -568,8 +652,8 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 														</Chip>
 													)}
 												</span>
-												<span className='text-muted truncate text-xs'>
-													{storedIn(row)} · <span aria-label='Value hidden'>••••••••</span>
+												<span className='text-muted truncate text-xs' title={usedBy(row.version) || undefined}>
+													{[storedIn(row), usedBy(row.version)].filter(Boolean).join(" · ")}
 												</span>
 											</span>
 										),
@@ -600,7 +684,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 									leading: <IconKey size={18} aria-hidden='true' className='text-muted' />,
 									title: <span className='font-mono text-[0.8125rem]'>{row.key}</span>,
 									meta: row.version ? `v${row.version.version}` : undefined,
-									detail: row.bound ? (availability ? row.stages.map((stage) => stageLabels[stage].title).join(" · ") : storedIn(row)) : "Not on this route",
+									detail: store ? usedBy(row.version) : row.bound ? (availability ? row.stages.map((stage) => stageLabels[stage].title).join(" · ") : storedIn(row)) : "Not on this route",
 								})}
 								empty={query ? <p className='text-muted py-6 text-center text-sm'>No secrets match “{query}”.</p> : <EmptyState bare title='No secrets yet' description={canManage ? "Create one, or import a .env file." : "Ask a project admin to create one."} icon={<IconKey aria-hidden='true' />} />}
 							/>
@@ -626,17 +710,17 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 										<PlainInput variant='secondary' className='font-mono' spellCheck={false} placeholder='API_KEY' />
 										<p className={nameError ? "text-danger min-h-4 text-xs" : "text-muted min-h-4 truncate text-xs"}>{nameError || (name.trim() ? `Read as ctx.secrets.${name.trim()}` : "")}</p>
 									</TextField>
-									<TextField type={showValue ? "text" : "password"} value={value} onChange={(next) => (setValue(next), setValueError(""))} isDisabled={busy} isInvalid={Boolean(valueError)}>
-										<Label>Secret value</Label>
-										<InputGroup variant='secondary'>
-											<InputGroup.Input {...plainFieldProps} className='font-mono' spellCheck={false} />
-											<InputGroup.Suffix>
-												<Button isIconOnly size='sm' variant='ghost' aria-label={showValue ? "Hide value" : "Show value"} onPress={() => setShowValue((shown) => !shown)}>
-													{showValue ? <IconEyeOff size={16} aria-hidden='true' /> : <IconEye size={16} aria-hidden='true' />}
-												</Button>
-											</InputGroup.Suffix>
-										</InputGroup>
-										<p className={valueError ? "text-danger min-h-4 text-xs" : "text-muted min-h-4 text-xs"}>{valueError || "Visible until you save. After that it stays hidden, also to you."}</p>
+									{/* Multi line, so private keys and service account JSON keep their line breaks; masked until shown. */}
+									<TextField value={value} onChange={(next) => (setValue(next), setValueError(""))} isDisabled={busy} isInvalid={Boolean(valueError)}>
+										<span className='flex items-center justify-between gap-2'>
+											<Label>Secret value</Label>
+											<Button size='sm' variant='ghost' aria-label={showValue ? "Hide value" : "Show value"} onPress={() => setShowValue((shown) => !shown)}>
+												{showValue ? <IconEyeOff size={16} aria-hidden='true' /> : <IconEye size={16} aria-hidden='true' />}
+												{showValue ? "Hide" : "Show"}
+											</Button>
+										</span>
+										<PlainTextArea mono rows={3} autoComplete='off' className='font-mono' style={showValue ? undefined : ({ WebkitTextSecurity: "disc" } as CSSProperties)} />
+										<p className={valueError ? "text-danger min-h-4 text-xs" : "text-muted min-h-4 text-xs"}>{valueError || "You can't see the value again after saving."}</p>
 									</TextField>
 									{availability && !creating?.rebind && canUse && stageCheckboxes}
 									<p className='text-muted text-xs'>Stored in {scopeNames[scopeType]}.</p>
@@ -648,7 +732,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 				</Modal.Backdrop>
 			</Modal>
 
-			{availability && (
+			{(availability || store) && (
 				<Modal
 					isOpen={importing}
 					onOpenChange={(open) => {
@@ -672,7 +756,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 											<PlainTextArea id='environment-secret-import' aria-label='Environment text' variant='secondary' value={environmentText} onChange={(event) => setEnvironmentText(event.target.value)} autoComplete='off' spellCheck={false} className='min-h-48 font-mono' />
 											<p className='text-muted text-xs'>KEY=value lines, up to 256 KiB in total and 8 KiB per value. Existing keys get a new version.</p>
 										</div>
-										{canUse && stageCheckboxes}
+										{availability && canUse && stageCheckboxes}
 									</Modal.Body>
 									<DialogFooter
 										submitLabel='Import secrets'
@@ -765,8 +849,38 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 			</Modal>
 
 			{revoking && (
-				<ConfirmDialog isOpen onClose={() => setRevoking(null)} title={`Revoke ${revoking.name} v${revoking.version}?`} confirmLabel='Revoke version' onConfirm={() => revoke(revoking)}>
-					Scripts that read this version stop working until they use another one. Published versions that pin it fail when they run. This can&apos;t be undone.
+				<ConfirmDialog isOpen onClose={() => setRevoking(null)} title={`Revoke ${revoking.name} v${revoking.version}?`} confirmLabel='Revoke version' isConfirmDisabled={liveUses([revoking]).length > 0} onConfirm={() => revoke(revoking)}>
+					{liveUses([revoking]).length > 0 ? (
+						<div className='flex flex-col gap-2'>
+							<p>These routes run this version now. Switch them to another version and publish first:</p>
+							{routeLinks(liveUses([revoking]))}
+						</div>
+					) : (
+						<div className='flex flex-col gap-2'>
+							<p>Scripts that read this version stop working until they use another one. This can&apos;t be undone.</p>
+							{(revoking.used_by ?? []).length > 0 && (
+								<>
+									<p>Drafts that use it:</p>
+									{routeLinks(revoking.used_by ?? [])}
+								</>
+							)}
+						</div>
+					)}
+				</ConfirmDialog>
+			)}
+
+			{deletingKey && (
+				<ConfirmDialog isOpen onClose={() => setDeletingKey(null)} title={`Delete ${deletingKey}?`} confirmLabel='Delete secret' isConfirmDisabled={liveUses(versionsOf(deletingKey)).length > 0} onConfirm={() => deleteSecret(deletingKey)}>
+					{liveUses(versionsOf(deletingKey)).length > 0 ? (
+						<div className='flex flex-col gap-2'>
+							<p>These routes run a version of it now. Remove it from them and publish first:</p>
+							{routeLinks(liveUses(versionsOf(deletingKey)))}
+						</div>
+					) : (
+						<p>
+							Revokes every version of {deletingKey} stored in {scopeNames[scopeType]}. Scripts that read it stop working. This can&apos;t be undone.
+						</p>
+					)}
 				</ConfirmDialog>
 			)}
 		</>

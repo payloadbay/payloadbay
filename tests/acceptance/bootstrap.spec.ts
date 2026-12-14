@@ -1,4 +1,4 @@
-import { chooseOption } from "../helpers/select-option.ts";
+import { applyIngressTemplate } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
 import { nextFixture } from "../helpers/next-fixture.ts";
 import { ensureBrowserInstallation } from "../helpers/browser-auth.ts";
@@ -362,7 +362,7 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	});
 	await page.goto("/projects/project/routes/endpoint");
 	await expect(page.getByRole("heading", { name: "Sample Webhook", exact: true })).toBeVisible();
-	await expect(page.getByLabel("Synthetic request body", { exact: true })).toBeHidden();
+	await expect(page.getByRole("textbox", { name: "Body", exact: true })).toBeHidden();
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
 	const navigation = page.getByRole("dialog", { name: "Dashboard navigation", exact: true });
 	await expect(navigation.getByRole("link", { name: "Events", exact: true })).toBeVisible();
@@ -397,11 +397,10 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
 	await expect(page.getByText("Not published", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Scripting guide", exact: true }).click();
-	await expect(page.getByRole("dialog", { name: "Writing Payload Bay scripts" })).toBeVisible();
-	await expect(page.getByRole("dialog").getByText(/Only exported methods run/)).toBeVisible();
+	await expect(page.getByRole("dialog", { name: "Scripting guide" })).toBeVisible();
+	await expect(page.getByRole("dialog").getByText(/Export a handler per HTTP method/)).toBeVisible();
 	await page.getByRole("button", { name: "Got it" }).click();
-	await chooseOption(page.getByRole("button", { name: new RegExp("Ingress template") }), "unverified");
-	await expect(page.getByRole("button", { name: /Ingress template/ })).toContainText("Explicitly unverified");
+	await applyIngressTemplate(page, "unverified");
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
 	await navigation.getByRole("link", { name: "Secrets", exact: true }).click();
 	const secrets = page.getByRole("list", { name: "Secret inventory", exact: true });

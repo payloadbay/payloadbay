@@ -124,7 +124,7 @@ export function RoutePlayground({ workspace, request, onRequestChange }: RoutePl
 						<Alert.Description>The receiving URL rejects requests until the first version is published.</Alert.Description>
 					</Alert.Content>
 					{can("code.publish") && (
-						<Link href='?section=history' className='button button--sm button--secondary shrink-0'>
+						<Link href='?section=versions' className='button button--sm button--secondary shrink-0'>
 							Review and publish
 						</Link>
 					)}

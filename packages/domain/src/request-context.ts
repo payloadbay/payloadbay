@@ -5,7 +5,7 @@ export async function requestContext(request: Request, options: RequestContextOp
 	const actor = await options.authenticate(request);
 	if (!actor || !actor.active) throw new AppError("unauthenticated", 401, "Authentication required");
 	if (actor?.transport === "cookie" && !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase()) && request.headers.get("origin") !== options.origin) throw new AppError("invalid_origin", 403, "Request origin is not allowed");
-	if (actor?.transport === "cookie" && !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase()) && request.headers.get("x-payloadbay-csrf") !== "1") throw new AppError("csrf_required", 403, "Request protection is required");
+	if (actor?.transport === "cookie" && !["GET", "HEAD", "OPTIONS"].includes(request.method.toUpperCase()) && request.headers.get("x-payloadbay-csrf") !== "1") throw new AppError("csrf_required", 403, "Cross-site request check failed: send the x-payloadbay-csrf: 1 header");
 
 	return { actor, correlationId: crypto.randomUUID() };
 }
