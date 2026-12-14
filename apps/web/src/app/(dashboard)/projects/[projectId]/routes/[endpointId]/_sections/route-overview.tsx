@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useState, type ReactNode } from "react";
-import { Button, Card, Chip } from "@heroui/react";
-import { IconChevronRight, IconPlayerPause, IconPlayerPlay, IconRocket, IconTerminal2, IconTrash } from "@tabler/icons-react";
+import { Button, Card, Chip, FieldError, Form, Label, Modal, TextField } from "@heroui/react";
+import { IconChevronRight, IconPencil, IconPlayerPause, IconPlayerPlay, IconRocket, IconTerminal2, IconTrash } from "@tabler/icons-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { TrafficSnapshot } from "@types";
 import { useLiveSubscription } from "@components/live-subscription";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
+import { DialogFooter } from "@components/ui/dialog-form";
+import { PlainInput } from "@components/ui/plain-input";
 import { CopyableValue } from "@components/ui/copyable-value";
 import { KPI } from "@components/ui/display";
 import { ErrorState } from "@components/ui/page-state";
@@ -26,6 +28,7 @@ import { resolveStatus } from "@lib/status";
 import { cn } from "@lib/cn";
 import type { RouteWorkspace } from "./route-types";
 import { RouteDeliveryOptionsDialog, ttlSummary } from "./route-delivery-options";
+import { curlCommand } from "@components/events/event-model";
 
 type TrafficRow = TrafficSnapshot["series"][number] & {
 	responded?: number;
@@ -99,6 +102,7 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 	const [trafficRetry, setTrafficRetry] = useState(0);
 	const [group, setGroup] = useState<TargetGroup | null>(null);
 	const [deleting, setDeleting] = useState(false);
+	const [renaming, setRenaming] = useState(false);
 
 	const activity = traffic?.id === endpointId ? traffic.data : null;
 
@@ -161,14 +165,17 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 	const deliveries = totals.deliveries ?? 0;
 	const failed = totals.failed ?? 0;
 	const delivered = totals.delivered ?? 0;
-	const failing = failed > 0 && failed * 2 >= deliveries;
+	// Based on events whose latest run is still failing or retrying, so the alert clears once they're delivered.
+	const failedEvents = totals.eventsFailed ?? 0;
+	const retryingEvents = totals.eventsRetrying ?? 0;
+	const heldEvents = totals.eventsHeld ?? 0;
 	const troubled = group?.targets.filter((target) => target.enabled).find(isTroubled);
 	const publishable = can("code.publish") && (changes?.count ?? 0) > 0;
 
 	async function copyCurl() {
 		if (!route.ingressUrl) return;
 		try {
-			await navigator.clipboard.writeText(`curl -X POST '${route.ingressUrl}' -H 'content-type: application/json' -d @payload.json`);
+			await navigator.clipboard.writeText(curlCommand(route.ingressUrl));
 			notify.done("cURL command copied");
 		} catch {
 			notify.failed("Couldn't copy the command", { description: "Copy the receiving URL instead." });
@@ -186,17 +193,7 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 		}
 	}
 
-	const publicationChip = route.activePublicationId ? (
-		<Chip size='sm' variant='soft' color={resolveStatus("publication", "current").color}>
-			<span aria-hidden='true' className='size-1.5 rounded-full bg-current' />
-			<Chip.Label>
-				{resolveStatus("publication", "current").label}
-				{currentPublication ? ` · v${currentPublication.version_number}` : ""}
-			</Chip.Label>
-		</Chip>
-	) : (
-		<StatusChip domain='publication' status='draft' dot />
-	);
+	const publicationChip = route.activePublicationId ? <StatusChip domain='publication' status='current' dot suffix={currentPublication ? ` · v${currentPublication.version_number}` : undefined} /> : <StatusChip domain='publication' status='draft' dot />;
 
 	/** Placeholder while the first numbers load, so a zero is never shown before it's true. */
 	const shown = (value: number) => (activity ? value : "—");
@@ -266,6 +263,12 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 							label={`More actions for ${route.name}`}
 							items={[
 								{
+									id: "rename",
+									label: "Rename…",
+									icon: <IconPencil />,
+									onAction: () => setRenaming(true),
+								},
+								{
 									id: "delete",
 									label: "Delete route…",
 									icon: <IconTrash />,
@@ -297,12 +300,15 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 				</Card>
 			)}
 
-			{failing && (
+			{route.paused && <ProblemAlert status='warning' title='Delivery is paused' cause={heldEvents ? `${pluralize(heldEvents, "event")} held from the last 24 hours. They're sent when delivery resumes.` : "Requests are still received and held. They're sent when delivery resumes."} action={can("endpoints.pause") ? { label: "Resume delivery", onPress: onToggleDelivery } : undefined} />}
+
+			{!route.paused && (failedEvents > 0 || retryingEvents > 0) && (
 				<ProblemAlert
-					title='Most deliveries from this route are failing'
-					cause={`${formatNumber(failed)} of ${pluralize(deliveries, "outgoing attempt")} failed in the last 24 hours.${troubled ? ` ${troubled.name} is ${resolveStatus(targetState(troubled).domain, targetState(troubled).status).label.toLowerCase()}.` : ""}`}
-					action={{ label: "Review failed attempts", href: "?section=events" }}
-					secondary={route.forwardGroupId ? { label: "Open destination", href: "/projects/" + projectId + "/targets" } : undefined}
+					status={failedEvents ? "danger" : "warning"}
+					title={failedEvents ? "Deliveries from this route failed" : "Deliveries from this route are retrying"}
+					cause={`${[failedEvents ? `${pluralize(failedEvents, "event")} failed` : "", retryingEvents ? `${pluralize(retryingEvents, "event")} retrying` : ""].filter(Boolean).join(", ")} in the last 24 hours.${troubled ? ` ${troubled.name} is ${resolveStatus(targetState(troubled).domain, targetState(troubled).status).label.toLowerCase()}.` : ""}${retryingEvents ? " Retrying events deliver on their own once the target works." : ""}`}
+					action={{ label: "Review events", href: "?section=events&tab=attention" }}
+					secondary={route.forwardGroupId ? { label: "Open destination", href: "/projects/" + projectId + "/targets" + (troubled ? `?target=${troubled.id}` : "") } : undefined}
 				/>
 			)}
 
@@ -348,8 +354,8 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 						<Card className='min-w-0'>
 							<Card.Header className='flex flex-row items-start justify-between gap-3'>
 								<div className='min-w-0'>
-									<Card.Title>Recent executions</Card.Title>
-									<Card.Description>Processing runs for events this route accepted</Card.Description>
+									<Card.Title>Recent events</Card.Title>
+									<Card.Description>The latest events this route received</Card.Description>
 								</div>
 								<Link href='?section=events' className='button button--sm button--ghost shrink-0'>
 									View all in Events
@@ -357,47 +363,53 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 							</Card.Header>
 							<Card.Content>
 								<ResourceTable<RecentExecution>
-									label='Route recent executions'
+									label='Route recent events'
 									rows={activity?.recent ?? []}
 									isLoading={!activity}
 									getId={(row) => row.id}
-									getHref={() => "?section=events"}
+									getHref={(row) => `?section=events&event=${row.event_id}`}
 									columns={[
 										{
 											id: "status",
 											label: "Status",
 											render: (row) => (
 												<>
-													<StatusChip domain='run' status={row.state} />
-													<span className='text-muted truncate text-xs'>Attempt {row.attempt_number}</span>
+													<StatusChip domain='event' status={row.status} />
+													{row.delivery_attempts > 0 && <span className='text-muted truncate text-xs'>{pluralize(row.delivery_attempts, "attempt")}</span>}
 												</>
 											),
 										},
 										{
-											id: "execution",
-											label: "Execution",
-											width: 200,
-											render: (row) => <CopyableValue value={row.id} label='Execution ID' tail={6} copy={false} />,
-										},
-										{
-											id: "started",
-											label: "Started",
+											id: "received",
+											label: "Received",
 											width: 140,
 											render: (row) => <RelativeTime value={row.created_at} />,
 										},
 									]}
 									mobile={(row) => ({
-										title: <StatusChip domain='run' status={row.state} />,
+										title: <StatusChip domain='event' status={row.status} />,
 										meta: <RelativeTime value={row.created_at} />,
-										detail: `Attempt ${row.attempt_number}`,
+										detail: row.delivery_attempts > 0 ? pluralize(row.delivery_attempts, "attempt") : "Nothing sent yet",
 									})}
-									empty={<p className='text-muted py-6 text-center text-sm'>No executions yet. They appear when this route accepts an event.</p>}
+									empty={<p className='text-muted py-6 text-center text-sm'>No events yet. They appear when this route receives a request.</p>}
 								/>
 							</Card.Content>
 						</Card>
 						<ConfigurationCard workspace={workspace} />
 					</div>
 				</>
+			)}
+
+			{renaming && (
+				<RenameRouteDialog
+					workspace={workspace}
+					onClose={() => setRenaming(false)}
+					onSaved={(name, version) => {
+						workspace.setRoute((previous) => ({ ...previous, name, version }));
+						setRenaming(false);
+						notify.done("Route renamed", { description: "The receiving URL stays the same." });
+					}}
+				/>
 			)}
 
 			<ConfirmDialog isOpen={deleting} onClose={() => setDeleting(false)} title={`Delete ${route.name}?`} confirmLabel='Delete route' onConfirm={deleteRoute}>
@@ -652,5 +664,75 @@ function ConfigurationCard({ workspace }: { workspace: RouteWorkspace }) {
 				</ul>
 			</Card.Content>
 		</Card>
+	);
+}
+
+/** Renames a route; the slug and the receiving URL stay the same, so senders don't notice. */
+function RenameRouteDialog({ workspace, onClose, onSaved }: { workspace: RouteWorkspace; onClose: () => void; onSaved: (name: string, version: number) => void }) {
+	const { route, endpointId } = workspace;
+
+	const [name, setName] = useState(route.name);
+	const [error, setError] = useState("");
+	const [busy, setBusy] = useState(false);
+
+	async function save(event: React.FormEvent) {
+		event.preventDefault();
+		const trimmed = name.trim();
+		if (!trimmed) {
+			setError("Enter a name");
+
+			return;
+		}
+
+		setBusy(true);
+		try {
+			const saved = await api<{ name: string; version: number }>("/endpoints/" + endpointId, { method: "PATCH", version: route.version, json: { name: trimmed } });
+			onSaved(saved.name, saved.version);
+		} catch (cause) {
+			setError(cause instanceof Error ? cause.message : "Couldn't rename the route");
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	return (
+		<Modal
+			isOpen
+			onOpenChange={(open) => {
+				if (!open && !busy) onClose();
+			}}
+		>
+			<Modal.Backdrop>
+				<Modal.Container placement='auto'>
+					<Modal.Dialog aria-label='Rename route' className='w-full max-w-md'>
+						<Modal.CloseTrigger />
+						<Modal.Header>
+							<Modal.Heading>Rename route</Modal.Heading>
+						</Modal.Header>
+						<Modal.Body>
+							<Form id='rename-route' onSubmit={(event) => void save(event)} validationBehavior='aria'>
+								<TextField
+									autoFocus
+									maxLength={100}
+									value={name}
+									onChange={(value) => {
+										setName(value);
+										setError("");
+									}}
+									isInvalid={Boolean(error)}
+									className='w-full'
+								>
+									<Label>Name</Label>
+									<PlainInput />
+									<FieldError>{error}</FieldError>
+								</TextField>
+							</Form>
+							<p className='text-muted mt-2 text-sm'>The slug and the receiving URL stay the same.</p>
+						</Modal.Body>
+						<DialogFooter submitLabel='Rename' form='rename-route' busy={busy} isDisabled={!name.trim() || name.trim() === route.name} />
+					</Modal.Dialog>
+				</Modal.Container>
+			</Modal.Backdrop>
+		</Modal>
 	);
 }

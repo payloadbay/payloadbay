@@ -15,11 +15,13 @@ const entry = (label: string, color: StatusColor, description?: string): StatusE
 /** An event shows the furthest stage it reached. */
 export const eventStatus = {
 	queued: entry("Queued", "default"),
+	held: entry("Held", "warning", "The route is paused. It's sent when delivery resumes."),
+	waiting: entry("Waiting for a target", "warning", "No target can take it yet. It's sent as soon as one can."),
 	running: entry("Processing", "accent"),
 	delivering: entry("Delivering", "accent"),
 	pending: entry("Delivering", "accent"),
-	retry_wait: entry("Retry scheduled", "warning"),
-	retry_wait_target: entry("Retry scheduled", "warning"),
+	retry_wait: entry("Retrying", "warning", "Delivery failed and is tried again automatically."),
+	retry_wait_target: entry("Retrying", "warning", "Delivery to this target failed and is tried again automatically."),
 	delivered: entry("Delivered", "success"),
 	succeeded: entry("Completed", "success", "The handler finished with nothing to deliver."),
 	partial: entry("Partially delivered", "warning", "At least one target didn't receive it."),
@@ -38,7 +40,8 @@ export const runStatus = {
 	queued: entry("Queued", "default"),
 	running: entry("Processing", "accent"),
 	delivering: entry("Delivering", "accent"),
-	retry_wait: entry("Retry scheduled", "warning"),
+	retry_wait: entry("Retrying", "warning"),
+	passed: entry("Passed through", "default", "This route has no processing script, so requests are delivered as received."),
 	succeeded: entry("Completed", "success"),
 	delivered: entry("Delivered", "success"),
 	failed: entry("Failed", "danger"),
@@ -121,6 +124,19 @@ export const severityStatus = {
 	error: entry("Error", "danger"),
 } satisfies Record<string, StatusEntry>;
 
+/**
+ * HTTP status codes and delivery errors, one color scale everywhere: 2xx success, 3xx default, 4xx warning, 5xx and
+ * connection errors danger. Look up a code with `httpStatus()`.
+ */
+export const httpStatus = {
+	success: entry("Success", "success"),
+	redirect: entry("Redirect", "default"),
+	client: entry("Client error", "warning"),
+	server: entry("Server error", "danger"),
+	network: entry("No response", "danger"),
+	pending: entry("Pending", "default"),
+} satisfies Record<string, StatusEntry>;
+
 export const statusDictionary = {
 	event: eventStatus,
 	run: runStatus,
@@ -133,6 +149,7 @@ export const statusDictionary = {
 	access: accessStatus,
 	toggle: toggleStatus,
 	severity: severityStatus,
+	http: httpStatus,
 } as const;
 
 export type StatusDomain = keyof typeof statusDictionary;
@@ -150,4 +167,15 @@ export function resolveStatus(domain: StatusDomain, status: string | null | unde
 }
 
 /** Statuses that need attention (used for "Needs attention" quick tabs). */
-export const needsAttention = new Set(["failed", "delivery_failed", "failed_terminal", "interrupted", "partial", "retry_wait", "retry_wait_target", "error"]);
+export const needsAttention = new Set(["failed", "delivery_failed", "failed_terminal", "interrupted", "partial", "retry_wait", "retry_wait_target", "waiting", "error"]);
+
+/** The `http` status key and label of a response code or connection error. */
+export function httpStatusOf(code: number | null | undefined, error?: string | null): { key: keyof typeof httpStatus; label: string } {
+	if (code) {
+		const key = code >= 200 && code < 300 ? "success" : code < 400 && code >= 300 ? "redirect" : code < 500 && code >= 400 ? "client" : "server";
+
+		return { key, label: `HTTP ${code}` };
+	}
+
+	return error ? { key: "network", label: "No response" } : { key: "pending", label: "Pending" };
+}

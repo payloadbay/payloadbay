@@ -26,7 +26,12 @@ import { resolveStatus } from "@lib/status";
 import type { ProjectSummary } from "@types";
 import { applyOrder, DestinationDialog, failureMessage, RoutingDialog, RoutingOverview, CraneDialog, CraneTokenDialog, SharedCraneDialog, TargetDialog } from "./destination-dialogs";
 
-type RouteSummary = { id: string; name: string; forward_group_id: string | null };
+type RouteSummary = {
+	id: string;
+	name: string;
+	slug: string;
+	forward_group_id: string | null;
+};
 
 type TargetKind = Target["kind"];
 
@@ -78,7 +83,7 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 
 	const [handledQuery, setHandledQuery] = useState(false);
 
-	// Links from the project overview open a step directly: ?new=destination[&kind=http|crane] or ?crane=<target id>.
+	// Links open a step directly: ?new=destination[&kind=http|crane], ?crane=<target id> or ?target=<target id>.
 	if (!handledQuery && loadedDestinations && !destinationsResource.isRefreshing && typeof window !== "undefined") {
 		setHandledQuery(true);
 		const query = new URLSearchParams(window.location.search);
@@ -89,6 +94,11 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 			const target = loadedDestinations.flatMap((destination) => destination.targets).find((item) => item.id === crane);
 			if (target) setCraneFor(target);
 		}
+
+		// From an event's failed attempt: ?target=<id> opens that target's editor.
+		const edit = query.get("target");
+		const owner = edit ? loadedDestinations.find((destination) => destination.targets.some((item) => item.id === edit)) : undefined;
+		if (owner) setTargetForm({ destination: owner, target: owner.targets.find((item) => item.id === edit) });
 	}
 
 	useEffect(() => {
@@ -273,6 +283,7 @@ export default function DestinationsPage({ params }: { params: Promise<{ project
 			{routingFor && (
 				<RoutingDialog
 					destination={routingFor.destination}
+					routes={(routesResource.data ?? []).filter((route) => route.forward_group_id === routingFor.destination.id)}
 					addRule={routingFor.addRule}
 					onClose={() => setRoutingFor(null)}
 					onSaved={() => {
@@ -422,6 +433,7 @@ function DestinationCard({ projectId, destination, routes, canEdit, onAddTarget,
 									icon: <IconRoute />,
 									onAction: () => onRouting(false),
 									isDisabled: total === 0,
+									description: total === 0 ? "Add a target first" : undefined,
 								},
 								{
 									id: "delete",

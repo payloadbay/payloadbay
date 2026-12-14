@@ -40,6 +40,8 @@ type EndpointInput = {
 
 type DeliveryInput = {
 	id: string;
+	/** A new display name; the slug and receiving URL stay the same. */
+	name?: string;
 	deliveryTtlSeconds?: number | null;
 	groupId?: string;
 	expectedVersion: number;
@@ -119,13 +121,17 @@ export async function updateEndpointDelivery(pool: Pool, actor: Actor, input: De
 			if (!(await db.query("SELECT 1 FROM payloadbay.target_group WHERE id=$1 AND project_id=$2", [input.groupId, endpoint.project_id])).rowCount) throw new AppError("not_found", 404, "Target group unavailable");
 		}
 
-		const row = (await db.query("UPDATE payloadbay.endpoint SET delivery_ttl_seconds=CASE WHEN $3 THEN $2 ELSE delivery_ttl_seconds END,forward_group_id=COALESCE($4,forward_group_id),config_version=config_version+1 WHERE id=$1 RETURNING id,delivery_ttl_seconds,forward_group_id,config_version", [input.id, ttl ?? null, ttl !== undefined, input.groupId ?? null])).rows[0];
+		const name = input.name?.trim();
+		if (input.name !== undefined && (!name || name.length > 100)) throw new AppError("invalid_input", 400, "Enter a name of up to 100 characters");
+		const row = (await db.query("UPDATE payloadbay.endpoint SET name=COALESCE($5,name),delivery_ttl_seconds=CASE WHEN $3 THEN $2 ELSE delivery_ttl_seconds END,forward_group_id=COALESCE($4,forward_group_id),config_version=config_version+1 WHERE id=$1 RETURNING id,name,delivery_ttl_seconds,forward_group_id,config_version", [input.id, ttl ?? null, ttl !== undefined, input.groupId ?? null, name ?? null])).rows[0];
 		await ensureGroupDrafts(db, row);
-		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'project',$2,'endpoint.delivery_options',$3,$4)", [actor.userId, endpoint.project_id, input.id, JSON.stringify({ deliveryTtlSeconds: row.delivery_ttl_seconds, groupId: row.forward_group_id })]);
+		if (name !== undefined && name !== endpoint.name) await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'project',$2,'endpoint.renamed',$3,$4)", [actor.userId, endpoint.project_id, input.id, JSON.stringify({ name })]);
+		if (ttl !== undefined || input.groupId !== undefined) await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'project',$2,'endpoint.delivery_options',$3,$4)", [actor.userId, endpoint.project_id, input.id, JSON.stringify({ deliveryTtlSeconds: row.delivery_ttl_seconds, groupId: row.forward_group_id })]);
 		await appendChange(db, { scope: { type: "project", id: endpoint.project_id }, kind: "configuration.changed", resourceId: input.id });
 
 		return {
 			id: row.id as string,
+			name: row.name as string,
 			deliveryTtlSeconds: row.delivery_ttl_seconds as number | null,
 			groupId: row.forward_group_id as string | null,
 			version: row.config_version as number,

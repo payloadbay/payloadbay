@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { AppError } from "../../contracts/src/errors.ts";
 import { decryptPrivate } from "./private-crypto.ts";
 import { assertAuthority, type Authority } from "./execution-lease.ts";
-import { isBlockedTarget, logBlockedTarget, targetFetch } from "./target-fetch.ts";
+import { deliveryErrorCode, isBlockedTarget, logBlockedTarget, targetFetch } from "./target-fetch.ts";
 import { cranePresenceSeconds, sendThroughCrane } from "./crane.ts";
 
 /**
@@ -80,8 +80,8 @@ const http: TargetKind = {
 	async deliver(_pool, target, request) {
 		const chunks: Buffer[] = [];
 		let status: number | undefined;
+		const timeout = AbortSignal.timeout(target.delivery_timeout_ms);
 		try {
-			const timeout = AbortSignal.timeout(target.delivery_timeout_ms);
 			const response = await targetFetch(target.delivery_url!, {
 				method: request.method,
 				headers: request.headers,
@@ -102,7 +102,7 @@ const http: TargetKind = {
 
 			return {
 				status,
-				networkError: request.signal?.aborted ? "delivery_aborted" : "delivery_network_error",
+				networkError: request.signal?.aborted ? "delivery_aborted" : blocked ? "delivery_network_error" : deliveryErrorCode(failure, timeout.aborted),
 				response: Buffer.concat(chunks),
 				...(blocked ? { blocked: true as const } : {}),
 			};

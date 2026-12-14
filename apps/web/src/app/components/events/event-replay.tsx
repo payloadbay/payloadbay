@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Alert, Button, Chip, Description, Modal, Switch } from "@heroui/react";
 import { IconRefresh } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
@@ -9,7 +9,9 @@ import { formatDateTime, formatNumber, formatRelative, pluralize } from "@lib/fo
 import { CopyableValue } from "@components/ui/copyable-value";
 import { OptionCards, type OptionCard } from "@components/ui/option-cards";
 import { PublicationPicker } from "@components/publication-picker";
-import { primaryExecutions, type EventDetailData, type Publication } from "@components/events/event-model";
+import { detailStatus, latestRunAttempts, primaryExecutions, type EventDetailData, type Publication } from "@components/events/event-model";
+
+type GroupTargets = { id: string; targets: { id: string; name: string; deliveryUrl?: string | null }[] }[];
 
 function SideEffectWarning({ children }: { children: string }) {
 	return (
@@ -110,8 +112,30 @@ export function EventReplayDialog({ detail, publications, isOpen, onOpenChange, 
 		return cards;
 	}, [publications, detail.publicationId, detail.receivedAt]);
 
-	const targets = detail.deliveryTargets?.filter((target) => target.execution_id === primaryExecutions(detail)[0]?.id).map((target) => target.target_name) ?? detail.routing?.targets?.map((target) => target.name) ?? [];
+	const latestTargets = detail.deliveryTargets?.filter((target) => target.execution_id === primaryExecutions(detail)[0]?.id).map((target) => ({ id: target.target_id, name: target.target_name })) ?? [];
+	const targets = latestTargets.length ? latestTargets : (detail.routing?.targets?.map((target) => ({ id: target.id, name: target.name })) ?? []);
 	const run = primaryExecutions(detail).length + 1;
+	const status = detailStatus(detail);
+	const lastDelivered = latestRunAttempts(detail).find((attempt) => attempt.status_code && attempt.status_code >= 200 && attempt.status_code < 300);
+	// Rules exist when the stored decision came from a rule or the destination's default action.
+	const hasRules = detail.routing?.source === "rule" || detail.routing?.source === "default";
+	const receiver = targets.length === 1 ? targets[0].name : "the target";
+
+	const [urls, setUrls] = useState<Map<string, string>>(new Map());
+
+	useEffect(() => {
+		if (!isOpen) return;
+		let active = true;
+
+		api<GroupTargets>("/projects/" + detail.projectId + "/target-groups").then(
+			(groups) => active && setUrls(new Map(groups.flatMap((group) => group.targets.flatMap((target) => (target.deliveryUrl ? [[target.id, target.deliveryUrl] as const] : []))))),
+			() => undefined,
+		);
+
+		return () => {
+			active = false;
+		};
+	}, [isOpen, detail.projectId]);
 
 	async function replay() {
 		setBusy(true);
@@ -145,9 +169,23 @@ export function EventReplayDialog({ detail, publications, isOpen, onOpenChange, 
 							</span>
 						</Modal.Header>
 						<Modal.Body className='flex min-h-0 flex-col gap-4 overflow-y-auto'>
-							<SideEffectWarning>The handler runs again and the target receives this request a second time. If the receiver isn&apos;t idempotent, it may act twice.</SideEffectWarning>
-							<OptionCards label='Script version' options={options} value={version} onChange={setVersion} columns={1} />
-							{detail.routing && <TargetsSwitch value={reevaluate} onChange={setReevaluate} isDisabled={busy} description={reevaluate ? "On: the current routing rules pick the targets" : targets.length ? `Off: sends to ${targets.join(", ")}` : "Off: sends to the targets chosen when it arrived"} />}
+							<section aria-label='Where it goes' className='flex min-w-0 flex-col gap-1 text-sm'>
+								{targets.length ? (
+									targets.map((target) => (
+										<p key={target.id} className='flex min-w-0 items-center gap-2'>
+											<span className='shrink-0'>Sends to {target.name}</span>
+											{urls.get(target.id) && <CopyableValue value={urls.get(target.id)!} label={`${target.name} URL`} tail={14} className='text-muted' />}
+										</p>
+									))
+								) : (
+									<p>Sends to {detail.destination ? `the first healthy target of ${detail.destination.name}` : "the route's destination"}</p>
+								)}
+								{status === "delivered" && lastDelivered && <p className='text-muted'>Already delivered {formatRelative(lastDelivered.started_at).toLowerCase()}. Replaying sends it again.</p>}
+								{(status === "retry_wait" || status === "waiting" || status === "held") && <p className='text-warning'>This event is still waiting to be delivered. Replaying sends a second copy.</p>}
+							</section>
+							<SideEffectWarning>{detail.processingScripted === false ? `${receiver.charAt(0).toUpperCase() + receiver.slice(1)} receives this request a second time. If it isn't idempotent, it may act twice.` : `The script runs again and ${receiver} receives the result a second time. If it isn't idempotent, it may act twice.`}</SideEffectWarning>
+							{options.length > 1 && <OptionCards label='Script version' options={options} value={version} onChange={setVersion} columns={1} />}
+							{hasRules && <TargetsSwitch value={reevaluate} onChange={setReevaluate} isDisabled={busy} description={reevaluate ? "On: the current routing rules pick the targets" : targets.length ? `Off: sends to ${targets.map((target) => target.name).join(", ")}` : "Off: sends to the targets chosen when it arrived"} />}
 						</Modal.Body>
 						<Modal.Footer className='flex-wrap items-center'>
 							<span className='text-muted mr-auto text-xs'>Creates run {formatNumber(run)} of this event</span>
@@ -244,7 +282,7 @@ export function BulkReplayDialog({ eventIds, routes, isOpen, onOpenChange, onRep
 							{counts.length > 0 && <p className='text-muted truncate text-sm'>{counts.join(" · ")}</p>}
 						</Modal.Header>
 						<Modal.Body className='flex min-h-0 flex-col gap-4 overflow-y-auto'>
-							<SideEffectWarning>Each event runs its handler again and is sent to its target again. Receivers that aren&apos;t idempotent may act twice.</SideEffectWarning>
+							<SideEffectWarning>Each event is processed and sent to its target again. Receivers that aren&apos;t idempotent may act twice.</SideEffectWarning>
 							<OptionCards label='Script version' options={options} value={policy} onChange={changed((value: string) => setPolicy(value as typeof policy))} columns={1} />
 							{singleRoute && policy === "selected" && <PublicationPicker endpointId={singleRoute} value={version} onChange={changed(setVersion)} label='Bulk replay script version' disabled={busy} />}
 							<TargetsSwitch value={reevaluate} onChange={changed(setReevaluate)} isDisabled={busy} description={reevaluate ? "On: the current routing rules pick each event's targets" : "Off: each event goes to the targets it used before"} />

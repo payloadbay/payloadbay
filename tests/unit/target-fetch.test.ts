@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { alwaysBlockedAddress, mappedIPv4, notificationUnsafeAddress, publicAddress, targetAddressAllowed, targetHostAllowed } from "../../packages/contracts/src/address-policy.ts";
-import { allowPrivateTargets, assertTargetUrl, targetFetch } from "../../packages/domain/src/target-fetch.ts";
+import { allowPrivateTargets, assertTargetUrl, deliveryErrorCode, targetFetch } from "../../packages/domain/src/target-fetch.ts";
 
 const privateV4 = ["10.0.0.1", "10.255.255.255", "172.16.0.1", "172.31.255.254", "192.168.1.1", "100.64.0.1", "127.0.0.1", "127.1.2.3", "198.18.0.1"];
 const specialPublic = ["192.88.99.1", "192.31.196.1", "192.52.193.1", "192.175.48.1"];
@@ -212,4 +212,17 @@ test("an environment proxy cannot take over a target request", async () => {
 		"the proxy setting is active for ordinary requests",
 	).toBe(true);
 	expect(proxied.some((url) => url.includes("/direct"))).toBe(false);
+});
+
+test("delivery failures get a plain error code from the socket error or its cause", () => {
+	const coded = (code: string) => Object.assign(new Error(code), { code });
+
+	expect(deliveryErrorCode(coded("ECONNREFUSED"))).toBe("delivery_connection_refused");
+	expect(deliveryErrorCode(new Error("fetch failed", { cause: coded("ENOTFOUND") }))).toBe("delivery_dns_failed");
+	expect(deliveryErrorCode(coded("ECONNRESET"))).toBe("delivery_connection_reset");
+	expect(deliveryErrorCode(coded("DEPTH_ZERO_SELF_SIGNED_CERT"))).toBe("delivery_tls_failed");
+	expect(deliveryErrorCode(coded("EHOSTUNREACH"))).toBe("delivery_host_unreachable");
+	expect(deliveryErrorCode(Object.assign(new Error("timed out"), { name: "TimeoutError" }))).toBe("delivery_timeout");
+	expect(deliveryErrorCode(new Error("aborted"), true)).toBe("delivery_timeout");
+	expect(deliveryErrorCode(new Error("something else"))).toBe("delivery_network_error");
 });

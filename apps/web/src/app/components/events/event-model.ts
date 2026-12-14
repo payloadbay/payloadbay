@@ -20,9 +20,25 @@ export type EventSummary = {
 	responseStatus?: number | null;
 	processingAttempts?: number | null;
 	deliveryAttempts: number;
+	/** The status the server computed (same keys as the `event` status dictionary). */
+	status?: string;
+	routePaused?: boolean;
+	waitingForTarget?: boolean;
+	nextAttemptAt?: string | null;
+	failedAttempts?: number;
+	deliveredAttempts?: number;
+	latestRunAttempts?: number;
+	runs?: number;
 };
 
-export type EventPage = { items: EventSummary[]; nextCursor: string | null };
+export type EventCounts = {
+	all: number;
+	attention: number;
+	progress: number;
+	capped: boolean;
+};
+
+export type EventPage = { items: EventSummary[]; nextCursor: string | null; counts?: EventCounts };
 
 export type Execution = {
 	id: string;
@@ -113,6 +129,12 @@ export type EventDetailData = {
 		delivered: number;
 		failed: number;
 	} | null;
+	/** Whether the run's processing stage is a script; false for routes that deliver requests as received. */
+	processingScripted?: boolean;
+	routePaused?: boolean;
+	destination?: { id: string; name: string } | null;
+	nextAttemptAt?: string | null;
+	givesUpAt?: string | null;
 };
 
 export type AttemptDetail = {
@@ -124,6 +146,15 @@ export type AttemptDetail = {
 	startedAt?: string;
 	endedAt?: string | null;
 	responseBody?: string | null;
+	targetId?: string | null;
+	/** The target's current delivery URL (HTTP targets only). */
+	url?: string | null;
+	request?: {
+		method: string;
+		contentType: string | null;
+		headers: Record<string, string>;
+		body: string;
+	};
 };
 
 export type EventPayload = {
@@ -151,17 +182,19 @@ export function decode(value: string) {
 	return new TextDecoder().decode(Uint8Array.from(atob(value), (character) => character.charCodeAt(0)));
 }
 
-/** The one status of an event: the furthest stage it reached (a key of the `event` status dictionary). */
-export function eventStatus(event: Pick<EventSummary, "ingressOutcome" | "state" | "deliveryState">) {
+/** The one status of an event: the furthest stage its latest run reached (a key of the `event` status dictionary). */
+export function eventStatus(event: Pick<EventSummary, "ingressOutcome" | "state" | "deliveryState"> & Partial<Pick<EventSummary, "status" | "routePaused" | "waitingForTarget">>) {
+	if (event.status) return event.status;
 	if (event.ingressOutcome !== "accept") return event.ingressOutcome;
-	if (event.state === "retry_wait") return "retry_wait";
+	if (event.routePaused && (event.state === "queued" || event.state === "retry_wait")) return "held";
+	if (event.state === "retry_wait") return event.waitingForTarget ? "waiting" : "retry_wait";
 	if (!event.deliveryState) return event.state ?? "accept";
 	if (event.deliveryState === "running") return "pending";
 
 	return event.deliveryState;
 }
 
-const inProgressStates = new Set(["queued", "running", "delivering", "pending", "accept"]);
+const inProgressStates = new Set(["queued", "running", "delivering", "pending", "accept", "held"]);
 
 export function isInProgress(status: string) {
 	return inProgressStates.has(status);
@@ -176,14 +209,25 @@ export function isAccepted(event: { ingressOutcome: string }) {
 	return event.ingressOutcome === "accept";
 }
 
+/** "next try in 12 s", "next try in a moment", or "" when there is no time. */
+export function nextTryText(at: string | null | undefined, now = Date.now()) {
+	if (!at) return "";
+	const wait = new Date(at).getTime() - now;
+
+	return wait <= 1000 ? "next try in a moment" : `next try in ${formatElapsed(wait)}`;
+}
+
 /**
- * The delivery history beside the status chip. Attempts to one target run in
- * order and stop at the first success, so the failed count follows from the
- * final state; broadcasts only show the attempt count.
+ * The delivery history beside the status chip, counted from the server: total attempts, how many failed, and for an
+ * event that ran more than once (a replay) which run the status belongs to.
  */
-export function deliverySummary(event: EventSummary): {
+export function deliverySummary(
+	event: EventSummary,
+	now = Date.now(),
+): {
 	text: string;
 	emphasis?: string;
+	tone?: "danger" | "warning";
 	segments?: MeterSegment[];
 	valueText?: string;
 } {
@@ -193,61 +237,66 @@ export function deliverySummary(event: EventSummary): {
 	if (event.ingressOutcome === "respondOnly") return { text: ["Answered sender directly", sender && `HTTP ${event.responseStatus}`].filter(Boolean).join(" · ") };
 	if (event.ingressOutcome === "error") return { text: ["Not processed", sender].filter(Boolean).join(" · ") };
 
+	const status = eventStatus(event);
 	const attempts = event.deliveryAttempts;
+	const run = (event.runs ?? 1) > 1 ? `Run ${formatCount(event.runs!)}` : "";
+	const failed = event.failedAttempts ?? (event.deliveryState === "delivered" ? Math.max(0, attempts - 1) : event.deliveryState === "running" ? Math.max(0, attempts - 1) : attempts);
+	const delivered = event.deliveredAttempts ?? (event.deliveryState === "delivered" ? 1 : 0);
+	const sending = Math.max(0, attempts - failed - delivered);
+
+	if (status === "held") return { text: ["Route paused", attempts ? pluralize(attempts, "attempt") : "nothing sent yet"].join(" · ") };
+	if (status === "waiting") return { text: ["No target can take it yet", nextTryText(event.nextAttemptAt, now)].filter(Boolean).join(" · ") };
 
 	if (!attempts) {
 		const text: Record<string, string> = {
 			queued: "Waiting in queue",
 			accept: "Waiting in queue",
-			running: "Handler running",
-			retry_wait: "Handler retry scheduled",
-			succeeded: "Handler completed · nothing to deliver",
-			failed_terminal: "Handler failed",
-			interrupted: "Handler stopped",
+			running: "Processing",
+			retry_wait: ["Processing failed", nextTryText(event.nextAttemptAt, now)].filter(Boolean).join(" · "),
+			succeeded: "Completed · nothing to deliver",
+			failed_terminal: "Processing failed",
+			interrupted: "Processing stopped",
 		};
 
 		return { text: text[event.state ?? ""] ?? "—" };
 	}
 
-	const state = event.deliveryState;
-	const label = pluralize(attempts, "attempt");
+	const segments: MeterSegment[] = [{ value: failed, color: "danger", label: "Failed" }, ...(sending ? [{ value: sending, color: "accent" as const, label: "Sending" }] : []), { value: delivered, color: "success", label: "Delivered" }];
+	const valueText = `${formatCount(delivered)} of ${formatCount(attempts)} delivered${failed ? `, ${formatCount(failed)} failed` : ""}`;
+	const label = [run, pluralize(attempts, "attempt")].filter(Boolean).join(" · ");
 
-	if (state === "delivered") {
-		const failed = attempts - 1;
-
+	if (status === "retry_wait")
 		return {
 			text: label,
-			emphasis: failed ? `${formatCount(failed)} failed` : undefined,
-			segments: [
-				{ value: failed, color: "danger", label: "Failed" },
-				{ value: 1, color: "success", label: "Delivered" },
-			],
-			valueText: `1 of ${formatCount(attempts)} delivered`,
+			emphasis: [`${formatCount(failed)} failed so far`, nextTryText(event.nextAttemptAt, now)].filter(Boolean).join(" · "),
+			tone: "warning",
+			segments,
+			valueText,
 		};
-	}
-
-	if (state === "delivery_failed") {
+	if (status === "delivered")
 		return {
 			text: label,
-			emphasis: attempts === 1 ? "failed" : "all failed",
-			segments: [{ value: attempts, color: "danger", label: "Failed" }],
-			valueText: `${formatCount(attempts)} of ${formatCount(attempts)} failed`,
+			emphasis: failed ? `${formatCount(failed)} failed before` : undefined,
+			tone: "warning",
+			segments,
+			valueText,
 		};
-	}
-
-	if (state === "running") {
+	if (status === "delivery_failed" || status === "failed")
 		return {
 			text: label,
-			emphasis: attempts > 1 ? `${formatCount(attempts - 1)} failed` : undefined,
-			segments: [
-				{ value: attempts - 1, color: "danger", label: "Failed" },
-				{ value: 1, color: "accent", label: "Sending" },
-			],
-			valueText: `${formatCount(attempts - 1)} of ${formatCount(attempts)} failed, 1 sending`,
+			emphasis: failed === attempts ? (attempts === 1 ? "failed" : "all failed") : `${formatCount(failed)} failed`,
+			tone: "danger",
+			segments,
+			valueText,
 		};
-	}
 
-	return { text: label };
+	return {
+		text: label,
+		emphasis: failed ? `${formatCount(failed)} failed` : undefined,
+		tone: "danger",
+		segments,
+		valueText,
+	};
 }
 
 const formatCount = formatNumber;
@@ -297,38 +346,77 @@ export function ingressSummary(detail: EventDetailData): StageSummary {
 	};
 }
 
+/** Primary attempts of the latest run, newest first. */
+export function latestRunAttempts(detail: EventDetailData) {
+	const latest = primaryExecutions(detail)[0];
+
+	return detail.attempts.filter((attempt) => attempt.role !== "copy" && (!latest || attempt.execution_id === latest.id));
+}
+
 export function processingSummary(detail: EventDetailData, versionOf: (id: string) => string | undefined): StageSummary | null {
 	const latest = primaryExecutions(detail)[0];
 	if (!latest) return null;
 
 	const runs = detail.processingAttempts.filter((attempt) => attempt.execution_id === latest.id);
+
+	// A route without a processing script passes requests straight to delivery: nothing to look at here.
+	if (detail.processingScripted === false && !runs.length)
+		return {
+			status: "passed",
+			domain: "run",
+			meta: "No script",
+			tone: "default",
+		};
+
 	const last = runs[0];
 	const duration = last?.ended_at ? formatElapsed(new Date(last.ended_at).getTime() - new Date(last.started_at).getTime()) : "";
 	const version = versionOf(latest.publication_id);
 	const parts = [version, runs.length ? pluralize(runs.length, "run") : "", duration].filter(Boolean);
+	// Once delivery has started, the script finished; a retry belongs to Outgoing.
+	const status = latestRunAttempts(detail).length && ["retry_wait", "delivering", "running", "queued"].includes(latest.state) ? "succeeded" : latest.state;
 
 	return {
-		status: latest.state,
+		status,
 		domain: "run",
 		meta: parts.join(" · "),
-		tone: resolveStatus("run", latest.state).color,
+		tone: resolveStatus("run", status).color,
 	};
 }
 
-export function outgoingSummary(detail: EventDetailData): StageSummary | null {
-	const primary = detail.attempts.filter((attempt) => attempt.role !== "copy");
+/** The event's one status, computed the same way as in the event list. */
+export function detailStatus(detail: EventDetailData) {
 	const latest = primaryExecutions(detail)[0];
+	const attempts = latestRunAttempts(detail);
+	const newest = attempts[0];
+	const deliveryState = detail.delivery ? detail.delivery.status : newest ? (attemptOutcome(newest) === "pending" ? "running" : attemptOutcome(newest) === "delivered" ? "delivered" : "delivery_failed") : null;
+	const processingRetrying = detail.processingAttempts.some((attempt) => attempt.execution_id === latest?.id && ["retry_wait", "failed_terminal", "interrupted"].includes(attempt.state));
+
+	return eventStatus({
+		ingressOutcome: detail.ingressOutcome,
+		state: latest?.state ?? null,
+		deliveryState,
+		routePaused: detail.routePaused,
+		waitingForTarget: latest?.state === "retry_wait" && !attempts.length && !processingRetrying,
+	});
+}
+
+export function outgoingSummary(detail: EventDetailData, now = Date.now()): StageSummary | null {
+	const latest = primaryExecutions(detail)[0];
+	const status = detailStatus(detail);
 
 	if (detail.delivery) {
 		const meta = `${formatCount(detail.delivery.delivered)} of ${pluralize(detail.delivery.targets, "target")} delivered`;
+		const shown = status === "held" ? "held" : detail.delivery.status;
 
 		return {
-			status: detail.delivery.status,
+			status: shown,
 			domain: "event",
 			meta,
-			tone: resolveStatus("event", detail.delivery.status).color,
+			tone: resolveStatus("event", shown).color,
 		};
 	}
+
+	const primary = latestRunAttempts(detail);
 
 	if (!primary.length) {
 		if (!latest) return null;
@@ -338,6 +426,20 @@ export function outgoingSummary(detail: EventDetailData): StageSummary | null {
 				domain: "event",
 				meta: "Nothing to deliver",
 				tone: "default",
+			};
+		if (status === "held")
+			return {
+				status,
+				domain: "event",
+				meta: "Nothing sent yet",
+				tone: "warning",
+			};
+		if (status === "waiting")
+			return {
+				status,
+				domain: "event",
+				meta: nextTryText(detail.nextAttemptAt, now) || "Nothing sent yet",
+				tone: "warning",
 			};
 
 		return {
@@ -349,19 +451,15 @@ export function outgoingSummary(detail: EventDetailData): StageSummary | null {
 	}
 
 	const newest = primary[0];
-	const failed = primary.filter((attempt) => attempt.ended_at !== null && !(attempt.status_code && attempt.status_code >= 200 && attempt.status_code < 300)).length;
-	const pending = newest.ended_at === null && newest.status_code === null && !newest.network_error;
-	const delivered = Boolean(newest.status_code && newest.status_code >= 200 && newest.status_code < 300);
-	const status = pending ? "pending" : delivered ? "delivered" : latest?.state === "retry_wait" ? "retry_wait" : "delivery_failed";
-	const oldest = primary[primary.length - 1];
-	const span = new Date(newest.started_at).getTime() - new Date(oldest.started_at).getTime();
-	const parts = [pluralize(primary.length, "attempt"), failed ? `${formatCount(failed)} failed` : "", primary.length > 1 && span > 0 ? formatElapsed(span) : ""].filter(Boolean);
+	const failed = primary.filter((attempt) => attemptOutcome(attempt) === "failed").length;
+	const shown = ["held", "retry_wait", "delivered", "delivery_failed", "pending"].includes(status) ? status : attemptOutcome(newest) === "delivered" ? "delivered" : attemptOutcome(newest) === "pending" ? "pending" : "delivery_failed";
+	const parts = [pluralize(primary.length, "attempt"), failed ? `${formatCount(failed)} failed` : "", shown === "retry_wait" ? nextTryText(detail.nextAttemptAt, now) : ""].filter(Boolean);
 
 	return {
-		status,
+		status: shown,
 		domain: "event",
 		meta: parts.join(" · "),
-		tone: resolveStatus("event", status).color,
+		tone: resolveStatus("event", shown).color,
 	};
 }
 
@@ -385,8 +483,59 @@ export function attemptOutcome(attempt: { status_code: number | null; network_er
 	return "pending";
 }
 
+/** Plain words for the stored delivery error codes; the raw code stays available in a tooltip. */
+const networkErrors: Record<string, { label: string; hint: string }> = {
+	delivery_connection_refused: { label: "Connection refused", hint: "Nothing accepted the connection. Check that {target} is running and the URL and port are right." },
+	delivery_connection_reset: { label: "Connection dropped", hint: "{target} closed the connection before answering. Check its logs." },
+	delivery_dns_failed: { label: "Host not found", hint: "The host name doesn't resolve. Check the URL of {target}." },
+	delivery_timeout: { label: "Timed out", hint: "{target} didn't answer in time. Make it answer faster or raise its timeout." },
+	delivery_host_unreachable: { label: "Host unreachable", hint: "The network can't reach {target}. Check the URL and any firewall." },
+	delivery_tls_failed: { label: "TLS error", hint: "The HTTPS certificate of {target} isn't trusted. Check the certificate." },
+	delivery_network_error: { label: "Couldn't connect", hint: "Payload Bay couldn't reach {target}. Check the URL and that it's reachable from Payload Bay." },
+	delivery_aborted: { label: "Stopped", hint: "The attempt was stopped before {target} answered." },
+	crane_local_delivery_failed: { label: "Crane couldn't reach the app", hint: "The Crane is connected, but the local app didn't answer. Check that it's running." },
+	crane_unclaimed: { label: "No Crane picked it up", hint: "No connected Crane took the request in time. Check that the Crane is running." },
+	crane_lease_expired: { label: "Crane didn't report back", hint: "The Crane took the request but didn't report a result in time." },
+};
+
+/** A short label for a delivery error code ("Connection refused"), or a readable form of an unknown one. */
+export function networkErrorLabel(code: string) {
+	if (networkErrors[code]) return networkErrors[code].label;
+	const words = code.replace(/^delivery_/, "").replace(/[_-]+/g, " ");
+
+	return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+/** What to do about a failed attempt, naming the target. */
+export function attemptHint(attempt: { status_code: number | null; network_error: string | null }, target = "the target") {
+	if (attempt.network_error) return (networkErrors[attempt.network_error]?.hint ?? "The request didn't get an answer from {target}.").replaceAll("{target}", target);
+	if (!attempt.status_code) return "";
+	if (attempt.status_code >= 500) return `${target} answered with a server error. Check its logs.`;
+	if (attempt.status_code === 429) return `${target} is rate limiting requests. It's tried again later.`;
+	if (attempt.status_code === 408) return `${target} timed out reading the request.`;
+	if (attempt.status_code >= 400) return `${target} refused the request. Check what it expects, then replay.`;
+	if (attempt.status_code >= 300) return `${target} answered with a redirect. Use the final URL as the target URL.`;
+
+	return "";
+}
+
 export function attemptResult(attempt: { status_code: number | null; network_error: string | null }) {
-	return attempt.status_code ? `HTTP ${attempt.status_code}` : (attempt.network_error ?? "Pending");
+	if (attempt.status_code) return `HTTP ${attempt.status_code}`;
+
+	return attempt.network_error ? networkErrorLabel(attempt.network_error) : "Pending";
+}
+
+/** File extension for a body by its content type. */
+export function extensionFor(contentType?: string | null) {
+	const type = (contentType ?? "").toLowerCase();
+
+	if (type.includes("json")) return "json";
+	if (type.includes("xml")) return "xml";
+	if (type.includes("html")) return "html";
+	if (type.includes("csv")) return "csv";
+	if (type.includes("x-www-form-urlencoded")) return "txt";
+
+	return "txt";
 }
 
 /** A shell-safe test request for a route URL. */

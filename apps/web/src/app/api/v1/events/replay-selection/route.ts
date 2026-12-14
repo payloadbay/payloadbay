@@ -1,6 +1,6 @@
 import { protectedRoute } from "@api/protected";
 import { uuid } from "@api/parameters";
-import { selectReplayEvents } from "@domain/events";
+import { eventFilterQuery, selectReplayEvents } from "@domain/events";
 
 export async function GET(request: Request) {
 	return protectedRoute(request, async ({ pool }, actor) => {
@@ -12,6 +12,7 @@ export async function GET(request: Request) {
 			...(query.get("endpointId") ? { endpointId: uuid(query.get("endpointId")!) } : {}),
 			...(query.get("publicationId") ? { publicationId: uuid(query.get("publicationId")!) } : {}),
 			states: query.getAll("state").filter(Boolean),
+			...eventFilterQuery(query),
 		});
 	});
 }

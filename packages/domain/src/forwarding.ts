@@ -12,11 +12,13 @@ import { assertTargetUrl, isBlockedTarget, logBlockedTarget, targetFetch } from 
 import { actionProblem, actionTargets, routingAction, routingRules, type RoutingAction, type RoutingRule } from "../../contracts/src/routing.ts";
 import { resolveNamed, resolveRandom, type RoutingDecision } from "./routing.ts";
 import { ensureGroupDrafts, insertNativeRevision } from "./publication.ts";
+import { recordEndpointUsage } from "./usage.ts";
 
 /** Forwarding is native: the stored request is delivered as-is, with no sandbox script in the path. */
 
 const hopHeaders = new Set(["host", "content-length", "connection", "keep-alive", "transfer-encoding", "te", "trailer", "upgrade", "proxy-authorization", "proxy-connection", "expect"]);
-const forwardMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export const forwardMethods = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 type CommonTargetInput = {
 	name: string;
@@ -431,7 +433,8 @@ function classify(status: number | undefined): "delivered" | "rejected" | "targe
 	return "rejected";
 }
 
-function forwardedHeaders(
+/** The headers a target receives: the stored request headers without hop-by-hop ones, the target's own headers, and the Payload Bay delivery headers. */
+export function forwardedHeaders(
 	stored: Record<string, string>,
 	overrides: Record<string, string> | null,
 	ids: {
@@ -507,6 +510,9 @@ async function deliverOnce(pool: Pool, options: ForwardOptions, context: Forward
 		await assertAuthority(db, authority, true);
 		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,generation,state) VALUES($1,$2,$3,$4,'sending')", [authority.executionId, operationId, createHash("sha256").update(body).digest("hex"), authority.generation]);
 		await db.query("INSERT INTO payloadbay.delivery_attempt(id,execution_id,operation_id,execution_attempt,generation,target_id,target_name,target_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", [attemptId, authority.executionId, operationId, attemptNumber, authority.generation, target.id, target.name, target.kind]);
+		// Usage counts every outgoing attempt, the same number the route overview and the events list show.
+		const owner = (await db.query("SELECT endpoint_id FROM payloadbay.execution WHERE id=$1", [authority.executionId])).rows[0];
+		if (owner) await recordEndpointUsage(db, owner.endpoint_id, "delivery.attempt.started", attemptId);
 	});
 
 	const started = performance.now();

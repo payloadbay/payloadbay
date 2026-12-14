@@ -12,17 +12,22 @@ type StatusChipProps = {
 	size?: "sm" | "md";
 	/** Show a leading dot (used for live and health states). */
 	dot?: boolean;
+	/** Replaces the dictionary label while keeping its color, for values such as "HTTP 503" in the `http` domain. */
+	label?: string;
+	/** Appended to the label: "Current · v3". */
+	suffix?: string;
 	className?: string;
 };
 
 /** The only way to show a status. Label and color come from `@lib/status`. */
-export function StatusChip({ domain, status, size = "sm", dot = false, className }: StatusChipProps) {
+export function StatusChip({ domain, status, size = "sm", dot = false, label, suffix, className }: StatusChipProps) {
 	const resolved = resolveStatus(domain, status);
+	const text = (label ?? resolved.label) + (suffix ? ` · ${suffix}` : "");
 
 	const chip = (
 		<Chip size={size} variant='soft' color={resolved.color} className={cn("shrink-0 whitespace-nowrap", className)}>
 			{dot && <span aria-hidden='true' className='size-1.5 rounded-full bg-current' />}
-			<Chip.Label>{resolved.label}</Chip.Label>
+			<Chip.Label>{text}</Chip.Label>
 		</Chip>
 	);
 
@@ -30,7 +35,7 @@ export function StatusChip({ domain, status, size = "sm", dot = false, className
 
 	return (
 		<Tooltip delay={300}>
-			<Tooltip.Trigger aria-label={`${resolved.label}: ${resolved.description}`}>{chip}</Tooltip.Trigger>
+			<Tooltip.Trigger aria-label={`${text}: ${resolved.description}`}>{chip}</Tooltip.Trigger>
 			<Tooltip.Content>{resolved.description}</Tooltip.Content>
 		</Tooltip>
 	);

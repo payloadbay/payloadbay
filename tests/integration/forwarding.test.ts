@@ -324,8 +324,8 @@ test("F07 a network failure marks the target unhealthy and queues the event", as
 			assert.equal(execution.state, "retry_wait");
 			const target = (await db.query("SELECT healthy,last_error FROM payloadbay.target")).rows[0];
 			assert.equal(target.healthy, false);
-			assert.equal(target.last_error, "delivery_network_error");
-			assert.equal((await db.query("SELECT network_error FROM payloadbay.delivery_attempt")).rows[0].network_error, "delivery_network_error");
+			assert.equal(target.last_error, "delivery_connection_refused");
+			assert.equal((await db.query("SELECT network_error FROM payloadbay.delivery_attempt")).rows[0].network_error, "delivery_connection_refused", "the stored error names the cause");
 		});
 	} finally {
 		await app.close().catch(() => {});

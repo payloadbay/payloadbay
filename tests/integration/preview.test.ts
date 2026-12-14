@@ -82,7 +82,7 @@ test("U321 preview warning is shown by runtime mode and absent outside previews"
 			// A fresh installation sends every page to setup; sign-in shows once setup is complete.
 			await f.db.query("INSERT INTO payloadbay.installation(bootstrap_state) VALUES('complete') ON CONFLICT(singleton) DO UPDATE SET bootstrap_state='complete'");
 			const html = await (await fetch(f.url + "/login")).text();
-			assert.match(html, /PR preview: demo data resets on redeploy/);
+			assert.match(html, /PR preview: use test webhooks only, never real credentials\. Demo data resets on redeploy\./);
 			assert.doesNotMatch(html, /Demo access/);
 			assert.doesNotMatch(html, /aria-label="Sign-in information"/);
 			assert.equal((await fetch(f.url + "/api/preview/receiver", { method: "POST", body: "synthetic event" })).status, 204);

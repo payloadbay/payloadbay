@@ -2,7 +2,7 @@
 
 import { useMemo, useState, type ReactNode } from "react";
 import { Button, ToggleButton, ToggleButtonGroup, Tooltip } from "@heroui/react";
-import { IconCopy, IconDownload, IconTextWrap } from "@tabler/icons-react";
+import { IconCopy, IconDownload, IconEye, IconEyeOff, IconTextWrap } from "@tabler/icons-react";
 import { notify } from "@lib/feedback";
 import { formatBytes } from "@lib/format";
 import { cn } from "@lib/cn";
@@ -88,18 +88,83 @@ export function BodyViewer({ value, label, contentType, fileName, toolbar, class
 				</div>
 			</div>
 			<div className='bg-surface-secondary max-h-[28rem] min-w-0 overflow-auto rounded-xl'>
-				<div className='flex min-w-max font-mono text-xs leading-5'>
-					<div aria-hidden='true' className='text-muted sticky left-0 shrink-0 select-none bg-inherit py-3 pr-3 pl-3 text-right tabular-nums'>
-						{lines.map((_, index) => (
-							<div key={index}>{index + 1}</div>
+				{/* One row per line with the number drawn by a CSS counter, so a wrapped line keeps one number and the text stays copyable as is. */}
+				{value ? (
+					<pre aria-label={label} className={cn("py-3 pr-4 font-mono text-xs leading-5 [counter-reset:line]", wrap ? "whitespace-pre-wrap break-all" : "w-max min-w-full whitespace-pre")}>
+						{lines.map((line, index) => (
+							<span key={index} className='before:text-muted relative block pl-14 [counter-increment:line] before:absolute before:left-0 before:w-10 before:text-right before:tabular-nums before:select-none before:content-[counter(line)]'>
+								{line}
+								{index < lines.length - 1 ? "\n" : ""}
+							</span>
 						))}
-					</div>
-					<pre aria-label={label} className={cn("min-w-0 py-3 pr-4", wrap ? "max-w-[min(56rem,80vw)] whitespace-pre-wrap break-all" : "whitespace-pre")}>
-						{shown}
 					</pre>
-					{!value && <span className='text-muted py-3 font-sans'>Empty body</span>}
-				</div>
+				) : (
+					<p aria-label={label} className='text-muted px-4 py-3 text-xs'>
+						Empty body
+					</p>
+				)}
 			</div>
+		</div>
+	);
+}
+
+/** Header values that grant access; they stay masked until the viewer reveals them. */
+const sensitiveHeaders = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key|api-key|x-auth-token)$/i;
+
+type HeadersTableProps = {
+	headers: Record<string, string>;
+	/** Accessible name: "Request headers". */
+	label: string;
+	toolbar?: ReactNode;
+	className?: string;
+};
+
+/** Request or response headers as sorted name and value rows, each value copyable, credentials masked. */
+export function HeadersTable({ headers, label, toolbar, className }: HeadersTableProps) {
+	const [revealed, setRevealed] = useState<Set<string>>(new Set());
+
+	const rows = Object.entries(headers).sort(([a], [b]) => a.localeCompare(b));
+
+	async function copy(name: string, value: string) {
+		try {
+			await navigator.clipboard.writeText(value);
+			notify.done(`${name} copied`);
+		} catch {
+			notify.failed("Couldn't copy", { description: "Select the text and copy it by hand." });
+		}
+	}
+
+	return (
+		<div className={cn("flex min-w-0 flex-col gap-2", className)}>
+			{toolbar && <div className='flex min-w-0 flex-wrap items-center gap-2'>{toolbar}</div>}
+			{rows.length ? (
+				<dl aria-label={label} className='bg-surface-secondary divide-separator flex max-h-[28rem] min-w-0 flex-col divide-y overflow-auto rounded-xl font-mono text-xs'>
+					{rows.map(([name, value]) => {
+						const masked = sensitiveHeaders.test(name) && !revealed.has(name);
+
+						return (
+							<div key={name} className='group grid min-w-0 grid-cols-1 gap-x-4 gap-y-0.5 px-3 py-2 sm:grid-cols-[minmax(8rem,14rem)_minmax(0,1fr)_auto] sm:items-center'>
+								<dt className='text-muted min-w-0 truncate' title={name}>
+									{name}
+								</dt>
+								<dd className='min-w-0 break-all'>{masked ? "••••••••" : value}</dd>
+								<dd className='flex items-center gap-1 sm:opacity-0 sm:group-focus-within:opacity-100 sm:group-hover:opacity-100'>
+									{sensitiveHeaders.test(name) && (
+										<Button isIconOnly size='sm' variant='ghost' aria-label={masked ? `Show ${name}` : `Hide ${name}`} onPress={() => setRevealed((current) => new Set(masked ? [...current, name] : [...current].filter((item) => item !== name)))}>
+											{masked ? <IconEye size={16} aria-hidden='true' /> : <IconEyeOff size={16} aria-hidden='true' />}
+										</Button>
+									)}
+									<Button isIconOnly size='sm' variant='ghost' aria-label={`Copy ${name}`} onPress={() => void copy(name, value)}>
+										<IconCopy size={16} aria-hidden='true' />
+									</Button>
+								</dd>
+							</div>
+						);
+					})}
+				</dl>
+			) : (
+				<p className='text-muted bg-surface-secondary rounded-xl px-4 py-3 text-xs'>No headers</p>
+			)}
 		</div>
 	);
 }

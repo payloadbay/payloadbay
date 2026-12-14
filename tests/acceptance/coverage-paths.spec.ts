@@ -209,7 +209,22 @@ async function mockEventList(page: Page, seed: Seed, options: { olderFailures?: 
 			return route.fulfill({ json: { items: older, nextCursor: null } });
 		}
 
-		return route.fulfill({ json: { items: newest, nextCursor: "cursor-1" } });
+		// The list filters on the server: answer search, method and tab like the API does.
+		const query = new URL(route.request().url()).searchParams;
+		const tabs: Record<string, string[]> = { attention: ["retry_wait", "waiting", "failed_terminal", "delivery_failed"], progress: ["queued", "running", "pending", "held"] };
+
+		const status = (item: (typeof newest)[number]) => item.deliveryState ?? item.state ?? "accept";
+
+		const q = (query.get("q") ?? "").toLowerCase();
+		const items = newest.filter((item) => (!q || item.id.startsWith(q) || item.endpointName.toLowerCase().includes(q)) && (!query.get("method") || item.method === query.get("method")) && (!query.get("tab") || tabs[query.get("tab")!]?.includes(status(item))));
+		const counts = {
+			all: newest.length,
+			attention: newest.filter((item) => tabs.attention.includes(status(item))).length,
+			progress: newest.filter((item) => tabs.progress.includes(status(item))).length,
+			capped: false,
+		};
+
+		return route.fulfill({ json: { items, nextCursor: items.length ? "cursor-1" : null, counts } });
 	});
 	await page.route(/\/api\/v1\/events\/replay-selection\?/, (route) => route.fulfill({ json: { ids: [...newest, ...older].map((item) => item.id) } }));
 
@@ -239,7 +254,7 @@ test("event log offers ways out of an empty result", async ({ page }) => {
 	await mockEventList(page, seed);
 	for (const way of [/^Show all statuses/, /^Clear search/, /^Last 30 days/, /^All methods/, /^All statuses/, /^Clear all$/]) {
 		await page.goto("/events?tab=progress&q=zzzz&range=24h&method=PUT&status=queued");
-		await expect(page.getByText(/Nothing loaded matches/)).toBeVisible();
+		await expect(page.getByText(/No events match/)).toBeVisible();
 		await page.getByRole("button", { name: way }).last().click();
 	}
 });
@@ -696,9 +711,6 @@ test("an event opens from its link and offers copy, download, stages, attempts a
 	await inspector.getByRole("button", { name: "Copy as cURL", exact: true }).click();
 	await closeToasts(page);
 	await inspector.getByRole("button", { name: "Copy link", exact: true }).click();
-	await closeToasts(page);
-	await inspector.getByRole("button", { name: "More event actions", exact: true }).click();
-	await page.getByRole("menuitem", { name: "Copy as cURL" }).click();
 	await closeToasts(page);
 	const download = page.waitForEvent("download");
 	await inspector.getByRole("button", { name: "More event actions", exact: true }).click();

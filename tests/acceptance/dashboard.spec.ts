@@ -2228,7 +2228,7 @@ test("UX68 route traffic recovers an outage and live counts stay specific to tha
 	const received = await page.request.post("/ingress/" + endpoint.ingress_key, { data: { type: "preview.traffic.updated" } });
 	expect(received.status()).toBe(202);
 	await expect(page.getByRole("img", { name: "Incoming requests in the last 24 hours: 1", exact: true })).toBeVisible();
-	await expect(page.getByRole("grid", { name: "Route recent executions", exact: true }).getByRole("row")).toHaveCount(2);
+	await expect(page.getByRole("grid", { name: "Route recent events", exact: true }).getByRole("row")).toHaveCount(2);
 	await page.goto("/");
 	await expect(page.getByRole("img", { name: /^24-hour traffic: 1 incoming request, 1 accepted/ })).toBeVisible();
 	const next = await page.request.post("/ingress/" + endpoint.ingress_key, { data: { type: "overview.traffic.updated" } });

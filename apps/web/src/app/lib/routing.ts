@@ -52,11 +52,14 @@ type Decision = {
 };
 
 /** What the routing decision stored with an event says, as one sentence. */
-export function routingSummary(decision: Decision) {
+/** One sentence on why the event goes where it goes. `sent` false reads "Will be sent to" while nothing has been sent yet. */
+export function routingSummary(decision: Decision, sent = true) {
+	const verb = sent ? "Sent to " : "Will be sent to ";
+
 	if (decision.source === "script") {
 		if (decision.unresolved) return "The ingress script chose " + (decision.names ?? []).join(", ") + ". It is delivered once one of these targets exists.";
 
-		return "The ingress script chose the target. Sent to " + (decision.targets ?? []).map((target) => target.name).join(", ") + ".";
+		return "The ingress script chose the target. " + verb + (decision.targets ?? []).map((target) => target.name).join(", ") + ".";
 	}
 
 	const why = decision.source === "rule" ? "Rule " + ((decision.ruleIndex ?? 0) + 1) + (decision.ruleName ? ' "' + decision.ruleName + '"' : "") + " matched" : decision.source === "default" ? "No rule matched, so the default action applied" : "No rule matched, so the destination's strategy applied";
@@ -64,7 +67,7 @@ export function routingSummary(decision: Decision) {
 	const targets = decision.targets === null ? (decision.action === "first_healthy" ? "the first healthy target" : "every target") : decision.targets.map((target) => target.name).join(", ") || "no target";
 	const copies = decision.copies.length ? ", with a copy to " + decision.copies.map((copy) => copy.name).join(", ") : "";
 
-	return why + ". Sent to " + targets + copies + ".";
+	return why + ". " + verb + targets + copies + ".";
 }
 
 /** Lowercase only the first letter, so a sentence can continue after "If" or "Otherwise:" without altering names or values. */

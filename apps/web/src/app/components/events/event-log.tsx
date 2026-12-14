@@ -23,13 +23,16 @@ import { StatusChip } from "@components/ui/status-chip";
 import { HistogramLegend, TimeHistogram, type HistogramBin } from "@components/ui/time-histogram";
 import { EventDetail } from "@components/events/event-detail";
 import { NoEventsYet, NoMatchingEvents, type WayOut } from "@components/events/event-empty";
-import { deliverySummary, eventStatus, isAccepted, isInProgress, isNeedsAttention, outcomeOf, outcomeSeries, type EventPage, type EventSummary, type Stage } from "@components/events/event-model";
+import { deliverySummary, eventStatus, isAccepted, outcomeOf, outcomeSeries, type EventCounts, type EventPage, type EventSummary, type Stage } from "@components/events/event-model";
 import { BulkReplayDialog } from "@components/events/event-replay";
 import { timeRanges, useEventFilters, type EventFilters, type QuickTabId } from "@components/events/use-event-filters";
 
 type EventLogProps = { projectId?: string; endpointId?: string; embedded?: boolean };
 
-const pageSize = 100;
+const pageSize = 50;
+
+/** Methods offered in the filter; the list is fixed so a filtered page still offers the others. */
+const methodOptions = ["GET", "POST", "PUT", "PATCH", "DELETE"];
 
 /** Status filters grouped by the stage they belong to; values are the API's history states. */
 const statusGroups: { label: string; states: string[]; domain: "event" | "run" }[] = [
@@ -42,13 +45,6 @@ const statusLabel = (state: string) => {
 	const group = statusGroups.find((item) => item.states.includes(state));
 
 	return `${group?.label ?? "Status"}: ${resolveStatus(group?.domain ?? "event", state).label}`;
-};
-
-/** Server states behind the quick tabs, used when selecting every matching event. */
-const tabStates: Record<QuickTabId, string[]> = {
-	all: [],
-	attention: ["failed_terminal", "delivery_failed", "retry_wait"],
-	progress: ["queued", "running"],
 };
 
 const tabNames: Record<QuickTabId, string> = {
@@ -65,30 +61,6 @@ function timeWindow(filters: EventFilters, now: number): [number, number] | null
 	const minutes = timeRanges.find((range) => range.id === filters.range)?.minutes;
 
 	return minutes ? [now - minutes * 60_000, now] : null;
-}
-
-/** Filters the API can't apply yet (search, method, time) run over the loaded events. */
-function matchesClient(event: EventSummary, filters: Pick<EventFilters, "search" | "method">, window: [number, number] | null) {
-	const search = filters.search.trim().toLowerCase();
-
-	if (search && !event.id.toLowerCase().includes(search) && !event.endpointName.toLowerCase().includes(search) && !(event.method ?? "").toLowerCase().includes(search)) return false;
-	if (filters.method && event.method !== filters.method) return false;
-
-	if (window) {
-		const time = new Date(event.receivedAt).getTime();
-		if (time < window[0] || time > window[1]) return false;
-	}
-
-	return true;
-}
-
-function matchesTab(event: EventSummary, tab: QuickTabId) {
-	const status = eventStatus(event);
-
-	if (tab === "attention") return isNeedsAttention(status);
-	if (tab === "progress") return isInProgress(status);
-
-	return true;
 }
 
 function buildHistogram(events: EventSummary[], window: [number, number]): { data: HistogramBin[]; binMinutes: number } {
@@ -136,7 +108,7 @@ function DeliveryCell({ event }: { event: EventSummary }) {
 				{summary.emphasis && (
 					<>
 						{" · "}
-						<span className='text-danger'>{summary.emphasis}</span>
+						<span className={summary.tone === "warning" ? "text-warning" : "text-danger"}>{summary.emphasis}</span>
 					</>
 				)}
 			</span>
@@ -170,6 +142,19 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 	const activeProject = projectId ?? filters.project;
 	const activeRoute = endpointId ?? filters.route;
 
+	// Search runs on the server; wait for a pause in typing before asking.
+	const [search, setSearch] = useState(filters.search);
+
+	useEffect(() => {
+		const timer = window.setTimeout(() => setSearch(filters.search.trim()), 250);
+
+		return () => window.clearTimeout(timer);
+	}, [filters.search]);
+
+	// Relative ranges start at the minute, so the request stays the same while the clock moves within it.
+	const minute = Math.floor(now / 60_000) * 60_000;
+	const activeWindow = timeWindow(filters, minute);
+
 	const serverQuery = useMemo(() => {
 		const params = new URLSearchParams();
 		if (activeProject && !projectId) params.set("projectId", activeProject);
@@ -177,15 +162,27 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 		if (activeRoute) params.set("endpointId", activeRoute);
 		if (filters.version && activeRoute) params.set("publicationId", filters.version);
 		for (const state of filters.statuses) params.append("state", state);
+		if (search) params.set("q", search);
+		if (filters.method) params.set("method", filters.method);
+		if (activeWindow) {
+			params.set("from", new Date(activeWindow[0]).toISOString());
+			if (filters.range === "custom") params.set("to", new Date(activeWindow[1]).toISOString());
+		}
+
+		if (filters.tab !== "all") params.set("tab", filters.tab);
 
 		return params;
-	}, [activeProject, projectId, filters.workspace, activeRoute, filters.version, filters.statuses]);
+		// The window is derived from the range and the minute; listing it would refetch on every render.
+		// eslint-disable-next-line react-hooks/exhaustive-deps
+	}, [activeProject, projectId, filters.workspace, activeRoute, filters.version, filters.statuses, search, filters.method, filters.range, filters.from, filters.to, filters.tab, minute]);
 
 	const listUrl = useCallback(
 		(cursor?: string) => {
 			const params = new URLSearchParams(serverQuery);
 			params.set("limit", String(pageSize));
 			if (cursor) params.set("cursor", cursor);
+			// The first page also brings the totals behind the quick tabs.
+			else params.set("counts", "true");
 
 			return (projectId ? "/projects/" + projectId + "/events?" : "/events?") + params;
 		},
@@ -228,7 +225,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 
 		try {
 			const result = await api<EventPage>(listUrl(page.nextCursor));
-			setPage((previous) => ({ items: [...previous.items, ...result.items.filter((item) => !previous.items.some((known) => known.id === item.id))], nextCursor: result.nextCursor }));
+			setPage((previous) => ({ ...previous, items: [...previous.items, ...result.items.filter((item) => !previous.items.some((known) => known.id === item.id))], nextCursor: result.nextCursor }));
 		} catch (cause) {
 			notify.failed("Couldn't load older events", { description: cause instanceof Error ? cause.message : undefined, retry: () => void loadMore() });
 		}
@@ -273,12 +270,13 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 			}
 
 			const updated = current.items.map((item) => fresh.get(item.id) ?? item);
+			const counts = result.counts ?? current.counts;
 
 			if (busyRef.current) {
-				setPage({ ...current, items: updated });
+				setPage({ ...current, counts, items: updated });
 				setPending((previous) => [...incoming.filter((item) => !previous.some((known) => known.id === item.id)), ...previous]);
 			} else {
-				setPage({ ...current, items: [...incoming, ...updated] });
+				setPage({ ...current, counts, items: [...incoming, ...updated] });
 				highlight(incoming.map((item) => item.id));
 			}
 		} catch {
@@ -319,17 +317,11 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 
 	// ----- Derived lists
 
-	const activeWindow = timeWindow(filters, now);
-	const base = page.items.filter((event) => matchesClient(event, filters, activeWindow));
-	const visible = base.filter((event) => matchesTab(event, filters.tab));
+	// The server applies every filter, so the loaded page is what the list shows.
+	const visible = page.items;
+	const counts: EventCounts | undefined = page.counts;
 
-	const counts = {
-		all: base.length,
-		attention: base.filter((event) => matchesTab(event, "attention")).length,
-		progress: base.filter((event) => matchesTab(event, "progress")).length,
-	};
-
-	const histogramEvents = page.items.filter((event) => matchesClient(event, { ...filters }, null));
+	const histogramEvents = page.items;
 	const oldest = page.items.length ? new Date(page.items[page.items.length - 1].receivedAt).getTime() : now - 24 * 60 * 60_000;
 	const histogram = buildHistogram(histogramEvents, activeWindow ?? [Math.min(oldest, now - 60 * 60_000), now]);
 
@@ -340,9 +332,6 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 	const canReplayAny = replayableProjects.size > 0;
 	const visibleReplayable = visible.filter(canReplay);
 	const notReplayableIds = visible.filter((event) => !canReplay(event)).map((event) => event.id);
-	const clientFiltered = Boolean(filters.search || filters.method || activeWindow);
-
-	const methods = [...new Set(page.items.map((event) => event.method).filter((method): method is string => Boolean(method)))].sort();
 
 	// ----- Filters
 
@@ -433,7 +422,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 					))}
 				</CheckboxGroup>
 			))}
-			{methods.length > 1 && <FilterSelect label='Method' value={filters.method} options={[{ id: "", label: "All methods" }, ...methods.map((method) => ({ id: method, label: method }))]} onChange={(value) => update({ method: value })} className='md:w-full' />}
+			<FilterSelect label='Method' value={filters.method} options={[{ id: "", label: "All methods" }, ...methodOptions.map((method) => ({ id: method, label: method }))]} onChange={(value) => update({ method: value })} className='md:w-full' />
 			{activeRoute && <PublicationPicker endpointId={activeRoute} value={filters.version} onChange={(id) => update({ version: id })} allowAll label='Script version' />}
 		</>
 	);
@@ -444,7 +433,6 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 		setSelecting(true);
 		try {
 			const params = new URLSearchParams(serverQuery);
-			if (!filters.statuses.length) for (const state of tabStates[filters.tab]) params.append("state", state);
 			const result = await api<{ ids: string[] }>("/events/replay-selection?" + params);
 			setSelectedIds(result.ids);
 		} catch (cause) {
@@ -570,7 +558,12 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 			</span>
 		),
 		meta: <RelativeTime value={event.receivedAt} />,
-		detail: <DeliveryCell event={event} />,
+		detail: (
+			<span className='flex min-w-0 flex-col gap-0.5'>
+				<DeliveryCell event={event} />
+				{!projectId && <span className='text-muted truncate text-xs'>{projects.find((project) => project.id === event.projectId)?.name ?? ""}</span>}
+			</span>
+		),
 	});
 
 	const header = {
@@ -612,18 +605,11 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 
 	// ----- Filtered empty
 
-	const countWith = (patch: Partial<EventFilters>) => {
-		const next = { ...filters, ...patch };
-		const nextWindow = timeWindow(next, now);
-
-		return page.items.filter((event) => matchesClient(event, next, nextWindow) && matchesTab(event, next.tab)).length;
-	};
-
 	const ways: WayOut[] = [];
-	if (filters.tab !== "all") ways.push({ id: "tab", label: `Show all statuses · ${pluralize(countWith({ tab: "all" }), "event")}`, onPress: () => update({ tab: "all" }) });
-	if (filters.search) ways.push({ id: "search", label: `Clear search · ${pluralize(countWith({ search: "" }), "event")}`, onPress: () => update({ search: "" }) });
-	if (filters.range && filters.range !== "30d") ways.push({ id: "range", label: `Last 30 days · ${pluralize(countWith({ range: "30d", from: null, to: null }), "event")}`, onPress: () => update({ range: "30d", from: null, to: null }) });
-	if (filters.method) ways.push({ id: "method", label: `All methods · ${pluralize(countWith({ method: "" }), "event")}`, onPress: () => update({ method: "" }) });
+	if (filters.tab !== "all") ways.push({ id: "tab", label: "Show all statuses", onPress: () => update({ tab: "all" }) });
+	if (filters.search) ways.push({ id: "search", label: "Clear search", onPress: () => update({ search: "" }) });
+	if (filters.range && filters.range !== "30d") ways.push({ id: "range", label: "Last 30 days", onPress: () => update({ range: "30d", from: null, to: null }) });
+	if (filters.method) ways.push({ id: "method", label: "All methods", onPress: () => update({ method: "" }) });
 	if (filters.statuses.length) ways.push({ id: "status", label: "All statuses", onPress: () => update({ statuses: [] }) });
 
 	const restated = [tabNames[filters.tab], filters.search ? `“${filters.search}”` : "", ...active.map((filter) => filter.label)].filter(Boolean).join(" · ");
@@ -635,7 +621,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 			<div className='flex min-w-0 flex-col gap-3'>
 				{selectedIds.length > 0 ? (
 					<SelectionBar count={selectedIds.length} total={visibleReplayable.length} selectAllLabel={`Select all ${formatNumber(visibleReplayable.length)} replayable${tabNames[filters.tab] ? ` in ${tabNames[filters.tab]}` : ""}`} onSelectAll={() => setSelectedIds((previous) => [...new Set([...previous, ...visibleReplayable.map((event) => event.id)])])} onClear={() => setSelectedIds([])}>
-						{page.nextCursor && !clientFiltered && (
+						{page.nextCursor && (
 							<Button size='sm' variant='tertiary' isDisabled={selecting} onPress={() => void selectMatching()}>
 								Select all matching
 							</Button>
@@ -652,7 +638,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 						</Button>
 					</SelectionBar>
 				) : (
-					<FilterBar search={{ value: filters.search, onChange: (value) => update({ search: value }), placeholder: "Search event ID or route" }} more={moreFilters} active={active} onClearAll={active.length ? clearAll : undefined}>
+					<FilterBar search={{ value: filters.search, onChange: (value) => update({ search: value }), placeholder: "Search event ID, route or method" }} more={moreFilters} active={active} onClearAll={active.length ? clearAll : undefined}>
 						{inlineFilters}
 					</FilterBar>
 				)}
@@ -663,18 +649,18 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 						value={filters.tab}
 						onChange={(tab) => update({ tab: tab as QuickTabId })}
 						tabs={[
-							{ id: "all", label: "All", count: counts.all },
+							{ id: "all", label: counts?.capped ? "All 10,000+" : "All", count: counts?.capped ? undefined : counts?.all },
 							{
 								id: "attention",
 								label: "Needs attention",
 								shortLabel: "Attention",
-								count: counts.attention,
+								count: counts?.attention,
 							},
-							{ id: "progress", label: "In progress", count: counts.progress },
+							{ id: "progress", label: "In progress", count: counts?.progress },
 						]}
 						className='w-full md:w-auto'
 					/>
-					{canReplayAny && page.nextCursor && !clientFiltered && selectedIds.length === 0 && visibleReplayable.length > 0 && (
+					{canReplayAny && page.nextCursor && selectedIds.length === 0 && visibleReplayable.length > 0 && (
 						<Button size='sm' variant='tertiary' isDisabled={selecting} onPress={() => void selectMatching()}>
 							Select all replayable
 						</Button>
@@ -719,13 +705,14 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 						disabledReason="This event can't be replayed"
 						isHighlighted={(event) => highlighted.has(event.id)}
 						mobile={mobileRow}
-						empty={<NoMatchingEvents summary={restated ? `Nothing loaded matches ${restated}.` : "Nothing loaded matches these filters."} ways={ways} onClearAll={clearAll} onLoadMore={page.nextCursor ? () => void loadMore() : undefined} />}
+						paginate={false}
+						empty={<NoMatchingEvents summary={restated ? `No events match ${restated}.` : "No events match these filters."} ways={ways} onClearAll={clearAll} />}
 					/>
 				</div>
 
 				{visible.length > 0 && (
 					<div className='text-muted flex min-w-0 flex-wrap items-center justify-between gap-2 text-sm'>
-						<span>{pluralize(visible.length, "event")} · newest first</span>
+						<span>{counts && !counts.capped && filters.tab === "all" && counts.all > visible.length ? `${formatNumber(visible.length)} of ${pluralize(counts.all, "event")}` : pluralize(visible.length, "event")} · newest first</span>
 						{page.nextCursor && (
 							<Button variant='secondary' size='sm' onPress={() => void loadMore()}>
 								Load older events
@@ -742,7 +729,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 				isOpen={bulkOpen}
 				onOpenChange={setBulkOpen}
 				onReplayed={(count) => {
-					notify.done("Replay queued", { description: `${pluralize(count, "event")} will run again` });
+					notify.done("Replay queued", { description: `${pluralize(count, "event")} will run again`, action: { label: "View", onPress: () => update({ tab: "progress" }) } });
 					setSelectedIds([]);
 					void reload();
 				}}

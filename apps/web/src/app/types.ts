@@ -52,10 +52,12 @@ export type TrafficSnapshot = {
 		delivered?: number;
 		failed?: number;
 	}[];
+	/** The latest events with the status the Events page shows. */
 	recent: {
 		id: string;
-		state: string;
-		attempt_number: number;
+		event_id: string;
+		status: string;
+		delivery_attempts: number;
 		created_at: string;
 		endpoint_name: string;
 		project_id: string;

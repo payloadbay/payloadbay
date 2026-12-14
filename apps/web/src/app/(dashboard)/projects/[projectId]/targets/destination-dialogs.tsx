@@ -845,8 +845,18 @@ const operatorOptions: Option[] = [
 	{ id: "exists", label: "is present" },
 ];
 
-function ConditionFields({ condition, onChange }: { condition: RoutingCondition; onChange: (next: RoutingCondition) => void }) {
+type RouteChoice = { id: string; name: string; slug: string };
+
+const otherRoute = "__other__";
+
+function ConditionFields({ condition, onChange, routes = [] }: { condition: RoutingCondition; onChange: (next: RoutingCondition) => void; routes?: RouteChoice[] }) {
 	const source = condition.source;
+	// Routes are picked from the list by URL name; a typed URL name stays possible for a route that doesn't exist yet.
+	const listed = routes.some((route) => route.slug === condition.value);
+
+	const [typing, setTyping] = useState(() => Boolean(condition.value) && !listed);
+
+	const pickRoute = source === "route" && routes.length > 0 && condition.operator !== "exists";
 	const operators = source === "route" ? operatorOptions.filter((option) => option.id !== "exists") : operatorOptions;
 
 	return (
@@ -872,10 +882,21 @@ function ConditionFields({ condition, onChange }: { condition: RoutingCondition;
 				</TextField>
 			)}
 			<Choice label='Condition' value={condition.operator} options={operators} onChange={(operator) => onChange({ ...condition, operator: operator as RoutingCondition["operator"] })} />
-			{condition.operator !== "exists" && (
+			{pickRoute && (
+				<Choice
+					label='Route'
+					value={typing || (!listed && condition.value) ? otherRoute : (condition.value ?? "")}
+					options={[...routes.map((route) => ({ id: route.slug, label: `${route.name} (${route.slug})` })), { id: otherRoute, label: "Another URL name…" }]}
+					onChange={(value) => {
+						setTyping(value === otherRoute);
+						onChange({ ...condition, value: value === otherRoute ? "" : value });
+					}}
+				/>
+			)}
+			{condition.operator !== "exists" && (!pickRoute || typing) && (
 				<TextField value={condition.value ?? ""} onChange={(value) => onChange({ ...condition, value })} maxLength={1000}>
-					<Label>Value</Label>
-					<PlainInput variant='secondary' />
+					<Label>{source === "route" ? "URL name" : "Value"}</Label>
+					<PlainInput variant='secondary' mono={source === "route"} placeholder={source === "route" ? "orders-webhook" : undefined} />
 				</TextField>
 			)}
 		</div>
@@ -960,13 +981,15 @@ const emptyRule: RoutingRule = {
 
 type RoutingDialogProps = {
 	destination: Destination;
+	/** Routes that deliver to this destination, offered when a rule matches on the route. */
+	routes?: RouteChoice[];
 	/** Open with a new, empty rule at the end. */
 	addRule?: boolean;
 	onClose: () => void;
 	onSaved: () => void;
 };
 
-export function RoutingDialog({ destination, addRule = false, onClose, onSaved }: RoutingDialogProps) {
+export function RoutingDialog({ destination, routes = [], addRule = false, onClose, onSaved }: RoutingDialogProps) {
 	const draft = (rule: RoutingRule): DraftRule => ({ ...rule, key: crypto.randomUUID() });
 
 	const [rules, setRules] = useState<DraftRule[]>(() => [...destination.routingRules, ...(addRule ? [emptyRule] : [])].map(draft));
@@ -1026,7 +1049,7 @@ export function RoutingDialog({ destination, addRule = false, onClose, onSaved }
 										<Label>Name (optional)</Label>
 										<PlainInput variant='secondary' placeholder='Preview 42' />
 									</TextField>
-									<ConditionFields condition={rule.when} onChange={(when) => update(index, { when })} />
+									<ConditionFields condition={rule.when} routes={routes} onChange={(when) => update(index, { when })} />
 									<ActionFields destination={destination} label='Then' action={rule.then} onChange={(then) => update(index, { then: then ?? { type: "first_healthy" } })} />
 									<div className='flex justify-end gap-1'>
 										<Button isIconOnly size='sm' variant='ghost' aria-label={"Move rule " + (index + 1) + " up"} isDisabled={index === 0} onPress={() => move(index, -1)}>

@@ -86,7 +86,11 @@ It does not overwrite the original request or promise exactly-once HTTP effects.
 
 Event status filters repeat the query key, for example
 `state=failed_terminal&state=succeeded`. `delivering` selects events whose
-processing script finished while its accepted sends are still being delivered. Usage reads require explicit increasing
+processing script finished while its accepted sends are still being delivered.
+
+`GET /api/v1/events` and `GET /api/v1/projects/{projectId}/events` filter on the server: `q` matches the start of an event ID or execution ID, part of a route name or URL name, or an exact HTTP method (up to 200 characters); `method` keeps one HTTP method; `from` and `to` are ISO timestamps with an offset and bound `receivedAt`; `tab=attention` or `tab=progress` keeps the events the dashboard lists under "Needs attention" or "In progress". `counts=true` adds `counts: { all, attention, progress, capped }` for the same filters without the tab; `capped` is true once more than 10,000 events match, and `all` then stops at 10,000. `POST /api/v1/events/replay-selection` accepts the same filters.
+
+Each listed event carries `status`, the one status the dashboard shows for its latest run: `queued`, `held` (the route is paused), `waiting` (an open run that has not sent anything because no target can take it yet), `retry_wait` (sent, failed and retried automatically), `pending`, `delivered`, `partial`, `failed` (broadcast), `delivery_failed`, `succeeded` (nothing to deliver), `failed_terminal`, or the ingress outcome for requests that were not accepted. `nextAttemptAt` is the time of the next try for open runs. `deliveryAttempts`, `failedAttempts` and `deliveredAttempts` count primary attempts over every run, `latestRunAttempts` those of the latest run, and `runs` the number of runs, so a replayed event reports its history and its current result separately. Usage reads require explicit increasing
 UTC `from`/`to` bounds. The window includes its start and excludes its end.
 Returned counts are decimal strings to retain integer precision.
 
@@ -196,7 +200,7 @@ needs `groupId` next to `name` and `slug`, and publishes the route at once with 
 
 Changes: the earlier script-based destinations (the `/destinations` API and `ctx.destinations`) were removed. They are unrelated to the dashboard's **Destinations**, which are target groups.
 
-`PATCH /api/v1/endpoints/{endpointId}` with `If-Match` sets the route's delivery options: `deliveryTtlSeconds` (1 to 2,592,000, or `null` for no time to live) and `groupId`, the target group the route delivers to. Send either or both. It needs `endpoints.configure`, returns `{ id, deliveryTtlSeconds, groupId, version }` and is audited as `endpoint.delivery_options`. `GET /api/v1/endpoints/{endpointId}` returns `deliveryTtlSeconds`. An event older than the time to live is never delivered: it fails with reason `expired`.
+`PATCH /api/v1/endpoints/{endpointId}` with `If-Match` renames the route and sets its delivery options: `name` (1 to 100 characters; the slug and receiving URL stay the same), `deliveryTtlSeconds` (1 to 2,592,000, or `null` for no time to live) and `groupId`, the target group the route delivers to. Send any of them. It needs `endpoints.configure`, returns `{ id, name, deliveryTtlSeconds, groupId, version }` and is audited as `endpoint.renamed` and `endpoint.delivery_options`. `GET /api/v1/endpoints/{endpointId}` returns `deliveryTtlSeconds`. An event older than the time to live is never delivered: it fails with reason `expired`.
 
 `GET /api/v1/overview?endpointId=<uuid>` applies the same current metadata and token
 checks as endpoint access before returning exact route-filtered traffic buckets
@@ -309,6 +313,13 @@ itself is always kept. A route's time to live (`deliveryTtlSeconds`) also applie
 **Inspection and replay.** `GET /api/v1/events/{eventId}` lists every delivery
 attempt with its target (name, id and `target_kind`), status and time, and
 `POST /api/v1/events/{eventId}/replay` replays the event through the same group, to the targets chosen when it arrived unless `reevaluate` is set (see [Routing rules](#routing-rules)).
+The event also returns `routePaused`, `destination` (`{ id, name }` of the group the route delivers to), `nextAttemptAt` and `givesUpAt`, the time after which an open run stops retrying (the shorter of the group's `maxWaitSeconds` and the route's time to live, counted from `receivedAt`), and `processingScripted`, false when the run's processing stage has no script.
+
+`GET /api/v1/delivery-attempts/{attemptId}` returns the attempt with `targetId` and `url`, the target's current delivery URL (HTTP targets). With `payload.read` it also returns `responseBody` and `request`: `{ method, contentType, headers, body }`, the request as sent with the forwarding headers Payload Bay adds; `body` is base64. Headers configured on the target itself, such as credentials, are never returned.
+
+An attempt that got no HTTP response stores one of these `network_error` codes: `delivery_connection_refused`, `delivery_connection_reset`, `delivery_dns_failed`, `delivery_timeout`, `delivery_host_unreachable`, `delivery_tls_failed`, `delivery_aborted`, or `delivery_network_error` for any other failure and for addresses that are blocked by policy. Crane targets add `crane_unclaimed`, `crane_lease_expired` and `crane_local_delivery_failed`.
+
+**Pause and resume.** `POST /api/v1/endpoints/{endpointId}/pause` and `/resume` with `If-Match` and an empty JSON body need `endpoints.pause` and return `{ paused, version }`. A paused route still receives and accepts requests; its open executions are held and sent when delivery resumes, so they keep their place and are not counted as failed.
 
 ### Broadcast mode
 
@@ -354,6 +365,8 @@ fresh per-target state, so the event is sent to every target again, including
 targets that had already received it; the original execution's result is kept.
 Replay of only the failed targets is not available. Delivery remains at least
 once, so each receiver must deduplicate, for example by the provider's event id.
+
+The replay body takes `publicationPolicy`: `original` runs the version that first ran the event, `current` the route's active version, and `selected` the version named in `publicationId`. The single event replay may omit it and pass `publicationId` alone. `sourceExecutionId` replays a specific earlier run. `POST /api/v1/events/replay` takes `eventIds` (1 to 1,000) and needs `publicationPolicy`; both need an `idempotency-key` and the `events.replay` permission, and both answer once the runs are queued.
 
 Changing a group's `mode` applies to executions that start afterwards; an execution
 that already kept per-target state finishes in broadcast mode.

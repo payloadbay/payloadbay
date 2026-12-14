@@ -13,8 +13,17 @@ const selection = z.object({
 	endpointId: z.uuid().optional(),
 	publicationId: z.uuid().optional(),
 	state: states,
+	q: z.string().max(200).optional().describe("Event ID or execution ID prefix, route name or URL name, or HTTP method"),
+	method: z.string().max(16).optional(),
+	from: z.iso.datetime({ offset: true }).optional().describe("Only events received at or after this time"),
+	to: z.iso.datetime({ offset: true }).optional().describe("Only events received at or before this time"),
+	tab: z.enum(["attention", "progress"]).optional().describe("attention: retrying, waiting for a target or failed; progress: queued, running or held by a paused route"),
 });
-const events = selection.extend({ ...pageQuery.shape, view: z.enum(["requests", "attempts"]).default("requests") });
+const events = selection.extend({
+	...pageQuery.shape,
+	view: z.enum(["requests", "attempts"]).default("requests"),
+	counts: z.enum(["true"]).optional().describe("Also return counts per quick tab for the same filters"),
+});
 
 /** Recognized HTTP filters, reusing canonical scope, page and usage primitives. */
 export const apiQuerySchemas: Record<string, z.ZodType> = {

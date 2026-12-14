@@ -1,6 +1,6 @@
 import { protectedRoute } from "@api/protected";
 import { uuid } from "@api/parameters";
-import { listEvents } from "@domain/events";
+import { eventFilterQuery, listEvents } from "@domain/events";
 import { pageQuery } from "@contracts/api";
 import { AppError } from "@contracts/errors";
 
@@ -19,6 +19,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ proj
 			...parsed.data,
 			view: query.get("view") === "attempts" ? "attempts" : "requests",
 			...(query.has("state") ? { states: query.getAll("state").filter(Boolean) } : {}),
+			...eventFilterQuery(query),
+			...(query.get("counts") === "true" ? { withCounts: true } : {}),
 			...(query.get("publicationId") ? { publicationId: uuid(query.get("publicationId")!) } : {}),
 			...(query.get("endpointId") ? { endpointId: uuid(query.get("endpointId")!) } : {}),
 		});
