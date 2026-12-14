@@ -20,8 +20,7 @@ test("U6 empty installation creates complete domain schema", async () => {
 		await db.connect();
 		try {
 			const rows = (await db.query("SELECT table_name FROM information_schema.tables WHERE table_schema='payloadbay'")).rows.map((r) => r.table_name);
-			for (const name of ["installation", "admission", "workspace", "project", "grant_record", "api_token", "secret_version", "endpoint", "draft", "stage_revision", "shared_module_revision", "middleware_binding", "publication", "destination", "event", "receipt", "execution", "dispatch", "managed_operation", "delivery_attempt", "platform_job", "audit", "change_record", "notification_rule", "notification_incident", "notification_recipient_state", "notification_dispatch"])
-				assert.ok(rows.includes(name), name);
+			for (const name of ["installation", "admission", "workspace", "project", "grant_record", "api_token", "secret_version", "endpoint", "draft", "stage_revision", "shared_module_revision", "middleware_binding", "publication", "event", "receipt", "execution", "dispatch", "managed_operation", "delivery_attempt", "platform_job", "audit", "change_record", "notification_rule", "notification_incident", "notification_recipient_state", "notification_dispatch"]) assert.ok(rows.includes(name), name);
 		} finally {
 			await db.end();
 		}

@@ -206,7 +206,7 @@ jobs:
           SMTP_HOST: mail.example.test
         run: |
           set -euo pipefail
-          for name in POSTGRES_PASSWORD BETTER_AUTH_SECRET PAYLOADBAY_ENCRYPTION_KEY PAYLOADBAY_BOOTSTRAP_SECRET PAYLOADBAY_EXECUTOR_TOKEN PAYLOADBAY_BROKER_SECRET; do
+          for name in POSTGRES_PASSWORD BETTER_AUTH_SECRET PAYLOADBAY_ENCRYPTION_KEY PAYLOADBAY_BOOTSTRAP_SECRET PAYLOADBAY_EXECUTOR_TOKEN; do
             export "$name=$(openssl rand -hex 24)"
           done
           cat > "$RUNNER_TEMP/compose.scripts.ci.yml" <<'YAML'

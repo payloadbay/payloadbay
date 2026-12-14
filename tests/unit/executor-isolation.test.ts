@@ -30,7 +30,6 @@ test("server configuration carries the validated runtime", () => {
 		PAYLOADBAY_ENCRYPTION_KEY: "fixture-encryption-key-32-characters",
 		PAYLOADBAY_BOOTSTRAP_SECRET: "fixture-bootstrap-key-32-characters",
 		PAYLOADBAY_EXECUTOR_TOKEN: "fixture-executor-token-32-characters",
-		PAYLOADBAY_BROKER_SECRET: "fixture-broker-secret-32-characters",
 	};
 	expect(readServerConfig({ ...env, PAYLOADBAY_EXECUTOR_RUNTIME: "kata" }).executorMode).toBe("kata");
 	expect(() => readServerConfig({ ...env, PAYLOADBAY_EXECUTOR_RUNTIME: "gvisor" })).toThrow("Server configuration requires attention");

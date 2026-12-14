@@ -160,8 +160,8 @@ repository's automated tests run under ordinary Docker.
 `deploy/compose.scripts.image.yml` runs the application, the script executor and
 PostgreSQL from released images on ordinary Docker. The host needs nothing besides
 Docker. Set the two image variables to the same release, together with the secrets used
-by the single-container stack plus `PAYLOADBAY_EXECUTOR_TOKEN` and
-`PAYLOADBAY_BROKER_SECRET` (`openssl rand -hex 24`):
+by the single-container stack plus `PAYLOADBAY_EXECUTOR_TOKEN` (`openssl rand -hex 24`).
+Earlier releases also needed `PAYLOADBAY_BROKER_SECRET`; it is no longer read, so you can remove it:
 
 ```sh
 PAYLOADBAY_IMAGE=ghcr.io/payloadbay/payloadbay:<version>@sha256:<digest> \
@@ -191,8 +191,7 @@ know, use the hosted stack.
 | `executor`    | `ghcr.io/payloadbay/payloadbay-executor`                                             | `runsc` | `scripts`         |
 
 How the parts reach each other: the app and worker call `http://executor:8080`
-with the bearer token `PAYLOADBAY_EXECUTOR_TOKEN`; the executor makes no calls back into the app
-(`PAYLOADBAY_BROKER_SECRET` is still required but no longer used). The `scripts` network joins only those two containers,
+with the bearer token `PAYLOADBAY_EXECUTOR_TOKEN`; the executor makes no calls back into the app. The `scripts` network joins only those two containers,
 so the executor has no route to PostgreSQL and holds no database or auth secret.
 Neither port is published on the host. The executor keeps outbound internet access
 for script and notification fetches (the executor itself refuses private,
@@ -207,7 +206,7 @@ The isolation properties are fixed in the file, not variables: hosted mode, the
 `runsc` runtime on the executor, a read-only root filesystem, dropped capabilities
 and `no-new-privileges`. Set the two image variables to the same release, by digest
 where possible, together with the secrets used by the single-container stack plus
-`PAYLOADBAY_EXECUTOR_TOKEN` and `PAYLOADBAY_BROKER_SECRET` (`openssl rand -hex 24`):
+`PAYLOADBAY_EXECUTOR_TOKEN` (`openssl rand -hex 24`):
 
 ```sh
 PAYLOADBAY_IMAGE=ghcr.io/payloadbay/payloadbay:<version>@sha256:<digest> \

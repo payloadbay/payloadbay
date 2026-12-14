@@ -49,7 +49,6 @@ export function fixtureConfig(f: { databaseUrl: string; smtpPort: number }) {
 		PAYLOADBAY_ENCRYPTION_KEY: "fixture-encryption-key-32-characters",
 		PAYLOADBAY_BOOTSTRAP_SECRET: setupSecret,
 		PAYLOADBAY_EXECUTOR_TOKEN: "fixture-executor-token-32-characters",
-		PAYLOADBAY_BROKER_SECRET: "fixture-broker-secret-32-characters",
 		PAYLOADBAY_DEPLOYMENT_MODE: "self-hosted",
 	});
 

@@ -131,8 +131,6 @@ export async function publish(
 
 		for (const stage of native) revisions[stage] = await insertNativeRevision(db, stage, locked.forward_group_id);
 
-		// Routes deliver through target groups now; a publication no longer pins any delivery configuration.
-		const destinationSnapshot = {};
 		const sharedVersions = Object.fromEntries([
 			...compiled.map((result) => [
 				result.stage,
@@ -151,12 +149,11 @@ export async function publish(
 				JSON.stringify({
 					revisions,
 					sharedVersions,
-					destinationSnapshot,
 					middleware,
 				}),
 			)
 			.digest("hex");
-		const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,shared_versions,destination_snapshot,dependency_digest,created_by,effective_bindings) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id", [endpoint.id, revisions.ingress, revisions.processing, JSON.stringify(sharedVersions), JSON.stringify(destinationSnapshot), digest, actor.userId, JSON.stringify(middleware)])).rows[0];
+		const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,shared_versions,dependency_digest,created_by,effective_bindings) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id", [endpoint.id, revisions.ingress, revisions.processing, JSON.stringify(sharedVersions), digest, actor.userId, JSON.stringify(middleware)])).rows[0];
 		await db.query("UPDATE payloadbay.endpoint SET active_publication_id=$1,config_version=config_version+1 WHERE id=$2", [publication.id, endpoint.id]);
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'code.published',$3)", [actor.userId, endpoint.project_id, publication.id]);
 

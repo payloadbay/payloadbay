@@ -496,7 +496,6 @@ export const publication = domain.table(
 			.references((): AnyPgColumn => stageRevision.id),
 		effectiveBindings: jsonb("effective_bindings").notNull().default([]),
 		sharedVersions: jsonb("shared_versions").notNull().default({}),
-		destinationSnapshot: jsonb("destination_snapshot").notNull().default({}),
 		dependencyDigest: text("dependency_digest").notNull(),
 		createdBy: text("created_by").notNull(),
 		createdAt: time("created_at").notNull().defaultNow(),
@@ -512,31 +511,6 @@ export const publicationArchive = domain.table("publication_archive", {
 	archivedBy: text("archived_by").notNull(),
 	archivedAt: time("archived_at").notNull().defaultNow(),
 });
-
-/** Legacy table of the removed script destinations (issue #161). Nothing reads or writes it; a follow-up drops it. */
-export const destination = domain.table(
-	"destination",
-	{
-		id: id(),
-		projectId: uuid("project_id")
-			.notNull()
-			.references((): AnyPgColumn => project.id),
-		name: text("name").notNull(),
-		isDefault: boolean("is_default").notNull().default(false),
-		httpConfig: jsonb("http_config").notNull(),
-		secretRefs: jsonb("secret_refs").notNull().default([]),
-		concurrency: integer("concurrency").notNull().default(4),
-		version: integer("version").notNull().default(1),
-	},
-	(t) => [
-		unique("destination_project_name").on(t.projectId, t.name),
-		unique("destination_id_project").on(t.id, t.projectId),
-		check("destination_concurrency", sql`${t.concurrency} BETWEEN 1 AND 64`),
-		uniqueIndex("destination_one_default")
-			.on(t.projectId)
-			.where(sql`${t.isDefault}`),
-	],
-);
 
 export const event = domain.table(
 	"event",
@@ -669,7 +643,6 @@ export const managedOperation = domain.table(
 		operationId: text("operation_id").notNull(),
 		deliveryId: uuid("delivery_id").notNull().defaultRandom(),
 		inputDigest: text("input_digest").notNull(),
-		destinationSnapshot: jsonb("destination_snapshot").notNull(),
 		state: text("state").notNull().default("ready"),
 		generation: integer("generation").notNull(),
 		successfulAttemptId: uuid("successful_attempt_id").references((): AnyPgColumn => deliveryAttempt.id),
@@ -811,9 +784,6 @@ export const notificationRule = domain.table(
 		projectId: uuid("project_id").references((): AnyPgColumn => project.id),
 		workspaceId: uuid("workspace_id").references((): AnyPgColumn => workspace.id),
 		endpointId: uuid("endpoint_id"),
-		// Legacy filter on a script destination. Script destinations were removed (issue #161): the runtime SQL deletes
-		// rules that still name one, so no current code path writes or reads it.
-		destinationId: uuid("destination_id"),
 		enabled: boolean("enabled").notNull().default(false),
 		signal: text("signal").notNull(),
 		count: integer("count").notNull(),
@@ -825,7 +795,7 @@ export const notificationRule = domain.table(
 	},
 	(t) => [
 		foreignKey({ name: "notification_rule_endpoint", columns: [t.endpointId, t.projectId], foreignColumns: [endpoint.id as AnyPgColumn, endpoint.projectId as AnyPgColumn] }),
-		check("notification_rule_scope", sql`num_nonnulls(${t.projectId},${t.workspaceId})=1 AND (${t.workspaceId} IS NULL OR (${t.endpointId} IS NULL AND ${t.destinationId} IS NULL))`),
+		check("notification_rule_scope", sql`num_nonnulls(${t.projectId},${t.workspaceId})=1 AND (${t.workspaceId} IS NULL OR ${t.endpointId} IS NULL)`),
 		check("notification_rule_signal", sql`${t.signal} IN ('failed_operation','terminal_execution')`),
 		check("notification_rule_count", sql`${t.count}>0`),
 		check("notification_rule_window", sql`${t.windowSeconds}>0`),
@@ -1024,14 +994,12 @@ export const organizationSecurity = domain.table("organization_security", {
 /**
  * A Crane credential is scoped to one project whose Crane targets it reaches through `runner_credential_target`.
  * `target_id` is the legacy single-target scope: the runtime backfill moves it into a binding and clears it, so no
- * current code path reads it. `destination_id` is the legacy scope of a removed script destination (issue #161): the
- * runtime SQL deletes those credentials, so no current code path reads it either.
+ * current code path reads it.
  */
 export const craneCredential = domain.table(
 	"runner_credential",
 	{
 		id: id(),
-		destinationId: uuid("destination_id"),
 		targetId: uuid("target_id").references((): AnyPgColumn => target.id, { onDelete: "cascade" }),
 		projectId: uuid("project_id").references((): AnyPgColumn => project.id, { onDelete: "cascade" }),
 		tokenDigest: text("token_digest").notNull().unique(),
@@ -1040,7 +1008,7 @@ export const craneCredential = domain.table(
 		createdAt: time("created_at").notNull().defaultNow(),
 		revokedAt: time("revoked_at"),
 	},
-	(t) => [check("runner_credential_scope", sql`num_nonnulls(${t.destinationId},COALESCE(${t.targetId},${t.projectId}))=1`), index("runner_credential_project").on(t.projectId)],
+	(t) => [check("runner_credential_scope", sql`COALESCE(${t.targetId},${t.projectId}) IS NOT NULL`), index("runner_credential_project").on(t.projectId)],
 );
 
 /**
@@ -1071,8 +1039,6 @@ export const craneDelivery = domain.table(
 		id: uuid("id")
 			.primaryKey()
 			.references(() => deliveryAttempt.id, { onDelete: "cascade" }),
-		// Legacy queue of a removed script destination (issue #161); the runtime SQL deletes those rows.
-		destinationId: uuid("destination_id"),
 		targetId: uuid("target_id").references((): AnyPgColumn => target.id, { onDelete: "cascade" }),
 		payload: bytes("payload"),
 		expiresAt: time("expires_at").notNull(),
@@ -1081,8 +1047,7 @@ export const craneDelivery = domain.table(
 		result: jsonb("result"),
 	},
 	(t) => [
-		check("runner_delivery_scope", sql`num_nonnulls(${t.destinationId},${t.targetId})=1`),
-		index("runner_delivery_destination").on(t.destinationId, t.expiresAt),
+		check("runner_delivery_scope", sql`${t.targetId} IS NOT NULL`),
 		index("runner_delivery_target").on(t.targetId, t.expiresAt),
 		index("runner_delivery_expiry")
 			.on(t.expiresAt)

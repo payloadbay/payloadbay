@@ -505,7 +505,7 @@ async function deliverOnce(pool: Pool, options: ForwardOptions, context: Forward
 	});
 	await transaction(pool, async (db) => {
 		await assertAuthority(db, authority, true);
-		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,destination_snapshot,generation,state) VALUES($1,$2,$3,$4,$5,'sending')", [authority.executionId, operationId, createHash("sha256").update(body).digest("hex"), JSON.stringify({ targetId: target.id, name: target.name }), authority.generation]);
+		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,generation,state) VALUES($1,$2,$3,$4,'sending')", [authority.executionId, operationId, createHash("sha256").update(body).digest("hex"), authority.generation]);
 		await db.query("INSERT INTO payloadbay.delivery_attempt(id,execution_id,operation_id,execution_attempt,generation,target_id,target_name,target_kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", [attemptId, authority.executionId, operationId, attemptNumber, authority.generation, target.id, target.name, target.kind]);
 	});
 

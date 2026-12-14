@@ -33,7 +33,6 @@ x-runtime: &runtime
   PAYLOADBAY_EXECUTOR: enabled
   EXECUTOR_URL: http://${SERVICE_NAME_EXECUTOR:-executor}:8080
   PAYLOADBAY_EXECUTOR_TOKEN: ${PAYLOADBAY_EXECUTOR_TOKEN:?}
-  PAYLOADBAY_BROKER_SECRET: ${PAYLOADBAY_BROKER_SECRET:?}
   PAYLOADBAY_EXECUTOR_RUNTIME: ${PAYLOADBAY_EXECUTOR_RUNTIME:-runc}
   PAYLOADBAY_DEPLOYMENT_MODE: self-hosted
   # Only for a database that an earlier build initialized without migration history; see docs/deployment/upgrades.md.
@@ -76,7 +75,6 @@ services:
       PAYLOADBAY_EXECUTOR_TOKEN: ${PAYLOADBAY_EXECUTOR_TOKEN:?}
       PAYLOADBAY_EXECUTOR_RUNTIME: ${PAYLOADBAY_EXECUTOR_RUNTIME:-runc}
       PAYLOADBAY_DEPLOYMENT_MODE: self-hosted
-      PAYLOADBAY_BROKER_URL: http://${SERVICE_NAME_PAYLOAD_BAY:-payload-bay}:8081/broker
     expose: ["8080"]
     networks: [scripts]
     healthcheck:
@@ -91,8 +89,8 @@ services:
     expose: ["3000"]
     networks: [data, scripts]
     depends_on:
-      postgres: {condition: service_healthy}
-      executor: {condition: service_healthy}
+      postgres: { condition: service_healthy }
+      executor: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s

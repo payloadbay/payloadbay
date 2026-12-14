@@ -13,7 +13,6 @@ test("U318 PR preview builds branch services and initializes its own database", 
 		PAYLOADBAY_ENCRYPTION_KEY: "synthetic-encryption-key-32-characters",
 		PAYLOADBAY_BOOTSTRAP_SECRET: "synthetic-bootstrap-key-32-characters",
 		PAYLOADBAY_EXECUTOR_TOKEN: "synthetic-executor-key-32-characters",
-		PAYLOADBAY_BROKER_SECRET: "synthetic-broker-key-32-characters",
 	};
 	const config = JSON.parse(
 		execFileSync("docker", ["compose", "-f", "deploy/compose.preview.yml", "config", "--format", "json"], {
@@ -50,7 +49,7 @@ test("U318 PR preview builds branch services and initializes its own database", 
 	assert.match(preview.services.schema.environment.DATABASE_URL, /@postgres-pr-13:5432\/payloadbay$/);
 	assert.equal(preview.services["payload-bay"].environment.EXECUTOR_URL, "http://executor-pr-13:8080");
 	assert.equal(preview.services.worker.environment.SMTP_HOST, "email-catcher-pr-13");
-	assert.equal(preview.services.executor.environment.PAYLOADBAY_BROKER_URL, "http://worker-pr-13:8081/broker");
+	assert.equal(preview.services.executor.environment.PAYLOADBAY_BROKER_URL, undefined, "the executor makes no calls back to the worker");
 
 	assert.equal(config.services.executor.runtime, "runc");
 	assert.equal(config.services.executor.read_only, true);

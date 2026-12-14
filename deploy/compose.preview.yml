@@ -13,7 +13,6 @@ x-runtime: &runtime
   PAYLOADBAY_ENCRYPTION_KEY: ${PAYLOADBAY_ENCRYPTION_KEY:?}
   PAYLOADBAY_BOOTSTRAP_SECRET: ${PAYLOADBAY_BOOTSTRAP_SECRET:?}
   PAYLOADBAY_EXECUTOR_TOKEN: ${PAYLOADBAY_EXECUTOR_TOKEN:?}
-  PAYLOADBAY_BROKER_SECRET: ${PAYLOADBAY_BROKER_SECRET:?}
   EXECUTOR_URL: http://${SERVICE_NAME_EXECUTOR:-executor}:8080
   PAYLOADBAY_EXECUTOR_RUNTIME: ${PAYLOADBAY_EXECUTOR_RUNTIME:-runc}
   SMTP_HOST: ${SERVICE_NAME_EMAIL_CATCHER:-email-catcher}
@@ -58,7 +57,7 @@ services:
       NODE_ENV: development
     command: ["sh", "-c", "node --import tsx scripts/database/push.ts && node --import tsx scripts/preview/seed.ts"]
     depends_on:
-      postgres: {condition: service_healthy}
+      postgres: { condition: service_healthy }
     restart: "no"
   executor:
     <<: *restricted
@@ -71,7 +70,6 @@ services:
       PAYLOADBAY_EXECUTOR_TOKEN: ${PAYLOADBAY_EXECUTOR_TOKEN:?}
       PAYLOADBAY_EXECUTOR_RUNTIME: ${PAYLOADBAY_EXECUTOR_RUNTIME:-runc}
       PAYLOADBAY_DEPLOYMENT_MODE: self-hosted
-      PAYLOADBAY_BROKER_URL: http://${SERVICE_NAME_WORKER:-worker}:8081/broker
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 5s
@@ -84,9 +82,9 @@ services:
       dockerfile: deploy/Dockerfile.worker
     environment: *runtime
     depends_on:
-      schema: {condition: service_completed_successfully}
-      executor: {condition: service_healthy}
-      email-catcher: {condition: service_started}
+      schema: { condition: service_completed_successfully }
+      executor: { condition: service_healthy }
+      email-catcher: { condition: service_started }
   payload-bay:
     <<: *restricted
     build:
@@ -103,9 +101,9 @@ services:
         Project viewer: project-viewer@preview.payloadbay.test
     expose: ["3000"]
     depends_on:
-      schema: {condition: service_completed_successfully}
-      executor: {condition: service_healthy}
-      worker: {condition: service_started}
+      schema: { condition: service_completed_successfully }
+      executor: { condition: service_healthy }
+      worker: { condition: service_started }
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s
