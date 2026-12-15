@@ -1,12 +1,11 @@
-import { NotFoundState } from "@components/ui/page-state";
+import { NotFoundScreen } from "@components/shell/not-found-screen";
 
 export const metadata = { title: "Page not found" };
 
-/** An unmatched URL with one way back: `/` opens the overview when signed in and the sign-in page when not. */
+/**
+ * Every address without a page or route handler ends here, with status 404. There is deliberately no catch-all page: it would
+ * answer for unknown `/api` and `/ingress` addresses too.
+ */
 export default function NotFound() {
-	return (
-		<div className='flex min-h-dvh w-full items-center justify-center'>
-			<NotFoundState title='Page not found' description='The link may be old or mistyped.' backHref='/' backLabel='Go to Payload Bay' focusTitle />
-		</div>
-	);
+	return <NotFoundScreen preview={process.env.IS_PREVIEW === "true"} />;
 }

@@ -2,6 +2,7 @@ import { afterEach, test } from "node:test";
 import { register } from "node:module";
 import assert from "node:assert/strict";
 import { AppRouterContext, type AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
+import { PathnameContext } from "next/dist/shared/lib/hooks-client-context.shared-runtime";
 import { cleanup, render, act } from "../helpers/component.ts";
 import RouteError from "../../apps/web/src/app/error";
 import NotFound from "../../apps/web/src/app/not-found";
@@ -55,6 +56,59 @@ test("not-found page shows a focused title and a link back", async () => {
 	const back = [...container.querySelectorAll("a")].find((link) => link.textContent === "Go to Payload Bay");
 	assert.equal(back?.getAttribute("href"), "/");
 	assert.match(container.textContent ?? "", /The link may be old or mistyped\./);
+});
+
+const dashboardRouter = {
+	push: () => undefined,
+	replace: (href: string) => assert.fail("unexpected redirect to " + href),
+	back: () => undefined,
+	forward: () => undefined,
+	refresh: () => undefined,
+	prefetch: () => undefined,
+} as unknown as AppRouterInstance;
+
+/** Renders the not-found page at an address, with every API read answered by `status`. Returns the requested API paths. */
+async function notFoundAt(pathname: string, status: number) {
+	const original = globalThis.fetch;
+	const requested: string[] = [];
+	globalThis.fetch = (async (input: string) => {
+		requested.push(String(input));
+
+		return new Response(JSON.stringify({ error: { code: "unauthenticated", message: "Sign in" } }), { status, headers: { "content-type": "application/json" } });
+	}) as unknown as typeof fetch;
+	try {
+		const { container } = await render(
+			<AppRouterContext.Provider value={dashboardRouter}>
+				<PathnameContext.Provider value={pathname}>
+					<NotFound />
+				</PathnameContext.Provider>
+			</AppRouterContext.Provider>,
+		);
+		await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+
+		return { container, requested };
+	} finally {
+		globalThis.fetch = original;
+	}
+}
+
+test("the not-found page stays plain when signed out or when the dashboard can't load", async () => {
+	for (const status of [401, 500]) {
+		const { container, requested } = await notFoundAt("/nowhere", status);
+		assert.equal(container.querySelector("h3")?.textContent, "Page not found");
+		assert.equal(container.querySelector("nav"), null);
+		assert.ok(requested.length);
+		await cleanup();
+	}
+});
+
+test("the not-found page loads nothing for API and ingress addresses", async () => {
+	for (const pathname of ["/api", "/api/unknown", "/ingress", "/ingress/a/b"]) {
+		const { container, requested } = await notFoundAt(pathname, 200);
+		assert.equal(container.querySelector("h3")?.textContent, "Page not found");
+		assert.deepEqual(requested, []);
+		await cleanup();
+	}
 });
 
 test("loading page announces its status", async () => {

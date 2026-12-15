@@ -2341,3 +2341,51 @@ test("a project without an app gets its first event through with the built-in te
 		await target.getByRole("button", { name: "Cancel", exact: true }).click();
 	}
 });
+
+test("unknown addresses show the not found page in the dashboard, while API and ingress addresses stay as they are", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Unknown");
+
+	for (const width of [1440, 390]) {
+		await page.setViewportSize({ width, height: 900 });
+		const response = await page.goto("/projects/" + seed.project.id + "/nowhere");
+		expect(response?.status()).toBe(404);
+		// The dashboard frame arrives around the message, with the project's own navigation.
+		await expect(page.getByRole("link", { name: "Back to overview", exact: true })).toBeVisible();
+		await expect(page.getByRole("heading", { name: "Page not found", exact: true })).toBeVisible();
+		await expect(page.getByRole("navigation", { name: "Breadcrumbs", exact: true })).toContainText("Unknown project");
+		if (width === 1440) await expect(page.getByRole("link", { name: "Destinations", exact: true })).toBeVisible();
+		await page.screenshot({ path: test.info().outputPath("not-found-" + width + ".png"), animations: "disabled" });
+	}
+
+	await page.getByRole("link", { name: "Back to overview", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+
+	// Programs keep their answers: no dashboard, no redirect, the same status for every method.
+	for (const address of ["/api/nowhere", "/api/v1/nowhere", "/ingress", "/ingress/a/b"]) {
+		for (const method of ["GET", "POST", "DELETE"]) expect((await page.request.fetch(address, { method, maxRedirects: 0 })).status(), method + " " + address).toBe(404);
+		// Leave the page before, so none of its own requests count.
+		await page.goto("about:blank");
+		const loaded: string[] = [];
+
+		const record = (request: { url(): string }) => void loaded.push(new URL(request.url()).pathname);
+
+		page.on("request", record);
+		await page.goto(address);
+		await expect(page.getByRole("link", { name: "Go to Payload Bay", exact: true })).toBeVisible();
+		await page.waitForLoadState("networkidle");
+		page.off("request", record);
+		expect(loaded.filter((path) => path.startsWith("/api/v1/") && path !== address)).toEqual([]);
+	}
+
+	expect((await page.request.post("/ingress/unknown-key", { data: "{}" })).status()).toBe(404);
+
+	// Signed out, the plain page stays: no frame and no detour to sign-in.
+	await page.context().clearCookies();
+	const signedOut = await page.goto("/projects/" + seed.project.id + "/nowhere");
+	expect(signedOut?.status()).toBe(404);
+	await page.waitForLoadState("networkidle");
+	await expect(page.getByRole("link", { name: "Go to Payload Bay", exact: true })).toBeVisible();
+	await expect(page.getByRole("navigation")).toHaveCount(0);
+	await expect(page).toHaveURL(/\/nowhere$/);
+});
