@@ -31,7 +31,10 @@ export function alertSpan(seconds: number) {
 /** "5 deliveries failed in 15 minutes", naming script runs only when they are what failed. */
 export function alertHeadline(details: Pick<AlertDetails, "observedCount" | "deliveries" | "scriptRuns" | "windowSeconds">) {
 	const count = details.observedCount;
-	const what = details.scriptRuns === 0 ? (count === 1 ? "1 delivery" : `${count.toLocaleString("en-US")} deliveries`) : details.deliveries === 0 ? plural(count, "script run") : plural(count, "operation");
+
+	const deliveries = (total: number) => (total === 1 ? "1 delivery" : `${total.toLocaleString("en-US")} deliveries`);
+	// Both kinds count toward the rule; a mixed alert names each, so nobody has to open the events to see which broke.
+	const what = details.scriptRuns === 0 ? deliveries(count) : details.deliveries === 0 ? plural(count, "script run") : `${deliveries(details.deliveries)} and ${plural(details.scriptRuns, "script run")}`;
 
 	return `${what} failed in ${alertSpan(details.windowSeconds)}`;
 }

@@ -107,10 +107,9 @@ export async function addRecommendedRule(scope: RuleScope) {
 	return rule;
 }
 
-/** Turns a rule off and stops the user's email again; the Undo for `addRecommendedRule`. */
+/** Removes the rule again, with the user's email for it; the Undo for `addRecommendedRule`. */
 export async function removeRecommendedRule(rule: Rule) {
-	await api("/notification-rules/" + rule.id, { method: "PATCH", version: rule.version, json: { ...pick(rule), enabled: false } });
-	await api("/notification-rules/" + rule.id + "/subscription", { method: "PUT", json: { enabled: false, channel: "smtp" } });
+	await api("/notification-rules/" + rule.id, { method: "DELETE" });
 }
 
 function pick(rule: Rule) {

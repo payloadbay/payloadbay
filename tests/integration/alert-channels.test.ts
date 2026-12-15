@@ -153,7 +153,7 @@ test("alert text names project, count, window, route, destination, first failure
 		},
 		publicUrl: "https://bay.example.test",
 	});
-	assert.match(mixed.message.subject, /5 operations failed in 2 hours$/);
+	assert.match(mixed.message.subject, /: 3 deliveries and 2 script runs failed in 2 hours$/);
 	assert.match(
 		alertNotice({
 			scope: place,
@@ -428,7 +428,7 @@ test("an alert reaches a shared channel once with the failure details and surviv
 			assert.deepEqual(await evaluateFailureRules(pool), [], "a delivery failure that ends its run counts once");
 			await failedDelivery(db, scope, { delivery: false, script: true });
 			const [incident] = await evaluateFailureRules(pool);
-			assert.equal(incident.subject, "Fixture: 2 operations failed in 15 minutes");
+			assert.equal(incident.subject, "Fixture: 1 delivery and 1 script run failed in 15 minutes");
 			assert.equal(incident.redacted_data.observedCount, 2);
 			assert.deepEqual(incident.redacted_data.destinations, ["Orders service"]);
 			assert.equal(await queueIncidentNotifications(pool, incident.id, config.encryptionKey), 3, "two people by email and one shared channel");
@@ -460,7 +460,7 @@ test("an alert reaches a shared channel once with the failure details and surviv
 
 			const mail = (await db.query("SELECT * FROM payloadbay.platform_job WHERE kind='notification_mail' LIMIT 1")).rows[0];
 			await platformJobTask(pool, config)({ jobId: mail.id, generation: mail.generation });
-			const delivered = await mailFor(fixture.mailUrl, decryptPrivate<{ userId: string }>(mail.encrypted_payload, config.encryptionKey).userId + "@example.test", /^Fixture: 2 operations failed/);
+			const delivered = await mailFor(fixture.mailUrl, decryptPrivate<{ userId: string }>(mail.encrypted_payload, config.encryptionKey).userId + "@example.test", /^Fixture: 1 delivery and 1 script run failed/);
 			assert.match(delivered.text, /Route: Fixture/);
 			assert.match(delivered.text, /Destination: Orders service/);
 			assert.match(delivered.text, /First failure: /);

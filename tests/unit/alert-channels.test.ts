@@ -39,6 +39,6 @@ test("alert headlines name what failed and in what time", () => {
 	expect(headline(1, 0, 60)).toBe("1 delivery failed in 1 minute");
 	expect(headline(1200, 0, 900)).toBe("1,200 deliveries failed in 15 minutes");
 	expect(headline(0, 1, 3600)).toBe("1 script run failed in 1 hour");
-	expect(headline(2, 1, 172800)).toBe("3 operations failed in 2 days");
+	expect(headline(2, 1, 172800)).toBe("2 deliveries and 1 script run failed in 2 days");
 	expect(alertSpan(90)).toBe("90 seconds");
 });

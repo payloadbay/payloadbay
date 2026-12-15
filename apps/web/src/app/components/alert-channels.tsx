@@ -135,7 +135,7 @@ export function AlertChannelDialog({ address, change, onClose, onSaved }: Channe
 		<DialogShell title={title} onClose={() => !busy && onClose()}>
 			<Modal.Body className='min-h-0 overflow-y-auto'>
 				<Form id='alert-channel' autoComplete='off' validationBehavior='aria' onSubmit={(event) => void submit(event)} className='flex flex-col gap-4'>
-					{!change && <OptionCards label='Service' className='[&_[data-slot=radio]]:mt-0!' value={preset} onChange={(next) => choose(next as AlertPreset)} options={alertPresets.map((id) => ({ id, title: alertPresetLabels[id], icon: <PresetIcon preset={id} /> }))} />}
+					{!change && <OptionCards label='Service' value={preset} onChange={(next) => choose(next as AlertPreset)} options={alertPresets.map((id) => ({ id, title: alertPresetLabels[id], icon: <PresetIcon preset={id} /> }))} />}
 					{withName && (
 						<TextField
 							value={name}

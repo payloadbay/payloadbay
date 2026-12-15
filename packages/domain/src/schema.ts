@@ -649,7 +649,15 @@ export const processingAttempt = domain.table(
 		endedAt: time("ended_at"),
 		result: jsonb("result"),
 	},
-	(t) => [primaryKey({ columns: [t.executionId, t.attemptNumber] }), foreignKey({ columns: [t.executionId], foreignColumns: [execution.id] }).onDelete("cascade"), check("processing_attempt_state", sql`${t.state} IN ('running','succeeded','retry_wait','failed_terminal','interrupted')`)],
+	(t) => [
+		primaryKey({ columns: [t.executionId, t.attemptNumber] }),
+		foreignKey({ columns: [t.executionId], foreignColumns: [execution.id] }).onDelete("cascade"),
+		check("processing_attempt_state", sql`${t.state} IN ('running','succeeded','retry_wait','failed_terminal','interrupted')`),
+		// The failure alert scan reads recent failed script runs on every tick.
+		index("processing_attempt_failed_recent")
+			.on(t.endedAt)
+			.where(sql`${t.endedAt} IS NOT NULL AND ${t.state} IN ('retry_wait','failed_terminal','interrupted')`),
+	],
 );
 
 export const dispatch = domain.table(
@@ -744,6 +752,10 @@ export const deliveryAttempt = domain.table(
 		index("delivery_live_capacity")
 			.on(t.capacityKey)
 			.where(sql`${t.endedAt} IS NULL`),
+		// The failure alert scan reads recent failed attempts on every tick.
+		index("delivery_attempt_failed_recent")
+			.on(t.endedAt)
+			.where(sql`${t.endedAt} IS NOT NULL AND (${t.networkError} IS NOT NULL OR ${t.statusCode}<200 OR ${t.statusCode}>=300)`),
 	],
 );
 

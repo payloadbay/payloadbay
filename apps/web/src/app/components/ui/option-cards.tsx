@@ -40,7 +40,7 @@ export function OptionCards({ label, options, value, onChange, columns = 2, clas
 			<Label>{label}</Label>
 			<div className={cn("grid gap-2", columns === 2 && "sm:grid-cols-2", columns === 3 && "sm:grid-cols-3")}>
 				{options.map((option) => (
-					<Radio key={option.id} value={option.id} isDisabled={option.isDisabled} className='border-border data-[selected=true]:border-accent data-[selected=true]:bg-accent-soft flex h-full min-w-0 items-stretch gap-0 rounded-2xl border transition-colors data-[disabled=true]:opacity-50'>
+					<Radio key={option.id} value={option.id} isDisabled={option.isDisabled} className='border-border data-[selected=true]:border-accent mt-0! data-[selected=true]:bg-accent-soft flex h-full min-w-0 items-stretch gap-0 rounded-2xl border transition-colors data-[disabled=true]:opacity-50'>
 						<Radio.Content className='flex w-full min-w-0 flex-1 flex-row items-start gap-3 px-3 py-2.5'>
 							<Radio.Control className='ring-muted mt-0.5 shrink-0 ring-1 ring-inset in-data-[selected=true]:ring-0'>
 								<Radio.Indicator />

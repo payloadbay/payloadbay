@@ -598,7 +598,10 @@ test("notification rules recommend, pause, email and edit with retry and undo", 
 	await page.getByRole("button", { name: "Add recommended rule", exact: true }).click();
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await expect(page.getByText(/^Failure alerts on for/)).toBeVisible();
+	// Undo removes the rule again, so the recommendation comes back.
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
+	await closeToasts(page);
+	await page.getByRole("button", { name: "Add recommended rule", exact: true }).click();
 	await expect(
 		page
 			.getByRole("table")
@@ -606,14 +609,13 @@ test("notification rules recommend, pause, email and edit with retry and undo", 
 			.first(),
 	).toBeVisible();
 	await closeToasts(page);
-	await expect(page.getByRole("gridcell", { name: /on Paused$/ })).toBeVisible();
 	await failOnce(page, "**/api/v1/notification-rules/*", "PATCH");
 	await page
 		.getByRole("switch", { name: /^Rule .* on$/ })
 		.locator('xpath=ancestor::*[@data-slot="switch"][1]')
 		.click();
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
-	await expect(page.getByText(/^Rule is active/)).toBeVisible();
+	await expect(page.getByText(/^Rule paused/)).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
 	await closeToasts(page);
 	await ruleMenu(page, /Pause rule|Resume rule/);
