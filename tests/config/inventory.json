@@ -22,6 +22,7 @@
 		"tests/component/shared-primitives.test.tsx": "component",
 		"tests/component/body-viewer.test.tsx": "component",
 		"tests/component/route-dialogs.test.tsx": "component",
+		"tests/component/rule-test-and-draft-merge.test.tsx": "component",
 		"tests/unit/executor-isolation.test.ts": "unit",
 		"tests/unit/target-fetch.test.ts": "unit",
 		"tests/unit/target-allowlist.test.ts": "unit",

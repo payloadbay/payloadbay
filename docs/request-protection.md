@@ -35,6 +35,8 @@ Within a policy, the first enabled matching filter either blocks with HTTP 403 o
 A blocked request gets HTTP 403 with the body `Blocked by request protection`. The event log links the deciding filter to the Request protection page of the scope that holds it.
 Rate rules have independent enabled states.
 
+A filter or rate limit can be tried before it is saved: open **Test this filter** or **Test this rate limit** in its editor and enter an example request. The check runs against every rule here and above with the edited one as entered, and says whether it matches, what keeps it from being reached and whether the request would be blocked. A rule that is off is tested as if it were on. For a rate limit it also says how many requests arriving at once are accepted and when the next one may retry, calculated from the rule for an unused limit; current counters are not read.
+
 The visual editor groups conditions with All (AND) or Any (OR), with optional NOT
 for a whole group. Nest groups to state precedence explicitly. Fields include
 headers, HTTP method, URL path, content type and body size. String comparisons

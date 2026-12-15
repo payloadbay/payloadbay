@@ -1,4 +1,5 @@
 import { test, expect } from "bun:test";
+import { previewIngressRate } from "../../packages/contracts/src/ingress-rate.ts";
 import { ingressPolicy, evaluateFilters, filterTemplates, formatCondition, requestCondition, matchesCondition, newCondition, type RequestCondition } from "../../packages/contracts/src/ingress-policy.ts";
 
 const request = {
@@ -128,4 +129,20 @@ test("lists mask shared tokens compared in header conditions", () => {
 	expect(formatCondition(condition)).toContain("tok_live_9f8e7d6c5b4a");
 	expect(formatCondition(condition, { maskHeaderValues: true })).toBe('headers["x-hook-token"] not equals "tok_…b4a"');
 	expect(formatCondition({ ...condition, operator: "contains", value: "application/json" } as RequestCondition, { maskHeaderValues: true })).toContain("application/json");
+});
+
+test("a rate limit preview matches what the limiter does when requests arrive at once", () => {
+	const rule = {
+		id: crypto.randomUUID(),
+		name: "Guard",
+		enabled: true,
+		condition: null,
+		requests: 100,
+		windowSeconds: 60,
+		burst: 20,
+		groupBy: "scope" as const,
+	};
+	expect(previewIngressRate({ ...rule, algorithm: "token_bucket" })).toEqual({ accepted: 20, retryAfter: 1 });
+	expect(previewIngressRate({ ...rule, algorithm: "rolling" })).toEqual({ accepted: 100, retryAfter: 60 });
+	expect(previewIngressRate({ ...rule, algorithm: "fixed" })).toEqual({ accepted: 100, retryAfter: 60 });
 });

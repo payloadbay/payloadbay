@@ -2659,6 +2659,45 @@ test.describe("mobile request protection", () => {
 		await page.getByRole("link", { name: "Open request protection for Protected workspace", exact: true }).click();
 		await expect(page).toHaveURL(new RegExp("workspaces/" + workspace.id + "/protection$"));
 	});
+	test("a filter and a rate limit can be tested in their editor before they are saved", async ({ page }) => {
+		const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
+		await ensureBrowserOwner(page);
+		const organization = await browserOrganization(page);
+		await page.goto("/organizations/" + organization + "/protection");
+		await page.getByRole("button", { name: "Add filter", exact: true }).click();
+		let dialog = page.getByRole("dialog", { name: "New filter", exact: true });
+		await dialog.getByRole("button", { name: "Test this filter", exact: true }).click();
+		await expect(dialog.getByText("Complete the rule above to test it.")).toBeVisible();
+		await chooseOption(dialog.getByRole("button", { name: /Request field$/ }), "path");
+		await dialog.getByLabel("Comparison value", { exact: true }).fill("/admin");
+		const result = dialog.getByRole("region", { name: "Test result", exact: true });
+		await expect(result).toContainText("This filter doesn't match the request.");
+		await expect(result).toContainText("Allowed");
+		const tried = dialog.getByRole("region", { name: "Test this filter", exact: true });
+		await tried.getByLabel("Path", { exact: true }).fill("/admin");
+		await expect(result).toContainText("This filter matches and blocks the request.");
+		await expect(result).toContainText("Blocked · 403");
+		await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+		await dialog.screenshot({ path: test.info().outputPath("filter-test-mobile.png"), animations: "disabled" });
+		const stored = await (await page.request.get("/api/v1/organizations/" + organization + "/protection", { headers: commandHeaders() })).json();
+		expect(stored.policy.rules, "testing stores nothing").toEqual([]);
+
+		// A failed check says so, and the next change of the request checks again.
+		await page.route("**/protection/test", (route) => route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Synthetic test outage", correlationId: "fixture" } } }));
+		await tried.getByLabel("Path", { exact: true }).fill("/other");
+		await expect(result).toContainText("Synthetic test outage");
+		await page.unroute("**/protection/test");
+		await tried.getByLabel("Path", { exact: true }).fill("/admin");
+		await expect(result).toContainText("This filter matches");
+		await tried.getByRole("button", { name: "Test this filter", exact: true }).click();
+		await expect(result).toHaveCount(0);
+		await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+
+		await page.getByRole("button", { name: "Add rate limit", exact: true }).click();
+		dialog = page.getByRole("dialog", { name: "New rate limit", exact: true });
+		await dialog.getByRole("button", { name: "Test this rate limit", exact: true }).click();
+		await expect(dialog.getByRole("region", { name: "Test result", exact: true })).toContainText("the first 20 are accepted; the next gets a 429 and can retry after 1 second.");
+	});
 	test("request protection editors validate field-specific conditions and conditional token buckets", async ({ page }) => {
 		// Long flow on a phone viewport: it takes about 30 s, the default limit.
 		test.slow();
