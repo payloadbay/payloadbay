@@ -4,7 +4,7 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useState, type CS
 import { Button, Card, Checkbox, Chip, Form, Label, ListBox, Modal, SearchField, Select, TextField } from "@heroui/react";
 import Link from "next/link";
 import { PlainInput, PlainTextArea } from "@components/ui/plain-input";
-import { IconEye, IconEyeOff, IconFileImport, IconKey, IconPlus } from "@tabler/icons-react";
+import { IconEye, IconEyeOff, IconKey, IconPlus } from "@tabler/icons-react";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
 import { EmptyState } from "@components/ui/page-state";
@@ -520,29 +520,11 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 	const storedRows = rows.filter((row) => !row.bound);
 	const routeEmpty = routeMode && loaded && !query && rows.every((row) => !row.bound);
 
-	const createButtons = (
-		<>
-			{availability && canManage && (
-				<Button
-					variant='secondary'
-					isDisabled={locked}
-					onPress={() => {
-						setSelectedStages({ ingress: true, processing: true });
-						setEnvironmentText("");
-						setImporting(true);
-					}}
-				>
-					<IconFileImport size={18} aria-hidden='true' />
-					Import .env
-				</Button>
-			)}
-			{canManage && (
-				<Button isDisabled={locked} onPress={() => openCreate()}>
-					<IconPlus size={18} aria-hidden='true' />
-					New secret
-				</Button>
-			)}
-		</>
+	const createButtons = canManage && (
+		<Button isDisabled={locked} onPress={() => openCreate()}>
+			<IconPlus size={18} aria-hidden='true' />
+			New secret
+		</Button>
 	);
 
 	const storedCard = (

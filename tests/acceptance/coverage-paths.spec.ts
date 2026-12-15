@@ -1224,3 +1224,144 @@ test("scope, Crane credential, invitation and target commands answer through the
 		expect((await page.request.delete(`/api/v1/${path}/${id}`, { headers })).status()).toBeGreaterThanOrEqual(400);
 	}
 });
+
+test("secrets pages of each scope list, create, import, rotate, revoke and delete, and a route binds a stored key under a script name", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Vault");
+	const headers = commandHeaders();
+	const scope = { type: "project", id: seed.project.id };
+	// A name scripts can't read as ctx.secrets.NAME, so adding it to a route asks for a script key.
+	const first = await (await page.request.post("/api/v1/secrets", { headers, data: { scope, name: "stripe-key", value: "synthetic-stripe-1" } })).json();
+	const second = await (await page.request.post("/api/v1/secrets", { headers, data: { scope, name: "stripe-key", value: "synthetic-stripe-2" } })).json();
+
+	for (const [href, owner] of [
+		["/organizations/" + seed.organization + "/secrets", "this organization"],
+		["/workspaces/" + seed.workspace.id + "/secrets", seed.workspace.name],
+	]) {
+		await page.goto(href);
+		await expect(page.getByRole("heading", { name: "Secrets", level: 1 })).toBeVisible();
+		if (owner !== "this organization") await expect(page.getByText("stored in " + owner, { exact: false }).first()).toBeVisible();
+		await expect(page.getByText("No secrets yet")).toBeVisible();
+	}
+
+	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=secrets");
+	const bind = page.getByRole("dialog", { name: "Add to this route", exact: true });
+	await page.getByRole("button", { name: "Add stripe-key to this route", exact: true }).click();
+	await bind.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(bind).toHaveCount(0);
+	await page.getByRole("button", { name: "Add stripe-key to this route", exact: true }).click();
+	await chooseOption(bind.getByRole("button", { name: /Secret version/ }), { value: first.id });
+	await bind.getByRole("button", { name: "Add to route", exact: true }).click();
+	await expect(bind.getByText("Use letters, digits and underscores, starting with a letter.")).toBeVisible();
+	await bind.getByLabel("Script key", { exact: true }).fill("STRIPE_KEY");
+	await expect(bind.getByText("Use letters, digits and underscores, starting with a letter.")).toHaveCount(0);
+	await bind.getByRole("button", { name: "Add to route", exact: true }).click();
+	await expect(bind).toHaveCount(0);
+	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + seed.route.id + "/drafts/processing")).json()).secret_bindings).toEqual({ STRIPE_KEY: first.id });
+
+	// The bound v1 has a newer value, so the menu offers to switch to it.
+	await expect(page.getByText("v2 available").filter({ visible: true })).toBeVisible();
+	await closeToasts(page);
+	await rowAction(page, "Actions for STRIPE_KEY", "Use v2");
+	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress")).json()).secret_bindings).toEqual({ STRIPE_KEY: second.id });
+
+	await page.goto("/projects/" + seed.project.id + "/secrets");
+	await expect(page.getByRole("heading", { name: "Secrets", level: 1 })).toBeVisible();
+	await expect(page.getByTitle("Used by Vault route")).toBeVisible();
+
+	await page.getByRole("button", { name: "New secret", exact: true }).click();
+	const create = page.getByRole("dialog", { name: "New secret", exact: true });
+	await create.getByLabel("Secret key", { exact: true }).fill("PAYMENT_TOKEN");
+	await create.getByLabel("Secret value", { exact: true }).fill("synthetic-payment-1");
+	await create.getByRole("button", { name: "Create secret", exact: true }).click();
+	await expect(create).toHaveCount(0);
+	await expect(page.getByText("PAYMENT_TOKEN", { exact: true }).filter({ visible: true })).toBeVisible();
+
+	await page.getByRole("button", { name: "Import .env", exact: true }).click();
+	const environment = page.getByRole("dialog", { name: "Import environment secrets", exact: true });
+	await environment.getByLabel("Environment text", { exact: true }).fill("FIRST_IMPORTED=one\nSECOND_IMPORTED=two");
+	await environment.getByRole("button", { name: "Import secrets", exact: true }).click();
+	await expect(page.getByText("Imported 2 secrets")).toBeVisible();
+	await expect(page.getByText("SECOND_IMPORTED", { exact: true }).filter({ visible: true })).toBeVisible();
+	await closeToasts(page);
+
+	await rowAction(page, "Actions for PAYMENT_TOKEN", "Rotate value…");
+	const rotate = page.getByRole("dialog", { name: "Rotate PAYMENT_TOKEN", exact: true });
+	await rotate.getByLabel("Secret value", { exact: true }).fill("synthetic-payment-2");
+	await rotate.getByRole("button", { name: "Create new version", exact: true }).click();
+	await expect(page.getByText("PAYMENT_TOKEN v2 created")).toBeVisible();
+	await closeToasts(page);
+
+	await rowAction(page, "Actions for PAYMENT_TOKEN", "Revoke v2…");
+	await page.getByRole("alertdialog", { name: "Revoke PAYMENT_TOKEN v2?" }).getByRole("button", { name: "Revoke version", exact: true }).click();
+	await expect(page.getByText("PAYMENT_TOKEN v2 revoked")).toBeVisible();
+	await closeToasts(page);
+
+	// A failed delete keeps the dialog open; the second try revokes every version.
+	await failOnce(page, "**/api/v1/secrets/*", "DELETE");
+	await rowAction(page, "Actions for FIRST_IMPORTED", "Delete secret…");
+	const remove = page.getByRole("alertdialog", { name: "Delete FIRST_IMPORTED?" });
+	await remove.getByRole("button", { name: "Delete secret", exact: true }).click();
+	await expect(page.getByText("Couldn't delete FIRST_IMPORTED")).toBeVisible();
+	await remove.getByRole("button", { name: "Delete secret", exact: true }).click();
+	await expect(page.getByText("FIRST_IMPORTED deleted")).toBeVisible();
+	await expect(remove).toHaveCount(0);
+	const stored = await (await page.request.get("/api/v1/secrets?scopeType=project&scopeId=" + seed.project.id)).json();
+	expect(stored.filter((item: { name: string; revoked_at: string | null }) => item.name === "FIRST_IMPORTED" && !item.revoked_at)).toEqual([]);
+	expect(JSON.stringify(stored)).not.toContain("synthetic-payment");
+});
+
+test("project and workspace menus rename and archive with validation, retry and confirmation", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Menu");
+	await page.goto("/projects/" + seed.project.id);
+	const rename = page.getByRole("dialog", { name: "Rename project", exact: true });
+
+	await rowAction(page, "Actions for Menu project", "Rename");
+	await rename.getByLabel("Name", { exact: true }).fill(" ");
+	await rename.getByRole("button", { name: "Save name", exact: true }).click();
+	await expect(rename.getByText("Enter a name.")).toBeVisible();
+	await rename.getByLabel("Name", { exact: true }).fill("Menu project");
+	await expect(rename.getByText("Enter a name.")).toHaveCount(0);
+	// The same name closes without saving.
+	await rename.getByRole("button", { name: "Save name", exact: true }).click();
+	await expect(rename).toHaveCount(0);
+	await rowAction(page, "Actions for Menu project", "Rename");
+	await page.keyboard.press("Escape");
+	await expect(rename).toHaveCount(0);
+	await rowAction(page, "Actions for Menu project", "Rename");
+	await rename.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(rename).toHaveCount(0);
+
+	await failOnce(page, "**/api/v1/projects/" + seed.project.id, "PATCH");
+	await rowAction(page, "Actions for Menu project", "Rename");
+	await rename.getByLabel("Name", { exact: true }).fill("Renamed project");
+	await rename.getByRole("button", { name: "Save name", exact: true }).click();
+	await expect(page.getByText("Couldn't rename Menu project")).toBeVisible();
+	await expect(page.getByText("Synthetic outage")).toBeVisible();
+	await rename.getByRole("button", { name: "Save name", exact: true }).click();
+	await expect(rename).toHaveCount(0);
+	await expect(page.getByRole("heading", { name: "Renamed project", level: 1 })).toBeVisible();
+	await closeToasts(page);
+
+	const archive = page.getByRole("alertdialog", { name: "Archive Renamed project?" });
+	await rowAction(page, "Actions for Renamed project", "Archive project");
+	await archive.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(archive).toHaveCount(0);
+	await failOnce(page, "**/api/v1/projects/" + seed.project.id, "DELETE");
+	await rowAction(page, "Actions for Renamed project", "Archive project");
+	await expect(archive.getByRole("button", { name: "Archive project", exact: true })).toBeDisabled();
+	await archive.getByRole("textbox").fill("Renamed project");
+	await archive.getByRole("button", { name: "Archive project", exact: true }).click();
+	await expect(page.getByText("Couldn't archive Renamed project")).toBeVisible();
+	await archive.getByRole("button", { name: "Archive project", exact: true }).click();
+	await expect(page).toHaveURL(new RegExp("/workspaces/" + seed.workspace.id + "$"));
+	await expect(page.getByText("Renamed project archived")).toBeVisible();
+	expect((await page.request.get("/api/v1/projects/" + seed.project.id)).status()).not.toBe(200);
+
+	// Workspaces archive without typing the name.
+	await rowAction(page, "Actions for Menu workspace", "Archive workspace");
+	await page.getByRole("alertdialog", { name: "Archive Menu workspace?" }).getByRole("button", { name: "Archive workspace", exact: true }).click();
+	await expect(page).toHaveURL(new RegExp("/organizations/" + seed.organization + "$"));
+	await expect(page.getByText("Menu workspace archived")).toBeVisible();
+});
