@@ -10,7 +10,8 @@ import { Badge, Button, Chip, Dropdown, Label, Popover, ScrollShadow } from "@he
 import { Link } from "react-aria-components";
 import { IconAlertOctagon, IconAlertTriangle, IconArrowRight, IconBell, IconBellCog, IconChevronDown, IconInfoCircle, IconX } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
-import { formatSpan, pluralize } from "@lib/format";
+import { alertDetails, alertEventsPath } from "@contracts/alerts";
+import { formatDateTime, formatSpan, pluralize } from "@lib/format";
 
 type Scope = { type: "instance" | "organization" | "workspace" | "project"; id: string };
 type Severity = "info" | "warning" | "critical";
@@ -69,6 +70,18 @@ function containmentSummary(data: Record<string, unknown>) {
 
 function summary(item: Notice) {
 	if (item.kind === "executor.containment-advice") return containmentSummary(item.data);
+	const failures = alertDetails.safeParse(item.data).data;
+	if (failures) {
+		const more = (shown: string[], total: number) => shown.join(", ") + (total > shown.length ? ` and ${total - shown.length} more` : "");
+
+		const routes = more(
+			failures.routes.map((route) => route.name),
+			failures.routeCount,
+		);
+
+		return [routes, more(failures.destinations, failures.destinationCount), `first failure ${formatDateTime(failures.firstFailureAt)}`].filter(Boolean).join(" · ");
+	}
+
 	if (typeof item.data.observedCount === "number") return `${pluralize(item.data.observedCount, "failed operation")} within ${typeof item.data.windowSeconds === "number" ? formatSpan(item.data.windowSeconds) : "the rule window"} (rule: ${String(item.data.threshold)}).`;
 	if (typeof item.data.message === "string") return item.data.message;
 
@@ -78,6 +91,8 @@ function summary(item: Notice) {
 /** Where to fix it: the page the notice is about. */
 function source(item: Notice): { label: string; href: string } | null {
 	if (item.kind === "executor.containment-advice") return { label: "Open Installation", href: "/admin/installation" };
+	const failures = item.scope && alertDetails.safeParse(item.data).data;
+	if (item.scope && failures) return { label: "View failed events", href: alertEventsPath(item.scope, failures) };
 	if (item.scope?.type === "project") return { label: "Open events", href: "/projects/" + item.scope.id + "/events" };
 	if (item.scope?.type === "workspace") return { label: "Open workspace", href: "/workspaces/" + item.scope.id };
 	if (item.scope?.type === "organization") return { label: "Open organization", href: "/organizations/" + item.scope.id };

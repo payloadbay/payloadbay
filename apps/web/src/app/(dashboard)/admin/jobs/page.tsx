@@ -27,6 +27,7 @@ const jobKinds: Record<string, string> = {
 	invitation_mail: "Invitation email",
 	otp_mail: "Sign-in code email",
 	notification_mail: "Alert email",
+	alert_channel: "Alert to a channel",
 	channel_test: "Module test",
 	event_retention: "Retention sweep",
 	email: "Email",

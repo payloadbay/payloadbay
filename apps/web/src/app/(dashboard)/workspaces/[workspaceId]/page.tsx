@@ -58,6 +58,8 @@ export default function WorkspacePage({ params }: { params: Promise<{ workspaceI
 
 	const visible = projects.filter((project) => project.workspace_id === workspaceId);
 	const canCreate = permissions.includes("projects.create") && permissions.includes("ownership.transfer");
+	// New projects bring their own rule, so a workspace rule is only suggested while a project has none.
+	const uncovered = visible.some((project) => !project.has_alert_rule);
 
 	const setup: SetupRow[] = [
 		...(canMembers
@@ -79,7 +81,7 @@ export default function WorkspacePage({ params }: { params: Promise<{ workspaceI
 						href: `/workspaces/${workspaceId}/notifications`,
 						icon: IconBellBolt,
 						state: counts.rules === undefined ? undefined : counts.rules ? pluralize(counts.rules, "rule") : "None",
-						recommended: counts.rules === 0,
+						recommended: counts.rules === 0 && uncovered,
 					},
 				]
 			: []),
@@ -146,7 +148,7 @@ export default function WorkspacePage({ params }: { params: Promise<{ workspaceI
 		>
 			<BentoGrid>
 				{scoped && overview && error && <StaleAlert updatedAt={updatedAt} liveStatus={liveStatus} onReconnect={() => void load()} />}
-				{scoped && overview && <DeliveryAlert overview={overview} place={place} rulesHref={canRules ? `/workspaces/${workspaceId}/notifications` : undefined} rulesLabel='Add notification rule' />}
+				{scoped && overview && <DeliveryAlert overview={overview} place={place} rulesHref={canRules && uncovered ? `/workspaces/${workspaceId}/notifications` : undefined} rulesLabel='Add notification rule' />}
 				{scoped &&
 					(overview ? (
 						<TrafficKpis overview={overview} show={["incoming", "accepted", "executions", "outgoing"]} span={3} />

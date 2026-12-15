@@ -1055,7 +1055,9 @@ test("U305 project dashboard configures explicit route failure notifications", a
 	await expect(page.getByRole("dialog", { name: "Inbox", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await page.getByRole("link", { name: "Notification rules", exact: true }).click();
-	await expect(page.getByRole("heading", { name: "Recommended rule", exact: true })).toBeVisible();
+	const table = page.getByRole("grid", { name: "Notification rules", exact: true });
+	await expect(table.getByText("5 operations fail within 15 minutes", { exact: true }), "A new project starts with one rule").toBeVisible();
+	await expect(page.getByRole("heading", { name: "Recommended rule", exact: true })).toHaveCount(0);
 	await page.getByRole("button", { name: "New rule", exact: true }).click();
 	const ruleDialog = page.getByRole("dialog", { name: "New notification rule", exact: true });
 	const enabled = ruleDialog.getByRole("switch", { name: "Active", exact: true });
@@ -1068,21 +1070,24 @@ test("U305 project dashboard configures explicit route failure notifications", a
 	await chooseOption(ruleDialog.getByRole("button", { name: /Resolve/ }), "manual");
 	await ruleDialog.getByRole("button", { name: "Create rule", exact: true }).click();
 	await expect(ruleDialog).toHaveCount(0);
-	let rules = await (await page.request.get("/api/v1/projects/" + project.id + "/notification-rules")).json();
-	expect(rules).toHaveLength(1);
-	expect(rules[0].count).toBe(3);
-	expect(rules[0].windowSeconds).toBe(600);
-	expect(rules[0].cooldownSeconds).toBe(900);
-	expect(rules[0].severity).toBe("critical");
-	expect(rules[0].recoveryPolicy).toBe("manual");
-	expect(rules[0].enabled).toBe(true);
-	expect(rules[0].endpointId).toBe(route.id);
+
+	const createdRule = async () => {
+		const rules = await (await page.request.get("/api/v1/projects/" + project.id + "/notification-rules")).json();
+		expect(rules).toHaveLength(2);
+
+		return rules.find((item: { endpointId: string | null }) => item.endpointId === route.id);
+	};
+
+	let rule = await createdRule();
+	expect(rule.count).toBe(3);
+	expect(rule.windowSeconds).toBe(600);
+	expect(rule.cooldownSeconds).toBe(900);
+	expect(rule.severity).toBe("critical");
+	expect(rule.recoveryPolicy).toBe("manual");
+	expect(rule.enabled).toBe(true);
 
 	const editRule = async () => {
-		await page
-			.getByRole("grid", { name: "Notification rules", exact: true })
-			.getByRole("button", { name: /^Actions for / })
-			.click();
+		await table.getByRole("button", { name: /^Actions for 3 operations/ }).click();
 		await page.getByRole("menuitem", { name: "Edit rule", exact: true }).click();
 	};
 
@@ -1100,9 +1105,9 @@ test("U305 project dashboard configures explicit route failure notifications", a
 	await expect(editDialog.getByRole("switch", { name: "Active", exact: true })).not.toBeChecked();
 	await editDialog.getByRole("button", { name: "Save rule", exact: true }).click();
 	await expect(editDialog).toHaveCount(0);
-	rules = await (await page.request.get("/api/v1/projects/" + project.id + "/notification-rules")).json();
-	expect(rules[0].enabled).toBe(false);
-	expect(rules[0].version).toBe(2);
+	rule = await createdRule();
+	expect(rule.enabled).toBe(false);
+	expect(rule.version).toBe(2);
 });
 
 test("U307 route editor pauses and resumes delivery with versioned commands", async ({ page }) => {
@@ -1245,6 +1250,7 @@ test("workspace notification rules and personal email preferences use separate c
 	const project = await (await page.request.post("/api/v1/projects", { headers: commandHeaders(), data: { parentId: workspace.id, name: "Alert project", slug: "alert-project" } })).json();
 	const projectRule = await page.request.post("/api/v1/projects/" + project.id + "/notification-rules", { headers: commandHeaders(), data: { count: 2, windowSeconds: 120, enabled: true } });
 	expect(projectRule.status()).toBe(200);
+	const { id: projectRuleId } = await projectRule.json();
 	const channelResponse = await page.request.post("/api/v1/notification-channels", { headers: commandHeaders(), data: { name: "Custom email alerts", kind: "email", source: "export default async function notify(ctx: NotificationContext) { return ctx.email(ctx.message); }" } });
 	expect(channelResponse.status()).toBe(200);
 	const channel = await channelResponse.json();
@@ -1259,14 +1265,21 @@ test("workspace notification rules and personal email preferences use separate c
 	await expect(custom).not.toBeChecked();
 	await page.locator("label").filter({ has: custom }).click();
 	await expect(custom).toBeChecked();
-	const projectPreferences = await (await page.request.get("/api/v1/projects/" + project.id + "/notification-subscriptions")).json();
-	expect(projectPreferences[0].channels).toContain(channel.id);
-	expect(projectPreferences[0].channelVersions[channel.id]).toBe(1);
+
+	const projectPreference = async () => {
+		const preferences = await (await page.request.get("/api/v1/projects/" + project.id + "/notification-subscriptions")).json();
+
+		return preferences.find((item: { id: string }) => item.id === projectRuleId);
+	};
+
+	const subscribed = await projectPreference();
+	expect(subscribed.channels).toContain(channel.id);
+	expect(subscribed.channelVersions[channel.id]).toBe(1);
 	await page.reload();
 	await expect(custom).toBeChecked();
 	await page.locator("label").filter({ has: custom }).click();
 	await expect(custom).not.toBeChecked();
-	expect((await (await page.request.get("/api/v1/projects/" + project.id + "/notification-subscriptions")).json())[0].channels).not.toContain(channel.id);
+	expect((await projectPreference()).channels).not.toContain(channel.id);
 });
 
 test("overview and mobile hierarchy preserve context while search opens resources", async ({ page }) => {

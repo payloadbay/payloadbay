@@ -37,6 +37,8 @@ Configured customer middleware and helper/secret dependencies start at the organ
 
 Authentication emails always use trusted SMTP handling; editable notification code never receives real login codes or invitation links. Custom alert subscriptions pin the exact version accepted by the recipient. Later platform module changes do not update an existing subscription; legacy subscriptions without a pin require renewed opt-in. Runtime checks also protect already queued authentication and alert jobs. SMTP deployment credentials remain outside dashboard control.
 
+Alert channels (Slack, Discord, Microsoft Teams and webhook URLs) belong to a project or workspace. Adding, renaming, testing and removing them, replacing their URL and choosing them in a rule all need `notifications.rules.manage` on that project or workspace, the same permission that changes its rules. Owners and admins hold it. Rules of a project can also use the channels of its workspace; changing those needs the permission on the workspace. People with `notifications.read` see the name and service of a channel. The webhook URL is stored encrypted and is never shown again, not even to the person who added it; only its host is shown to people who manage the channel. Alerts go out under the same [address rules as destinations](deployment/README.md). Code modules stay with instance administrators.
+
 Platform notification adapters may fetch public HTTP/HTTPS destinations only.
 DNS answers are checked and pinned to the actual connection; redirects are not
 followed. Loopback, link-local and metadata destinations stay blocked. Operators

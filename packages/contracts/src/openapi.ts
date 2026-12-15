@@ -32,6 +32,7 @@ type Operation = {
 const names: Record<string, string> = {
 	crane: "Private delivery Crane",
 	"crane-credentials": "Private delivery Crane",
+	"alert-channels": "Alert channels",
 	bootstrap: "Installation setup",
 	changes: "Live updates",
 	"delivery-attempts": "Delivery attempts",

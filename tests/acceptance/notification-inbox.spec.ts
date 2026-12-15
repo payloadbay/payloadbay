@@ -93,3 +93,50 @@ test("UX72 notification snooze persists after navigation and returns after expir
 	await page.getByRole("button", { name: "Inbox", exact: true }).click();
 	await expect(page.getByRole("dialog", { name: "Inbox", exact: true }).getByRole("button", { name: subject, exact: true })).toBeVisible();
 });
+
+test("a failure alert in the inbox names the routes, destinations and first failure and links to the failed events", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
+	const created = await page.request.post("/api/v1/projects", { headers: commandHeaders(), data: { parentId: workspace.id, name: "Alert details", slug: "alert-details" } });
+	const project = await created.json();
+	const route = { id: crypto.randomUUID(), name: "Orders" };
+	const subject = "Alert details: 5 deliveries failed in 15 minutes";
+	const pool = database(process.env.DATABASE_URL!);
+	try {
+		await reconcileCondition(pool, {
+			key: "fixture-details",
+			revision: "1",
+			kind: "delivery.failure-threshold",
+			scope: { type: "project", id: project.id },
+			subject,
+			severity: "warning",
+			active: true,
+			data: {
+				threshold: 5,
+				observedCount: 5,
+				windowSeconds: 900,
+				deliveries: 5,
+				scriptRuns: 0,
+				firstFailureAt: "2026-01-02T10:03:00.000Z",
+				eventsFrom: "2026-01-02T10:00:00.000Z",
+				eventsTo: "2026-01-02T10:15:00.000Z",
+				routes: [route],
+				routeCount: 1,
+				destinations: ["Billing", "Archive", "Search"],
+				destinationCount: 5,
+			},
+		});
+	} finally {
+		await pool.end();
+	}
+
+	await page.goto(`/projects/${project.id}`);
+	await page.getByRole("button", { name: "Inbox", exact: true }).click();
+	const inbox = page.getByRole("dialog", { name: "Inbox", exact: true });
+	await inbox.getByRole("button", { name: subject, exact: true }).click();
+	await expect(inbox.getByText(/^Orders · Billing, Archive, Search and 2 more · first failure /)).toBeVisible();
+	const link = inbox.getByRole("link", { name: "View failed events" });
+	await expect(link).toHaveAttribute("href", new RegExp(`^/projects/${project.id}/events\\?tab=attention&range=custom&from=\\d+&to=\\d+&route=${route.id}$`));
+	await link.click();
+	await expect(page).toHaveURL(new RegExp(`/projects/${project.id}/events\\?`));
+});

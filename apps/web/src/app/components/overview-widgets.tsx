@@ -107,6 +107,19 @@ type DeliveryAlertProps = {
 	rulesLabel?: string;
 };
 
+/**
+ * Where "Set up failure alerts" leads: the notification rules of the closest place that covers a project nobody is alerted
+ * about yet. Undefined when every project already has an active rule, or when you can't add one.
+ */
+export function failureAlertsHref(projects: ProjectSummary[], workspaces: WorkspaceSummary[]) {
+	const open = projects.filter((project) => !project.has_alert_rule);
+	const project = open.find((item) => item.permissions.includes("notifications.rules.manage"));
+	const workspace = workspaces.find((item) => item.permissions.includes("notifications.rules.manage") && open.some((candidate) => candidate.workspace_id === item.id));
+	if (project && (open.length === 1 || !workspace)) return `/projects/${project.id}/notifications`;
+
+	return workspace ? `/workspaces/${workspace.id}/notifications` : undefined;
+}
+
 /** The problem-first alert: shown only when events fail. */
 export function DeliveryAlert({ overview, place, rulesHref, rulesLabel = "Set up failure alerts" }: DeliveryAlertProps) {
 	const health = deliveryHealth(overview.totals);

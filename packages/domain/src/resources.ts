@@ -4,6 +4,7 @@ import { transaction } from "./db.ts";
 import { actorPermissions, instanceCascades, requirePermission, scopeAncestry } from "./membership.ts";
 import { rolePermissions, type Actor, type ScopeRef } from "./authorization.ts";
 import { AppError } from "../../contracts/src/errors.ts";
+import { addDefaultProjectRule } from "./notification-rules.ts";
 
 export async function listResources(pool: Pool, actor: Actor, type: "organization" | "workspace" | "project", within: { workspaceId?: string; organizationId?: string } = {}) {
 	const cascade = instanceCascades();
@@ -27,7 +28,7 @@ export async function listResources(pool: Pool, actor: Actor, type: "organizatio
 
 	const matches = (alias: string) => `${cascade ? `(${alias}.scope_type='instance' AND ${alias}.scope_id=w.installation_id) OR ` : ""}(${alias}.scope_type='organization' AND ${alias}.scope_id=w.organization_id) OR (${alias}.scope_type='workspace' AND ${alias}.scope_id=w.id)${project ? ` OR (${alias}.scope_type='project' AND ${alias}.scope_id=p.id)` : ""}`;
 
-	const query = `SELECT ${project ? "p.id,p.name,p.slug,p.workspace_id,w.organization_id" : "w.id,w.name,w.slug,w.installation_id,w.organization_id"} FROM ${project ? "payloadbay.project p JOIN payloadbay.workspace w ON w.id=p.workspace_id" : "payloadbay.workspace w"} JOIN payloadbay.organization o ON o.id=w.organization_id AND o.installation_id=w.installation_id JOIN payloadbay.installation i ON i.id=w.installation_id WHERE o.archived_at IS NULL AND w.archived_at IS NULL AND i.bootstrap_state='complete' ${project ? "AND p.archived_at IS NULL AND ($3::uuid IS NULL OR p.workspace_id=$3) AND ($4::uuid IS NULL OR w.organization_id=$4)" : ""} AND EXISTS(SELECT 1 FROM payloadbay.admission a WHERE a.installation_id=w.installation_id AND a.user_id=$1 AND a.active) AND EXISTS(SELECT 1 FROM payloadbay.grant_record g WHERE g.user_id=$1 AND 'metadata.read'=ANY(g.permissions) AND (${matches("g")})) AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM payloadbay.api_token t WHERE t.id=$2 AND t.user_id=$1 AND t.revoked_at IS NULL AND t.expires_at>clock_timestamp() AND (t.workspace_ids IS NULL OR w.id=ANY(t.workspace_ids)) AND 'metadata.read'=ANY(t.permissions) AND (t.personal OR ${matches("t")}))) ORDER BY ${project ? "p.name,p.id" : "w.name,w.id"} LIMIT 200`;
+	const query = `SELECT ${project ? "p.id,p.name,p.slug,p.workspace_id,w.organization_id,EXISTS(SELECT 1 FROM payloadbay.notification_rule rule WHERE rule.enabled AND rule.removed_at IS NULL AND (rule.project_id=p.id OR rule.workspace_id=p.workspace_id)) AS has_alert_rule" : "w.id,w.name,w.slug,w.installation_id,w.organization_id"} FROM ${project ? "payloadbay.project p JOIN payloadbay.workspace w ON w.id=p.workspace_id" : "payloadbay.workspace w"} JOIN payloadbay.organization o ON o.id=w.organization_id AND o.installation_id=w.installation_id JOIN payloadbay.installation i ON i.id=w.installation_id WHERE o.archived_at IS NULL AND w.archived_at IS NULL AND i.bootstrap_state='complete' ${project ? "AND p.archived_at IS NULL AND ($3::uuid IS NULL OR p.workspace_id=$3) AND ($4::uuid IS NULL OR w.organization_id=$4)" : ""} AND EXISTS(SELECT 1 FROM payloadbay.admission a WHERE a.installation_id=w.installation_id AND a.user_id=$1 AND a.active) AND EXISTS(SELECT 1 FROM payloadbay.grant_record g WHERE g.user_id=$1 AND 'metadata.read'=ANY(g.permissions) AND (${matches("g")})) AND ($2::uuid IS NULL OR EXISTS(SELECT 1 FROM payloadbay.api_token t WHERE t.id=$2 AND t.user_id=$1 AND t.revoked_at IS NULL AND t.expires_at>clock_timestamp() AND (t.workspace_ids IS NULL OR w.id=ANY(t.workspace_ids)) AND 'metadata.read'=ANY(t.permissions) AND (t.personal OR ${matches("t")}))) ORDER BY ${project ? "p.name,p.id" : "w.name,w.id"} LIMIT 200`;
 	const rows = (await pool.query(query, project ? [actor.userId, actor.token?.id ?? null, within.workspaceId ?? null, within.organizationId ?? null] : [actor.userId, actor.token?.id ?? null])).rows;
 	const visible = [];
 	for (const row of rows) {
@@ -74,6 +75,7 @@ export async function createResource(
 					: (await db.query("INSERT INTO payloadbay.project(workspace_id,name,slug,owner_user_id) VALUES($1,$2,$3,$4) RETURNING id,name,slug,workspace_id", [input.parentId, input.name.trim(), input.slug, actor.userId])).rows[0];
 		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES($1,$2,$3,'owner',$4)", [actor.userId, input.type, row.id, rolePermissions.owner]);
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,$2,$3::uuid,'scope.created',$3::text)", [actor.userId, input.type, row.id]);
+		if (input.type === "project") await addDefaultProjectRule(db, row.id, actor.userId);
 
 		return row;
 	}).catch((error) => {

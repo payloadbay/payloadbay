@@ -8,7 +8,8 @@ import { sendMail } from "../../../../packages/domain/src/mail.ts";
 import { defaultEmailBranding, type ChannelSnapshot } from "../../../../packages/domain/src/email-settings.ts";
 import { runNotificationChannel, type NotificationInput } from "../../../../packages/domain/src/notification-runtime.ts";
 import { actorPermissions } from "../../../../packages/domain/src/membership.ts";
-import { notificationMessage } from "./notification-message.ts";
+import { alertChannelMessage, notificationMessage } from "./notification-message.ts";
+import { sendAlert } from "../../../../packages/domain/src/alert-presets.ts";
 import type { EmailContent } from "../../../../packages/contracts/src/notification-channels.ts";
 import type { ServerConfig } from "../../../../packages/domain/src/config.ts";
 
@@ -118,7 +119,7 @@ export function platformJobTask(pool: Pool, config: ServerConfig) {
 
 		async function finish(state: "succeeded" | "failed" | "expired", error: string | null = null) {
 			const changed = await pool.query("UPDATE payloadbay.platform_job SET state=$3,last_error=$4,lease_owner=NULL,lease_expiry=NULL WHERE id=$1 AND generation=$2 AND state='running' AND lease_expiry>clock_timestamp()", [job.id, job.generation, state, error]);
-			if (changed.rowCount && job.kind === "notification_mail") await pool.query("UPDATE payloadbay.notification_dispatch SET state=$2 WHERE platform_job_id=$1", [job.id, state === "succeeded" ? "sent" : state === "expired" ? "skipped" : "failed"]);
+			if (changed.rowCount && (job.kind === "notification_mail" || job.kind === "alert_channel")) await pool.query("UPDATE payloadbay.notification_dispatch SET state=$2 WHERE platform_job_id=$1", [job.id, state === "succeeded" ? "sent" : state === "expired" ? "skipped" : "failed"]);
 		}
 
 		async function retry(reason: string, requestedDelay?: number) {
@@ -136,6 +137,16 @@ export function platformJobTask(pool: Pool, config: ServerConfig) {
 				await cleanupTask(pool, config)(job);
 
 				return;
+			}
+
+			if (job.kind === "alert_channel") {
+				const alert = await alertChannelMessage(pool, job.id, config);
+				if (!alert) return finish("expired");
+				const result = await sendAlert(alert.preset, alert.url, alert.notice);
+				if (result.sent) return finish("succeeded");
+				if (result.retryable) return retry(result.message, result.retryAfterMs);
+
+				return finish("failed", result.message);
 			}
 
 			const data = decryptPrivate<MailPayload>(job.encrypted_payload, config.encryptionKey);

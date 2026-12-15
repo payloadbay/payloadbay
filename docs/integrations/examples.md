@@ -61,6 +61,8 @@ provider account, public TLS callback, or an unreleased image installation.
 
 ## Notification channels
 
+To post alerts to Slack, Discord, Microsoft Teams or a webhook URL you need no code: add a channel next to the notification rules of a project or workspace, see [Failure alerts](alerts.md). The code modules below are for anything those channels cannot do.
+
 Notification channels customize how failure alerts are delivered. Administrators manage them under Administration, Notification channels. Each channel is backed by a small code module (its Source tab); the channel type is Email or Webhook.
 
 - The built-in Email channel is read-only. Fork it to customize alert content; email still uses the installation's SMTP transport, and recipients and credentials are controlled by the platform. An email channel's module returns `ctx.email(message)`.

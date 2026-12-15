@@ -591,6 +591,8 @@ async function ruleMenu(page: Page, item: string | RegExp) {
 test("notification rules recommend, pause, email and edit with retry and undo", async ({ page }) => {
 	const demo = await seedDemo(page);
 	const workspace = (await (await page.request.get("/api/v1/workspaces")).json()).find((item: { slug: string }) => item.slug === "preview-demo");
+	// A project's own rule makes the recommendation unnecessary, so the demo project loses its rule first.
+	for (const rule of await (await page.request.get("/api/v1/projects/" + demo.project.id + "/notification-rules")).json()) expect((await page.request.delete("/api/v1/notification-rules/" + rule.id, { headers: commandHeaders() })).status()).toBe(200);
 	await page.goto("/workspaces/" + workspace.id + "/notifications");
 	await failOnce(page, "**/api/v1/workspaces/" + workspace.id + "/notification-rules", "POST");
 	await page.getByRole("button", { name: "Add recommended rule", exact: true }).click();

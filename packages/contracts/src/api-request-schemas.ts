@@ -7,7 +7,8 @@ import { resourceInput, resourceRenameInput, tokenCreationInput, grantInput, mem
 import { forwardEndpointInput, targetGroupInput, targetGroupUpdateInput, targetInput, targetUpdateInput } from "./forwarding.ts";
 import { sharedVersionInput, sharedCopyInput, middlewareBindingInput, middlewareUpdateInput, middlewareOrderInput } from "./code.ts";
 import { notificationChannelInput, notificationChannelUpdate, notificationChannelPreview, emailSettingsInput } from "./notification-channels.ts";
-import { notificationRuleInput, notificationRuleUpdateInput, notificationSubscriptionInput } from "./notifications.ts";
+import { alertChannelInput, alertChannelUpdateInput } from "./alert-channels.ts";
+import { notificationRuleInput, notificationRuleTestInput, notificationRuleUpdateInput, notificationSubscriptionInput } from "./notifications.ts";
 import { organizationSecurityInput, organizationPolicyInput } from "./organization-policy.ts";
 import { savedScriptTestInput, scriptTestInput } from "./script-test.ts";
 import { bootstrapInput, emailPreviewInput, draftInput, publicationInput, activationInput, eventReplayInput, bulkReplayInput, invitationInput, onboardingInput, endpointInput, secretInput, secretImportInput, secretRotateInput, secretSwitchInput, helperImportInput, invitationAcceptInput, tokenRevokeInput, emptyCommandInput, endpointDeliveryInput } from "./http-inputs.ts";
@@ -55,6 +56,7 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"post /api/v1/notification-channels": notificationChannelInput,
 	"patch /api/v1/notification-channels/{channelId}": notificationChannelUpdate,
 	"post /api/v1/notification-channels/preview": notificationChannelPreview,
+	"patch /api/v1/alert-channels/{alertChannelId}": alertChannelUpdateInput,
 	"patch /api/v1/notification-rules/{ruleId}": notificationRuleUpdateInput,
 	"put /api/v1/notification-rules/{ruleId}/subscription": notificationSubscriptionInput,
 	"post /api/v1/onboarding": onboardingInput,
@@ -67,6 +69,8 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"post /api/v1/target-groups/{groupId}/targets": targetInput,
 	"patch /api/v1/targets/{targetId}": targetUpdateInput,
 	"post /api/v1/projects/{projectId}/endpoints": endpointInput,
+	"post /api/v1/projects/{projectId}/alert-channels": alertChannelInput,
+	"post /api/v1/projects/{projectId}/notification-rules/test": notificationRuleTestInput,
 	"post /api/v1/projects/{projectId}/notification-rules": notificationRuleInput,
 	"post /api/v1/projects": resourceInput,
 	"post /api/v1/secrets": secretInput,
@@ -79,6 +83,8 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"post /api/v1/tokens": tokenCreationInput,
 	"delete /api/v1/tokens": tokenRevokeInput,
 	"post /api/v1/workspaces": resourceInput,
+	"post /api/v1/workspaces/{workspaceId}/alert-channels": alertChannelInput,
+	"post /api/v1/workspaces/{workspaceId}/notification-rules/test": notificationRuleTestInput,
 	"post /api/v1/workspaces/{workspaceId}/notification-rules": notificationRuleInput,
 };
 

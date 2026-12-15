@@ -116,6 +116,12 @@ export const toggleStatus = {
 	paused: entry("Paused", "warning"),
 } satisfies Record<string, StatusEntry>;
 
+/** What happened to a test alert in one channel. */
+export const alertTestStatus = {
+	sent: entry("Sent", "success"),
+	failed: entry("Failed", "danger"),
+} satisfies Record<string, StatusEntry>;
+
 /** Alert and notification severity. */
 export const severityStatus = {
 	info: entry("Info", "default"),
@@ -148,6 +154,7 @@ export const statusDictionary = {
 	publication: publicationStatus,
 	access: accessStatus,
 	toggle: toggleStatus,
+	alertTest: alertTestStatus,
 	severity: severityStatus,
 	http: httpStatus,
 } as const;

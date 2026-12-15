@@ -20,7 +20,7 @@ import { EmptyState, ErrorState } from "@components/ui/page-state";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { StatusChip } from "@components/ui/status-chip";
 import { TrafficChart, TrafficHistogram } from "@components/traffic-chart";
-import { DeliveryAlert, IconTile, KpiSkeletons, LinkList, ProjectList, RecentExecutions, RecentExecutionsSkeleton, StaleAlert, TrafficKpis, WidgetCard, eventsHref, useOverviewSnapshot } from "@components/overview-widgets";
+import { DeliveryAlert, failureAlertsHref, IconTile, KpiSkeletons, LinkList, ProjectList, RecentExecutions, RecentExecutionsSkeleton, StaleAlert, TrafficKpis, WidgetCard, eventsHref, useOverviewSnapshot } from "@components/overview-widgets";
 
 /** The same steps, in the same order, as the checklist inside a project. Only the first one can start before there is a project. */
 const lockedReason = "Create a project first";
@@ -74,10 +74,7 @@ export default function DashboardPage() {
 	const canCreate = creatable.length > 0;
 	const canWorkspace = Boolean(scope?.organization?.permissions.includes("workspaces.create") && scope.organization.permissions.includes("ownership.transfer"));
 
-	// "Set up failure alerts" opens the notification rules of the closest scope that has them.
-	const ruleProjects = projects.filter((project) => project.permissions.includes("notifications.rules.manage"));
-	const ruleWorkspace = workspaces.find((workspace) => workspace.permissions.includes("notifications.rules.manage"));
-	const rulesHref = ruleProjects.length === 1 && projects.length === 1 ? `/projects/${ruleProjects[0].id}/notifications` : ruleWorkspace ? `/workspaces/${ruleWorkspace.id}/notifications` : ruleProjects[0] ? `/projects/${ruleProjects[0].id}/notifications` : undefined;
+	const rulesHref = failureAlertsHref(projects, workspaces);
 
 	const createDialog = (
 		<CreateScopeDialog

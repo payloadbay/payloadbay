@@ -37,6 +37,8 @@ export type ProjectSummary = {
 	slug: string;
 	workspace_id: string;
 	organization_id: string;
+	/** An active notification rule covers it: its own or its workspace's. Only in project lists. */
+	has_alert_rule?: boolean;
 	permissions: Permission[];
 };
 

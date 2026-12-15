@@ -58,6 +58,14 @@ Every rejected request returns `{ "error": { "code", "message", "correlationId",
 
 `PATCH /api/v1/{organizations|workspaces|projects}/{id}` with `{ "name" }` renames; `DELETE` on the same path archives.
 
+### Failure alerts
+
+A new project starts with one notification rule: 5 failed deliveries within 15 minutes, by email to the person who created it. With an API key that is the key's owner. `GET /api/v1/projects/{projectId}/notification-rules` lists it, `PATCH /api/v1/notification-rules/{ruleId}` changes or pauses it and `DELETE` on the same path removes it. Projects in `GET /api/v1/projects` carry `has_alert_rule`, true when an active rule of the project or its workspace covers them.
+
+`GET` and `POST /api/v1/projects/{projectId}/alert-channels` (and the same under `/workspaces/{workspaceId}`) list and add channels. Adding takes `{ "preset", "name", "url" }` with `preset` one of `slack`, `discord`, `teams` or `webhook`. `PATCH /api/v1/alert-channels/{alertChannelId}` takes a new `name`, a new `url` or both. `DELETE` removes the channel, takes it off every rule and returns those `rules`; the rules stay on. Responses never contain the URL, only its `host` for people who manage the channel. A rule posts to the channels in its `alertChannelIds`.
+
+`POST /api/v1/alert-channels/{alertChannelId}/test` sends a sample to one channel. `POST /api/v1/projects/{projectId}/notification-rules/test` (or `/workspaces/{workspaceId}`) sends one through every channel in `channels` (`smtp` for your own email, or a module ID) and `alertChannelIds`, for the thresholds in the body, so it also works before a rule is saved. Both answer with `status` `sent` or `failed` and a `message` per channel. Tests create no incident. They are limited to 5 a minute per person and 15 a minute per project or workspace (`429 test_limit`). Changes and tests need `notifications.rules.manage`.
+
 `POST /api/v1/notifications/{incidentId}/snooze` accepts `minutes` of 15, 60 or 1440. Snoozing hides that incident from your account inbox until expiry. It does
 not resolve the incident, change another recipient's inbox, suppress email
 subscriptions or mute a later incident. Dismissal remains a separate action.

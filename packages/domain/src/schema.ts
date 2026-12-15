@@ -830,6 +830,13 @@ export const notificationRule = domain.table(
 		recoveryPolicy: text("recovery_policy").notNull().default("manual"),
 		cooldownSeconds: integer("cooldown_seconds").notNull().default(0),
 		version: integer("version").notNull().default(1),
+		/** Shared alert channels this rule posts to, once per incident. Email and modules stay personal subscriptions. */
+		alertChannelIds: uuid("alert_channel_ids")
+			.array()
+			.notNull()
+			.default(sql`'{}'::uuid[]`),
+		/** Removed rules keep their incidents; the runtime role cannot delete rows. */
+		removedAt: time("removed_at"),
 	},
 	(t) => [
 		foreignKey({ name: "notification_rule_endpoint", columns: [t.endpointId, t.projectId], foreignColumns: [endpoint.id as AnyPgColumn, endpoint.projectId as AnyPgColumn] }),
@@ -840,6 +847,25 @@ export const notificationRule = domain.table(
 		check("notification_rule_severity", sql`${t.severity} IN ('info','warning','critical')`),
 		check("notification_rule_cooldown", sql`${t.cooldownSeconds}>=0`),
 	],
+);
+
+/** A Slack, Discord, Teams or webhook URL that rules of one project, or of one workspace and its projects, can post alerts to. */
+export const alertChannel = domain.table(
+	"alert_channel",
+	{
+		id: id(),
+		projectId: uuid("project_id").references((): AnyPgColumn => project.id),
+		workspaceId: uuid("workspace_id").references((): AnyPgColumn => workspace.id),
+		name: text("name").notNull(),
+		preset: text("preset").notNull(),
+		/** The whole URL is a credential. Cleared when the channel is removed. */
+		encryptedUrl: bytes("encrypted_url"),
+		urlHost: text("url_host").notNull(),
+		createdBy: text("created_by").notNull(),
+		createdAt: time("created_at").notNull().defaultNow(),
+		removedAt: time("removed_at"),
+	},
+	(t) => [check("alert_channel_scope", sql`num_nonnulls(${t.projectId},${t.workspaceId})=1`), check("alert_channel_preset", sql`${t.preset} IN ('slack','discord','teams','webhook')`), check("alert_channel_url", sql`${t.removedAt} IS NOT NULL OR ${t.encryptedUrl} IS NOT NULL`), index("alert_channel_project").on(t.projectId), index("alert_channel_workspace").on(t.workspaceId)],
 );
 
 export const notificationIncident = domain.table(

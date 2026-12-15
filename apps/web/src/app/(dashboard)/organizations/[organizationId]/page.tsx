@@ -20,7 +20,7 @@ import { EmptyState, NotFoundState } from "@components/ui/page-state";
 import { ProblemAlert } from "@components/ui/problem-alert";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { StatusChip } from "@components/ui/status-chip";
-import { DeliveryAlert, KpiSkeletons, LinkList, ProjectList, RecentExecutions, RecentExecutionsSkeleton, StaleAlert, TrafficKpis, WidgetCard, WorkspaceTile, eventsHref, useOverviewSnapshot } from "@components/overview-widgets";
+import { DeliveryAlert, failureAlertsHref, KpiSkeletons, LinkList, ProjectList, RecentExecutions, RecentExecutionsSkeleton, StaleAlert, TrafficKpis, WidgetCard, WorkspaceTile, eventsHref, useOverviewSnapshot } from "@components/overview-widgets";
 
 type MonthUsage = {
 	usage: UsageReport;
@@ -109,7 +109,6 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 	const creatable = inOrganization.filter((item) => item.permissions.includes("projects.create") && item.permissions.includes("ownership.transfer"));
 	const canWorkspace = organization.permissions.includes("workspaces.create") && organization.permissions.includes("ownership.transfer");
 	const canProject = creatable.length > 0;
-	const ruleWorkspace = inOrganization.find((item) => item.permissions.includes("notifications.rules.manage"));
 	const canInvite = organization.permissions.includes("members.manage");
 
 	// Recent events and Usage share a row; either one alone takes the full width.
@@ -152,7 +151,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 		>
 			<BentoGrid>
 				{scoped && overview && error && <StaleAlert updatedAt={updatedAt} liveStatus={liveStatus} onReconnect={() => void load()} />}
-				{scoped && overview && <DeliveryAlert overview={overview} place={place} rulesHref={ruleWorkspace ? `/workspaces/${ruleWorkspace.id}/notifications` : undefined} />}
+				{scoped && overview && <DeliveryAlert overview={overview} place={place} rulesHref={failureAlertsHref(orgProjects, inOrganization)} />}
 				{scoped && !overview && error && (
 					<BentoGrid.Item>
 						<ProblemAlert status='warning' title='Traffic summary unavailable' cause={error} action={{ label: "Try again", onPress: () => void load() }} />
