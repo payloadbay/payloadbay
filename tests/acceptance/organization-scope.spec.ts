@@ -120,7 +120,7 @@ test("organization and workspace overviews show their own numbers and link to th
 	});
 
 	for (const [path, query, filter, chip] of [
-		[`/organizations/${seed.small}`, `?organizationId=${seed.small}`, `organization=${seed.small}`, "Organization: Aardvark"],
+		[`/organizations/${seed.small}`, `?organizationId=${seed.small}`, `organization=${seed.small}`, ""],
 		[`/workspaces/${seed.mainWorkspace}`, `?workspaceId=${seed.mainWorkspace}`, `workspace=${seed.mainWorkspace}`, "Workspace: Main space"],
 	]) {
 		for (const width of [390, 1440]) {
@@ -133,6 +133,11 @@ test("organization and workspace overviews show their own numbers and link to th
 
 		await page.getByRole("link", { name: "Review failed events", exact: true }).click();
 		await expect(page).toHaveURL(new RegExp(`/events\\?tab=attention&range=24h&${filter}`));
+		if (!chip) {
+			await expect(page.getByRole("button", { name: "Switch organization", exact: true }).first()).toBeVisible();
+			continue;
+		}
+
 		await page.getByRole("button", { name: "Remove filter " + chip, exact: true }).click();
 		await expect(page).not.toHaveURL(new RegExp(filter));
 	}
@@ -142,6 +147,31 @@ test("organization and workspace overviews show their own numbers and link to th
 	expect((await page.request.get(`/api/v1/events?organizationId=${seed.small}`)).status()).toBe(200);
 	expect((await page.request.get(`/api/v1/events/replay-selection?organizationId=${seed.small}`)).status()).toBe(200);
 	await page.unrouteAll({ behavior: "ignoreErrors" });
+});
+
+test("Events follows the organization selected at the top", async ({ page }) => {
+	const seed = await seedOrganizations(page);
+	await page.setViewportSize({ width: 1440, height: 900 });
+	const listed: URLSearchParams[] = [];
+	page.on("request", (request) => {
+		const url = new URL(request.url());
+		if (url.pathname === "/api/v1/events") listed.push(url.searchParams);
+	});
+
+	await page.goto("/events?range=24h");
+	await expect.poll(() => listed.at(-1)?.get("organizationId")).toBe(seed.main);
+	await page.getByRole("button", { name: "Switch organization", exact: true }).first().click();
+	await page.getByRole("menuitem", { name: /^Aardvark/ }).click();
+	await expect(page).toHaveURL(new RegExp(`/events\\?organization=${seed.small}$`));
+	await expect.poll(() => listed.at(-1)?.get("organizationId")).toBe(seed.small);
+
+	// The choice is remembered, and a link to a project of the other organization selects that one.
+	await page.goto("/events");
+	await expect.poll(() => listed.at(-1)?.get("organizationId")).toBe(seed.small);
+	await page.goto("/events?project=" + seed.shop);
+	await expect.poll(() => listed.at(-1)?.get("projectId")).toBe(seed.shop);
+	await page.getByRole("button", { name: "Remove filter Project: Shop", exact: true }).click();
+	await expect.poll(() => listed.at(-1)?.get("organizationId")).toBe(seed.main);
 });
 
 test("someone invited to one project sees it on every page without an organization", async ({ page }) => {

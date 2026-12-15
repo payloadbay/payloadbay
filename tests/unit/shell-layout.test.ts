@@ -205,6 +205,9 @@ test("collection pages show the linked, then the last visited, then the busiest 
 	expect(scoped(twoOrganizations, "/", "organization=o2", "o1").organizationScope?.id).toBe("o2");
 	expect(scoped(twoOrganizations, "/projects", "workspace=w2", "o1").organizationScope?.id).toBe("o2");
 	expect(scoped(twoOrganizations, "/projects/p1", "", "o2").organizationScope?.id).toBe("o1");
+	expect(scoped(twoOrganizations, "/events", "workspace=w2", "o1").organizationScope?.id).toBe("o2");
+	expect(scoped(twoOrganizations, "/events", "project=p1", "o2").organizationScope?.id).toBe("o1");
+	expect(scoped(twoOrganizations, "/events", "", "o1").organizationHref(scoped(twoOrganizations, "/events", "organization=o2").organizationScope!)).toBe("/events?organization=o2");
 	expect(scoped(twoOrganizations, "/account", "", "o2").up).toEqual({ label: "Back to Busy", href: "/" });
 	// Equal project counts: the organization with more workspaces, then the API's order.
 	expect(scoped({ ...twoOrganizations, projects: [] }, "/").organizationScope?.id).toBe("o1");

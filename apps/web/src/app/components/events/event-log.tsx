@@ -11,7 +11,7 @@ import { resolveStatus } from "@lib/status";
 import { useApiResource } from "@lib/use-api-resource";
 import { useLiveSubscription } from "@components/live-subscription";
 import { PublicationPicker } from "@components/publication-picker";
-import { useDashboard } from "@components/shell/dashboard-context";
+import { useDashboard, useOrganizationScope } from "@components/shell/dashboard-context";
 import { FilterBar, FilterSelect, QuickTabs, SelectionBar, type ActiveFilter } from "@components/ui/filter-bar";
 import { Page } from "@components/ui/page-header";
 import { ErrorState, NoAccessState } from "@components/ui/page-state";
@@ -118,7 +118,14 @@ function DeliveryCell({ event }: { event: EventSummary }) {
 
 export function EventLog({ projectId, endpointId, embedded = false }: EventLogProps) {
 	const { subscribe, status: liveStatus } = useLiveSubscription();
-	const { organizations, projects, workspaces } = useDashboard();
+	const { projects, workspaces: allWorkspaces } = useDashboard();
+	// The Events page shows the organization selected at the top; inside a project the project is the scope.
+	const scope = useOrganizationScope();
+
+	const scopeProjects = scope?.projects ?? projects;
+	const workspaces = scope?.workspaces ?? allWorkspaces;
+	const organizationId = projectId ? undefined : scope?.id;
+
 	const { filters, update, hrefFor } = useEventFilters();
 
 	const [page, setPage] = useState<EventPage>({ items: [], nextCursor: null });
@@ -159,7 +166,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 		const params = new URLSearchParams();
 		if (activeProject && !projectId) params.set("projectId", activeProject);
 		if (!activeProject && filters.workspace) params.set("workspaceId", filters.workspace);
-		if (!activeProject && !filters.workspace && filters.organization) params.set("organizationId", filters.organization);
+		if (!activeProject && !filters.workspace && !activeRoute && organizationId) params.set("organizationId", organizationId);
 		if (activeRoute) params.set("endpointId", activeRoute);
 		if (filters.version && activeRoute) params.set("publicationId", filters.version);
 		for (const state of filters.statuses) params.append("state", state);
@@ -175,7 +182,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 		return params;
 		// The window is derived from the range and the minute; listing it would refetch on every render.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [activeProject, projectId, filters.organization, filters.workspace, activeRoute, filters.version, filters.statuses, search, filters.method, filters.range, filters.from, filters.to, filters.tab, minute]);
+	}, [activeProject, projectId, organizationId, filters.workspace, activeRoute, filters.version, filters.statuses, search, filters.method, filters.range, filters.from, filters.to, filters.tab, minute]);
 
 	const listUrl = useCallback(
 		(cursor?: string) => {
@@ -341,7 +348,6 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 
 	const active: ActiveFilter[] = [
 		...(filters.range ? [{ id: "range", label: rangeLabel, onRemove: () => update({ range: "", from: null, to: null }) }] : []),
-		...(!projectId && filters.organization ? [{ id: "organization", label: `Organization: ${organizations.find((item) => item.id === filters.organization)?.name ?? "Shared with you"}`, onRemove: () => update({ organization: "" }) }] : []),
 		...(!projectId && filters.workspace
 			? [
 					{
@@ -370,7 +376,6 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 			range: "",
 			from: null,
 			to: null,
-			organization: "",
 			workspace: "",
 			project: "",
 			route: "",
@@ -396,7 +401,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 					<FilterSelect
 						label='Workspace'
 						value={filters.workspace}
-						options={[{ id: "", label: "All workspaces" }, ...workspaces.filter((workspace) => !filters.organization || workspace.organization_id === filters.organization).map((workspace) => ({ id: workspace.id, label: workspace.name }))]}
+						options={[{ id: "", label: "All workspaces" }, ...workspaces.map((workspace) => ({ id: workspace.id, label: workspace.name }))]}
 						onChange={(value) =>
 							update({
 								workspace: value,
@@ -407,7 +412,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 						}
 						className='md:w-full'
 					/>
-					<FilterSelect label='Project' value={filters.project} options={[{ id: "", label: "All projects" }, ...projects.filter((project) => (!filters.organization || project.organization_id === filters.organization) && (!filters.workspace || project.workspace_id === filters.workspace)).map((project) => ({ id: project.id, label: project.name }))]} onChange={(value) => update({ project: value, route: "", version: "" })} className='md:w-full' />
+					<FilterSelect label='Project' value={filters.project} options={[{ id: "", label: "All projects" }, ...scopeProjects.filter((project) => !filters.workspace || project.workspace_id === filters.workspace).map((project) => ({ id: project.id, label: project.name }))]} onChange={(value) => update({ project: value, route: "", version: "" })} className='md:w-full' />
 				</div>
 			)}
 			{statusGroups.map((group) => (
@@ -601,7 +606,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 	if (!page.items.length && !anyFilter) {
 		return (
 			<Page {...header}>
-				<NoEventsYet projectIds={activeProject ? [activeProject] : projects.map((project) => project.id)} endpointId={endpointId} createHref={projectId ? `/projects/${projectId}` : "/projects"} />
+				<NoEventsYet projectIds={activeProject ? [activeProject] : scopeProjects.map((project) => project.id)} endpointId={endpointId} createHref={projectId ? `/projects/${projectId}` : "/projects"} />
 			</Page>
 		);
 	}

@@ -59,7 +59,7 @@ export type DashboardData = {
 };
 
 /**
- * What Overview, Projects and Workspaces show: one organization and the workspaces and projects in it. Someone invited
+ * What Overview, Projects, Workspaces and Events show: one organization and the workspaces and projects in it. Someone invited
  * to single workspaces or projects can't see their organization itself; those places form a scope without `organization`.
  */
 export type OrganizationScope = {
@@ -95,7 +95,7 @@ function busiestScope(scopes: OrganizationScope[]) {
 }
 
 /** Pages that show one organization without naming it in their path; `?organization=` links to a certain one. */
-const organizationPages = ["/", "/projects", "/workspaces"];
+const organizationPages = ["/", "/projects", "/workspaces", "/events"];
 
 type SearchParamsReader = { get(name: string): string | null };
 
@@ -279,15 +279,15 @@ export function buildNavigationModel({ data, pathname, search, routeName, prefer
 	const workspaceId = pathname.match(/^\/workspaces\/([^/]+)/)?.[1] ?? pathname.match(/^\/code\/workspace\/([^/]+)/)?.[1] ?? currentProject?.workspace_id;
 	const currentWorkspace = data.workspaces.find((item) => item.id === workspaceId);
 	const scopes = organizationScopes(data);
-	// A link can ask for a certain organization, directly or through the workspace it filters by.
+	// A link can ask for a certain organization, directly or through the workspace or project it filters by.
 	const organizationPage = organizationPages.includes(pathname);
-	const linkedOrganizationId = organizationPage ? (search.get("organization") ?? (pathname === "/projects" ? data.workspaces.find((item) => item.id === search.get("workspace"))?.organization_id : undefined)) : undefined;
+	const linkedOrganizationId = organizationPage ? (search.get("organization") ?? (pathname === "/projects" || pathname === "/events" ? (data.workspaces.find((item) => item.id === search.get("workspace")) ?? data.projects.find((item) => pathname === "/events" && item.id === search.get("project")))?.organization_id : undefined)) : undefined;
 	const explicitOrganizationId = linkedOrganizationId ?? pathname.match(/^\/organizations\/([^/]+)/)?.[1] ?? pathname.match(/^\/code\/organization\/([^/]+)/)?.[1] ?? currentWorkspace?.organization_id ?? currentProject?.organization_id;
 
 	const instancePage = pathname === "/organizations" || pathname.startsWith("/admin");
 	const accountPage = pathname === "/account" || pathname.startsWith("/account/");
 
-	// Overview, Projects and Workspaces show the organization the user last worked in. One they left meanwhile doesn't count.
+	// Overview, Projects, Workspaces and Events show the organization the user last worked in. One they left meanwhile doesn't count.
 	const fallbackScope = scopes.find((item) => item.id === preferredOrganizationId) ?? busiestScope(scopes);
 	const organizationScope = scopes.find((item) => item.id === explicitOrganizationId) ?? (explicitOrganizationId ? undefined : fallbackScope);
 	const currentOrganization = data.organizations.find((item) => item.id === explicitOrganizationId) ?? (explicitOrganizationId || instancePage ? undefined : fallbackScope?.organization);
@@ -375,7 +375,7 @@ export function buildNavigationModel({ data, pathname, search, routeName, prefer
 	return {
 		instanceAccess,
 		scopes,
-		/** The organization Overview, Projects and Workspaces show; undefined when there is none or the link names an unknown one. */
+		/** The organization Overview, Projects, Workspaces and Events show; undefined when there is none or the link names an unknown one. */
 		organizationScope,
 		organizationUnavailable: Boolean(linkedOrganizationId) && !organizationScope,
 		/** Switching stays on the pages that exist for every organization and otherwise opens the organization. */
