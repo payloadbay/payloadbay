@@ -1251,6 +1251,10 @@ test("secrets pages of each scope list, create, import, rotate, revoke and delet
 		await expect(page.getByRole("heading", { name: "Secrets", level: 1 })).toBeVisible();
 		if (owner !== "this organization") await expect(page.getByText("stored in " + owner, { exact: false }).first()).toBeVisible();
 		await expect(page.getByText("No secrets yet")).toBeVisible();
+		await page.getByRole("button", { name: "New secret", exact: true }).first().click();
+		const create = page.getByRole("dialog", { name: "New secret", exact: true });
+		await create.getByRole("button", { name: "Cancel", exact: true }).click();
+		await expect(create).toHaveCount(0);
 	}
 
 	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=secrets");

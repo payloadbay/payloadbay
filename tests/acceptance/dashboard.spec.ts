@@ -2690,6 +2690,15 @@ test.describe("mobile request protection", () => {
 		await tried.getByLabel("Path", { exact: true }).fill("/admin");
 		await expect(result).toContainText("This filter matches and blocks the request.");
 		await expect(result).toContainText("Blocked · 403");
+		// Headers and body size are part of the example request too.
+		await tried.getByRole("button", { name: "Add header", exact: true }).click();
+		await tried.getByRole("textbox", { name: "Header 2 name", exact: true }).fill("x-extra");
+		await tried.getByRole("textbox", { name: "Header 2 value", exact: true }).fill("1");
+		await tried.getByRole("button", { name: "Remove header x-extra", exact: true }).click();
+		await expect(tried.getByRole("textbox", { name: "Header 2 name", exact: true })).toHaveCount(0);
+		await tried.getByLabel("Body size (bytes)", { exact: true }).fill("512");
+		await tried.getByLabel("Body size (bytes)", { exact: true }).blur();
+		await expect(result).toContainText("This filter matches and blocks the request.");
 		await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 		await dialog.screenshot({ path: test.info().outputPath("filter-test-mobile.png"), animations: "disabled" });
 		const stored = await (await page.request.get("/api/v1/organizations/" + organization + "/protection", { headers: commandHeaders() })).json();
