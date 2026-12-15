@@ -102,3 +102,18 @@ export function receivingTarget(destination: Destination) {
 export function healthyCount(destination: Destination) {
 	return destination.targets.filter(isHealthy).length;
 }
+
+/** The id of a destination's card on the Destinations page. */
+export function destinationAnchor(destinationId: string) {
+	return "destination-" + destinationId;
+}
+
+/** A link straight to one destination's card, which scrolls to it and highlights it. */
+export function destinationHref(projectId: string, destinationId: string) {
+	return "/projects/" + projectId + "/targets#" + destinationAnchor(destinationId);
+}
+
+/** A destination that can deliver: it has at least one target that is turned on. */
+export function canDeliver(destination: Destination) {
+	return destination.targets.some((target) => target.enabled);
+}

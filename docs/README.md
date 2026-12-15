@@ -33,8 +33,8 @@ This directory is the single source of truth for Payload Bay documentation. The 
 
 ## Crane
 
-- [Crane overview](crane/README.md)
-- [Crane as a forwarding target](crane/forwarding-target.md)
+- [Crane guide](crane/README.md): quick start, production setup, troubleshooting
+- [Crane reference](crane/reference.md): health, delivery, API and protocol
 
 ## Releases
 

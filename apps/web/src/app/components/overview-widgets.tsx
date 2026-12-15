@@ -67,19 +67,28 @@ export function coversAllProjects(projects: ProjectSummary[], inScope: (project:
 	return projects.length > 0 && projects.every(inScope);
 }
 
-type Health = { status: "danger" | "warning"; title: string } | null;
+type Health = { status: "danger" | "warning"; title: string; cause: string } | null;
 
-/** Danger at ≥ 50 % of events failed, or ≥ 20 failed events that are also ≥ 1 % of events; warning at ≥ 5 %; nothing otherwise. Counts events, so a delivery that succeeded after retries is not a failure. */
+/**
+ * Danger at ≥ 50 % of events failed, or ≥ 20 failed events that are also ≥ 1 % of events; warning at ≥ 5 %, or when
+ * events are only retrying; nothing otherwise. Counts events, so a delivery that succeeded after retries is not a
+ * failure, and an event still being retried is told apart from one that gave up.
+ */
 export function deliveryHealth(totals: Record<string, number>): Health {
-	const failed = totals.eventsNeedingAttention ?? 0;
+	const attention = totals.eventsNeedingAttention ?? 0;
+	const retrying = totals.eventsRetrying ?? 0;
+	const failed = totals.eventsFailed ?? attention - retrying;
 	const events = totals.events ?? 0;
 
-	if (!failed || !events) return null;
+	if (!attention || !events) return null;
 	const ratio = failed / events;
+	const tail = retrying ? ` ${pluralize(retrying, "event")} still retrying; they deliver on their own once the target works.` : "";
+	const cause = `${formatNumber(failed)} of ${pluralize(events, "event")} failed in the last 24 hours.${tail}`;
 
-	if (ratio >= 0.5) return { status: "danger", title: "Most events failed" };
-	if (failed >= 20 && ratio >= 0.01) return { status: "danger", title: "Many events failed" };
-	if (ratio >= 0.05) return { status: "warning", title: "Some events failed" };
+	if (failed && ratio >= 0.5) return { status: "danger", title: "Most events failed", cause };
+	if (failed >= 20 && ratio >= 0.01) return { status: "danger", title: "Many events failed", cause };
+	if (failed && ratio >= 0.05) return { status: "warning", title: "Some events failed", cause };
+	if (retrying && retrying / events >= 0.05) return { status: "warning", title: "Deliveries are retrying", cause: `${pluralize(retrying, "event")} retrying, ${formatNumber(failed)} failed in the last 24 hours. They deliver on their own once the target works.` };
 
 	return null;
 }
@@ -95,13 +104,13 @@ export function DeliveryAlert({ overview, rulesHref, rulesLabel = "Set up failur
 
 	return (
 		<BentoGrid.Item span={12} className='lg:col-span-full'>
-			<ProblemAlert status={health.status} title={health.title} cause={`${formatNumber(overview.totals.eventsNeedingAttention ?? 0)} of ${pluralize(overview.totals.events ?? 0, "event")} failed in the last 24 hours.`} action={{ label: "Review failed events", href: needsAttentionHref }} secondary={rulesHref ? { label: rulesLabel, href: rulesHref } : undefined} />
+			<ProblemAlert status={health.status} title={health.title} cause={health.cause} action={{ label: "Review failed events", href: needsAttentionHref }} secondary={rulesHref ? { label: rulesLabel, href: rulesHref } : undefined} />
 		</BentoGrid.Item>
 	);
 }
 
 /** Shown while the figures on screen are stale. */
-export function StaleAlert({ updatedAt, onReconnect, liveStatus = "connected" }: { updatedAt: Date | null; onReconnect: () => void; liveStatus?: "connecting" | "connected" | "reconnecting" }) {
+export function StaleAlert({ updatedAt, onReconnect, liveStatus = "connected" }: { updatedAt: Date | null; onReconnect: () => void; liveStatus?: "connecting" | "connected" | "reconnecting" | "offline" }) {
 	const offline = liveStatus !== "connected";
 
 	return (
@@ -233,7 +242,7 @@ export function WidgetCard({ title, description, link, footer, children, labelle
 
 type Execution = OverviewSnapshot["recent"][number];
 
-/** Latest processing runs as a resource table with status chips and relative times. */
+/** Latest events as a resource table with status chips and relative times. */
 type RecentExecutionsProps = {
 	rows: Execution[];
 	description?: string;
@@ -242,15 +251,15 @@ type RecentExecutionsProps = {
 	isLoading?: boolean;
 };
 
-export function RecentExecutions({ rows, description = "Latest processing runs across your projects", limit = 6, isLoading = false }: RecentExecutionsProps) {
+export function RecentExecutions({ rows, description = "Latest events across your projects", limit = 6, isLoading = false }: RecentExecutionsProps) {
 	return (
-		<WidgetCard title='Recent executions' description={description} link={{ href: "/events", label: "View all in Events" }}>
+		<WidgetCard title='Recent events' description={description} link={{ href: "/events", label: "View all in Events" }}>
 			<ResourceTable<Execution>
-				label='Recent executions'
+				label='Recent events'
 				rows={rows.slice(0, limit)}
 				isLoading={isLoading}
 				getId={(row) => row.id}
-				getHref={(row) => `/projects/${row.project_id}/routes/${row.endpoint_id}?section=events`}
+				getHref={(row) => `/projects/${row.project_id}/events?event=${row.event_id}`}
 				columns={[
 					{
 						id: "route",
@@ -270,15 +279,15 @@ export function RecentExecutions({ rows, description = "Latest processing runs a
 						label: "Status",
 						width: 190,
 						render: (row) => (
-							<>
-								<StatusChip domain='run' status={row.state} dot />
-								<span className='text-muted truncate text-xs'>Attempt {formatNumber(row.attempt_number)}</span>
-							</>
+							<span className='flex min-w-0 flex-col items-start gap-0.5'>
+								<StatusChip domain='event' status={row.status} dot />
+								{row.delivery_attempts > 0 && <span className='text-muted text-xs whitespace-nowrap'>{pluralize(row.delivery_attempts, "attempt")}</span>}
+							</span>
 						),
 					},
 					{
 						id: "started",
-						label: "Started",
+						label: "Received",
 						width: 96,
 						align: "end",
 						render: (row) => <RelativeTime value={row.created_at} className='text-muted text-xs' />,
@@ -287,17 +296,18 @@ export function RecentExecutions({ rows, description = "Latest processing runs a
 				mobile={(row) => ({
 					leading: <IconTile icon={<IconRoute size={16} />} />,
 					title: row.endpoint_name,
-					meta: <StatusChip domain='run' status={row.state} dot />,
+					meta: <StatusChip domain='event' status={row.status} dot />,
 					detail: (
 						<>
 							<span className='truncate'>
-								{row.project_name} · Attempt {formatNumber(row.attempt_number)}
+								{row.project_name}
+								{row.delivery_attempts > 0 ? ` · ${pluralize(row.delivery_attempts, "attempt")}` : ""}
 							</span>
 							<RelativeTime value={row.created_at} className='shrink-0' />
 						</>
 					),
 				})}
-				empty={<EmptyState bare title='No executions yet' icon={<IconActivity aria-hidden='true' />} />}
+				empty={<EmptyState bare title='No events yet' icon={<IconActivity aria-hidden='true' />} />}
 			/>
 		</WidgetCard>
 	);

@@ -5,6 +5,10 @@ import { targetGroupInput } from "../../packages/contracts/src/forwarding.ts";
 import { eventReplayInput, bulkReplayInput } from "../../packages/contracts/src/http-inputs.ts";
 import { openApiDocument } from "../../packages/contracts/src/openapi.ts";
 
+import { probePassed } from "../../packages/domain/src/forwarding.ts";
+import { sendTestRequest, testCurl, testEventBody } from "../../apps/web/src/app/lib/curl.ts";
+import { ruleCanMatchRoute } from "../../apps/web/src/app/(dashboard)/projects/[projectId]/targets/destination-dialogs.tsx";
+
 const ids = ["11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222", "33333333-3333-4333-8333-333333333333", "44444444-4444-4444-8444-444444444444"];
 
 const targets = [
@@ -304,4 +308,58 @@ test("RU9 replay inputs accept reevaluate and the OpenAPI document describes rou
 	expect(eventReplayInput.safeParse({ reevaluate: "yes" }).success).toBe(false);
 	const document = JSON.stringify(openApiDocument());
 	for (const word of ["routingRules", "defaultAction", "primary_copy", "random_healthy", "preferKind", "reevaluate"]) expect(document).toContain(word);
+});
+
+test("a health check of the delivery URL passes on any answer below 500, a separate health URL needs 2xx", () => {
+	const same = { delivery_url: "https://app.example.test/webhooks", health_url: "https://app.example.test/webhooks" };
+	const separate = { delivery_url: "https://app.example.test/webhooks", health_url: "https://app.example.test/health" };
+
+	expect(probePassed(same, 405)).toBe(true);
+	expect(probePassed(same, 404)).toBe(true);
+	expect(probePassed(same, 502)).toBe(false);
+	expect(probePassed(separate, 204)).toBe(true);
+	expect(probePassed(separate, 404)).toBe(false);
+});
+
+test("the copied curl command sends a JSON test event that the receiving URL accepts", () => {
+	const command = testCurl("https://bay.example.test/ingress/abc");
+
+	expect(command).toContain("-X POST 'https://bay.example.test/ingress/abc'");
+	expect(command).toContain("content-type: application/json");
+	expect(command).toContain(`-d '${testEventBody}'`);
+	expect(command).not.toContain("@payload.json");
+	expect(JSON.parse(testEventBody).type).toBe("payloadbay.test");
+});
+
+test("the dashboard test request posts the same event without cookies and reports the answer", async () => {
+	const previous = globalThis.fetch;
+	const sent: { url: string; init?: RequestInit }[] = [];
+	globalThis.fetch = (async (url: string, init?: RequestInit) => {
+		sent.push({ url: String(url), init });
+
+		return new Response("", { status: sent.length === 1 ? 202 : 500 });
+	}) as unknown as typeof fetch;
+	try {
+		expect(await sendTestRequest("https://bay.example.test/ingress/abc")).toEqual({ status: 202, ok: true });
+		expect(await sendTestRequest("https://bay.example.test/ingress/abc")).toEqual({ status: 500, ok: false });
+	} finally {
+		globalThis.fetch = previous;
+	}
+
+	expect(sent[0].url).toBe("https://bay.example.test/ingress/abc");
+	expect(sent[0].init?.method).toBe("POST");
+	expect(sent[0].init?.credentials).toBe("omit");
+	expect(sent[0].init?.redirect).toBe("error");
+	expect(new Headers(sent[0].init?.headers).get("content-type")).toBe("application/json");
+	expect(sent[0].init?.body).toBe(testEventBody);
+});
+
+test("a route's routing view keeps only rules that can match its route key", () => {
+	const rule = (operator: "equals" | "not_equals" | "contains", value: string, source = "route") => ({ when: { source, operator, value }, then: { type: "first_healthy" } }) as never;
+
+	expect(ruleCanMatchRoute(rule("equals", "stripe"), "stripe")).toBe(true);
+	expect(ruleCanMatchRoute(rule("equals", "github"), "stripe")).toBe(false);
+	expect(ruleCanMatchRoute(rule("not_equals", "stripe"), "stripe")).toBe(false);
+	expect(ruleCanMatchRoute(rule("contains", "str"), "stripe")).toBe(true);
+	expect(ruleCanMatchRoute(rule("equals", "x", "header"), "stripe")).toBe(true);
 });

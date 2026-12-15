@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { Button, Card, Chip, Label, ListBox, Select, Tabs } from "@heroui/react";
-import { IconDeviceFloppy, IconLock, IconRocket } from "@tabler/icons-react";
+import { useCallback, useEffect, useState } from "react";
+import { Button, Chip, Dropdown, Label, Tabs, Tooltip } from "@heroui/react";
+import { IconDeviceFloppy, IconHistory, IconRocket, IconTemplate } from "@tabler/icons-react";
 import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
 import { CodeEditor } from "@components/code-editor";
 import { HelperImportPicker } from "@components/helper-import-picker";
 import { ScriptingGuide } from "@components/scripting-guide";
-import { ListSkeleton } from "@components/ui/page-state";
+import { ConfirmDialog } from "@components/ui/confirm-dialog";
 import { Page } from "@components/ui/page-header";
+import { ProblemAlert } from "@components/ui/problem-alert";
 import { api } from "@lib/api-client";
 import { notify } from "@lib/feedback";
 import { formatScript } from "@lib/script-document";
@@ -18,44 +20,97 @@ import { unverifiedHttpTemplate } from "@sdk/templates/unverified";
 import { stripeTemplate } from "@sdk/templates/stripe";
 import { twitchTemplate } from "@sdk/templates/twitch";
 import { RestrictedSection } from "./restricted-section";
-import { stageNames, stages, type RouteWorkspace, type Stage } from "./route-types";
+import { scriptsOffDocs, scriptsOffMessage } from "./route-publications";
+import { missingSecrets, stageNames, stages, type RouteWorkspace, type Stage } from "./route-types";
 
-type Middleware = {
-	id: string;
-	name: string;
-	scope: { type: "instance" | "organization" | "workspace" | "project" | "endpoint"; id: string };
-	stage: Stage;
-	position: number;
-	failurePolicy: "required" | "optional";
-	requiredAction: "retry" | "fail";
-	enabled: boolean;
-};
-
-const levels = [
-	{ type: "instance", label: "Instance" },
-	{ type: "organization", label: "Organization" },
-	{ type: "workspace", label: "Workspace" },
-	{ type: "project", label: "Project" },
-	{ type: "endpoint", label: "This route" },
+/** Ingress templates check provider signatures; the description says which secret each one needs. */
+export const ingressTemplates = [
+	{
+		id: "stripe",
+		name: "Stripe",
+		description: "Verifies Stripe signatures. Needs STRIPE_WEBHOOK_SECRET.",
+		source: stripeTemplate.source,
+	},
+	{
+		id: "hmac",
+		name: "Generic HMAC SHA-256",
+		description: "Verifies x-payloadbay-signature. Needs SIGNING_SECRET.",
+		source: hmacHttpTemplate.source,
+	},
+	{
+		id: "twitch",
+		name: "Twitch EventSub",
+		description: "Verifies EventSub signatures and answers challenges. Needs TWITCH_WEBHOOK_SECRET.",
+		source: twitchTemplate.source,
+	},
+	{
+		id: "unverified",
+		name: "Explicitly unverified",
+		description: "Accepts every request without checking a signature.",
+		source: unverifiedHttpTemplate.source,
+	},
 ] as const;
+
+type Template = (typeof ingressTemplates)[number];
 
 const stageDescriptions: Record<Stage, string> = {
 	ingress: "Checks each request and decides the HTTP response.",
 	processing: "Runs for each accepted event and decides what is delivered.",
 };
 
-type ScriptsTab = Stage | "middleware";
+export function RouteScripts({ workspace }: { workspace: RouteWorkspace }) {
+	const { route, drafts, savedDrafts, projectId, endpointId, busy, can, changes, history, scriptsEnabled } = workspace;
 
-export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace: RouteWorkspace; initialTab?: ScriptsTab }) {
-	const { route, drafts, savedDrafts, projectId, endpointId, busy, can, changes } = workspace;
+	const router = useRouter();
+	const search = useSearchParams();
 
-	const [tab, setTab] = useState<ScriptsTab>(initialTab);
-	const [templates, setTemplates] = useState<Partial<Record<Stage, string>>>({});
+	const requestedStage = search.get("stage");
+	const openTemplates = search.get("templates") === "1";
+
+	// "Verify a provider signature" on Request protection lands here with the ingress template menu open.
+	const [tab, setTab] = useState<Stage>(requestedStage === "processing" && !openTemplates ? "processing" : "ingress");
+	const [templatesOpen, setTemplatesOpen] = useState(openTemplates);
+	const [replacing, setReplacing] = useState<Template | null>(null);
+	const [problems, setProblems] = useState<Record<Stage, number>>({ ingress: 0, processing: 0 });
+
+	// The menu is open already; drop the parameter so a reload doesn't open it again.
+	useEffect(() => {
+		if (openTemplates) router.replace("?section=code");
+	}, [openTemplates, router]);
+
+	const reportIngress = useCallback((count: number) => setProblems((previous) => (previous.ingress === count ? previous : { ...previous, ingress: count })), []);
+
+	const reportProcessing = useCallback((count: number) => setProblems((previous) => (previous.processing === count ? previous : { ...previous, processing: count })), []);
+
+	// Target names of the destination, so ctx.setTarget("name") can be copied exactly instead of looked up elsewhere.
+	const [targetNames, setTargetNames] = useState<string[]>([]);
+
+	useEffect(() => {
+		if (!route.forwardGroupId) return;
+		let active = true;
+		api<{ id: string; targets: { name: string }[] }[]>("/projects/" + projectId + "/target-groups").then(
+			(groups) => active && setTargetNames(groups.find((group) => group.id === route.forwardGroupId)?.targets.map((target) => target.name) ?? []),
+			() => undefined,
+		);
+
+		return () => {
+			active = false;
+		};
+	}, [projectId, route.forwardGroupId]);
+
+	async function copyTarget(name: string) {
+		const call = `ctx.setTarget(${JSON.stringify(name)})`;
+		try {
+			await navigator.clipboard.writeText(call);
+			notify.done("Copied " + call);
+		} catch {
+			notify.failed("Couldn't copy", { description: call });
+		}
+	}
 
 	const editable = can("code.edit");
-	const groupName = route.forwardGroupName ?? "its target group";
+	const groupName = route.forwardGroupName ?? "its destination";
 	const description = route.forwardGroupId ? `Optional scripts that check each request and prepare each event before it's delivered to ${groupName}.` : "Code that runs for every event this route receives.";
-	const shown = stages;
 
 	if (!drafts || !savedDrafts)
 		return (
@@ -64,20 +119,32 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 			</Page>
 		);
 
-	async function applyTemplate(stage: Stage, selected: string) {
-		setTemplates((previous) => ({ ...previous, [stage]: selected }));
-		const source = selected === "hmac" ? hmacHttpTemplate.source : selected === "unverified" ? unverifiedHttpTemplate.source : selected === "stripe" ? stripeTemplate.source : selected === "twitch" ? twitchTemplate.source : null;
-		if (source === null) return;
-
+	async function applyTemplate(template: Template) {
+		if (!drafts) return;
+		const previous = drafts.ingress.body;
 		try {
-			const body = await formatScript(source, stage === "ingress" ? undefined : stage);
-			workspace.setDrafts((previous) => ({ ...previous, [stage]: { ...previous[stage], body } }));
+			const body = await formatScript(template.source);
+			workspace.setDrafts((current) => ({ ...current, ingress: { ...current.ingress, body } }));
+			// Replacing code is reversible: Undo here, or Cmd+Z in the editor.
+			notify.done(`${template.name} template applied`, previous.trim() ? { undo: () => workspace.setDrafts((current) => ({ ...current, ingress: { ...current.ingress, body: previous } })) } : undefined);
 		} catch (cause) {
 			notify.failed("Couldn't load the template", { description: cause instanceof Error ? cause.message : undefined });
 		}
 	}
 
-	const unsaved = shown.some((stage) => JSON.stringify(drafts[stage]) !== JSON.stringify(savedDrafts[stage]));
+	async function chooseTemplate(id: string) {
+		const template = ingressTemplates.find((item) => item.id === id);
+		if (!template || !drafts) return;
+		const current = drafts.ingress.body.trim();
+		if (current && current !== (await formatScript(template.source).catch(() => template.source)).trim()) setReplacing(template);
+		else await applyTemplate(template);
+	}
+
+	const unsaved = stages.some((stage) => JSON.stringify(drafts[stage]) !== JSON.stringify(savedDrafts[stage]));
+	const currentVersion = history.find((publication) => publication.id === route.activePublicationId);
+	const pending = unsaved || !route.activePublicationId || (changes?.count ?? 0) > 0;
+	const problemCount = problems.ingress + problems.processing;
+	const unset = missingSecrets(drafts);
 
 	return (
 		<Page
@@ -89,10 +156,15 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 						<Chip size='sm' variant='soft' color='warning'>
 							Unsaved changes
 						</Chip>
+					) : problemCount > 0 ? (
+						<Chip size='sm' variant='soft' color='warning'>
+							Draft saved · {pluralize(problemCount, "problem")}
+						</Chip>
 					) : (
 						<span className='text-muted text-sm'>Draft saved</span>
 					)}
-					{!route.activePublicationId ? <span className='text-muted text-sm'>Not published</span> : changes && changes.count > 0 ? <span className='text-muted text-sm'>{pluralize(changes.count, "change")} not published</span> : null}
+					{/* Which version is live, and whether the draft is something else, so a rollback is never invisible here. */}
+					{!route.activePublicationId ? <span className='text-muted text-sm'>Not published</span> : changes && changes.count > 0 ? <span className='text-muted text-sm'>{pluralize(changes.count, "change")} not published</span> : <span className='text-muted text-sm'>{currentVersion ? `v${currentVersion.version_number} is current` : "Published"}</span>}
 				</>
 			}
 			actions={
@@ -102,178 +174,139 @@ export function RouteScripts({ workspace, initialTab = "ingress" }: { workspace:
 							<IconDeviceFloppy size={18} aria-hidden='true' />
 							Save draft
 						</Button>
-						{can("code.publish") && (
-							<Link href='?section=history' className='button button--primary'>
-								<IconRocket size={18} aria-hidden='true' />
-								Review and publish
-							</Link>
-						)}
+						{can("code.publish") &&
+							(pending && problemCount === 0 ? (
+								<Link href='?section=versions' className='button button--primary'>
+									<IconRocket size={18} aria-hidden='true' />
+									Review and publish
+								</Link>
+							) : pending ? (
+								<Tooltip delay={0}>
+									<Link href='?section=versions' className='button button--secondary'>
+										<IconRocket size={18} aria-hidden='true' />
+										Review and publish
+									</Link>
+									<Tooltip.Content>Fix {pluralize(problemCount, "problem")} first</Tooltip.Content>
+								</Tooltip>
+							) : (
+								<Link href='?section=versions' className='button button--secondary'>
+									<IconHistory size={18} aria-hidden='true' />
+									Versions
+								</Link>
+							))}
 					</>
 				)
 			}
 		>
-			<Tabs className='min-w-0 w-full' selectedKey={tab} onSelectionChange={(key) => setTab(key as ScriptsTab)}>
+			{!scriptsEnabled && <ProblemAlert status='warning' title={scriptsOffMessage} cause='You can still write and save drafts. Routes without scripts deliver requests as received.' action={{ label: "How to turn scripts on", href: scriptsOffDocs }} />}
+
+			<Tabs className='min-w-0 w-full' selectedKey={tab} onSelectionChange={(key) => setTab(key as Stage)}>
 				<Tabs.ListContainer>
-					<Tabs.List aria-label='Lifecycle scripts'>
-						{shown.map((stage) => (
+					<Tabs.List aria-label='Scripts'>
+						{stages.map((stage) => (
 							<Tabs.Tab key={stage} id={stage}>
 								{stageNames[stage]}
 								{JSON.stringify(drafts[stage]) !== JSON.stringify(savedDrafts[stage]) && <span aria-label='Unsaved changes' className='bg-warning ml-1.5 size-1.5 rounded-full' />}
 								<Tabs.Indicator />
 							</Tabs.Tab>
 						))}
-						<Tabs.Tab id='middleware'>
-							Middleware
-							<Tabs.Indicator />
-						</Tabs.Tab>
 					</Tabs.List>
 				</Tabs.ListContainer>
-				{shown.map((stage) => (
-					<Tabs.Panel key={stage} id={stage} className='flex min-w-0 flex-col gap-3 pt-4'>
-						<div className='flex min-w-0 flex-wrap items-end justify-between gap-3'>
-							<p className='text-muted min-w-0 flex-[1_1_16rem] text-sm'>
-								{route.forwardGroupId && stage === "ingress" ? (
-									<>
-										Leave it empty to accept every request and deliver it to {groupName}. Call <code className='font-mono text-xs'>ctx.setTarget(&quot;name&quot;)</code> to choose the target yourself.
-									</>
-								) : route.forwardGroupId ? (
-									<>
-										Leave it empty to deliver each event unchanged. Return <code className='font-mono text-xs'>ctx.complete()</code> to deliver it to {groupName}, optionally with a new body, or call <code className='font-mono text-xs'>ctx.setTarget(&quot;name&quot;)</code> first.
-									</>
-								) : (
-									stageDescriptions[stage]
+				{stages.map((stage) => {
+					const missing = unset.filter((item) => item.stage === stage);
+
+					return (
+						<Tabs.Panel key={stage} id={stage} className='flex min-w-0 flex-col gap-3 pt-4'>
+							<div className='flex min-w-0 flex-wrap items-end justify-between gap-3'>
+								<p className='text-muted min-w-0 flex-[1_1_16rem] text-sm'>
+									{route.forwardGroupId && stage === "ingress" ? (
+										<>
+											Leave it empty to accept every request and deliver it to {groupName}. To send events to different targets by header or body field, add a routing rule to {groupName}. Use <code className='font-mono text-xs'>ctx.setTarget(&quot;name&quot;)</code> only when the choice needs code.
+										</>
+									) : route.forwardGroupId ? (
+										<>
+											Leave it empty to deliver each event unchanged. Return <code className='font-mono text-xs'>ctx.complete()</code> to deliver it to {groupName}, optionally with a new body, or call <code className='font-mono text-xs'>ctx.setTarget(&quot;name&quot;)</code> first.
+										</>
+									) : (
+										stageDescriptions[stage]
+									)}{" "}
+									<Link href={"/code/endpoint/" + endpointId + "?projectId=" + projectId} className='link'>
+										Middleware
+									</Link>{" "}
+									runs before it.
+								</p>
+								{route.forwardGroupId && targetNames.length > 0 && (
+									<div aria-label={`Targets of ${groupName}`} role='group' className='order-last flex min-w-0 basis-full flex-wrap items-center gap-1.5'>
+										<span className='text-muted text-xs'>Targets:</span>
+										{targetNames.map((name) => (
+											<Tooltip key={name} delay={300}>
+												<Button size='sm' variant='tertiary' className='h-6 px-2 font-mono text-xs' aria-label={`Copy ctx.setTarget for ${name}`} onPress={() => void copyTarget(name)}>
+													{name}
+												</Button>
+												<Tooltip.Content>Copy ctx.setTarget(&quot;{name}&quot;)</Tooltip.Content>
+											</Tooltip>
+										))}
+									</div>
 								)}
-							</p>
-							<div className='flex min-w-0 flex-wrap items-end gap-2'>
-								{/* Templates check provider signatures, so they belong to ingress. */}
-								{editable && stage === "ingress" && (
-									<Select className='w-full min-w-0 sm:w-56' variant='secondary' aria-label='Ingress template' value={templates[stage] ?? ""} onChange={(key) => void applyTemplate(stage, String(key ?? ""))}>
-										<Label>Start from a template</Label>
-										<Select.Trigger>
-											<Select.Value />
-											<Select.Indicator />
-										</Select.Trigger>
-										<Select.Popover>
-											<ListBox>
-												<ListBox.Item id=''>
-													Choose a template
-													<ListBox.ItemIndicator />
-												</ListBox.Item>
-												<ListBox.Item id='hmac'>
-													Generic HMAC SHA-256
-													<ListBox.ItemIndicator />
-												</ListBox.Item>
-												<ListBox.Item id='unverified'>
-													Explicitly unverified
-													<ListBox.ItemIndicator />
-												</ListBox.Item>
-												<ListBox.Item id='stripe'>
-													Stripe
-													<ListBox.ItemIndicator />
-												</ListBox.Item>
-												<ListBox.Item id='twitch'>
-													Twitch EventSub
-													<ListBox.ItemIndicator />
-												</ListBox.Item>
-											</ListBox>
-										</Select.Popover>
-									</Select>
-								)}
-								<HelperImportPicker scope={{ type: "project", id: projectId }} body={drafts[stage].body} disabled={!editable || busy} onImport={(body, name, id) => workspace.setDrafts((previous) => ({ ...previous, [stage]: { ...previous[stage], body, shared_bindings: { ...previous[stage].shared_bindings, [name]: id } } }))} />
-								<ScriptingGuide />
-							</div>
-						</div>
-						<CodeEditor label={stage === "ingress" ? "Ingress code" : "Processing code"} value={drafts[stage].body} helperScope={{ type: "project", id: projectId }} bindings={drafts[stage].shared_bindings} diagnostics={workspace.diagnostics} onSave={editable && !busy ? () => void workspace.save(false, stage) : undefined} onChange={(body) => workspace.setDrafts((previous) => ({ ...previous, [stage]: { ...previous[stage], body } }))} readOnly={!editable || busy} />
-					</Tabs.Panel>
-				))}
-				<Tabs.Panel id='middleware' className='min-w-0 pt-4'>
-					<MiddlewarePipeline endpointId={endpointId} projectId={projectId} />
-				</Tabs.Panel>
-			</Tabs>
-		</Page>
-	);
-}
-
-/** What runs around this route's scripts, level by level, in run order. */
-function MiddlewarePipeline({ endpointId, projectId }: { endpointId: string; projectId: string }) {
-	const [items, setItems] = useState<Middleware[] | null>(null);
-	const [failed, setFailed] = useState(false);
-	const [retry, setRetry] = useState(0);
-
-	useEffect(() => {
-		let active = true;
-
-		api<Middleware[]>("/middleware?scopeType=endpoint&scopeId=" + endpointId).then(
-			(rows) => {
-				if (!active) return;
-				setItems(rows);
-				setFailed(false);
-			},
-			() => {
-				if (active) setFailed(true);
-			},
-		);
-
-		return () => {
-			active = false;
-		};
-	}, [endpointId, retry]);
-
-	if (failed)
-		return (
-			<div className='flex flex-col items-start gap-3'>
-				<p className='text-muted text-sm'>Couldn&apos;t load the middleware for this route.</p>
-				<Button size='sm' variant='secondary' onPress={() => setRetry((value) => value + 1)}>
-					Try again
-				</Button>
-			</div>
-		);
-
-	if (!items) return <ListSkeleton label='Loading middleware…' rows={3} />;
-
-	return (
-		<div className='flex min-w-0 flex-col gap-4'>
-			<div className='grid min-w-0 items-stretch gap-4 lg:grid-cols-2'>
-				{stages.map((stage) => (
-					<Card key={stage} className='min-w-0'>
-						<Card.Header>
-							<Card.Title>{stageNames[stage]}</Card.Title>
-							<Card.Description>Runs in this order, then the {stageNames[stage]} script</Card.Description>
-						</Card.Header>
-						<Card.Content>
-							<ol className='flex min-w-0 flex-col gap-3'>
-								{levels.map((level) => {
-									const rows = items.filter((item) => item.stage === stage && item.scope.type === level.type);
-
-									return (
-										<li key={level.type} className='flex min-w-0 flex-col gap-1.5'>
-											<span className='text-muted text-xs font-medium'>{level.label}</span>
-											{rows.length ? (
-												<ul className='flex min-w-0 flex-col gap-1.5'>
-													{rows.map((item) => (
-														<li key={item.id} className='border-border flex min-w-0 items-center gap-2 rounded-xl border px-3 py-2'>
-															{level.type !== "endpoint" && <IconLock size={14} aria-label='Inherited' className='text-muted shrink-0' />}
-															<span className='min-w-0 flex-1 truncate font-mono text-[0.8125rem]' title={item.name}>
-																{item.name}
+								<div className='flex min-w-0 flex-wrap items-end gap-2'>
+									{/* Templates check provider signatures, so they belong to ingress. A menu, not a select: choosing one is an action. */}
+									{editable && stage === "ingress" && (
+										<Dropdown isOpen={templatesOpen} onOpenChange={setTemplatesOpen}>
+											<Button size='sm' variant='secondary' isDisabled={busy}>
+												<IconTemplate size={16} aria-hidden='true' />
+												Templates
+											</Button>
+											<Dropdown.Popover placement='bottom end'>
+												<Dropdown.Menu aria-label='Ingress templates' onAction={(key) => void chooseTemplate(String(key))}>
+													{ingressTemplates.map((template) => (
+														<Dropdown.Item key={template.id} id={template.id} textValue={template.name}>
+															<span className='flex min-w-0 flex-col'>
+																<Label>{template.name}</Label>
+																<span className='text-muted text-xs'>{template.description}</span>
 															</span>
-															<span className='text-muted shrink-0 text-xs'>{!item.enabled ? "Off" : item.failurePolicy === "required" ? (item.requiredAction === "retry" ? "Required · stop and retry" : "Required · stop and fail") : "Optional · skip if it fails"}</span>
-														</li>
+														</Dropdown.Item>
 													))}
-												</ul>
-											) : (
-												<span className='border-border text-muted rounded-xl border border-dashed px-3 py-2 text-xs'>Nothing at this level</span>
-											)}
-										</li>
-									);
-								})}
-							</ol>
-						</Card.Content>
-					</Card>
-				))}
-			</div>
-			<Link href={"/code/endpoint/" + endpointId + "?projectId=" + projectId} className='button button--secondary self-start'>
-				Manage middleware
-			</Link>
-		</div>
+												</Dropdown.Menu>
+											</Dropdown.Popover>
+										</Dropdown>
+									)}
+									<HelperImportPicker scope={{ type: "project", id: projectId }} body={drafts[stage].body} disabled={!editable || busy} onImport={(body, name, id) => workspace.setDrafts((previous) => ({ ...previous, [stage]: { ...previous[stage], body, shared_bindings: { ...previous[stage].shared_bindings, [name]: id } } }))} />
+									<ScriptingGuide />
+								</div>
+							</div>
+							<CodeEditor
+								label={stage === "ingress" ? "Ingress code" : "Processing code"}
+								value={drafts[stage].body}
+								helperScope={{ type: "project", id: projectId }}
+								bindings={drafts[stage].shared_bindings}
+								diagnostics={workspace.diagnostics.filter((diagnostic) => diagnostic.sourceId === stage)}
+								onSave={editable && !busy ? () => void workspace.save(false, stage) : undefined}
+								onChange={(body) => workspace.setDrafts((previous) => ({ ...previous, [stage]: { ...previous[stage], body } }))}
+								onProblemsChange={stage === "ingress" ? reportIngress : reportProcessing}
+								readOnly={!editable || busy}
+								heightClassName='h-[min(36rem,70dvh)]'
+								status={JSON.stringify(drafts[stage]) !== JSON.stringify(savedDrafts[stage]) ? "Not saved yet" : "Saved"}
+							/>
+							{missing.length > 0 && (
+								<p className='text-warning min-w-0 text-sm'>
+									This script reads {missing.map((item) => item.name).join(", ")}, which {missing.length === 1 ? "isn't" : "aren't"} set for this route yet. It rejects every request until {missing.length === 1 ? "it is" : "they are"}.{" "}
+									{can("secrets.manage") && (
+										<Link href={`?section=secrets&new=${encodeURIComponent(missing[0].name)}`} className='link'>
+											Add {missing[0].name}
+										</Link>
+									)}
+								</p>
+							)}
+						</Tabs.Panel>
+					);
+				})}
+			</Tabs>
+
+			{replacing && (
+				<ConfirmDialog isOpen onClose={() => setReplacing(null)} status='warning' title={`Replace the ingress script with the ${replacing.name} template?`} confirmLabel='Replace script' onConfirm={() => applyTemplate(replacing)}>
+					Your current ingress code is replaced. You can undo it right after.
+				</ConfirmDialog>
+			)}
+		</Page>
 	);
 }

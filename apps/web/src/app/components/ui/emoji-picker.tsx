@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Autocomplete, ListBox, ListBoxItem, Select, Button, Popover, useFilter } from "react-aria-components";
 import { Virtualizer, GridLayout, Size } from "react-aria-components/Virtualizer";
 import { Label, ToggleButtonGroup, ToggleButton, SearchField, Popover as TonePopover } from "@heroui/react";
+import { plainFieldProps } from "@components/ui/plain-input";
 import data from "@emoji-mart/data";
 
 export interface EmojiOption {
@@ -91,7 +92,7 @@ export function EmojiPicker({ value, onChange, label = "Choose emoji", items = e
 					<div className='flex min-h-0 flex-1 flex-col gap-1.5 overflow-hidden p-2'>
 						<SearchField aria-label='Search emoji' variant='secondary'>
 							<SearchField.Group className='pr-2'>
-								<SearchField.Input className='min-w-0' placeholder='Search emoji…' />
+								<SearchField.Input {...plainFieldProps} className='min-w-0' placeholder='Search emoji…' />
 								<TonePopover isOpen={toneOpen} onOpenChange={setToneOpen}>
 									<Button slot={null} className='hover:bg-default inline-flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-[calc(var(--radius)*0.75)] text-base' aria-label='Select skin tone'>
 										<span className={glyph}>{["✋", "✋🏻", "✋🏼", "✋🏽", "✋🏾", "✋🏿"][tone]}</span>

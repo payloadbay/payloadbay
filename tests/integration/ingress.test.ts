@@ -489,7 +489,7 @@ test("overview aggregates exact traffic and keeps projects outside membership pr
 		assert.equal(summary.totals.executions, 1);
 		assert.equal(summary.recent.length, 1);
 		assert.equal(summary.recent[0].project_id, scope.project);
-		const execution = summary.recent[0].id;
+		const execution = (await db.query("SELECT id FROM payloadbay.execution WHERE event_id=$1 AND role='primary' ORDER BY created_at DESC LIMIT 1", [summary.recent[0].event_id])).rows[0].id;
 		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,generation) VALUES($1,'delivery','fixture',1)", [execution]);
 		await db.query("INSERT INTO payloadbay.delivery_attempt(execution_id,operation_id,execution_attempt,generation,started_at,ended_at,status_code) VALUES($1,'delivery',1,1,now()-interval '2 seconds',now()-interval '1 second',500),($1,'delivery',2,1,now(),now(),204)", [execution]);
 		const { listEvents } = await import("../../packages/domain/src/events.ts");

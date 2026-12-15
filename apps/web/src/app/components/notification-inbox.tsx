@@ -10,6 +10,7 @@ import { Badge, Button, Chip, Dropdown, Label, Popover, ScrollShadow } from "@he
 import { Link } from "react-aria-components";
 import { IconAlertOctagon, IconAlertTriangle, IconArrowRight, IconBell, IconBellCog, IconChevronDown, IconInfoCircle, IconX } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
+import { formatSpan, pluralize } from "@lib/format";
 
 type Scope = { type: "instance" | "organization" | "workspace" | "project"; id: string };
 type Severity = "info" | "warning" | "critical";
@@ -68,7 +69,7 @@ function containmentSummary(data: Record<string, unknown>) {
 
 function summary(item: Notice) {
 	if (item.kind === "executor.containment-advice") return containmentSummary(item.data);
-	if (typeof item.data.observedCount === "number") return `${item.data.observedCount} failed operations in ${item.data.windowSeconds} seconds (rule: ${item.data.threshold}).`;
+	if (typeof item.data.observedCount === "number") return `${pluralize(item.data.observedCount, "failed operation")} within ${typeof item.data.windowSeconds === "number" ? formatSpan(item.data.windowSeconds) : "the rule window"} (rule: ${String(item.data.threshold)}).`;
 	if (typeof item.data.message === "string") return item.data.message;
 
 	return "A notification rule needs attention.";
@@ -86,9 +87,9 @@ function source(item: Notice): { label: string; href: string } | null {
 
 /**
  * The bell: a count badge coloured by the highest active severity, and a panel listing active
- * notifications with Acknowledge and Snooze.
+ * notifications with Dismiss and Snooze.
  */
-export function NotificationInbox({ scope, label = "Notifications" }: { scope?: Scope; label?: string }) {
+export function NotificationInbox({ scope, label = "Inbox" }: { scope?: Scope; label?: string }) {
 	const descriptionId = useId();
 
 	const closeControlId = useId();
@@ -161,7 +162,7 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 			await load();
 			document.getElementById(closeControlId)?.focus({ preventScroll: true });
 		} catch {
-			notify.failed(action === "snooze" ? "Couldn't snooze the notification" : "Couldn't acknowledge the notification", { retry: () => void act(item, action, minutes) });
+			notify.failed(action === "snooze" ? "Couldn't snooze the notification" : "Couldn't dismiss the notification", { retry: () => void act(item, action, minutes) });
 		} finally {
 			setBusy(null);
 		}
@@ -195,7 +196,7 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 								{items.length} active
 							</Chip>
 						)}
-						<Button id={closeControlId} isIconOnly size='sm' variant='ghost' aria-label='Close notifications' className='ml-auto' onPress={() => setOpen(false)}>
+						<Button id={closeControlId} isIconOnly size='sm' variant='ghost' aria-label='Close inbox' className='ml-auto' onPress={() => setOpen(false)}>
 							<IconX size={18} />
 						</Button>
 					</header>
@@ -245,8 +246,8 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 											</Link>
 										)}
 										<div className='mt-1 flex items-center gap-2'>
-											<Button size='sm' variant='secondary' isDisabled={busy !== null} aria-label={"Acknowledge notification " + item.subject} onPress={() => void act(item, "dismiss")}>
-												Acknowledge
+											<Button size='sm' variant='secondary' isDisabled={busy !== null} aria-label={"Dismiss notification " + item.subject} onPress={() => void act(item, "dismiss")}>
+												Dismiss
 											</Button>
 											<Dropdown>
 												<Button size='sm' variant='ghost' aria-label={"Snooze notification " + item.subject} isDisabled={busy !== null}>
@@ -258,11 +259,11 @@ export function NotificationInbox({ scope, label = "Notifications" }: { scope?: 
 														<Dropdown.Item id='15' textValue='15 minutes'>
 															<Label>15 minutes</Label>
 														</Dropdown.Item>
-														<Dropdown.Item id='60' textValue='One hour'>
-															<Label>One hour</Label>
+														<Dropdown.Item id='60' textValue='1 hour'>
+															<Label>1 hour</Label>
 														</Dropdown.Item>
-														<Dropdown.Item id='1440' textValue='One day'>
-															<Label>One day</Label>
+														<Dropdown.Item id='1440' textValue='1 day'>
+															<Label>1 day</Label>
 														</Dropdown.Item>
 													</Dropdown.Menu>
 												</Dropdown.Popover>

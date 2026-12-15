@@ -13,6 +13,21 @@ type InvitationGrant = { scope: ScopeRef; role: "owner" | "admin" | "operator" |
 
 const digest = (token: string) => createHash("sha256").update(token).digest("hex");
 
+/** The display name of an organization, workspace or project, so an invitee can tell which invitation this is. */
+async function scopeDisplayName(db: Pool | PoolClient, scope: ScopeRef): Promise<string | null> {
+	if (scope.type !== "organization" && scope.type !== "workspace" && scope.type !== "project") return null;
+	const row = (await db.query(`SELECT name FROM payloadbay.${scope.type} WHERE id::text=$1`, [scope.id])).rows[0];
+
+	return row?.name ?? null;
+}
+
+async function userDisplayName(db: Pool | PoolClient, userId: string | null | undefined): Promise<string | null> {
+	if (!userId) return null;
+	const row = (await db.query('SELECT name,email FROM auth."user" WHERE id=$1', [userId])).rows[0];
+
+	return row?.name || row?.email || null;
+}
+
 async function authorizeAdmission(db: Pool | PoolClient, actor: Actor, ancestry: ScopeRef[], userId?: string) {
 	if (userId) {
 		const admission = (await db.query("SELECT active FROM payloadbay.admission WHERE installation_id=$1 AND user_id=$2", [ancestry[0].id, userId])).rows[0];
@@ -24,6 +39,39 @@ async function authorizeAdmission(db: Pool | PoolClient, actor: Actor, ancestry:
 	await requirePermission(db, actor, organization ?? ancestry[0], "members.admit");
 
 	return false;
+}
+
+/** Queues the invitation email and returns the link, which the inviter may also share directly. */
+async function queueInvitationMail(
+	db: PoolClient,
+	input: {
+		id: string;
+		expiresAt: Date;
+		email: string;
+		scope: ScopeRef;
+		grants: InvitationGrant[];
+		token: string;
+		actor: Actor;
+		encryptionKey: string;
+		publicUrl: string;
+		resent?: boolean;
+	},
+) {
+	const broadest = input.grants.find((grant) => grant.scope.type === input.scope.type && grant.scope.id === input.scope.id) ?? input.grants[0];
+	const url = new URL("/invitations/" + input.token, input.publicUrl).href;
+	const payload = {
+		email: input.email,
+		invitationId: input.id,
+		scopeName: await scopeDisplayName(db, input.scope),
+		inviterName: await userDisplayName(db, input.actor.userId),
+		role: broadest?.role ?? null,
+		url,
+		channelSnapshot: await snapshotNotificationChannel(db, "smtp", input.publicUrl),
+	};
+	const job = (await db.query("INSERT INTO payloadbay.platform_job(kind,encrypted_payload,job_key,expiry,claim_deadline_at) VALUES('invitation_mail',$1,$2,$3,clock_timestamp()+interval '30 seconds') RETURNING id,generation", [encryptPrivate(payload, input.encryptionKey), input.resent ? "invitation:" + input.id + ":" + digest(input.token).slice(0, 16) : "invitation:" + input.id, input.expiresAt])).rows[0];
+	await db.query("SELECT payloadbay.enqueue('platform_job',$1::json,clock_timestamp(),$2,10::smallint)", [JSON.stringify({ jobId: job.id, generation: job.generation }), `platform:${job.id}:${job.generation}`]);
+
+	return url;
 }
 
 export async function createInvitation(pool: Pool, actor: Actor, input: { scope: ScopeRef; email: string; grants: InvitationGrant[] }, identity: ReturnType<typeof createAuth>, encryptionKey: string, publicUrl: string) {
@@ -70,15 +118,20 @@ export async function createInvitation(pool: Pool, actor: Actor, input: { scope:
 			if (!current.rowCount) throw new AppError("inactive_admission", 403, "Instance access is not active");
 		}
 
+		// An expired invitation for the same address and scope is replaced by the new one.
+		await db.query("UPDATE payloadbay.invitation SET state='cancelled' WHERE installation_id=$1 AND email=$2 AND state='pending' AND expires_at<=clock_timestamp() AND scope_type=$3 AND scope_id=$4", [ancestry[0].id, email, input.scope.type, input.scope.id]);
 		const invitation = (await db.query("INSERT INTO payloadbay.invitation(installation_id,scope_type,scope_id,email,token_digest,grants,created_by,newly_admitted) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,expires_at", [ancestry[0].id, input.scope.type, input.scope.id, email, digest(token), JSON.stringify(input.grants), actor.userId, !admitted])).rows[0];
-		const payload = {
+		const url = await queueInvitationMail(db, {
+			id: invitation.id,
+			expiresAt: invitation.expires_at,
 			email,
-			invitationId: invitation.id,
-			url: new URL("/invitations/" + token, publicUrl).href,
-			channelSnapshot: await snapshotNotificationChannel(db, "smtp", publicUrl),
-		};
-		const job = (await db.query("INSERT INTO payloadbay.platform_job(kind,encrypted_payload,job_key,expiry,claim_deadline_at) VALUES('invitation_mail',$1,$2,$3,clock_timestamp()+interval '30 seconds') RETURNING id,generation", [encryptPrivate(payload, encryptionKey), "invitation:" + invitation.id, invitation.expires_at])).rows[0];
-		await db.query("SELECT payloadbay.enqueue('platform_job',$1::json,clock_timestamp(),$2,10::smallint)", [JSON.stringify({ jobId: job.id, generation: job.generation }), `platform:${job.id}:${job.generation}`]);
+			scope: input.scope,
+			grants: input.grants,
+			token,
+			actor,
+			encryptionKey,
+			publicUrl,
+		});
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,$2,$3,'invitation.created',$4)", [actor.userId, input.scope.type, input.scope.id, invitation.id]);
 
 		return {
@@ -86,6 +139,7 @@ export async function createInvitation(pool: Pool, actor: Actor, input: { scope:
 			email,
 			state: "pending",
 			expiresAt: invitation.expires_at,
+			url,
 		};
 	});
 }
@@ -94,15 +148,44 @@ export async function listInvitations(pool: Pool, actor: Actor, scope: ScopeRef)
 	await requirePermission(pool, actor, scope, "members.manage");
 	const ancestry = await scopeAncestry(pool, scope);
 
-	return (await pool.query("SELECT id,email,grants,expires_at,state FROM payloadbay.invitation WHERE installation_id=$3 AND state='pending' AND expires_at>clock_timestamp() AND ((scope_type=$1 AND scope_id=$2) OR ($1<>'instance' AND grants @> $4::jsonb) OR ($1='instance' AND $5::boolean)) ORDER BY created_at DESC LIMIT 200", [scope.type, scope.id, ancestry[0].id, JSON.stringify([{ scope }]), instanceCascades()])).rows;
+	// Expired invitations stay listed for 30 days so they can be resent instead of silently vanishing.
+	return (await pool.query("SELECT id,email,grants,expires_at,state,expires_at<=clock_timestamp() AS expired FROM payloadbay.invitation WHERE installation_id=$3 AND state='pending' AND expires_at>clock_timestamp()-interval '30 days' AND ((scope_type=$1 AND scope_id=$2) OR ($1<>'instance' AND grants @> $4::jsonb) OR ($1='instance' AND $5::boolean)) ORDER BY created_at DESC LIMIT 200", [scope.type, scope.id, ancestry[0].id, JSON.stringify([{ scope }]), instanceCascades()])).rows;
 }
 
+export type ClosedInvitationReason = "expired" | "cancelled" | "accepted";
+
+/**
+ * What the holder of an invitation link may see. A pending invitation shows its places, roles and who sent it.
+ * A known link that can no longer be used says why (expired, cancelled or accepted) so the page can explain it;
+ * only an accepted one names its places again, so the person can open them. Unknown links stay a plain 404.
+ */
 export async function invitationDetails(pool: Pool, token: string) {
 	if (!/^[A-Za-z0-9_-]{43}$/.test(token)) throw new AppError("not_found", 404, "Invitation unavailable");
-	const row = (await pool.query("SELECT email,state,expires_at,grants FROM payloadbay.invitation WHERE token_digest=$1", [digest(token)])).rows[0];
-	if (!row || row.state !== "pending" || new Date(row.expires_at).getTime() <= Date.now()) throw new AppError("not_found", 404, "Invitation expired, cancelled or already accepted");
+	const row = (await pool.query("SELECT email,state,expires_at,grants,created_by FROM payloadbay.invitation WHERE token_digest=$1", [digest(token)])).rows[0];
+	if (!row) throw new AppError("not_found", 404, "Invitation unavailable");
 
-	return { email: row.email, expiresAt: row.expires_at, grants: row.grants };
+	const named = async () => Promise.all((row.grants as InvitationGrant[]).map(async (grant) => ({ scope: { ...grant.scope, name: await scopeDisplayName(pool, grant.scope) }, role: grant.role })));
+
+	const expired = row.state === "pending" && new Date(row.expires_at).getTime() <= Date.now();
+
+	if (row.state !== "pending" || expired) {
+		const reason: ClosedInvitationReason = row.state === "accepted" ? "accepted" : row.state === "cancelled" ? "cancelled" : "expired";
+
+		return {
+			state: reason,
+			expiresAt: row.expires_at,
+			grants: reason === "accepted" ? await named() : [],
+		};
+	}
+
+	// The token holder may see whom the invitation is from and the names of the places it opens, nothing else.
+	return {
+		state: "pending" as const,
+		email: row.email,
+		expiresAt: row.expires_at,
+		grants: await named(),
+		invitedBy: await userDisplayName(pool, row.created_by),
+	};
 }
 
 export async function acceptInvitation(pool: Pool, actor: Actor, token: string) {
@@ -141,5 +224,40 @@ export async function cancelInvitation(pool: Pool, actor: Actor, id: string) {
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,$2,$3,'invitation.cancelled',$4)", [actor.userId, row.scope_type, row.scope_id, id]);
 
 		return { cancelled: true };
+	});
+}
+
+/** Sends a pending or expired invitation again with a fresh link and a new seven day expiry; the old link stops working. */
+export async function resendInvitation(pool: Pool, actor: Actor, id: string, encryptionKey: string, publicUrl: string) {
+	return transaction(pool, async (db) => {
+		const row = (await db.query("SELECT * FROM payloadbay.invitation WHERE id=$1 FOR UPDATE", [id])).rows[0];
+		if (!row) throw new AppError("not_found", 404, "Invitation unavailable");
+		const scope: ScopeRef = { type: row.scope_type, id: row.scope_id };
+		await requirePermission(db, actor, scope, "members.manage");
+		if (row.state !== "pending") throw new AppError("invitation_closed", 409, "Invitation is no longer pending");
+		for (const grant of row.grants as InvitationGrant[]) assertGrantSubset(await requirePermission(db, actor, grant.scope, "members.manage"), grant.permissions);
+		const token = randomBytes(32).toString("base64url");
+		const updated = (await db.query("UPDATE payloadbay.invitation SET token_digest=$2,expires_at=clock_timestamp()+interval '7 days' WHERE id=$1 RETURNING expires_at", [id, digest(token)])).rows[0];
+		const url = await queueInvitationMail(db, {
+			id,
+			expiresAt: updated.expires_at,
+			email: row.email,
+			scope,
+			grants: row.grants,
+			token,
+			actor,
+			encryptionKey,
+			publicUrl,
+			resent: true,
+		});
+		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,$2,$3,'invitation.resent',$4)", [actor.userId, scope.type, scope.id, id]);
+
+		return {
+			id,
+			email: row.email as string,
+			state: "pending",
+			expiresAt: updated.expires_at,
+			url,
+		};
 	});
 }

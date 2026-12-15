@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Button, Modal, TextField, Label, Input, Form, FieldError } from "@heroui/react";
+import { Button, Modal, TextField, Label, Form, FieldError } from "@heroui/react";
+import { PlainInput } from "@components/ui/plain-input";
 import { IconMail, IconPlayerPause, IconPlayerPlay, IconPencil, IconPlus, IconWebhook, IconEye } from "@tabler/icons-react";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { useDashboard } from "@components/shell/dashboard-context";
@@ -17,8 +18,9 @@ import { useApiResource } from "@lib/use-api-resource";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { notify } from "@lib/feedback";
 import type { ChannelSummary } from "@domain/notification-channels";
+import { handOverChannelName } from "@lib/pending-channel-name";
 
-const origin = (channel: ChannelSummary) => (channel.builtin ? "Built-in template" : channel.originKey ? `Forked from ${channel.originKey === "smtp" ? "Email" : "a module"}` : "Custom");
+const origin = (channel: ChannelSummary) => (channel.builtin ? "Built-in template" : channel.originKey ? `Forked from ${channel.originKey === "smtp" ? "Email" : "a channel"}` : "Custom");
 
 /** Active / Paused for things that can be switched off. */
 function OnOffChip({ active }: { active: boolean }) {
@@ -59,18 +61,19 @@ export default function NotificationChannelsPage() {
 
 	function openEditor() {
 		if (!name.trim()) {
-			setNameError("Enter a module name.");
+			setNameError("Enter a channel name.");
 
 			return;
 		}
 
-		router.push("/admin/notification-channels/new?kind=" + kind + "&name=" + encodeURIComponent(name.trim()));
+		handOverChannelName(name.trim());
+		router.push("/admin/notification-channels/new?kind=" + kind);
 	}
 
 	if (!me.permissions.includes("settings.manage"))
 		return (
-			<Page title='Notification modules'>
-				<NoAccessState title='Notification modules are restricted' />
+			<Page title='Notification channels'>
+				<NoAccessState title='Notification channels are restricted' />
 			</Page>
 		);
 
@@ -98,22 +101,23 @@ export default function NotificationChannelsPage() {
 
 	return (
 		<Page
-			title='Notification modules'
+			title='Notification channels'
+			description='Where alerts are delivered: email or your own webhook'
 			meta={<RefreshHint isRefreshing={isRefreshing} />}
 			actions={
 				canCreate && (
 					<Button onPress={() => setCreating(true)}>
 						<IconPlus size={18} aria-hidden='true' />
-						New module
+						New channel
 					</Button>
 				)
 			}
 		>
 			{error && !data ? (
-				<ErrorState title='Notification modules are unavailable.' description={error.message} onRetry={() => void refresh()} />
+				<ErrorState title='Notification channels are unavailable.' description={error.message} onRetry={() => void refresh()} />
 			) : (
 				<ResourceTable<ChannelSummary>
-					label='Notification modules'
+					label='Notification channels'
 					isLoading={isLoading}
 					rows={channels}
 					getId={(channel) => channel.id}
@@ -121,7 +125,7 @@ export default function NotificationChannelsPage() {
 					columns={[
 						{
 							id: "module",
-							label: "Module",
+							label: "Channel",
 							render: (channel) => (
 								<span className='flex min-w-0 items-center gap-3'>
 									<span className='bg-surface-secondary text-muted flex size-8 shrink-0 items-center justify-center rounded-lg [&>svg]:size-4' aria-hidden='true'>
@@ -136,9 +140,9 @@ export default function NotificationChannelsPage() {
 						},
 						{
 							id: "transport",
-							label: "Transport",
+							label: "Type",
 							width: 150,
-							render: (channel) => (channel.kind === "email" ? "Email" : "HTTP"),
+							render: (channel) => (channel.kind === "email" ? "Email" : "Webhook"),
 						},
 						{
 							id: "version",
@@ -158,10 +162,10 @@ export default function NotificationChannelsPage() {
 					mobile={(channel) => ({
 						title: channel.name,
 						meta: <OnOffChip active={channel.enabled} />,
-						detail: `${channel.kind === "email" ? "Email" : "HTTP"} · ${channel.builtin ? "Built-in" : `v${channel.activeVersion}`} · ${origin(channel)}`,
+						detail: `${channel.kind === "email" ? "Email" : "Webhook"} · ${channel.builtin ? "Built-in" : `v${channel.activeVersion}`} · ${origin(channel)}`,
 						leading: channel.kind === "email" ? <IconMail size={20} aria-hidden='true' className='text-muted' /> : <IconWebhook size={20} aria-hidden='true' className='text-muted' />,
 					})}
-					empty={<EmptyState title='No notification modules yet' />}
+					empty={<EmptyState title='No notification channels yet' />}
 				/>
 			)}
 
@@ -176,7 +180,7 @@ export default function NotificationChannelsPage() {
 					<Modal.Dialog className='w-full sm:max-w-lg'>
 						<Modal.CloseTrigger />
 						<Modal.Header>
-							<Modal.Heading>New module</Modal.Heading>
+							<Modal.Heading>New channel</Modal.Heading>
 						</Modal.Header>
 						<Form
 							onSubmit={(event) => {
@@ -194,25 +198,25 @@ export default function NotificationChannelsPage() {
 									maxLength={100}
 									isInvalid={Boolean(nameError)}
 								>
-									<Label>Module name</Label>
-									<Input variant='secondary' />
+									<Label>Name</Label>
+									<PlainInput variant='secondary' />
 									<FieldError>{nameError}</FieldError>
 								</TextField>
 								<OptionCards
-									label='Transport'
+									label='Type'
 									value={kind}
 									onChange={setKind}
 									options={[
 										{
 											id: "email",
 											title: "Email",
-											description: "Email content",
+											description: "Send a templated email to subscribers",
 											icon: <IconMail />,
 										},
 										{
 											id: "webhook",
-											title: "HTTP",
-											description: "Custom HTTP delivery",
+											title: "Webhook",
+											description: "POST JSON to a URL, for example Slack or PagerDuty",
 											icon: <IconWebhook />,
 										},
 									]}

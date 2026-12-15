@@ -64,7 +64,8 @@ export function AuthFrame({ children }: { children: ReactNode }) {
 				<footer className='text-muted mt-auto flex min-h-5 max-w-full min-w-0 items-center gap-2 pt-8 text-xs'>
 					{host && (
 						<>
-							<span aria-hidden='true' className={cn("size-1.5 shrink-0 rounded-full ring-3", instanceStateDots[state])} />
+							{/* The dot only marks a problem; a reachable instance needs no unexplained green light. */}
+							{state !== "ready" && <span aria-hidden='true' className={cn("size-1.5 shrink-0 rounded-full ring-3", instanceStateDots[state])} />}
 							<code className='text-foreground/80 min-w-0 truncate font-mono text-[0.71875rem]' title={host}>
 								{host}
 							</code>

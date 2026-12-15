@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Kbd, Popover, SearchField } from "@heroui/react";
+import { plainFieldProps } from "@components/ui/plain-input";
 import { IconCheck, IconCornerDownLeft, IconChevronRight, IconLayoutList } from "@tabler/icons-react";
 import { Autocomplete, Header, Menu, MenuItem, MenuSection, SelectableCollectionContext } from "react-aria-components";
 import { api } from "@lib/api-client";
@@ -298,6 +299,7 @@ export function ScopeSwitcher({ level, data, model, recentProjectIds, label, tri
 							<SearchField.Group className='h-12 rounded-none border-0 bg-transparent shadow-none focus-within:ring-0 data-[focus-within=true]:ring-0'>
 								<SearchField.SearchIcon />
 								<SearchField.Input
+									{...plainFieldProps}
 									className='h-full bg-transparent px-2 py-0 text-base sm:text-sm'
 									placeholder={placeholder}
 									onKeyDownCapture={(event) => {

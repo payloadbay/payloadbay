@@ -16,6 +16,21 @@ export async function handle(request: Request, options: RequestContextOptions, c
 	}
 }
 
+/**
+ * The schema's messages per field path ("groupId", "targets.0.url"), so a client can tell which field is wrong.
+ * Messages describe the expected shape only; submitted values are never echoed.
+ */
+function issueFields(error: unknown) {
+	const issues = typeof error === "object" && error !== null && "issues" in error && Array.isArray(error.issues) ? (error.issues as { path?: PropertyKey[]; message?: string }[]) : [];
+	const fields: Record<string, string[]> = {};
+	for (const issue of issues.slice(0, 20)) {
+		const path = (issue.path ?? []).map(String).join(".") || "(body)";
+		(fields[path] ??= []).push(issue.message ?? "Invalid value");
+	}
+
+	return fields;
+}
+
 type PublicSchema<T> = { safeParse(value: unknown): { success: true; data: T } | { success: false; error: unknown } };
 
 export async function readJson<T>(request: Request, schema: PublicSchema<T>, limit = 1048576): Promise<T> {
@@ -52,7 +67,12 @@ export async function readJson<T>(request: Request, schema: PublicSchema<T>, lim
 	}
 
 	const parsed = schema.safeParse(value);
-	if (!parsed.success) throw new AppError("invalid_input", 400, "Check the submitted values");
+	if (!parsed.success) {
+		const fieldErrors = issueFields(parsed.error);
+
+		// The message stays generic because the dashboard shows it to people; agents read `fieldErrors`.
+		throw new AppError("invalid_input", 400, "Check the submitted values", Object.keys(fieldErrors).length ? { fieldErrors } : undefined);
+	}
 
 	return parsed.data;
 }

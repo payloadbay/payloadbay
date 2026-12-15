@@ -3,7 +3,8 @@
 import { use, useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Button, Chip, Description, Dropdown, FieldError, Input, Label, TextField, Tooltip } from "@heroui/react";
+import { Button, Chip, Description, Dropdown, FieldError, Label, TextField, Tooltip } from "@heroui/react";
+import { PlainInput } from "@components/ui/plain-input";
 import { IconChevronDown, IconCopy, IconGitFork, IconLock, IconRoute } from "@tabler/icons-react";
 import { Page } from "@components/ui/page-header";
 import { ErrorState, LoadingState } from "@components/ui/page-state";
@@ -442,7 +443,7 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 					)}
 					<Button variant='secondary' className={`h-auto flex-col items-start gap-1 p-4 text-left ${isRoute ? "sm:col-span-2" : ""}`} isDisabled={!canWriteMiddleware} onPress={() => startMiddleware()}>
 						<span className='font-semibold'>New middleware</span>
-						<span className='text-muted text-sm font-normal'>Runs for every route, in order</span>
+						<span className='text-muted text-sm font-normal'>{isRoute ? "Runs before this route's scripts" : "Runs for every route, in order"}</span>
 					</Button>
 				</div>
 			</div>
@@ -516,8 +517,8 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 							</Tooltip>
 						)}
 						{!readOnly && (
-							<Button isDisabled={busy} onPress={() => void save()}>
-								{busy ? "Saving…" : saveLabel}
+							<Button isPending={busy} isDisabled={busy} onPress={() => void save()}>
+								{saveLabel}
 							</Button>
 						)}
 					</>
@@ -582,7 +583,7 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 							isDisabled={busy}
 						>
 							<Label>Helper name</Label>
-							<Input variant='secondary' className='font-mono' />
+							<PlainInput variant='secondary' className='font-mono' />
 							<Description>Scripts import it as @shared/{name || "name"}.</Description>
 							<FieldError>{nameError}</FieldError>
 						</TextField>

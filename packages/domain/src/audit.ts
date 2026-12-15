@@ -3,17 +3,43 @@ import { z } from "zod";
 import type { Actor, ScopeRef } from "./authorization.ts";
 import { instanceCascades, requirePermission } from "./membership.ts";
 import { transaction } from "./db.ts";
-import { pageQuery } from "../../contracts/src/api.ts";
 import { AppError } from "../../contracts/src/errors.ts";
-import { auditPageSchema } from "../../contracts/src/audit.ts";
+import { auditPageSchema, auditQuery } from "../../contracts/src/audit.ts";
 
 const cursorSchema = z.object({ at: z.iso.datetime(), id: z.uuid() }).strict();
 
-export async function listAudit(pool: Pool, actor: Actor, target: string | ScopeRef, input: z.input<typeof pageQuery>) {
+/** Rows visible from the requested scope, given the placeholders of its id, its type and whether instance grants cascade. */
+function visible(id: string, type: string, cascade: string) {
+	return `(
+ (${cascade}::boolean AND ${type}='instance')
+ OR (a.scope_type=${type} AND a.scope_id=${id})
+ OR (${type}='organization' AND a.scope_type='workspace' AND EXISTS(SELECT 1 FROM payloadbay.workspace w WHERE w.id=a.scope_id AND w.organization_id=${id}))
+ OR (${type} IN ('organization','workspace') AND a.scope_type='project' AND EXISTS(SELECT 1 FROM payloadbay.project p JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE p.id=a.scope_id AND ((${type}='workspace' AND w.id=${id}) OR (${type}='organization' AND w.organization_id=${id}))))
+ OR (${type} IN ('organization','workspace','project') AND a.scope_type='endpoint' AND EXISTS(SELECT 1 FROM payloadbay.endpoint ep JOIN payloadbay.project p ON p.id=ep.project_id JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE ep.id=a.scope_id AND ((${type}='project' AND p.id=${id}) OR (${type}='workspace' AND w.id=${id}) OR (${type}='organization' AND w.organization_id=${id}))))
+ )`;
+}
+
+/** Filters on $7 to $12; a null parameter leaves its filter off. */
+const filtered = `($7::text IS NULL OR a.operation ILIKE $7 OR replace(replace(a.operation,'.',' '),'_',' ') ILIKE $7 OR a.redacted_diff->>'resourceName' ILIKE $7 OR a.resource_id::text ILIKE $7
+  OR EXISTS(SELECT 1 FROM auth."user" u WHERE u.id=a.actor AND (u.name ILIKE $7 OR u.email ILIKE $7)))
+ AND ($8::text IS NULL OR a.actor=$8)
+ AND ($9::text IS NULL OR a.operation=$9)
+ AND ($10::text IS NULL OR (a.scope_type || ':' || a.scope_id::text)=$10)
+ AND ($11::timestamptz IS NULL OR a.created_at>=$11::timestamptz)
+ AND ($12::timestamptz IS NULL OR a.created_at<$12::timestamptz)`;
+
+function likePattern(text: string) {
+	return "%" + text.replace(/[\\%_]/g, (match) => "\\" + match) + "%";
+}
+
+export async function listAudit(pool: Pool, actor: Actor, target: string | ScopeRef, input: z.input<typeof auditQuery>) {
 	return transaction(pool, async (db) => {
 		const scope: ScopeRef = typeof target === "string" ? { type: "instance", id: target } : target;
 		await requirePermission(db, actor, scope, "audit.read");
-		const page = pageQuery.parse(input);
+		const parsed = auditQuery.safeParse(input);
+		if (!parsed.success) throw new AppError("invalid_input", 400, "Check the audit filters", { fieldErrors: Object.fromEntries(parsed.error.issues.map((issue) => [issue.path.join("."), [issue.message]])) });
+		const page = parsed.data;
+		const filters = [page.q ? likePattern(page.q) : null, page.actor || null, page.operation || null, page.scope || null, page.from ?? null, page.to ?? null];
 		let cursor: z.infer<typeof cursorSchema> | null = null;
 		if (page.cursor) {
 			try {
@@ -28,15 +54,10 @@ export async function listAudit(pool: Pool, actor: Actor, target: string | Scope
 			await db.query(
 				`SELECT a.id,a.actor,a.operation,a.scope_type,a.scope_id,a.resource_id,a.redacted_diff->>'resourceName' AS recorded_resource_name,
  to_char(a.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at
- FROM payloadbay.audit a WHERE (
- ($6::boolean AND $5='instance')
- OR (a.scope_type=$5 AND a.scope_id=$1)
- OR ($5='organization' AND a.scope_type='workspace' AND EXISTS(SELECT 1 FROM payloadbay.workspace w WHERE w.id=a.scope_id AND w.organization_id=$1))
- OR ($5 IN ('organization','workspace') AND a.scope_type='project' AND EXISTS(SELECT 1 FROM payloadbay.project p JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE p.id=a.scope_id AND (($5='workspace' AND w.id=$1) OR ($5='organization' AND w.organization_id=$1))))
- OR ($5 IN ('organization','workspace','project') AND a.scope_type='endpoint' AND EXISTS(SELECT 1 FROM payloadbay.endpoint ep JOIN payloadbay.project p ON p.id=ep.project_id JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE ep.id=a.scope_id AND (($5='project' AND p.id=$1) OR ($5='workspace' AND w.id=$1) OR ($5='organization' AND w.organization_id=$1))))
- ) AND ($2::timestamptz IS NULL OR (a.created_at,a.id)<($2::timestamptz,$3::uuid))
+ FROM payloadbay.audit a WHERE ${visible("$1", "$5", "$6")} AND ${filtered}
+ AND ($2::timestamptz IS NULL OR (a.created_at,a.id)<($2::timestamptz,$3::uuid))
  ORDER BY a.created_at DESC,a.id DESC LIMIT $4`,
-				[scope.id, cursor?.at ?? null, cursor?.id ?? null, page.limit + 1, scope.type, instanceCascades()],
+				[scope.id, cursor?.at ?? null, cursor?.id ?? null, page.limit + 1, scope.type, instanceCascades(), ...filters],
 			)
 		).rows;
 		const users = (await db.query('SELECT id,name FROM auth."user" WHERE id=ANY($1::text[])', [[...new Set(rows.map((row) => row.actor))]])).rows;
@@ -89,6 +110,30 @@ export async function listAudit(pool: Pool, actor: Actor, target: string | Scope
 		}));
 		const last = items.at(-1);
 
-		return auditPageSchema.parse({ items, nextCursor: rows.length > page.limit && last ? Buffer.from(JSON.stringify({ at: last.createdAt, id: last.id })).toString("base64url") : null });
+		const facets = page.facets ? await auditFacets(db, scope) : undefined;
+
+		return auditPageSchema.parse({ items, nextCursor: rows.length > page.limit && last ? Buffer.from(JSON.stringify({ at: last.createdAt, id: last.id })).toString("base64url") : null, facets });
 	});
+}
+
+/** Every actor, action and scope in the visible log, so filter options do not depend on the loaded page. */
+async function auditFacets(db: Pick<Pool, "query">, scope: ScopeRef) {
+	const base = [scope.id, scope.type, instanceCascades()];
+	const where = visible("$1", "$2", "$3");
+	const actors = (await db.query(`SELECT DISTINCT a.actor AS id,u.name FROM payloadbay.audit a LEFT JOIN auth."user" u ON u.id=a.actor WHERE ${where} ORDER BY u.name NULLS LAST,a.actor LIMIT 500`, base)).rows;
+	const operations = (await db.query(`SELECT DISTINCT a.operation FROM payloadbay.audit a WHERE ${where} ORDER BY a.operation LIMIT 500`, base)).rows.map((row) => row.operation as string);
+	const scopes = (
+		await db.query(
+			`SELECT s.type,s.id,COALESCE(o.name,w.name,p.name,e.name,CASE WHEN s.type='instance' THEN 'Instance operations' END) AS name
+ FROM (SELECT DISTINCT a.scope_type AS type,a.scope_id AS id FROM payloadbay.audit a WHERE ${where} LIMIT 500) s
+ LEFT JOIN payloadbay.organization o ON s.type='organization' AND o.id=s.id
+ LEFT JOIN payloadbay.workspace w ON s.type='workspace' AND w.id=s.id
+ LEFT JOIN payloadbay.project p ON s.type='project' AND p.id=s.id
+ LEFT JOIN payloadbay.endpoint e ON s.type='endpoint' AND e.id=s.id
+ ORDER BY name NULLS LAST,s.id`,
+			base,
+		)
+	).rows.map((row) => ({ type: row.type, id: String(row.id), name: row.name ?? null }));
+
+	return { actors: actors.map((row) => ({ id: row.id as string, name: (row.name as string | null) ?? null })), operations, scopes };
 }

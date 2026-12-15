@@ -2,6 +2,7 @@
 
 import { useRef, type ReactNode } from "react";
 import { Badge, Button, Chip, CloseButton, Kbd, ListBox, Popover, SearchField, Select, Tabs } from "@heroui/react";
+import { plainFieldProps } from "@components/ui/plain-input";
 import { IconAdjustmentsHorizontal } from "@tabler/icons-react";
 import { cn } from "@lib/cn";
 import { formatNumber } from "@lib/format";
@@ -46,7 +47,7 @@ export function FilterBar({ search, children, more, active = [], onClearAll, cla
 					<SearchField aria-label={search.placeholder} value={search.value} onChange={search.onChange} className='min-w-0 flex-1 md:max-w-sm'>
 						<SearchField.Group>
 							<SearchField.SearchIcon />
-							<SearchField.Input ref={searchRef} placeholder={search.placeholder} />
+							<SearchField.Input {...plainFieldProps} ref={searchRef} placeholder={search.placeholder} />
 							<SearchField.ClearButton />
 							{!search.value && singleKey && <Kbd className='mr-2 hidden md:inline-flex'>/</Kbd>}
 						</SearchField.Group>
@@ -126,7 +127,13 @@ export function FilterSelect({ label, value, options, onChange, className }: Fil
 	);
 }
 
-export type QuickTab = { id: string; label: string; count?: number };
+export type QuickTab = {
+	id: string;
+	label: string;
+	/** A shorter label for phones ("Attention" for "Needs attention"), so the segments fit at 390 px. */
+	shortLabel?: string;
+	count?: number;
+};
 
 /**
  * Segmented tabs with counts for the common question ("All · Needs attention ·
@@ -163,7 +170,14 @@ function TabsRow({ label, tabs, value, onChange, className }: QuickTabsProps) {
 				<Tabs.List aria-label={label} className='w-full md:w-auto'>
 					{tabs.map((tab) => (
 						<Tabs.Tab key={tab.id} id={tab.id} className='w-auto min-w-0 flex-1 max-sm:px-1.5 max-sm:text-[13px] md:flex-none'>
-							<span className='truncate'>{tab.label}</span>
+							{tab.shortLabel ? (
+								<>
+									<span className='truncate sm:hidden'>{tab.shortLabel}</span>
+									<span className='truncate max-sm:hidden'>{tab.label}</span>
+								</>
+							) : (
+								<span className='truncate'>{tab.label}</span>
+							)}
 							{tab.count !== undefined && <span className='text-muted ml-1.5 tabular-nums'>{formatNumber(tab.count)}</span>}
 							<Tabs.Indicator />
 						</Tabs.Tab>

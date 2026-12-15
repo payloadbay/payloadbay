@@ -78,6 +78,6 @@ export const emptyCommandInput = z.object({}).strict();
 /** A route's delivery options: the time to live of its events in seconds (1 second to 30 days), or null for none. */
 /** Change a route's delivery: its time to live, its target group, or both. */
 export const endpointDeliveryInput = z
-	.object({ deliveryTtlSeconds: z.number().int().min(1).max(2592000).nullable().optional(), groupId: z.uuid().optional() })
+	.object({ name: z.string().trim().min(1).max(100).optional(), deliveryTtlSeconds: z.number().int().min(1).max(2592000).nullable().optional(), groupId: z.uuid().optional() })
 	.strict()
-	.refine((value) => value.deliveryTtlSeconds !== undefined || value.groupId !== undefined, "Provide deliveryTtlSeconds or groupId");
+	.refine((value) => value.name !== undefined || value.deliveryTtlSeconds !== undefined || value.groupId !== undefined, "Provide name, deliveryTtlSeconds or groupId");

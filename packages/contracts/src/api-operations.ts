@@ -43,6 +43,7 @@ export const apiOperations = [
 	["get", "/api/v1/events/replay-selection"],
 	["get", "/api/v1/events"],
 	["delete", "/api/v1/invitations/{id}"],
+	["post", "/api/v1/invitations/{id}/resend"],
 	["post", "/api/v1/invitations/accept"],
 	["get", "/api/v1/invitations"],
 	["post", "/api/v1/invitations"],
@@ -53,8 +54,10 @@ export const apiOperations = [
 	["get", "/api/v1/health"],
 	["get", "/api/v1/audit"],
 	["get", "/api/v1/me"],
+	["get", "/api/v1/me/access"],
 	["get", "/api/v1/members"],
 	["put", "/api/v1/members"],
+	["delete", "/api/v1/members"],
 	["get", "/api/v1/middleware/{bindingId}"],
 	["patch", "/api/v1/middleware/{bindingId}"],
 	["post", "/api/v1/middleware/reorder"],
@@ -92,8 +95,12 @@ export const apiOperations = [
 	["delete", "/api/v1/targets/{targetId}"],
 	["post", "/api/v1/targets/{targetId}/crane"],
 	["delete", "/api/v1/targets/{targetId}/crane"],
+	["post", "/api/v1/targets/{targetId}/test"],
+	["post", "/api/v1/targets/{targetId}/check"],
 	["get", "/api/v1/projects/{projectId}/crane-credentials"],
 	["post", "/api/v1/projects/{projectId}/crane-credentials"],
+	["get", "/api/v1/crane-credentials/{credentialId}"],
+	["patch", "/api/v1/crane-credentials/{credentialId}"],
 	["delete", "/api/v1/crane-credentials/{credentialId}"],
 	["post", "/api/v1/crane-credentials/{credentialId}/targets"],
 	["delete", "/api/v1/crane-credentials/{credentialId}/targets/{targetId}"],
@@ -104,6 +111,12 @@ export const apiOperations = [
 	["post", "/api/v1/projects/{projectId}/notification-rules"],
 	["get", "/api/v1/projects/{projectId}/notification-subscriptions"],
 	["get", "/api/v1/projects/{projectId}"],
+	["patch", "/api/v1/projects/{projectId}"],
+	["delete", "/api/v1/projects/{projectId}"],
+	["patch", "/api/v1/organizations/{organizationId}"],
+	["delete", "/api/v1/organizations/{organizationId}"],
+	["patch", "/api/v1/workspaces/{workspaceId}"],
+	["delete", "/api/v1/workspaces/{workspaceId}"],
 	["get", "/api/v1/projects"],
 	["post", "/api/v1/projects"],
 	["delete", "/api/v1/secrets/{secretId}"],
@@ -130,4 +143,7 @@ export const apiOperations = [
  * onboarding, opening and accepting an invitation link, preview rendering and the dashboard overview. They stay in
  * the route-parity check but are left out of the published API reference, like the Better Auth routes.
  */
-export const internalOperations: ReadonlySet<string> = new Set(["get /api/v1/bootstrap", "post /api/v1/bootstrap", "get /api/v1/onboarding", "post /api/v1/onboarding", "get /api/v1/invitations/token/{token}", "post /api/v1/invitations/accept", "post /api/v1/email-settings/preview", "post /api/v1/notification-channels/preview", "get /api/v1/overview"]);
+/** Operations kept for existing clients; the OpenAPI document marks them deprecated. */
+export const deprecatedOperations: ReadonlySet<string> = new Set(["post /api/v1/projects/{projectId}/forward-endpoints"]);
+
+export const internalOperations: ReadonlySet<string> = new Set(["get /api/v1/bootstrap", "post /api/v1/bootstrap", "get /api/v1/onboarding", "post /api/v1/onboarding", "get /api/v1/invitations/token/{token}", "post /api/v1/invitations/accept", "post /api/v1/email-settings/preview", "post /api/v1/notification-channels/preview", "get /api/v1/overview", "get /api/v1/me/access"]);

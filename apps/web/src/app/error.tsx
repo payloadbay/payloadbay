@@ -1,7 +1,7 @@
 "use client";
 
-import { ErrorState } from "@components/ui/page-state";
+import { AppErrorScreen } from "@components/app-error-screen";
 
-export default function RouteError({ reset }: { error: Error & { digest?: string }; reset: () => void }) {
-	return <ErrorState size='screen' title='Something went wrong' onRetry={reset} focusTitle />;
+export default function RouteError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
+	return <AppErrorScreen digest={error.digest} reset={reset} />;
 }

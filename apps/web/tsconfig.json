@@ -22,6 +22,7 @@
 			"@types": ["./src/app/types.ts"],
 			"@lib/*": ["./src/app/lib/*"],
 			"@components/*": ["./src/app/components/*"],
+			"@dashboard/*": ["./src/app/(dashboard)/*"],
 			"@styles/*": ["./src/app/styles/*"],
 			"@api/*": ["./src/app/lib/api/*"],
 			"@contracts/*": ["../../packages/contracts/src/*"],

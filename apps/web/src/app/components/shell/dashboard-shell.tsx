@@ -3,7 +3,7 @@
 import { useRouter, usePathname, useSearchParams } from "next/navigation";
 import { useState, useEffect, useMemo, useCallback, type ReactNode } from "react";
 import { RouterProvider } from "react-aria-components";
-import { IconCopy, IconLogout } from "@tabler/icons-react";
+import { IconCopy, IconLogout, IconPlus } from "@tabler/icons-react";
 import { DashboardLayout } from "@components/ui/dashboard-layout";
 import { CommandSearch, type CommandItem } from "@components/ui/command-search";
 import { useNavigationSearch } from "@components/ui/use-navigation-search";
@@ -23,6 +23,31 @@ const RECENT_PROJECTS_KEY = "payloadbay:recent-projects";
 const RECENT_SEARCH_KEY = "payloadbay:recent-search";
 
 /** A small per-browser list (recent places, last organization). Storage failures only lose the memory. */
+function storedList(key: string): string[] {
+	try {
+		const parsed: unknown = JSON.parse(window.localStorage.getItem(key) ?? "[]");
+
+		return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string") : [];
+	} catch {
+		return [];
+	}
+}
+
+/** The organization in the scope bar, so create dialogs start in the place the user is looking at. */
+export function rememberedOrganizationId(): string | undefined {
+	return typeof window === "undefined" ? undefined : storedList(ORGANIZATION_KEY)[0];
+}
+
+/** The workspace of the most recently opened project, among the given ones. */
+export function rememberedWorkspaceId(projects: { id: string; workspace_id: string }[]): string | undefined {
+	if (typeof window === "undefined") return undefined;
+	const recent = storedList(RECENT_PROJECTS_KEY)
+		.map((id) => projects.find((project) => project.id === id))
+		.find(Boolean);
+
+	return recent?.workspace_id;
+}
+
 function useStoredList(key: string) {
 	const [value, setValue] = useState<string[]>(() => {
 		try {
@@ -203,6 +228,10 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 
 		const inScope = (scopeIds: string[]) => (scope ? scopeIds.includes(scope.id) : true) || (scopeIds[0] === model.kind && (model.kind === "instance" || model.kind === "account"));
 
+		const organizationId = model.currentOrganization?.id;
+
+		const inWideScope = (scopeIds: string[]) => !organizationId || scopeIds.includes(organizationId) || scopeIds[0] === "instance" || scopeIds[0] === "account";
+
 		return [
 			...routes.map((route) => ({
 				id: "r-" + route.id,
@@ -212,14 +241,20 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 				kind: "place" as const,
 				inScope: true,
 			})),
-			...model.searchLinks.map((link) => ({
-				id: link.id,
-				label: link.label,
-				icon: <link.icon />,
-				context: link.kind === "page" ? "Page · " + link.context : link.context,
-				kind: link.kind,
-				inScope: inScope(link.scopeIds),
-			})),
+			...model.searchLinks.map((link) => {
+				const here = inScope(link.scopeIds);
+
+				// Pages of other places lead with the place ("Shop webhooks › Destinations"), so equal page names stay apart.
+				return {
+					id: link.id,
+					label: link.kind === "page" && !here ? link.context + " › " + link.label : link.label,
+					icon: <link.icon />,
+					context: link.kind === "page" ? (here ? "Page · " + link.context : "Page") : link.context,
+					kind: link.kind,
+					inScope: here,
+					inWideScope: inWideScope(link.scopeIds),
+				};
+			}),
 			{
 				id: "action-copy-link",
 				label: "Copy link to this page",
@@ -228,16 +263,42 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 				keywords: ["share", "url"],
 				inScope: true,
 			},
+			// Create actions of the project in view open the same dialogs as its buttons.
+			...(model.currentProject?.permissions.includes("endpoints.configure")
+				? [
+						{
+							id: "action-new-route",
+							label: "New route",
+							icon: <IconPlus />,
+							kind: "action" as const,
+							keywords: ["create", "add", "endpoint"],
+							inScope: true,
+						},
+					]
+				: []),
+			...(model.currentProject?.permissions.includes("destinations.configure")
+				? [
+						{
+							id: "action-new-destination",
+							label: "New destination",
+							icon: <IconPlus />,
+							kind: "action" as const,
+							keywords: ["create", "add", "target"],
+							inScope: true,
+						},
+					]
+				: []),
+			// Sign out is no scope action: it is found by typing, never one keystroke away in the empty palette.
 			{
 				id: "action-sign-out",
 				label: "Sign out",
 				icon: <IconLogout />,
 				kind: "action" as const,
 				keywords: ["log out", "logout"],
-				inScope: true,
+				inScope: false,
 			},
 		];
-	}, [routes, model.searchLinks, model.currentProject?.name, model.kind, scope]);
+	}, [routes, model.searchLinks, model.currentProject?.name, model.currentProject?.permissions, model.currentOrganization?.id, model.kind, scope]);
 
 	function navigate(href: string) {
 		setSearchOpen(false);
@@ -253,6 +314,12 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 				() => notify.done("Link copied"),
 				() => notify.failed("Couldn't copy the link"),
 			);
+
+			return;
+		}
+
+		if ((id === "action-new-route" || id === "action-new-destination") && model.currentProject) {
+			navigate("/projects/" + model.currentProject.id + (id === "action-new-route" ? "?new=route" : "?new=destination"));
 
 			return;
 		}
@@ -299,11 +366,12 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 				onOpenChange={onNavigationOpenChange}
 				onClosed={onNavigationClosed}
 				navigation={(collapsed, placement) => <ShellNavigation model={model} data={state} collapsed={collapsed} placement={placement} recentProjectIds={recentProjectIds} onNavigate={navigate} />}
-				header={(toggleNavigation) => (
+				header={(toggleNavigation, navigationExpanded) => (
 					<ShellHeader
 						{...scopeBar}
 						me={state.me}
 						preview={preview}
+						navigationExpanded={navigationExpanded}
 						onToggleNavigation={toggleNavigation}
 						onSearch={() => {
 							setWidened(false);

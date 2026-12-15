@@ -112,17 +112,17 @@ function organizationGroups(organization: OrganizationSummary): NavigationGroup[
 		{
 			id: "primary",
 			label: "",
-			items: [link("organization-overview", "Overview", "/", IconLayoutDashboard), link("projects", "Projects", "/projects", IconFolders), link("organization", "Workspaces", base, IconStack2, true, { matches: ["/workspaces"] }), link("events", "Events", "/events", IconActivity), link("organization-usage", "Usage and limits", base + "/usage", IconGauge, has(can, "metadata.read"))],
+			items: [link("organization-overview", "Overview", base, IconLayoutDashboard, true, { matches: ["/"] }), link("projects", "Projects", "/projects", IconFolders), link("organization", "Workspaces", "/workspaces", IconStack2), link("events", "Events", "/events", IconActivity), link("organization-usage", "Usage and limits", base + "/usage", IconGauge, has(can, "metadata.read"))],
 		},
 		{
 			id: "configure",
 			label: "Configure",
-			items: [link("organization-code", "Shared code", "/code/organization/" + organization.id, IconCode, has(can, "code.read")), link("organization-protection", "Request protection", base + "/protection", IconShieldCheck, has(can, "endpoints.configure"))],
+			items: [link("organization-code", "Shared code", "/code/organization/" + organization.id, IconCode, has(can, "code.read")), link("organization-secrets", "Secrets", base + "/secrets", IconLockPassword, has(can, "secrets.use", "secrets.manage")), link("organization-protection", "Request protection", base + "/protection", IconShieldCheck, has(can, "endpoints.configure"))],
 		},
 		{
 			id: "access",
 			label: "Access",
-			items: [link("organization-members", "Members", base + "/members", IconUsers, has(can, "members.manage")), link("organization-api-keys", "API keys", base + "/api-keys", IconKey, has(can, "tokens.manage")), link("organization-security", "Security", base + "/security", IconFingerprint, has(can, "members.manage")), link("organization-audit", "Audit log", base + "/audit", IconClipboardList, has(can, "audit.read"))],
+			items: [link("organization-members", "Members", base + "/members", IconUsers, has(can, "members.manage", "metadata.read")), link("organization-api-keys", "API keys", base + "/api-keys", IconKey, has(can, "tokens.manage")), link("organization-security", "Security", base + "/security", IconFingerprint, has(can, "members.manage")), link("organization-audit", "Audit log", base + "/audit", IconClipboardList, has(can, "audit.read"))],
 		},
 	];
 }
@@ -136,12 +136,12 @@ function workspaceGroups(workspace: WorkspaceSummary): NavigationGroup[] {
 		{
 			id: "configure",
 			label: "Configure",
-			items: [link("workspace-code", "Shared code", "/code/workspace/" + workspace.id, IconCode, has(can, "code.read")), link("workspace-protection", "Request protection", base + "/protection", IconShieldCheck, has(can, "endpoints.configure")), link("workspace-rules", "Notification rules", base + "/notifications", IconBellBolt, has(can, "notifications.rules.manage"))],
+			items: [link("workspace-code", "Shared code", "/code/workspace/" + workspace.id, IconCode, has(can, "code.read")), link("workspace-secrets", "Secrets", base + "/secrets", IconLockPassword, has(can, "secrets.use", "secrets.manage")), link("workspace-protection", "Request protection", base + "/protection", IconShieldCheck, has(can, "endpoints.configure")), link("workspace-rules", "Notification rules", base + "/notifications", IconBellBolt, has(can, "notifications.rules.manage"))],
 		},
 		{
 			id: "access",
 			label: "Access",
-			items: [link("workspace-members", "Members", base + "/members", IconUsers, has(can, "members.manage")), link("workspace-api-keys", "API keys", base + "/api-keys", IconKey, has(can, "tokens.manage")), link("workspace-audit", "Audit log", base + "/audit", IconClipboardList, has(can, "audit.read"))],
+			items: [link("workspace-members", "Members", base + "/members", IconUsers, has(can, "members.manage", "metadata.read")), link("workspace-api-keys", "API keys", base + "/api-keys", IconKey, has(can, "tokens.manage")), link("workspace-audit", "Audit log", base + "/audit", IconClipboardList, has(can, "audit.read"))],
 		},
 	];
 }
@@ -154,17 +154,17 @@ function projectGroups(project: ProjectSummary): NavigationGroup[] {
 		{
 			id: "primary",
 			label: "",
-			items: [link("project-overview", "Overview", base, IconLayoutDashboard), link("project-targets", "Destinations", base + "/targets", IconArrowsExchange, has(can, "metadata.read")), link("project-events", "Events", base + "/events", IconActivity, has(can, "metadata.read"))],
+			items: [link("project-overview", "Overview", base, IconLayoutDashboard), link("project-routes", "Routes", base + "#routes", IconRoute, has(can, "metadata.read")), link("project-targets", "Destinations", base + "/targets", IconArrowsExchange, has(can, "metadata.read"), { prefix: true }), link("project-events", "Events", base + "/events", IconActivity, has(can, "metadata.read"))],
 		},
 		{
 			id: "configure",
 			label: "Configure",
-			items: [link("project-code", "Shared code", "/code/project/" + project.id, IconCode, has(can, "code.read")), link("project-protection", "Request protection", base + "/protection", IconShieldCheck, has(can, "endpoints.configure")), link("project-notifications", "Notification rules", base + "/notifications", IconBellBolt, has(can, "notifications.rules.manage"))],
+			items: [link("project-code", "Shared code", "/code/project/" + project.id, IconCode, has(can, "code.read")), link("project-secrets", "Secrets", base + "/secrets", IconLockPassword, has(can, "secrets.use", "secrets.manage")), link("project-protection", "Request protection", base + "/protection", IconShieldCheck, has(can, "endpoints.configure")), link("project-notifications", "Notification rules", base + "/notifications", IconBellBolt, has(can, "notifications.rules.manage"))],
 		},
 		{
 			id: "access",
 			label: "Access",
-			items: [link("project-members", "Members", base + "/members", IconUsers, has(can, "members.manage")), link("project-api-keys", "API keys", base + "/api-keys", IconKey, has(can, "tokens.manage")), link("project-audit", "Audit log", base + "/audit", IconClipboardList, has(can, "audit.read"))],
+			items: [link("project-members", "Members", base + "/members", IconUsers, has(can, "members.manage", "metadata.read")), link("project-api-keys", "API keys", base + "/api-keys", IconKey, has(can, "tokens.manage")), link("project-audit", "Audit log", base + "/audit", IconClipboardList, has(can, "audit.read"))],
 		},
 	];
 }
@@ -181,10 +181,16 @@ function routeGroups(project: ProjectSummary, routeId: string): NavigationGroup[
 		{
 			id: "build",
 			label: "Build",
-			items: [link("code", "Scripts", section("code"), IconBraces, has(can, "code.read")), link("middleware", "Middleware", "/code/endpoint/" + routeId + "?projectId=" + project.id, IconCode, has(can, "code.read")), link("test", "Script test", section("test"), IconTestPipe, has(can, "code.test")), link("secrets", "Secrets", section("secrets"), IconLockPassword, has(can, "secrets.use", "secrets.manage")), link("history", "Publications", section("history"), IconHistory, has(can, "code.read"))],
+			items: [link("code", "Scripts", section("code"), IconBraces, has(can, "code.read")), link("middleware", "Middleware", "/code/endpoint/" + routeId + "?projectId=" + project.id, IconCode, has(can, "code.read")), link("test", "Script test", section("test"), IconTestPipe, has(can, "code.test")), link("versions", "Versions", section("versions"), IconHistory, has(can, "code.read"))],
 		},
-		{ id: "configure", label: "Configure", items: [link("protection", "Request protection", address + "/protection", IconShieldCheck, has(can, "endpoints.configure"))] },
+		// Secrets and Request protection both decide who may call the route and with what credentials.
+		{ id: "configure", label: "Configure", items: [link("secrets", "Secrets", section("secrets"), IconLockPassword, has(can, "secrets.use", "secrets.manage")), link("protection", "Request protection", address + "/protection", IconShieldCheck, has(can, "endpoints.configure"))] },
 	];
+}
+
+/** For people who only have access to single projects or workspaces: no organization and no instance rights. */
+function personalGroups(): NavigationGroup[] {
+	return [{ id: "primary", label: "", items: [link("personal-overview", "Overview", "/", IconLayoutDashboard), link("projects", "Projects", "/projects", IconFolders), link("events", "Events", "/events", IconActivity)] }];
 }
 
 function instanceGroups(me: MeProfile): NavigationGroup[] {
@@ -199,7 +205,7 @@ function instanceGroups(me: MeProfile): NavigationGroup[] {
 				link("instance-members", "Members", "/admin/members", IconUsers, has(can, "members.manage")),
 				link("instance-audit", "Audit log", "/admin/audit", IconClipboardList, has(can, "audit.read")),
 				link("instance-jobs", "Jobs and queues", "/admin/jobs", IconClockCog, has(can, "jobs.read")),
-				link("notification-modules", "Notification modules", "/admin/notification-channels", IconPlugConnected, has(can, "settings.manage"), { prefix: true }),
+				link("notification-channels", "Notification channels", "/admin/notification-channels", IconPlugConnected, has(can, "settings.manage"), { prefix: true }),
 				link("installation", "Installation", "/admin/installation", IconServerCog, has(can, "settings.manage")),
 			],
 		},
@@ -223,6 +229,8 @@ export function isCurrent(item: NavigationLink, pathname: string, section: strin
 
 export function buildNavigationModel({ data, pathname, search, routeName, preferredOrganizationId }: NavigationInput) {
 	const instanceAccess = has(data.me.permissions, ...instancePermissions) || data.organizations.length > 1;
+	// Without an organization or instance rights, "Instance" and "Organizations" mean nothing: show the user's own places instead.
+	const personal = !has(data.me.permissions, ...instancePermissions) && data.organizations.length === 0;
 
 	const routeId = routeIdFromPath(pathname);
 	const projectId = pathname.match(/^\/projects\/([^/]+)/)?.[1] ?? pathname.match(/^\/code\/project\/([^/]+)/)?.[1] ?? (pathname.startsWith("/code/endpoint/") ? search.get("projectId") : undefined);
@@ -238,12 +246,13 @@ export function buildNavigationModel({ data, pathname, search, routeName, prefer
 	const fallbackOrganization = data.organizations.find((item) => item.id === preferredOrganizationId) ?? data.organizations[0];
 	const currentOrganization = data.organizations.find((item) => item.id === explicitOrganizationId) ?? (explicitOrganizationId || instancePage ? undefined : fallbackOrganization);
 
-	const routeSection = pathname.endsWith("/protection") && routeId ? "protection" : pathname.startsWith("/code/endpoint/") ? "middleware" : (search.get("section") ?? "overview");
+	const requestedSection = search.get("section") ?? "overview";
+	const routeSection = pathname.endsWith("/protection") && routeId ? "protection" : pathname.startsWith("/code/endpoint/") ? "middleware" : requestedSection === "history" ? "versions" : requestedSection;
 	const routeAddress = routeId && currentProject ? "/projects/" + currentProject.id + "/routes/" + routeId : "";
 
 	const kind: ScopeKind = accountPage ? "account" : routeId && currentProject ? "route" : currentProject ? "project" : currentWorkspace ? "workspace" : currentOrganization && !instancePage ? "organization" : "instance";
 
-	const groups = (kind === "account" ? accountGroups() : kind === "route" && currentProject && routeId ? routeGroups(currentProject, routeId) : kind === "project" && currentProject ? projectGroups(currentProject) : kind === "workspace" && currentWorkspace ? workspaceGroups(currentWorkspace) : kind === "organization" && currentOrganization ? organizationGroups(currentOrganization) : instanceGroups(data.me))
+	const groups = (kind === "account" ? accountGroups() : kind === "route" && currentProject && routeId ? routeGroups(currentProject, routeId) : kind === "project" && currentProject ? projectGroups(currentProject) : kind === "workspace" && currentWorkspace ? workspaceGroups(currentWorkspace) : kind === "organization" && currentOrganization ? organizationGroups(currentOrganization) : personal && !instancePage ? personalGroups() : instanceGroups(data.me))
 		.map((group) => ({ ...group, items: group.items.filter((item) => item.visible) }))
 		.filter((group) => group.items.length > 0);
 
@@ -255,14 +264,14 @@ export function buildNavigationModel({ data, pathname, search, routeName, prefer
 
 	// Ancestors first; the deepest segment is the current scope. Workspaces a project-only member can't open are skipped.
 	const trail: ScopeSegment[] = [];
-	if (kind === "instance") trail.push({ kind: "instance", label: "Instance", href: "/organizations" });
+	if (kind === "instance") trail.push(personal && !instancePage ? { kind: "instance", label: "Payload Bay", href: "/" } : { kind: "instance", label: "Instance", href: "/organizations" });
 	if (kind === "account") trail.push({ kind: "account", label: data.me.user.name, href: "/account" });
 	if (currentOrganization && kind !== "instance" && kind !== "account")
 		trail.push({
 			kind: "organization",
 			id: currentOrganization.id,
 			label: currentOrganization.name,
-			href: kind === "organization" ? "/" : "/organizations/" + currentOrganization.id,
+			href: "/organizations/" + currentOrganization.id,
 		});
 	if (currentWorkspace && (kind === "workspace" || kind === "project" || kind === "route"))
 		trail.push({
@@ -287,7 +296,7 @@ export function buildNavigationModel({ data, pathname, search, routeName, prefer
 		});
 
 	// The page name follows the scope as a plain crumb unless the page is the scope's landing page.
-	// A detail page below a list item (a notification module) names the list as a link, then itself.
+	// A detail page below a list item (a notification channel) names the list as a link, then itself.
 	const extra = active && !active.prefix ? undefined : extraPageLabel(pathname);
 	const detail = Boolean(active?.prefix && extra && active.href.split("?")[0] !== pathname);
 	const pageLabel = detail ? extra?.label : active && active !== landing ? active.label : extra?.label;
@@ -351,8 +360,8 @@ function buildSearchLinks(data: DashboardData, organization: OrganizationSummary
 			context: "Organization",
 			scopeIds: [item.id],
 		});
-		// Overview, Projects and Events are instance-wide pages; list them once, for the organization in view.
-		pages(organizationGroups(item), item.name, [item.id], item.id === organization?.id ? ["organization"] : ["organization", "organization-overview", "projects", "events"]);
+		// The organization's Overview is the place itself. Projects, Workspaces and Events are instance-wide pages; list them once, for the organization in view.
+		pages(organizationGroups(item), item.name, [item.id], item.id === organization?.id ? ["organization-overview"] : ["organization", "organization-overview", "projects", "events"]);
 	}
 
 	for (const item of data.workspaces) {
@@ -362,7 +371,7 @@ function buildSearchLinks(data: DashboardData, organization: OrganizationSummary
 			label: item.name,
 			icon: scopeIcons.workspace,
 			kind: "place",
-			context: "Workspace · " + (organizationName.get(item.organization_id) ?? "Organization"),
+			context: organizationName.has(item.organization_id) ? "Workspace · " + organizationName.get(item.organization_id) : "Workspace",
 			scopeIds: [item.id, item.organization_id],
 		});
 		pages(workspaceGroups(item), item.name, [item.id, item.organization_id], ["workspace"]);
@@ -375,7 +384,8 @@ function buildSearchLinks(data: DashboardData, organization: OrganizationSummary
 			label: item.name,
 			icon: scopeIcons.project,
 			kind: "place",
-			context: "Project · " + (workspaceName.get(item.workspace_id) ?? "Workspace"),
+			// A project-only member may not know the workspace name; a generic word would read like data.
+			context: workspaceName.has(item.workspace_id) ? "Project · " + workspaceName.get(item.workspace_id) : "Project",
 			scopeIds: [item.id, item.workspace_id, item.organization_id],
 		});
 		for (const page of projectGroups(item).flatMap((group) => group.items)) {

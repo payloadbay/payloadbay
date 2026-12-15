@@ -4,6 +4,7 @@ import type { Actor } from "./authorization.ts";
 import { listResources } from "./resources.ts";
 import { requirePermission } from "./membership.ts";
 import { transaction } from "./db.ts";
+import { eventTabs, requestRowsSql } from "./events.ts";
 
 /** Exact 24-hour aggregates over projects the actor can inspect, not a sampled event page. */
 export async function dashboardOverview(pool: Pool, actor: Actor, endpointId?: string) {
@@ -26,34 +27,43 @@ export async function dashboardOverview(pool: Pool, actor: Actor, endpointId?: s
 	);
 	const series = result.rows.map((row) => ({ ...row, hour: row.hour.toISOString() }));
 	const totals = Object.fromEntries(["ingress", "accepted", "rejected", "responded", "errored", "deliveries", "delivered", "failed", "executions"].map((key) => [key, series.reduce((sum, row) => sum + row[key], 0)])) as Record<string, number>;
-	const attention = (
-		await pool.query(
-			`SELECT count(*)::int AS events,count(*) FILTER(WHERE s.listed AND s.status IN ('retry_wait','failed_terminal','delivery_failed','failed','partial'))::int AS attention FROM (
- SELECT CASE
- WHEN e.ingress_outcome<>'accept' THEN e.ingress_outcome
- WHEN latest.state='retry_wait' THEN 'retry_wait'
- WHEN fan.total>0 THEN CASE
- WHEN fan.total-fan.delivered-fan.failed>0 AND latest.state NOT IN ('failed_terminal','succeeded') THEN 'pending'
- WHEN fan.delivered=fan.total THEN 'delivered'
- WHEN fan.delivered>0 THEN 'partial' ELSE 'failed' END
- WHEN last_delivery.id IS NULL THEN COALESCE(latest.state,'accept')
- WHEN last_delivery.ended_at IS NULL THEN 'pending'
- WHEN last_delivery.status_code BETWEEN 200 AND 299 THEN 'delivered'
- ELSE 'delivery_failed' END AS status,
- (latest.state IN ('failed_terminal','retry_wait') OR (last_delivery.ended_at IS NOT NULL AND (last_delivery.status_code IS NULL OR last_delivery.status_code NOT BETWEEN 200 AND 299))) AS listed
- FROM payloadbay.event e JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id
- LEFT JOIN LATERAL(SELECT x.id,x.state FROM payloadbay.execution x WHERE x.event_id=e.id AND x.role='primary' ORDER BY x.created_at DESC,x.id DESC LIMIT 1)latest ON true
- LEFT JOIN LATERAL(SELECT count(*)::int AS total,count(*) FILTER(WHERE et.state='delivered')::int AS delivered,count(*) FILTER(WHERE et.state='failed')::int AS failed FROM payloadbay.execution_target et WHERE et.execution_id=latest.id)fan ON true
- LEFT JOIN LATERAL(SELECT a.id,a.status_code,a.ended_at FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id WHERE x.event_id=e.id AND x.role='primary' ORDER BY a.started_at DESC,a.id DESC LIMIT 1)last_delivery ON true
- WHERE ep.project_id=ANY($1::uuid[]) AND ($2::uuid IS NULL OR ep.id=$2) AND e.received_at>=now()-interval '24 hours'
- ) s`,
-			[ids, endpointId ?? null],
-		)
-	).rows[0];
-	const recent = (await pool.query(`SELECT x.id,x.state,x.attempt_number,x.created_at,ep.name AS endpoint_name,ep.project_id,ep.id AS endpoint_id,p.name AS project_name FROM payloadbay.execution x JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.project p ON p.id=ep.project_id WHERE ep.project_id=ANY($1::uuid[]) AND ($2::uuid IS NULL OR ep.id=$2) ORDER BY x.created_at DESC,x.id DESC LIMIT 12`, [ids, endpointId ?? null])).rows;
+	// The same status the Events page computes, so "Needs attention" here and there always agree.
+	const since = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+	const countParams: unknown[] = [];
+	const countSql = requestRowsSql(
+		{
+			projectIds: ids,
+			endpointId,
+			states: [],
+			from: since,
+		},
+		countParams,
+		{},
+	);
+	countParams.push([...eventTabs.attention], ["retry_wait", "waiting"], ["held"]);
+	const n = countParams.length;
+	const attention = (await pool.query(`SELECT count(*)::int AS events,count(*) FILTER(WHERE c.status=ANY($${n - 2}::text[]))::int AS attention,count(*) FILTER(WHERE c.status=ANY($${n - 1}::text[]))::int AS retrying,count(*) FILTER(WHERE c.status=ANY($${n}::text[]))::int AS held FROM (${countSql}) c`, countParams)).rows[0];
+	// The latest events with their status, each one linking to its own detail.
+	const recentParams: unknown[] = [];
+	const recentSql = requestRowsSql({ projectIds: ids, endpointId, states: [] }, recentParams, {});
+	const recent = (await pool.query(`SELECT r.id,r.id AS event_id,r.status,r.received_at AS created_at,r.endpoint_name,r.project_id,r.endpoint_id,r.delivery_attempts,p.name AS project_name FROM (${recentSql} ORDER BY s.received_at DESC,s.id DESC LIMIT 12) r JOIN payloadbay.project p ON p.id=r.project_id ORDER BY r.received_at DESC,r.id DESC`, recentParams)).rows;
 
-	/** Events (not attempts) in the last 24 hours, and those the Events page lists under "Needs attention". */
-	return { series, totals: { ...totals, events: attention.events as number, eventsNeedingAttention: attention.attention as number } as Record<string, number>, recent };
+	/**
+	 * Events (not attempts) in the last 24 hours, those the Events page lists under "Needs attention", and of those the
+	 * ones still being retried (they deliver on their own once the target works) and the ones held by a paused route.
+	 */
+	return {
+		series,
+		totals: {
+			...totals,
+			events: attention.events as number,
+			eventsNeedingAttention: attention.attention as number,
+			eventsRetrying: attention.retrying as number,
+			eventsFailed: (attention.attention - attention.retrying) as number,
+			eventsHeld: attention.held as number,
+		} as Record<string, number>,
+		recent,
+	};
 }
 
 /** Installation-only operational metadata; encrypted payloads and raw upstream errors stay private. */

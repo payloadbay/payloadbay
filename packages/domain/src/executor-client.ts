@@ -6,6 +6,14 @@ import { z } from "zod";
 
 type ExecutorTarget = Pick<ServerConfig, "executorUrl" | "executorToken"> & { executorEnabled?: boolean; deploymentMode?: ServerConfig["deploymentMode"]; executorMode?: ServerConfig["executorMode"] };
 
+/** Whether this installation can compile and run scripts at all, so the dashboard can say so before anyone writes one. */
+export function scriptsAvailable(config: Pick<ExecutorTarget, "executorEnabled" | "deploymentMode" | "executorMode">): "enabled" | "disabled" {
+	if (config.executorEnabled === false) return "disabled";
+	if (config.executorMode && executorIsolation(config) === "degraded") return "disabled";
+
+	return "enabled";
+}
+
 /** Hosted instances never hand customer scripts to an executor that is not configured with a hardened runtime. */
 function requireExecutor(config: ExecutorTarget) {
 	if (config.executorEnabled === false) throw new AppError("executor_disabled", 503, "This installation runs without the script executor");

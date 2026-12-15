@@ -285,11 +285,20 @@ export function matchesCondition(node: RequestCondition, request: ProtectionRequ
 	return negative ? !matches : matches;
 }
 
-export function formatCondition(node: RequestCondition): string {
-	if (node.kind === "group") return (node.negate ? "NOT " : "") + "(" + node.children.map(formatCondition).join(node.join === "all" ? " AND " : " OR ") + ")";
-	const field = node.field === "header" ? "headers[" + JSON.stringify(node.header ?? "") + "]" : node.field;
+/** Header values compared for equality are often shared tokens; lists show only their start and end. */
+function maskValue(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map(maskValue);
+	if (typeof value !== "string" || value.length < 8) return value;
 
-	return field + " " + node.operator.replaceAll("_", " ") + (node.value === undefined || node.operator === "present" || node.operator === "missing" ? "" : " " + JSON.stringify(node.value)) + (node.ignoreCase ? " [ignore case]" : "");
+	return value.slice(0, 4) + "…" + value.slice(-3);
+}
+
+export function formatCondition(node: RequestCondition, options: { maskHeaderValues?: boolean } = {}): string {
+	if (node.kind === "group") return (node.negate ? "NOT " : "") + "(" + node.children.map((child) => formatCondition(child, options)).join(node.join === "all" ? " AND " : " OR ") + ")";
+	const field = node.field === "header" ? "headers[" + JSON.stringify(node.header ?? "") + "]" : node.field;
+	const masked = options.maskHeaderValues && node.field === "header" && ["equals", "not_equals", "in", "not_in"].includes(node.operator);
+
+	return field + " " + node.operator.replaceAll("_", " ") + (node.value === undefined || node.operator === "present" || node.operator === "missing" ? "" : " " + JSON.stringify(masked ? maskValue(node.value) : node.value)) + (node.ignoreCase ? " [ignore case]" : "");
 }
 
 export function evaluateFilters(policy: IngressPolicy, request: ProtectionRequest, budget = protectionEvaluationBudget()) {
@@ -297,6 +306,23 @@ export function evaluateFilters(policy: IngressPolicy, request: ProtectionReques
 	const rule = policy.rules.find((item) => item.enabled && matchesCondition(item.condition, request, budget));
 
 	return rule ? { action: rule.action, rule: { id: rule.id, name: rule.name } } : { action: policy.defaultAction === "block" ? ("block" as const) : ("continue" as const), rule: null };
+}
+
+/** A blocking filter with one condition, for the common webhook templates. */
+function singleConditionRule(name: string, condition: Omit<Extract<RequestCondition, { kind: "condition" }>, "id" | "kind">): IngressRule {
+	return {
+		id: crypto.randomUUID(),
+		name,
+		enabled: true,
+		action: "block",
+		condition: {
+			id: crypto.randomUUID(),
+			kind: "group",
+			join: "all",
+			negate: false,
+			children: [{ id: crypto.randomUUID(), kind: "condition", ...condition }],
+		},
+	};
 }
 
 export const filterTemplates = [
@@ -372,5 +398,53 @@ export const filterTemplates = [
 				],
 			},
 		}),
+	},
+	{
+		id: "require-header",
+		name: "Require a header",
+		description: "Blocks requests without the header your sender always sets. Change the header name to yours.",
+		create: (): IngressRule =>
+			singleConditionRule("Require a header", {
+				field: "header",
+				header: "authorization",
+				operator: "missing",
+				ignoreCase: false,
+			}),
+	},
+	{
+		id: "only-post",
+		name: "Only POST",
+		description: "Blocks every method except POST, which is what webhook senders use.",
+		create: (): IngressRule =>
+			singleConditionRule("Only POST", {
+				field: "method",
+				operator: "not_in",
+				value: ["POST"],
+				ignoreCase: false,
+			}),
+	},
+	{
+		id: "only-json",
+		name: "Only JSON",
+		description: "Blocks requests whose content type isn't application/json.",
+		create: (): IngressRule =>
+			singleConditionRule("Only JSON", {
+				field: "content_type",
+				operator: "not_starts_with",
+				value: "application/json",
+				ignoreCase: true,
+			}),
+	},
+	{
+		id: "limit-body-size",
+		name: "Limit body size",
+		description: "Blocks requests larger than 1 MB.",
+		create: (): IngressRule =>
+			singleConditionRule("Limit body size", {
+				field: "body_size",
+				operator: "gt",
+				value: 1048576,
+				ignoreCase: false,
+			}),
 	},
 ];

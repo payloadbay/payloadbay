@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { AlertDialog, Button, Input, Label, TextField } from "@heroui/react";
+import { AlertDialog, Button, Label, TextField } from "@heroui/react";
+import { PlainInput } from "@components/ui/plain-input";
 
 type ConfirmDialogProps = {
 	isOpen: boolean;
@@ -17,14 +18,16 @@ type ConfirmDialogProps = {
 	/** Ask the user to type this name first. Only for deleting an organization or project. */
 	typeToConfirm?: string;
 	status?: "danger" | "warning" | "accent";
+	/** Keeps the confirm button disabled, for an action that is blocked; the children say why and how to fix it. */
+	isConfirmDisabled?: boolean;
 };
 
 /** Confirms a destructive or consequential action and names the object. */
-export function ConfirmDialog({ isOpen, onClose, title, children, confirmLabel, onConfirm, typeToConfirm, status = "danger" }: ConfirmDialogProps) {
+export function ConfirmDialog({ isOpen, onClose, title, children, confirmLabel, onConfirm, typeToConfirm, status = "danger", isConfirmDisabled = false }: ConfirmDialogProps) {
 	const [busy, setBusy] = useState(false);
 	const [typed, setTyped] = useState("");
 
-	const blocked = typeToConfirm !== undefined && typed.trim() !== typeToConfirm;
+	const blocked = isConfirmDisabled || (typeToConfirm !== undefined && typed.trim() !== typeToConfirm);
 
 	async function confirm() {
 		setBusy(true);
@@ -63,7 +66,7 @@ export function ConfirmDialog({ isOpen, onClose, title, children, confirmLabel, 
 									<Label>
 										Type <span className='text-foreground font-mono'>{typeToConfirm}</span> to confirm
 									</Label>
-									<Input variant='secondary' />
+									<PlainInput variant='secondary' />
 								</TextField>
 							)}
 						</AlertDialog.Body>

@@ -66,7 +66,7 @@ export async function listNotificationRules(pool: Pool, actor: Actor, projectId:
 	return (await pool.query(`SELECT * FROM payloadbay.notification_rule WHERE ${scope.type === "workspace" ? "workspace_id" : "project_id"}=$1 ORDER BY id LIMIT 32`, [scope.id])).rows.map(dto);
 }
 
-/** Trusted producer: thresholds count distinct managed operations, never retry attempts. */
+/** Trusted producer: thresholds count distinct failed deliveries and failed script runs, never retry attempts. */
 export async function evaluateFailureRules(pool: Pool) {
 	const rules = (await pool.query("SELECT * FROM payloadbay.notification_rule WHERE signal='failed_operation' ORDER BY id LIMIT 2000")).rows;
 	const incidents = [];
@@ -75,7 +75,12 @@ export async function evaluateFailureRules(pool: Pool) {
 		const observed = Number(
 			(
 				await pool.query(
-					`SELECT count(DISTINCT (a.execution_id,a.operation_id)) FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id JOIN payloadbay.endpoint e ON e.id=x.endpoint_id WHERE (e.project_id=$1 OR ($4::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM payloadbay.project p WHERE p.id=e.project_id AND p.workspace_id=$4))) AND ($2::uuid IS NULL OR e.id=$2) AND a.ended_at>=clock_timestamp()-($3::integer*interval '1 second') AND (a.network_error IS NOT NULL OR a.status_code<200 OR a.status_code>=300)`,
+					// Failed deliveries and failed script runs both count: a handler that throws never reaches delivery.
+					`SELECT count(*) FROM (
+ SELECT DISTINCT 'd:'||a.execution_id::text||':'||a.operation_id AS operation FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id JOIN payloadbay.endpoint e ON e.id=x.endpoint_id WHERE (e.project_id=$1 OR ($4::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM payloadbay.project p WHERE p.id=e.project_id AND p.workspace_id=$4))) AND ($2::uuid IS NULL OR e.id=$2) AND a.ended_at>=clock_timestamp()-($3::integer*interval '1 second') AND (a.network_error IS NOT NULL OR a.status_code<200 OR a.status_code>=300)
+ UNION
+ SELECT DISTINCT 'p:'||pa.execution_id::text FROM payloadbay.processing_attempt pa JOIN payloadbay.execution x ON x.id=pa.execution_id JOIN payloadbay.endpoint e ON e.id=x.endpoint_id WHERE (e.project_id=$1 OR ($4::uuid IS NOT NULL AND EXISTS(SELECT 1 FROM payloadbay.project p WHERE p.id=e.project_id AND p.workspace_id=$4))) AND ($2::uuid IS NULL OR e.id=$2) AND pa.ended_at>=clock_timestamp()-($3::integer*interval '1 second') AND pa.state IN ('retry_wait','failed_terminal','interrupted')
+ ) failures`,
 					[rule.project_id, rule.endpoint_id, rule.window_seconds, rule.workspace_id],
 				)
 			).rows[0].count,

@@ -1,30 +1,40 @@
 "use client";
 
-import { Button, Checkbox, Disclosure, FieldError, Input, Label, ListBox, NumberField, Select, TextArea, TextField } from "@heroui/react";
+import { Button, Checkbox, Description, Disclosure, FieldError, Label, ListBox, NumberField, Select, TextField, Tooltip } from "@heroui/react";
+import { PlainInput, PlainTextArea, plainFieldProps } from "@components/ui/plain-input";
 import { IconBrackets, IconPlus, IconTrash } from "@tabler/icons-react";
 import { conditionNodes, formatCondition, newCondition, newConditionGroup, operatorsFor, requestCondition, type ConditionField, type ConditionOperator, type RequestCondition } from "@contracts/ingress-policy";
 
 type RuleSelectProps = {
 	label: string;
 	value: string;
-	items: readonly { key: string; label: string }[];
+	items: readonly {
+		key: string;
+		label: string;
+		description?: string;
+		isDisabled?: boolean;
+	}[];
 
 	onChange: (value: string) => void;
 	disabled?: boolean;
+	/** When a visible label already sits next to the select, name it for screen readers only. */
+	hideLabel?: boolean;
 };
 
-export function RuleSelect({ label, value, items, onChange, disabled = false }: RuleSelectProps) {
+export function RuleSelect({ label, value, items, onChange, disabled = false, hideLabel = false }: RuleSelectProps) {
 	return (
 		<Select
 			variant='secondary'
 			className='min-w-0 w-full'
+			aria-label={hideLabel ? label : undefined}
+			disabledKeys={items.filter((item) => item.isDisabled).map((item) => item.key)}
 			value={value}
 			onChange={(key) => {
 				if (key !== null) onChange(String(key));
 			}}
 			isDisabled={disabled}
 		>
-			<Label>{label}</Label>
+			{!hideLabel && <Label>{label}</Label>}
 			<Select.Trigger>
 				<Select.Value />
 				<Select.Indicator />
@@ -33,7 +43,14 @@ export function RuleSelect({ label, value, items, onChange, disabled = false }: 
 				<ListBox>
 					{items.map((item) => (
 						<ListBox.Item key={item.key} id={item.key} textValue={item.label}>
-							{item.label}
+							{item.description ? (
+								<span className='flex min-w-0 flex-col'>
+									<Label>{item.label}</Label>
+									<Description>{item.description}</Description>
+								</span>
+							) : (
+								item.label
+							)}
 							<ListBox.ItemIndicator />
 						</ListBox.Item>
 					))}
@@ -57,7 +74,7 @@ export function RuleNumber({ label, value, onChange, min = 0, max = 1000000000 }
 		<NumberField variant='secondary' value={value} onChange={onChange} minValue={min} maxValue={max}>
 			<Label>{label}</Label>
 			<NumberField.Group>
-				<NumberField.Input />
+				<NumberField.Input {...plainFieldProps} />
 			</NumberField.Group>
 		</NumberField>
 	);
@@ -69,7 +86,28 @@ const fields = [
 	{ key: "path", label: "URL path" },
 	{ key: "content_type", label: "Content type" },
 	{ key: "body_size", label: "Body size (bytes)" },
+	// Asked for often; shown so people find out here instead of searching for it.
+	{
+		key: "source_ip",
+		label: "Source IP",
+		description: "Not available yet. Check the address in an ingress script.",
+		isDisabled: true,
+	},
 ];
+
+const httpMethods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
+
+function RemoveButton({ label, onPress }: { label: string; onPress: () => void }) {
+	return (
+		<Tooltip delay={300}>
+			<Button size='sm' variant='ghost' isIconOnly aria-label={label} onPress={onPress}>
+				<IconTrash size={16} aria-hidden='true' />
+			</Button>
+			<Tooltip.Content>{label}</Tooltip.Content>
+		</Tooltip>
+	);
+}
+
 const labels: Record<ConditionOperator, string> = {
 	equals: "Equals",
 	not_equals: "Does not equal",
@@ -109,7 +147,7 @@ export function ConditionBuilder({ value, onChange }: { value: RequestCondition;
 				<Disclosure.Content>
 					<Disclosure.Body>
 						<pre className='mt-3 overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs'>
-							<code>{formatCondition(value)}</code>
+							<code>{formatCondition(value, { maskHeaderValues: true })}</code>
 						</pre>
 					</Disclosure.Body>
 				</Disclosure.Content>
@@ -151,11 +189,7 @@ function ConditionNode({ value, onChange, onRemove, count, depth }: ConditionNod
 							<Label>NOT</Label>
 						</Checkbox.Content>
 					</Checkbox>
-					{onRemove && (
-						<Button size='sm' variant='ghost' isIconOnly aria-label='Remove group' onPress={onRemove}>
-							<IconTrash size={16} />
-						</Button>
-					)}
+					{onRemove && <RemoveButton label='Remove group' onPress={onRemove} />}
 				</div>
 				{value.children.map((child, index) => (
 					<div key={child.id} className='min-w-0 space-y-3'>
@@ -185,18 +219,14 @@ function ConditionNode({ value, onChange, onRemove, count, depth }: ConditionNod
 		<fieldset aria-label='Condition' data-condition-id={value.id} className='min-w-0 space-y-3 rounded-xl bg-surface-secondary/50 p-3'>
 			<div className='flex min-w-0 items-end gap-2'>
 				<div className='min-w-0 flex-1'>
-					<RuleSelect label='Request field' value={value.field} items={fields} onChange={(field) => onChange({ ...newCondition(field as ConditionField), id: value.id })} />
+					<RuleSelect label='Request field' value={value.field} items={fields} onChange={(field) => onChange({ ...newCondition(field as ConditionField), ...(field === "method" ? { value: "POST" } : {}), id: value.id })} />
 				</div>
-				{onRemove && (
-					<Button size='sm' variant='ghost' isIconOnly aria-label='Remove condition' onPress={onRemove}>
-						<IconTrash size={16} />
-					</Button>
-				)}
+				{onRemove && <RemoveButton label='Remove condition' onPress={onRemove} />}
 			</div>
 			{value.field === "header" && (
 				<TextField isInvalid={Boolean(headerError && value.header)} value={value.header ?? ""} onChange={(header) => onChange({ ...value, header })}>
 					<Label>Header name</Label>
-					<Input variant='secondary' placeholder='x-event-type' autoComplete='off' />
+					<PlainInput variant='secondary' placeholder='x-event-type' />
 					<FieldError>{headerError}</FieldError>
 				</TextField>
 			)}
@@ -209,15 +239,17 @@ function ConditionNode({ value, onChange, onRemove, count, depth }: ConditionNod
 			{!exists &&
 				(value.field === "body_size" ? (
 					<RuleNumber label='Comparison size (bytes)' value={typeof value.value === "number" ? value.value : 0} onChange={(number) => onChange({ ...value, value: number })} />
+				) : value.field === "method" && !set && !value.operator.endsWith("regex") && !value.operator.endsWith("wildcard") ? (
+					<RuleSelect label='Method' value={typeof value.value === "string" && value.value ? value.value.toUpperCase() : "POST"} items={httpMethods.map((key) => ({ key, label: key }))} onChange={(method) => onChange({ ...value, value: method })} />
 				) : set ? (
 					<TextField value={Array.isArray(value.value) ? value.value.join("\n") : ""} onChange={(text) => onChange({ ...value, value: text.split("\n") })}>
 						<Label>Values (one per line)</Label>
-						<TextArea variant='secondary' rows={3} />
+						<PlainTextArea variant='secondary' rows={3} />
 					</TextField>
 				) : (
 					<TextField value={typeof value.value === "string" ? value.value : ""} onChange={(text) => onChange({ ...value, value: text })} isInvalid={Boolean(valueError && value.value)}>
 						<Label>{value.operator.endsWith("regex") ? "Regular expression" : value.operator.endsWith("wildcard") ? "Wildcard pattern" : "Comparison value"}</Label>
-						<Input variant='secondary' autoComplete='off' />
+						<PlainInput variant='secondary' />
 						<FieldError>{valueError}</FieldError>
 					</TextField>
 				))}

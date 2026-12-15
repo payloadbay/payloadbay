@@ -1,35 +1,26 @@
 "use client";
 
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { Alert, Button, Checkbox, CheckboxGroup, Description, Disclosure, FieldError, Form, Input, Label, ListBox, Modal, Select, Spinner, TextArea, TextField } from "@heroui/react";
-import { IconArrowDown, IconArrowUp, IconCircleCheck, IconPlugConnected, IconPlus, IconWorld, IconX } from "@tabler/icons-react";
+import { useState, type FormEvent, type ReactNode } from "react";
+import { Button, Checkbox, CheckboxGroup, Description, Disclosure, FieldError, Form, Label, ListBox, Modal, Select, TextField } from "@heroui/react";
+import { PlainInput, PlainTextArea } from "@components/ui/plain-input";
+import { IconArrowDown, IconArrowUp, IconCode, IconPlugConnected, IconPlus, IconWorld, IconX } from "@tabler/icons-react";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { OptionCards } from "@components/ui/option-cards";
-import { SecretRevealDialog } from "@components/ui/secret-reveal-dialog";
-import { StatusChip } from "@components/ui/status-chip";
-import { CodeBlock } from "@components/ui/content";
 import { DurationField, durationError } from "@components/duration-field";
+import { GiveUpField, isHttpUrl, StrategyCards } from "./new-destination";
 import { strategyLabels, type Destination, type Strategy, type Target } from "@components/destinations-shared";
 import { api, ApiFailure } from "@lib/api-client";
 import { durationUnits, formatDuration } from "@lib/duration";
 import { notify } from "@lib/feedback";
 import { parseHeaderLines } from "@lib/header-lines";
+import Link from "next/link";
 import { describeAction, describeCondition, lowerFirst, type RoutingAction, type RoutingCondition, type RoutingRule } from "@lib/routing";
-
-export const craneGuideUrl = "https://github.com/payloadbay/payloadbay/blob/master/docs/crane/forwarding-target.md";
+import { craneDisplayName, type CraneCredential } from "@lib/crane";
+import { pluralize } from "@lib/format";
+import { resolveStatus } from "@lib/status";
 
 export function failureMessage(cause: unknown, fallback: string) {
 	return cause instanceof Error ? cause.message : fallback;
-}
-
-function isHttpUrl(value: string) {
-	try {
-		const parsed = new URL(value);
-
-		return parsed.protocol === "http:" || parsed.protocol === "https:";
-	} catch {
-		return false;
-	}
 }
 
 /**
@@ -58,7 +49,7 @@ export function FormModal({ title, subtitle, onClose, busy, wide, children }: Fo
 			}}
 		>
 			<Modal.Backdrop>
-				<Modal.Container placement='auto' size={wide ? "cover" : "lg"}>
+				<Modal.Container placement='auto' size='lg'>
 					<Modal.Dialog aria-label={title} className={"max-h-[calc(100dvh-2rem)] w-full overflow-y-auto " + (wide ? "max-w-3xl" : "max-w-lg")}>
 						<Modal.CloseTrigger />
 						<Modal.Header>
@@ -118,7 +109,7 @@ export function DestinationDialog({ projectId, destination, onClose, onSaved }: 
 	return (
 		<FormModal title={destination ? "Edit destination" : "New destination"} onClose={onClose} busy={busy}>
 			<Modal.Body>
-				<Form id='destination-form' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
+				<Form id='destination-form' autoComplete='off' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
 					<TextField
 						autoFocus
 						value={name}
@@ -130,19 +121,11 @@ export function DestinationDialog({ projectId, destination, onClose, onSaved }: 
 						maxLength={100}
 					>
 						<Label>Name</Label>
-						<Input variant='secondary' placeholder='Production app' />
+						<PlainInput variant='secondary' placeholder='Production app' />
 						<FieldError>{nameError}</FieldError>
 					</TextField>
-					<OptionCards
-						label='Strategy'
-						value={strategy}
-						onChange={(next) => setStrategy(next as Strategy)}
-						options={(Object.keys(strategyLabels) as Strategy[]).map((key) => ({
-							id: key,
-							title: strategyLabels[key].title,
-						}))}
-					/>
-					<DurationField label='Wait limit' value={maxWait} onChange={setMaxWait} units={[durationUnits.minutes, durationUnits.hours, durationUnits.days]} min={60} max={2592000} showError={submitted} />
+					<StrategyCards value={strategy} onChange={setStrategy} />
+					<GiveUpField value={maxWait} onChange={setMaxWait} showError={submitted} />
 				</Form>
 			</Modal.Body>
 			<DialogFooter form='destination-form' busy={busy} submitLabel={destination ? "Save destination" : "Create destination"} onCancel={onClose} />
@@ -153,12 +136,18 @@ export function DestinationDialog({ projectId, destination, onClose, onSaved }: 
 // Target create and edit
 
 type TargetDialogProps = {
+	projectId: string;
 	destination: Destination;
 	target?: Target;
-	/** The kind to start with for a new target, such as the one chosen on the project overview. */
+	/** The kind for a new target, such as the one chosen on the project overview. The kind cards stay hidden then. */
 	initialKind?: Target["kind"];
+	/** The kind picked at first when the kind cards show, such as the kind of the destination's last target. */
+	defaultKind?: Target["kind"];
+	/** The project's Cranes, so a new Crane target can join a running one instead of getting its own token. */
+	cranes?: CraneCredential[];
 	onClose: () => void;
-	onSaved: (saved: Target, token?: string) => void;
+	/** `crane` is set when a new Crane target was connected; it has a token only for a new Crane. */
+	onSaved: (saved: Target, crane?: CraneConnected) => void;
 };
 
 /** Priority choices as ranks: "1 · first", "3 · after Preview PR 615". */
@@ -169,19 +158,42 @@ function priorityOptions(others: Target[]) {
 	}));
 }
 
-export function TargetDialog({ destination, target, initialKind, onClose, onSaved }: TargetDialogProps) {
+/** The kinds a target can have, each with its outcome in one line. A new kind adds an entry here and its fields below. */
+export const targetKindOptions = [
+	{
+		id: "http",
+		title: "HTTP endpoint",
+		description: "A public URL that receives POST requests",
+		icon: <IconWorld />,
+	},
+	{
+		id: "crane",
+		title: "Crane",
+		description: "An app on your machine or private network, through a Crane",
+		icon: <IconPlugConnected />,
+	},
+];
+
+export const targetKindNames: Record<Target["kind"], string> = { http: "HTTP endpoint", crane: "Crane" };
+
+type Authentication = "keep" | "none" | "bearer" | "custom";
+
+type HealthMode = "delivery" | "custom";
+
+export function TargetDialog({ projectId, destination, target, initialKind, defaultKind, cranes = [], onClose, onSaved }: TargetDialogProps) {
 	const others = destination.targets.filter((item) => item.id !== target?.id);
 	const currentRank = target ? destination.targets.findIndex((item) => item.id === target.id) + 1 : others.length + 1;
 
-	const [kind, setKind] = useState<"http" | "crane">(target?.kind ?? initialKind ?? "http");
+	const [kind, setKind] = useState<Target["kind"]>(target?.kind ?? initialKind ?? defaultKind ?? "http");
 	const [name, setName] = useState(target?.name ?? "");
 	const [rank, setRank] = useState(currentRank);
 	const [deliveryUrl, setDeliveryUrl] = useState(target?.deliveryUrl ?? "");
+	const [healthMode, setHealthMode] = useState<HealthMode>(target?.healthUrl && target.healthUrl !== target.deliveryUrl ? "custom" : "delivery");
 	const [healthUrl, setHealthUrl] = useState(target?.healthUrl && target.healthUrl !== target.deliveryUrl ? target.healthUrl : "");
-	const [deliveryHeaders, setDeliveryHeaders] = useState("");
-	const [healthHeaders, setHealthHeaders] = useState("");
-	const [clearDeliveryHeaders, setClearDeliveryHeaders] = useState(false);
-	const [clearHealthHeaders, setClearHealthHeaders] = useState(false);
+	const [authentication, setAuthentication] = useState<Authentication>(target?.hasDeliveryHeaders ? "keep" : "none");
+	const [bearer, setBearer] = useState("");
+	const [customHeaders, setCustomHeaders] = useState("");
+	const [alsoForChecks, setAlsoForChecks] = useState(target ? target.hasHealthHeaders : true);
 	const [checkEvery, setCheckEvery] = useState(target?.healthIntervalSeconds ?? 15);
 	const [healthTimeout, setHealthTimeout] = useState((target?.healthTimeoutMs ?? 5000) / 1000);
 	const [deliveryTimeout, setDeliveryTimeout] = useState((target?.deliveryTimeoutMs ?? 15000) / 1000);
@@ -189,32 +201,51 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 		name?: string;
 		deliveryUrl?: string;
 		healthUrl?: string;
-		deliveryHeaders?: string;
-		healthHeaders?: string;
+		bearer?: string;
+		headers?: string;
 	}>({});
+	const [craneId, setCraneId] = useState(() => defaultCrane(cranes));
+	const [craneName, setCraneName] = useState("My laptop");
+	const [craneNameError, setCraneNameError] = useState("");
 	const [submitted, setSubmitted] = useState(false);
 	const [busy, setBusy] = useState(false);
 
 	const http = kind === "http";
+	// A Crane target names its local URL. Only an older target saved without one may stay without it.
+	const localUrlRequired = !target || Boolean(target.deliveryUrl);
+	const joinsCrane = !target && !http && craneId !== "new";
+
+	/** The headers sent with each event, or undefined to keep what is saved. */
+	function headersToSend(): Record<string, string> | undefined {
+		if (authentication === "keep") return undefined;
+		if (authentication === "none") return {};
+		if (authentication === "bearer") return { Authorization: "Bearer " + bearer.trim() };
+
+		return parseHeaderLines(customHeaders).headers;
+	}
 
 	function validate() {
 		const next: typeof errors = {};
 		if (!name.trim()) next.name = "Enter a name.";
-		if (!http && deliveryUrl && !isHttpUrl(deliveryUrl)) next.deliveryUrl = "Enter a URL that starts with http:// or https://.";
+		if (!http && (deliveryUrl || localUrlRequired) && !isHttpUrl(deliveryUrl)) next.deliveryUrl = deliveryUrl ? "Enter a URL that starts with http:// or https://." : "Enter the local URL of your app.";
+		const craneNameMissing = !target && !http && craneId === "new" && !craneName.trim();
+		setCraneNameError(craneNameMissing ? "Enter a name." : "");
 
 		if (http) {
 			if (!isHttpUrl(deliveryUrl)) next.deliveryUrl = "Enter a URL that starts with http:// or https://.";
-			if (healthUrl && !isHttpUrl(healthUrl)) next.healthUrl = "Enter a URL that starts with http:// or https://.";
-			const delivery = parseHeaderLines(deliveryHeaders).error;
-			const health = parseHeaderLines(healthHeaders).error;
-			if (delivery) next.deliveryHeaders = delivery;
-			if (health) next.healthHeaders = health;
+			if (healthMode === "custom" && !isHttpUrl(healthUrl)) next.healthUrl = "Enter a URL that starts with http:// or https://.";
+			if (authentication === "bearer" && !bearer.trim()) next.bearer = "Enter the token your app expects.";
+			if (authentication === "custom") {
+				const parsed = parseHeaderLines(customHeaders);
+				if (parsed.error) next.headers = parsed.error;
+				else if (!Object.keys(parsed.headers).length) next.headers = "Enter at least one header, like Authorization: Bearer abc.";
+			}
 		}
 
 		setErrors(next);
 		const durations = http ? [durationError(checkEvery, 2, 3600), durationError(healthTimeout, 1, 30), durationError(deliveryTimeout, 1, 60)] : [];
 
-		return Object.keys(next).length === 0 && durations.every((error) => !error);
+		return Object.keys(next).length === 0 && !craneNameMissing && durations.every((error) => !error);
 	}
 
 	async function submit(event: FormEvent<HTMLFormElement>) {
@@ -228,17 +259,15 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 			let json: Record<string, unknown> = common;
 			if (!http && (deliveryUrl || target?.deliveryUrl)) json = { ...common, deliveryUrl: deliveryUrl || null };
 			if (http) {
-				const delivery = parseHeaderLines(deliveryHeaders).headers;
-				const health = parseHeaderLines(healthHeaders).headers;
+				const headers = headersToSend();
 				json = {
 					...common,
 					deliveryUrl,
-					healthUrl: healthUrl || deliveryUrl,
+					healthUrl: healthMode === "custom" ? healthUrl : deliveryUrl,
 					healthIntervalSeconds: checkEvery,
 					healthTimeoutMs: Math.round(healthTimeout * 1000),
 					deliveryTimeoutMs: Math.round(deliveryTimeout * 1000),
-					...(Object.keys(delivery).length ? { deliveryHeaders: delivery } : clearDeliveryHeaders ? { deliveryHeaders: {} } : {}),
-					...(Object.keys(health).length ? { healthHeaders: health } : clearHealthHeaders ? { healthHeaders: {} } : {}),
+					...(headers ? { deliveryHeaders: headers, healthHeaders: alsoForChecks ? headers : {} } : target && target.hasHealthHeaders !== alsoForChecks && !alsoForChecks ? { healthHeaders: {} } : {}),
 				};
 			}
 
@@ -250,48 +279,34 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 				await applyOrder(ordered);
 			}
 
-			let token: string | undefined;
+			let crane: CraneConnected | undefined;
 			if (!target && kind === "crane") {
 				try {
-					token = (await api<{ token: string }>("/targets/" + saved.id + "/crane", { method: "POST" })).token;
-				} catch {
-					// The connection steps open without a token and offer to create one.
+					crane = await connectTarget(projectId, saved, craneId, craneName);
+				} catch (cause) {
+					// The target is saved; its row offers Connect to try again.
+					notify.failed("Couldn't connect " + saved.name + " to a Crane", { description: craneFailure(cause) });
 				}
 			}
 
-			onSaved(saved, token);
+			onSaved(saved, crane);
 		} catch (cause) {
 			if (cause instanceof ApiFailure && cause.code === "name_conflict") setErrors({ name: "A target with this name already exists in this destination." });
 			else if (cause instanceof ApiFailure && cause.code === "crane_url_required") setErrors({ deliveryUrl: "This target shares its Crane with other targets, so it needs a local URL." });
+			else if (cause instanceof ApiFailure && cause.code === "invalid_target" && cause.message.endsWith("not allowed")) setErrors({ deliveryUrl: "This address isn't allowed on this instance." });
 			else notify.failed("Couldn't save the target", { description: failureMessage(cause, "Try again.") });
 		} finally {
 			setBusy(false);
 		}
 	}
 
+	const authOptions: Option[] = [...(target?.hasDeliveryHeaders ? [{ id: "keep", label: "Keep the saved headers" }] : []), { id: "none", label: "None" }, { id: "bearer", label: "Bearer token" }, { id: "custom", label: "Custom headers" }];
+
 	return (
-		<FormModal title={target ? "Edit target" : "Add target"} subtitle={"To " + destination.name} onClose={onClose} busy={busy}>
+		<FormModal title={target ? "Edit target" : "Add target"} subtitle={target ? `${targetKindNames[target.kind]} in ${destination.name}` : "To " + destination.name} onClose={onClose} busy={busy}>
 			<Modal.Body>
-				<Form id='target-form' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
-					{!target && (
-						<OptionCards
-							label='Kind'
-							value={kind}
-							onChange={(next) => setKind(next as "http" | "crane")}
-							options={[
-								{
-									id: "http",
-									title: "HTTP endpoint",
-									icon: <IconWorld />,
-								},
-								{
-									id: "crane",
-									title: "Crane",
-									icon: <IconPlugConnected />,
-								},
-							]}
-						/>
-					)}
+				<Form id='target-form' autoComplete='off' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
+					{!target && !initialKind && <OptionCards label='Kind' value={kind} onChange={(next) => setKind(next as Target["kind"])} options={targetKindOptions} />}
 					<TextField
 						autoFocus
 						value={name}
@@ -303,7 +318,7 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 						maxLength={100}
 					>
 						<Label>Name</Label>
-						<Input variant='secondary' placeholder={http ? "Staging" : "Office laptop"} />
+						<PlainInput variant='secondary' placeholder={http ? "Staging" : "Stripe handler"} />
 						<FieldError>{errors.name}</FieldError>
 					</TextField>
 					{!http && (
@@ -316,10 +331,23 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 							}}
 							maxLength={2048}
 						>
-							<Label>Local URL</Label>
-							<Input variant='secondary' placeholder='http://localhost:3000/webhooks' />
-							{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>Where the Crane sends events, as seen from the machine it runs on. Leave it empty to use PAYLOADBAY_CRANE_TARGET on that machine.</Description>}
+							<Label>{localUrlRequired ? "Local URL" : "Local URL (optional)"}</Label>
+							<PlainInput variant='secondary' mono inputMode='url' placeholder='http://localhost:3000/webhooks' />
+							{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>The address of your app, as the machine the Crane runs on sees it.</Description>}
 						</TextField>
+					)}
+					{!http && !target && (
+						<CraneChoice
+							cranes={cranes}
+							value={craneId}
+							onChange={setCraneId}
+							name={craneName}
+							onNameChange={(next) => {
+								setCraneName(next);
+								setCraneNameError("");
+							}}
+							nameError={craneNameError}
+						/>
 					)}
 					{http && (
 						<>
@@ -332,21 +360,42 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 								}}
 							>
 								<Label>Delivery URL</Label>
-								<Input variant='secondary' inputMode='url' placeholder='https://your-app.example/webhooks' />
-								{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>Events are sent here as POST requests.</Description>}
+								<PlainInput mono variant='secondary' inputMode='url' placeholder='https://your-app.example/webhooks' />
+								{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>Events are sent here as POST requests, with the sender&apos;s original headers.</Description>}
 							</TextField>
-							<TextField
-								value={healthUrl}
-								isInvalid={Boolean(errors.healthUrl)}
+							<Choice
+								label='Authentication'
+								value={authentication}
+								options={authOptions}
 								onChange={(next) => {
-									setHealthUrl(next);
-									setErrors((current) => ({ ...current, healthUrl: undefined }));
+									setAuthentication(next as Authentication);
+									setErrors((current) => ({ ...current, bearer: undefined, headers: undefined }));
 								}}
-							>
-								<Label>Health check URL</Label>
-								<Input variant='secondary' inputMode='url' placeholder='Same as the delivery URL' />
-								{errors.healthUrl ? <FieldError>{errors.healthUrl}</FieldError> : <Description>Checked every {formatDuration(checkEvery)}. A 2xx keeps the target in rotation.</Description>}
-							</TextField>
+							/>
+							{authentication === "bearer" && (
+								<TextField type='password' value={bearer} isInvalid={Boolean(errors.bearer)} onChange={setBearer}>
+									<Label>Token</Label>
+									<PlainInput mono variant='secondary' placeholder={target?.hasDeliveryHeaders ? "Replaces the saved headers" : "your-app-token"} />
+									{errors.bearer ? <FieldError>{errors.bearer}</FieldError> : <Description>Sent as Authorization: Bearer with each event. It can&apos;t be shown again after saving.</Description>}
+								</TextField>
+							)}
+							{authentication === "custom" && (
+								<TextField value={customHeaders} onChange={setCustomHeaders} isInvalid={Boolean(errors.headers)}>
+									<Label>Headers</Label>
+									<PlainTextArea mono variant='secondary' rows={2} placeholder='X-Api-Key: your-key' />
+									{errors.headers ? <FieldError>{errors.headers}</FieldError> : <Description>One per line, as Name: value. Saved values stay hidden.</Description>}
+								</TextField>
+							)}
+							{(authentication === "bearer" || authentication === "custom") && (
+								<Checkbox isSelected={alsoForChecks} onChange={setAlsoForChecks}>
+									<Checkbox.Control>
+										<Checkbox.Indicator />
+									</Checkbox.Control>
+									<Checkbox.Content>
+										<Label>Also send with health checks</Label>
+									</Checkbox.Content>
+								</Checkbox>
+							)}
 						</>
 					)}
 					{others.length > 0 && (
@@ -369,17 +418,38 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 						</Select>
 					)}
 					{http && (
-						<Disclosure defaultExpanded={Boolean(target?.hasDeliveryHeaders || target?.hasHealthHeaders || errors.deliveryHeaders || errors.healthHeaders)} className='border-border rounded-xl border px-3 py-2'>
+						<Disclosure defaultExpanded={Boolean(errors.healthUrl) || healthMode === "custom"} className='border-border rounded-xl border px-3 py-2'>
 							<Disclosure.Heading>
 								<Disclosure.Trigger className='flex w-full items-center justify-between text-sm font-medium'>
-									Headers and timeouts
+									Health check and timeouts
 									<Disclosure.Indicator />
 								</Disclosure.Trigger>
 							</Disclosure.Heading>
 							<Disclosure.Content>
 								<Disclosure.Body className='flex flex-col gap-4 pt-3 pb-1'>
-									<HeaderField label='Headers sent with events' saved={Boolean(target?.hasDeliveryHeaders)} value={deliveryHeaders} error={errors.deliveryHeaders} onChange={setDeliveryHeaders} clear={clearDeliveryHeaders} onClear={setClearDeliveryHeaders} />
-									<HeaderField label='Headers sent with checks' saved={Boolean(target?.hasHealthHeaders)} value={healthHeaders} error={errors.healthHeaders} onChange={setHealthHeaders} clear={clearHealthHeaders} onClear={setClearHealthHeaders} />
+									<Choice
+										label='Health check'
+										value={healthMode}
+										options={[
+											{ id: "delivery", label: "Check the delivery URL", description: "A GET that gets any answer below 500 keeps the target in rotation" },
+											{ id: "custom", label: "Check a separate health URL", description: "A GET to it must answer 2xx" },
+										]}
+										onChange={(next) => setHealthMode(next as HealthMode)}
+									/>
+									{healthMode === "custom" && (
+										<TextField
+											value={healthUrl}
+											isInvalid={Boolean(errors.healthUrl)}
+											onChange={(next) => {
+												setHealthUrl(next);
+												setErrors((current) => ({ ...current, healthUrl: undefined }));
+											}}
+										>
+											<Label>Health check URL</Label>
+											<PlainInput mono variant='secondary' inputMode='url' placeholder='https://your-app.example/health' />
+											{errors.healthUrl ? <FieldError>{errors.healthUrl}</FieldError> : <Description>Checked with a GET every {formatDuration(checkEvery)}. A 2xx keeps the target in rotation.</Description>}
+										</TextField>
+									)}
 									<DurationField label='Check every' value={checkEvery} onChange={setCheckEvery} units={[durationUnits.seconds, durationUnits.minutes]} min={2} max={3600} showError={submitted} />
 									<DurationField label='Wait for a check' value={healthTimeout} onChange={setHealthTimeout} units={[durationUnits.seconds]} min={1} max={30} showError={submitted} />
 									<DurationField label='Wait for a delivery' value={deliveryTimeout} onChange={setDeliveryTimeout} units={[durationUnits.seconds]} min={1} max={60} showError={submitted} />
@@ -389,361 +459,151 @@ export function TargetDialog({ destination, target, initialKind, onClose, onSave
 					)}
 				</Form>
 			</Modal.Body>
-			<DialogFooter form='target-form' busy={busy} submitLabel={target ? "Save target" : kind === "crane" ? "Add and get token" : "Add target"} onCancel={onClose} />
+			<DialogFooter form='target-form' busy={busy} submitLabel={target ? "Save target" : kind === "crane" && !joinsCrane ? "Add and get token" : "Add target"} onCancel={onClose} />
 		</FormModal>
-	);
-}
-
-/** Write-only headers: saved values are never shown, a new entry replaces them. */
-type HeaderFieldProps = {
-	label: string;
-	saved: boolean;
-	value: string;
-	error?: string;
-	onChange: (next: string) => void;
-	clear: boolean;
-	onClear: (next: boolean) => void;
-};
-
-function HeaderField({ label, saved, value, error, onChange, clear, onClear }: HeaderFieldProps) {
-	return (
-		<div className='flex flex-col gap-2'>
-			<TextField value={value} onChange={onChange} isInvalid={Boolean(error)}>
-				<Label>{label} (optional)</Label>
-				<TextArea variant='secondary' rows={2} placeholder={saved ? "Saved. Type new headers to replace them." : "Authorization: Bearer your-key"} autoComplete='off' spellCheck={false} className='font-mono' />
-				{error ? <FieldError>{error}</FieldError> : <Description>One per line, as Name: value. Saved values stay hidden.</Description>}
-			</TextField>
-			{saved && (
-				<Checkbox isSelected={clear} onChange={onClear}>
-					<Checkbox.Control>
-						<Checkbox.Indicator />
-					</Checkbox.Control>
-					<Checkbox.Content>
-						<Label>Remove the saved headers</Label>
-					</Checkbox.Content>
-				</Checkbox>
-			)}
-		</div>
 	);
 }
 
 // Crane connection
 
-/**
- * Start commands. A target with a local URL tells the Crane where to send; only a target without one needs the
- * Crane's own `PAYLOADBAY_CRANE_TARGET`.
- */
-function CraneCommands({ token, localUrlSet = false }: { token?: string; localUrlSet?: boolean }) {
-	const [origin, setOrigin] = useState("https://payloadbay.example");
-
-	useEffect(() => {
-		// eslint-disable-next-line react-hooks/set-state-in-effect -- the address is only known in the browser
-		setOrigin(window.location.origin);
-	}, []);
-
-	const routes = localUrlSet ? [] : ["# point it at your local app", "export PAYLOADBAY_CRANE_TARGET=http://localhost:3000/webhooks"];
-	const code = [...routes, "export PAYLOADBAY_URL=" + origin, "export PAYLOADBAY_CRANE_TOKEN=" + (token ? "<token above>" : "<your Crane token>"), "crane"].join("\n");
-
-	return (
-		<div className='flex min-w-0 flex-col gap-2'>
-			<p className='text-sm font-medium'>Start the Crane</p>
-			<CodeBlock code={code} language='shellscript' />
-			<a className='text-accent w-fit text-sm underline' href={craneGuideUrl} target='_blank' rel='noreferrer'>
-				Crane setup guide
-			</a>
-		</div>
-	);
+/** The Crane to use: the default is the project's connected Crane (or its first one), so a new target needs no new token. */
+function defaultCrane(cranes: CraneCredential[]) {
+	return (cranes.find((crane) => crane.state === "connected") ?? cranes[0])?.id ?? "new";
 }
 
-/** Polls the destination until the Crane target connects, then reports it once. */
-function CraneWaiting({ target }: { target: Target }) {
-	const [connected, setConnected] = useState(target.crane?.state === "connected");
-
-	useEffect(() => {
-		if (connected) return;
-
-		let active = true;
-		const timer = window.setInterval(async () => {
-			try {
-				const destination = await api<Destination>("/target-groups/" + target.groupId);
-				const current = destination.targets.find((item) => item.id === target.id);
-				if (active && current?.crane?.state === "connected") {
-					setConnected(true);
-					notify.done("Crane connected", { description: `${target.name} is healthy.` });
-				}
-			} catch {
-				// Keep waiting; the next poll tries again.
-			}
-		}, 3000);
-
-		return () => {
-			active = false;
-			window.clearInterval(timer);
-		};
-	}, [connected, target.groupId, target.id, target.name]);
-
-	return (
-		<Alert status={connected ? "success" : "accent"} role='status'>
-			<Alert.Indicator>{connected ? <IconCircleCheck size={18} aria-hidden='true' /> : <Spinner size='sm' color='current' />}</Alert.Indicator>
-			<Alert.Content>
-				<Alert.Description>{connected ? "Crane connected." : "Waiting for the Crane to connect…"}</Alert.Description>
-			</Alert.Content>
-		</Alert>
-	);
-}
-
-type CraneTokenDialogProps = {
-	target: Target;
-	token: string;
-	onClose: () => void;
+type CraneChoiceProps = {
+	cranes: CraneCredential[];
+	value: string;
+	onChange: (next: string) => void;
+	name: string;
+	onNameChange: (next: string) => void;
+	nameError?: string;
+	isDisabled?: boolean;
 };
 
-/** A new Crane token, shown once, with the start commands and a live wait for the first connection. */
-export function CraneTokenDialog({ target, token, onClose }: CraneTokenDialogProps) {
+/** What joining an existing Crane means right now: served at once while it is connected, otherwise once it connects. */
+export function craneChoiceNote(state: CraneCredential["state"] | undefined) {
+	if (state === "connected") return "Served by this Crane, which is connected. No new token.";
+	if (state === "disconnected") return "Served by this Crane once it reconnects. No new token.";
+
+	return "Served by this Crane once it connects. No new token.";
+}
+
+/** Pick one of the project's Cranes or start a new one. Only a new Crane gets a token. */
+function CraneChoice({ cranes, value, onChange, name, onNameChange, nameError, isDisabled }: CraneChoiceProps) {
 	return (
-		<SecretRevealDialog isOpen title={`Connect ${target.name}`} label='Crane token' secret={token} onClose={onClose}>
-			<CraneCommands token={token} localUrlSet={Boolean(target.deliveryUrl)} />
-			<CraneWaiting target={target} />
-		</SecretRevealDialog>
+		<>
+			{cranes.length > 0 && (
+				<Select fullWidth variant='secondary' value={value} onChange={(key) => onChange(String(key ?? "new"))} isDisabled={isDisabled}>
+					<Label>Crane</Label>
+					<Select.Trigger>
+						<Select.Value />
+						<Select.Indicator />
+					</Select.Trigger>
+					<Select.Popover>
+						<ListBox>
+							{cranes.map((crane) => (
+								<ListBox.Item key={crane.id} id={crane.id} textValue={craneDisplayName(crane)}>
+									<span className='flex min-w-0 flex-col'>
+										<span className='truncate'>{craneDisplayName(crane)}</span>
+										<span className='text-muted truncate text-xs'>
+											{resolveStatus("crane", crane.state).label} · serves {pluralize(crane.targets.length, "target")}
+										</span>
+									</span>
+									<ListBox.ItemIndicator />
+								</ListBox.Item>
+							))}
+							<ListBox.Item id='new' textValue='New Crane'>
+								New Crane
+								<ListBox.ItemIndicator />
+							</ListBox.Item>
+						</ListBox>
+					</Select.Popover>
+					<Description>{value === "new" ? "Gets its own token, for a Crane on another machine." : craneChoiceNote(cranes.find((crane) => crane.id === value)?.state)}</Description>
+				</Select>
+			)}
+			{value === "new" && (
+				<TextField value={name} isInvalid={Boolean(nameError)} onChange={onNameChange} maxLength={100} isDisabled={isDisabled}>
+					<Label>Crane name</Label>
+					<PlainInput variant='secondary' placeholder='My laptop' />
+					{nameError ? <FieldError>{nameError}</FieldError> : <Description>Where the Crane runs. One Crane can deliver to several apps there.</Description>}
+				</TextField>
+			)}
+		</>
 	);
+}
+
+/** The outcome of connecting a target to a Crane: a new Crane comes with its token, an existing one without. */
+export type CraneConnected = { credential: CraneCredential; token?: string };
+
+/** Connect a saved Crane target to a Crane: add it to an existing one, or create a new Crane and its token. */
+async function connectTarget(projectId: string, target: Target, craneId: string, craneName: string): Promise<CraneConnected> {
+	if (craneId === "new") {
+		const created = await api<CraneCredential & { token: string }>("/projects/" + projectId + "/crane-credentials", { method: "POST", json: { targetIds: [target.id], name: craneName.trim(), move: true } });
+
+		return { credential: created, token: created.token };
+	}
+
+	return { credential: await api<CraneCredential>("/crane-credentials/" + craneId + "/targets", { method: "POST", json: { targetIds: [target.id], move: true } }) };
+}
+
+function craneFailure(cause: unknown) {
+	if (cause instanceof ApiFailure && cause.code === "crane_url_required") return "This Crane serves several targets, so the target needs a local URL. Edit the target and add one.";
+
+	return failureMessage(cause, "Try again.");
 }
 
 type CraneDialogProps = {
-	target: Target;
-	/** Other targets served by the same Crane token. */
-	sharedWith?: Target[];
-	onClose: () => void;
-	onToken: (token: string) => void;
-	onRevoke: () => void;
-};
-
-/** Connection steps for an existing Crane target: its state, the commands and a new token. */
-export function CraneDialog({ target, sharedWith = [], onClose, onToken, onRevoke }: CraneDialogProps) {
-	const [busy, setBusy] = useState(false);
-
-	const hasCredential = Boolean(target.crane?.hasCredential);
-
-	async function generate() {
-		setBusy(true);
-		try {
-			onToken((await api<{ token: string }>("/targets/" + target.id + "/crane", { method: "POST" })).token);
-		} catch (cause) {
-			notify.failed("Couldn't create the token", { description: failureMessage(cause, "Try again."), retry: () => void generate() });
-		} finally {
-			setBusy(false);
-		}
-	}
-
-	return (
-		<FormModal title={"Crane for " + target.name} onClose={onClose} busy={busy}>
-			<Modal.Body className='flex flex-col gap-4'>
-				<div className='flex flex-wrap items-center gap-2 text-sm'>
-					<span className='text-muted'>Status</span>
-					{hasCredential ? <StatusChip domain='crane' status={target.crane?.state} dot /> : <span>No token yet</span>}
-				</div>
-				{target.deliveryUrl && (
-					<div className='flex flex-wrap items-center gap-2 text-sm'>
-						<span className='text-muted'>Local URL</span>
-						<code className='wrap-anywhere'>{target.deliveryUrl}</code>
-					</div>
-				)}
-				<p className='text-muted text-sm'>{sharedWith.length ? `This target shares its Crane with ${sharedWith.map((item) => item.name).join(", ")}. A new token here gives it a Crane of its own; the others keep theirs.` : hasCredential ? "A new token disconnects the Crane that uses the current one." : "Create a token to connect a Crane to this target."}</p>
-				<CraneCommands localUrlSet={Boolean(target.deliveryUrl)} />
-				{hasCredential && (
-					<div>
-						<Button variant='danger-soft' size='sm' onPress={onRevoke}>
-							{sharedWith.length ? "Disconnect this target" : "Revoke token"}
-						</Button>
-					</div>
-				)}
-			</Modal.Body>
-			<DialogFooter submitLabel={hasCredential ? "Create new token" : "Create token"} onSubmit={() => void generate()} busy={busy} onCancel={onClose} cancelLabel='Close' />
-		</FormModal>
-	);
-}
-
-// One Crane for several targets
-
-type CraneCredential = { id: string; createdAt: string; targets: { id: string; name: string; deliveryUrl: string | null }[] };
-
-type SharedCraneDialogProps = {
 	projectId: string;
-	/** Every Crane target of the project. */
-	targets: Target[];
+	target: Target;
+	cranes: CraneCredential[];
 	onClose: () => void;
-	onChanged: () => void;
+	onConnected: (result: CraneConnected) => void;
 };
 
-/**
- * Tokens that serve several Crane targets from one Crane: create one, add or remove targets without a new token,
- * or revoke it. Each target needs a local URL, which tells the Crane where to send its events.
- */
-export function SharedCraneDialog({ projectId, targets, onClose, onChanged }: SharedCraneDialogProps) {
-	const [credentials, setCredentials] = useState<CraneCredential[] | null>(null);
-	const [chosen, setChosen] = useState<string[]>([]);
-	const [adding, setAdding] = useState<{ credentialId: string; ids: string[] } | null>(null);
-	const [revoking, setRevoking] = useState<string | null>(null);
+/** Connect a Crane target that no Crane serves yet: add it to one of the project's Cranes, or start a new one. */
+export function CraneDialog({ projectId, target, cranes, onClose, onConnected }: CraneDialogProps) {
+	const [craneId, setCraneId] = useState(() => defaultCrane(cranes));
+	const [craneName, setCraneName] = useState("My laptop");
+	const [nameError, setNameError] = useState("");
 	const [busy, setBusy] = useState(false);
-	const [created, setCreated] = useState<string | null>(null);
 
-	const bound = new Set((credentials ?? []).flatMap((credential) => credential.targets.map((target) => target.id)));
-	const free = targets.filter((target) => !bound.has(target.id));
+	const chosen = cranes.find((crane) => crane.id === craneId);
 
-	async function reload() {
-		try {
-			setCredentials((await api<{ credentials: CraneCredential[] }>("/projects/" + projectId + "/crane-credentials")).credentials);
-		} catch (cause) {
-			notify.failed("Couldn't load Crane tokens", { description: failureMessage(cause, "Try again.") });
+	async function connect() {
+		if (craneId === "new" && !craneName.trim()) {
+			setNameError("Enter a name.");
+
+			return;
 		}
-	}
 
-	useEffect(() => {
-		// eslint-disable-next-line react-hooks/set-state-in-effect -- loads once when the dialog opens
-		void reload();
-		// eslint-disable-next-line react-hooks/exhaustive-deps -- reload only depends on the project
-	}, [projectId]);
-
-	async function run(action: () => Promise<unknown>, failure: string) {
 		setBusy(true);
 		try {
-			await action();
-			await reload();
-			onChanged();
+			onConnected(await connectTarget(projectId, target, craneId, craneName));
 		} catch (cause) {
-			notify.failed(failure, { description: failureMessage(cause, "Try again.") });
+			notify.failed("Couldn't connect " + target.name, { description: craneFailure(cause), retry: () => void connect() });
 		} finally {
 			setBusy(false);
 		}
 	}
 
-	async function create() {
-		await run(async () => {
-			const result = await api<{ token: string }>("/projects/" + projectId + "/crane-credentials", { method: "POST", json: { targetIds: chosen } });
-			setChosen([]);
-			setCreated(result.token);
-		}, "Couldn't create the token");
-	}
-
-	if (created)
-		return (
-			<SecretRevealDialog
-				isOpen
-				title='Connect your Crane'
-				label='Crane token'
-				secret={created}
-				onClose={() => {
-					setCreated(null);
-					onClose();
-				}}
-			>
-				<CraneCommands token={created} localUrlSet />
-			</SecretRevealDialog>
-		);
-
-	const choices = (selected: string[], onChange: (ids: string[]) => void, label: string) => (
-		<CheckboxGroup value={selected} onChange={onChange} isDisabled={busy}>
-			<Label>{label}</Label>
-			{free.map((target) => (
-				<Checkbox key={target.id} value={target.id} isDisabled={!target.deliveryUrl}>
-					<Checkbox.Control>
-						<Checkbox.Indicator />
-					</Checkbox.Control>
-					<Checkbox.Content>
-						<Label>{target.name}</Label>
-						<Description className='wrap-anywhere'>{target.deliveryUrl ?? "Give this target a local URL first."}</Description>
-					</Checkbox.Content>
-				</Checkbox>
-			))}
-		</CheckboxGroup>
-	);
-
 	return (
-		<FormModal title='Share one Crane' subtitle='One Crane and one token for several targets' onClose={onClose} busy={busy}>
-			<Modal.Body className='flex flex-col gap-5'>
-				{credentials === null ? (
-					<Spinner size='sm' aria-label='Loading Crane tokens' />
-				) : (
-					credentials.map((credential) => (
-						<section key={credential.id} aria-label='Crane token' className='flex flex-col gap-2 rounded-xl border p-3'>
-							<p className='text-sm font-medium'>Token created {new Date(credential.createdAt).toLocaleDateString()}</p>
-							<ul className='flex flex-wrap gap-2'>
-								{credential.targets.map((target) => (
-									<li key={target.id} className='bg-surface-secondary flex items-center gap-1 rounded-lg px-2 py-1 text-sm'>
-										{target.name}
-										{target.deliveryUrl && <span className='text-muted wrap-anywhere'>· {target.deliveryUrl}</span>}
-										{credential.targets.length > 1 && (
-											<Button isIconOnly size='sm' variant='ghost' aria-label={"Remove " + target.name + " from this token"} isDisabled={busy} onPress={() => void run(() => api("/crane-credentials/" + credential.id + "/targets/" + target.id, { method: "DELETE" }), "Couldn't remove the target")}>
-												<IconX size={14} aria-hidden='true' />
-											</Button>
-										)}
-									</li>
-								))}
-							</ul>
-							{adding?.credentialId === credential.id ? (
-								<>
-									{choices(adding.ids, (ids) => setAdding({ credentialId: credential.id, ids }), "Targets to add")}
-									<div className='flex gap-2'>
-										<Button
-											size='sm'
-											variant='primary'
-											isDisabled={busy || adding.ids.length === 0}
-											onPress={() =>
-												void run(async () => {
-													await api("/crane-credentials/" + credential.id + "/targets", { method: "POST", json: { targetIds: adding.ids } });
-													setAdding(null);
-												}, "Couldn't add the targets")
-											}
-										>
-											Add to token
-										</Button>
-										<Button size='sm' variant='secondary' onPress={() => setAdding(null)}>
-											Cancel
-										</Button>
-									</div>
-								</>
-							) : revoking === credential.id ? (
-								<Alert status='danger'>
-									<Alert.Indicator />
-									<Alert.Content>
-										<Alert.Title>Revoke this token?</Alert.Title>
-										<Alert.Description>The Crane using it disconnects, and its targets stop receiving events until they get a new token.</Alert.Description>
-										<div className='mt-2 flex gap-2'>
-											<Button
-												size='sm'
-												variant='danger'
-												isDisabled={busy}
-												onPress={() =>
-													void run(async () => {
-														await api("/crane-credentials/" + credential.id, { method: "DELETE" });
-														setRevoking(null);
-													}, "Couldn't revoke the token")
-												}
-											>
-												Revoke token
-											</Button>
-											<Button size='sm' variant='secondary' onPress={() => setRevoking(null)}>
-												Keep it
-											</Button>
-										</div>
-									</Alert.Content>
-								</Alert>
-							) : (
-								<div className='flex flex-wrap gap-2'>
-									<Button size='sm' variant='secondary' isDisabled={busy || free.length === 0} onPress={() => setAdding({ credentialId: credential.id, ids: [] })}>
-										<IconPlus size={16} aria-hidden='true' />
-										Add targets
-									</Button>
-									<Button size='sm' variant='danger-soft' isDisabled={busy} onPress={() => setRevoking(credential.id)}>
-										Revoke token
-									</Button>
-								</div>
-							)}
-						</section>
-					))
-				)}
-				{credentials !== null && (free.length ? choices(chosen, setChosen, "New token for") : <p className='text-muted text-sm'>Every Crane target already has a token. Remove a target from its token to share it here.</p>)}
+		<FormModal title={"Connect " + target.name} subtitle={target.deliveryUrl ?? undefined} onClose={onClose} busy={busy}>
+			<Modal.Body className='flex flex-col gap-4'>
+				<CraneChoice
+					cranes={cranes}
+					value={craneId}
+					onChange={setCraneId}
+					name={craneName}
+					onNameChange={(next) => {
+						setCraneName(next);
+						setNameError("");
+					}}
+					nameError={nameError}
+					isDisabled={busy}
+				/>
 			</Modal.Body>
-			<DialogFooter submitLabel='Create token' onSubmit={() => void create()} busy={busy} isDisabled={chosen.length === 0} onCancel={onClose} cancelLabel='Close' />
+			<DialogFooter submitLabel={chosen ? "Add to " + craneDisplayName(chosen) : "Create token"} onSubmit={() => void connect()} busy={busy} onCancel={onClose} />
 		</FormModal>
 	);
 }
@@ -758,23 +618,46 @@ type RoutingOverviewProps = {
 	destination: Destination;
 	canEdit: boolean;
 	onEdit: (addRule: boolean) => void;
+	/** Show only the rules that can match this route (its slug). */
+	routeSlug?: string;
+	/** Routes whose current scripts can pick the target themselves, which skips these rules. */
+	scriptRoutes?: { name: string; href: string }[];
 };
 
+/** Whether a rule can match events of the route with this slug: every rule that doesn't test the route, and the route rules it passes. */
+export function ruleCanMatchRoute(rule: RoutingRule, slug: string) {
+	if (rule.when.source !== "route") return true;
+	const value = rule.when.value ?? "";
+	if (rule.when.operator === "equals") return slug === value;
+	if (rule.when.operator === "not_equals") return slug !== value;
+	if (rule.when.operator === "contains") return slug.includes(value);
+
+	return true;
+}
+
 /** The card footer: one line while there are no rules, the rules in plain language once there are. */
-export function RoutingOverview({ destination, canEdit, onEdit }: RoutingOverviewProps) {
+export function RoutingOverview({ destination, canEdit, onEdit, routeSlug, scriptRoutes = [] }: RoutingOverviewProps) {
 	const nameOf = nameOfTarget(destination);
-	const empty = destination.routingRules.length === 0 && !destination.defaultAction;
+	const rules = routeSlug === undefined ? destination.routingRules : destination.routingRules.filter((rule) => ruleCanMatchRoute(rule, routeSlug));
+	const empty = rules.length === 0 && !destination.defaultAction;
 	const editable = canEdit && destination.targets.length > 0;
+	const hidden = destination.routingRules.length - rules.length;
 
 	return (
 		<section aria-label={"Routing rules for " + destination.name} className='flex min-w-0 flex-col gap-2'>
 			<div className='flex min-w-0 flex-wrap items-center justify-between gap-2'>
 				<p className='min-w-0 text-sm'>
 					<span className='font-medium'>Routing rules</span>
-					{empty && <span className='text-muted'> · None. Every event follows the {destination.mode === "single" ? "failover order" : "strategy"} above.</span>}
+					{empty && (
+						<span className='text-muted'>
+							{" "}
+							· None. Every event follows the {destination.mode === "single" ? "failover order" : "strategy"}
+							{routeSlug === undefined ? " above" : ""}.
+						</span>
+					)}
 				</p>
 				{editable && (
-					<Button size='sm' variant='secondary' onPress={() => onEdit(empty)}>
+					<Button size='sm' variant='secondary' onPress={() => onEdit(destination.routingRules.length === 0 && !destination.defaultAction)}>
 						{empty && <IconPlus size={16} aria-hidden='true' />}
 						{empty ? "Add rule" : "Edit rules"}
 					</Button>
@@ -783,7 +666,7 @@ export function RoutingOverview({ destination, canEdit, onEdit }: RoutingOvervie
 			{!empty && (
 				<>
 					<ol className='flex list-decimal flex-col gap-1 pl-5 text-sm'>
-						{destination.routingRules.map((rule, index) => (
+						{rules.map((rule, index) => (
 							<li key={index} className='wrap-anywhere'>
 								{rule.name && <span className='font-medium'>{rule.name}: </span>}
 								If {lowerFirst(describeCondition(rule.when))}, {lowerFirst(describeAction(rule.then, nameOf))}.
@@ -793,11 +676,33 @@ export function RoutingOverview({ destination, canEdit, onEdit }: RoutingOvervie
 					<p className='text-sm'>Otherwise: {lowerFirst(destination.defaultAction ? describeAction(destination.defaultAction, nameOf) : strategyLabels[destination.mode].sentence)}.</p>
 				</>
 			)}
+			{hidden > 0 && <p className='text-muted text-xs'>{hidden === 1 ? "1 rule applies only to other routes." : `${hidden} rules apply only to other routes.`}</p>}
+			{scriptRoutes.length > 0 && (
+				<p className='text-warning flex min-w-0 items-start gap-1.5 text-xs'>
+					<IconCode size={14} aria-hidden='true' className='mt-0.5 shrink-0' />
+					<span className='min-w-0'>
+						{scriptRoutes.map((route, index) => (
+							<span key={route.href}>
+								{index > 0 && ", "}
+								<Link href={route.href} className='underline underline-offset-2'>
+									{route.name}
+								</Link>
+							</span>
+						))}
+						{scriptRoutes.length === 1 ? "'s script" : "' scripts"} can pick the target and skip these rules.
+					</span>
+				</p>
+			)}
 		</section>
 	);
 }
 
-type Option = { id: string; label: string; disabled?: boolean };
+type Option = {
+	id: string;
+	label: string;
+	description?: string;
+	disabled?: boolean;
+};
 
 type ChoiceProps = {
 	label: string;
@@ -818,7 +723,14 @@ function Choice({ label, value, onChange, options }: ChoiceProps) {
 				<ListBox>
 					{options.map((option) => (
 						<ListBox.Item key={option.id} id={option.id} textValue={option.label} isDisabled={option.disabled}>
-							{option.label}
+							{option.description ? (
+								<span className='flex min-w-0 flex-col'>
+									<span>{option.label}</span>
+									<span className='text-muted text-xs'>{option.description}</span>
+								</span>
+							) : (
+								option.label
+							)}
 							<ListBox.ItemIndicator />
 						</ListBox.Item>
 					))}
@@ -841,8 +753,18 @@ const operatorOptions: Option[] = [
 	{ id: "exists", label: "is present" },
 ];
 
-function ConditionFields({ condition, onChange }: { condition: RoutingCondition; onChange: (next: RoutingCondition) => void }) {
+type RouteChoice = { id: string; name: string; slug: string };
+
+const otherRoute = "__other__";
+
+function ConditionFields({ condition, onChange, routes = [] }: { condition: RoutingCondition; onChange: (next: RoutingCondition) => void; routes?: RouteChoice[] }) {
 	const source = condition.source;
+	// Routes are picked from the list by URL name; a typed URL name stays possible for a route that doesn't exist yet.
+	const listed = routes.some((route) => route.slug === condition.value);
+
+	const [typing, setTyping] = useState(() => Boolean(condition.value) && !listed);
+
+	const pickRoute = source === "route" && routes.length > 0 && condition.operator !== "exists";
 	const operators = source === "route" ? operatorOptions.filter((option) => option.id !== "exists") : operatorOptions;
 
 	return (
@@ -864,22 +786,48 @@ function ConditionFields({ condition, onChange }: { condition: RoutingCondition;
 			{source !== "route" && (
 				<TextField value={condition.field ?? ""} onChange={(field) => onChange({ ...condition, field })} maxLength={200}>
 					<Label>{source === "header" ? "Header name" : "Field path"}</Label>
-					<Input variant='secondary' placeholder={source === "header" ? "x-preview" : "pull_request.number"} />
+					<PlainInput variant='secondary' placeholder={source === "header" ? "x-preview" : "pull_request.number"} />
 				</TextField>
 			)}
 			<Choice label='Condition' value={condition.operator} options={operators} onChange={(operator) => onChange({ ...condition, operator: operator as RoutingCondition["operator"] })} />
-			{condition.operator !== "exists" && (
+			{pickRoute && (
+				<Choice
+					label='Route'
+					value={typing || (!listed && condition.value) ? otherRoute : (condition.value ?? "")}
+					options={[...routes.map((route) => ({ id: route.slug, label: `${route.name} (${route.slug})` })), { id: otherRoute, label: "Another URL name…" }]}
+					onChange={(value) => {
+						setTyping(value === otherRoute);
+						onChange({ ...condition, value: value === otherRoute ? "" : value });
+					}}
+				/>
+			)}
+			{condition.operator !== "exists" && (!pickRoute || typing) && (
 				<TextField value={condition.value ?? ""} onChange={(value) => onChange({ ...condition, value })} maxLength={1000}>
-					<Label>Value</Label>
-					<Input variant='secondary' />
+					<Label>{source === "route" ? "URL name" : "Value"}</Label>
+					<PlainInput variant='secondary' mono={source === "route"} placeholder={source === "route" ? "orders-webhook" : undefined} />
 				</TextField>
 			)}
 		</div>
 	);
 }
 
+/** Each action with its outcome in one line. In a Failover destination "first healthy target" is what the strategy does already, and says so. */
 function actionOptions(destination: Destination, withStrategy: boolean): Option[] {
-	return [...(withStrategy ? [{ id: "group", label: "Follow the strategy (" + strategyLabels[destination.mode].chip + ")" }] : []), { id: "first_healthy", label: "Send to the first healthy target" }, { id: "target", label: "Send to one specific target" }, { id: "all", label: "Send to every target" }, { id: "random_healthy", label: "Send to one healthy target at random" }, { id: "primary_copy", label: "Send to a main target and copy to others", disabled: destination.targets.length < 2 }];
+	const failover = destination.mode === "single";
+
+	return [
+		...(withStrategy ? [{ id: "group", label: "Follow the strategy (" + strategyLabels[destination.mode].chip + ")", description: strategyLabels[destination.mode].sentence }] : []),
+		{ id: "first_healthy", label: "Send to the first healthy target" + (withStrategy && failover ? " (same as the strategy)" : ""), description: "The next target takes over when one fails; can try Crane targets first" },
+		{ id: "target", label: "Send to one specific target", description: "The event waits for that target; no other takes over" },
+		{ id: "all", label: "Send to every target", description: "Each target gets a copy, retried on its own" },
+		{ id: "random_healthy", label: "Send to one healthy target at random", description: "Spreads events across the healthy targets" },
+		{
+			id: "primary_copy",
+			label: "Send to a main target and copy to others",
+			description: destination.targets.length < 2 ? "Needs at least two targets" : "Only the main target decides whether the event is delivered",
+			disabled: destination.targets.length < 2,
+		},
+	];
 }
 
 type ActionFieldsProps = {
@@ -956,13 +904,15 @@ const emptyRule: RoutingRule = {
 
 type RoutingDialogProps = {
 	destination: Destination;
+	/** Routes that deliver to this destination, offered when a rule matches on the route. */
+	routes?: RouteChoice[];
 	/** Open with a new, empty rule at the end. */
 	addRule?: boolean;
 	onClose: () => void;
 	onSaved: () => void;
 };
 
-export function RoutingDialog({ destination, addRule = false, onClose, onSaved }: RoutingDialogProps) {
+export function RoutingDialog({ destination, routes = [], addRule = false, onClose, onSaved }: RoutingDialogProps) {
 	const draft = (rule: RoutingRule): DraftRule => ({ ...rule, key: crypto.randomUUID() });
 
 	const [rules, setRules] = useState<DraftRule[]>(() => [...destination.routingRules, ...(addRule ? [emptyRule] : [])].map(draft));
@@ -1011,7 +961,7 @@ export function RoutingDialog({ destination, addRule = false, onClose, onSaved }
 	return (
 		<FormModal title={"Routing for " + destination.name} onClose={onClose} busy={busy} wide>
 			<Modal.Body>
-				<Form id='routing-form' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
+				<Form id='routing-form' autoComplete='off' validationBehavior='aria' onSubmit={submit} className='flex flex-col gap-4'>
 					{rules.length === 0 && <p className='text-muted text-sm'>No rules yet. Every event follows the setting below.</p>}
 					<ol className='flex flex-col gap-4'>
 						{rules.map((rule, index) => (
@@ -1020,9 +970,9 @@ export function RoutingDialog({ destination, addRule = false, onClose, onSaved }
 									<legend className='px-1 text-sm font-medium'>Rule {index + 1}</legend>
 									<TextField value={rule.name ?? ""} onChange={(name) => update(index, { name })} maxLength={100}>
 										<Label>Name (optional)</Label>
-										<Input variant='secondary' placeholder='Preview 42' />
+										<PlainInput variant='secondary' placeholder='Preview 42' />
 									</TextField>
-									<ConditionFields condition={rule.when} onChange={(when) => update(index, { when })} />
+									<ConditionFields condition={rule.when} routes={routes} onChange={(when) => update(index, { when })} />
 									<ActionFields destination={destination} label='Then' action={rule.then} onChange={(then) => update(index, { then: then ?? { type: "first_healthy" } })} />
 									<div className='flex justify-end gap-1'>
 										<Button isIconOnly size='sm' variant='ghost' aria-label={"Move rule " + (index + 1) + " up"} isDisabled={index === 0} onPress={() => move(index, -1)}>

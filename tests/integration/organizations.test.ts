@@ -493,7 +493,7 @@ test("FT03f organization tokens stay scoped when their owner joins another custo
 			(await listResources(pool, actor, "project")).map((item) => item.id),
 			[projectA.id],
 		);
-		await assert.rejects(actorPermissions(pool, actor, { type: "project", id: projectB.id }), { code: "unauthenticated" });
+		await assert.rejects(actorPermissions(pool, actor, { type: "project", id: projectB.id }), { code: "forbidden", status: 403 });
 		await db.query("UPDATE payloadbay.admission SET active=false WHERE user_id='customer-a'");
 		assert.equal(await authenticateToken(pool, token.secret), null);
 	});

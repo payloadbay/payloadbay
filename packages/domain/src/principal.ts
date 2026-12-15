@@ -1,7 +1,7 @@
 import type { Pool } from "pg";
 import type { createAuth } from "./auth-runtime.ts";
 import type { Principal } from "./request-types.ts";
-import { authenticateToken } from "./tokens.ts";
+import { authenticateToken, tokenRejection } from "./tokens.ts";
 
 export async function authenticateRequest(pool: Pool, identity: ReturnType<typeof createAuth>, request: Request, responseHeaders?: Headers): Promise<Principal | null> {
 	const authorization = request.headers.get("authorization");
@@ -9,8 +9,11 @@ export async function authenticateRequest(pool: Pool, identity: ReturnType<typeo
 		const matched = /^Bearer (\S+)$/i.exec(authorization);
 		if (!matched) return null;
 		const actor = await authenticateToken(pool, matched[1]);
+		if (actor) return { ...actor, active: true, transport: "token" };
+		const rejection = await tokenRejection(pool, matched[1]);
+		if (rejection) throw rejection;
 
-		return actor ? { ...actor, active: true, transport: "token" } : null;
+		return null;
 	}
 
 	const result = await identity.api.getSession({ headers: request.headers, returnHeaders: true });

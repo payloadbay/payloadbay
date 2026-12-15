@@ -61,17 +61,43 @@ For all settings, upgrades and backups, see [Single-container deployment](deploy
 ## Send your first webhook
 
 1. Sign in and create a project.
-2. Create a destination, which is the address of your application, and a forwarding route that sends to it. The route shows its receiving URL.
-3. Send a test request to that URL:
+2. In the project, follow the checklist "Get your first event through":
+   - **Add a destination**: paste your app's webhook URL. A destination is where events go; it holds one or more targets (your app's URLs or a [Crane](crane/README.md) for an app on a private network).
+   - **Create a route**: name it and pick the destination under "Delivers to". The route shows its receiving URL.
+   - **Send a test event**: press **Send test event**, or copy the curl command and run it:
 
    ```sh
-   curl -X POST "https://your-payloadbay.example/ingress/<route-key>" \
+   curl -X POST "https://your-payloadbay.example/ingress/<ingress-key>" \
      -H "content-type: application/json" \
-     -d '{"hello":"world"}'
+     -d '{"type":"payloadbay.test","message":"Test event from Payload Bay"}'
    ```
 
-4. Open the route's event history. You will see the request you sent and whether it was delivered. If your application was unavailable, the event waits and is delivered when it returns. You can also replay it by hand.
-5. Give the route's receiving URL to the service that sends you webhooks.
+3. The checklist completes when the event reaches your app. Open the route's events to see it and whether it was delivered. If your application was unavailable, the event waits and is delivered when it returns. You can also replay it by hand.
+4. Give the route's receiving URL to the service that sends you webhooks.
+
+### With the API
+
+The dashboard names map to API resources: a route is an `endpoint`, a destination is a `target group`, and a target is a `target`. With an API token in `$TOKEN`:
+
+```sh
+# 1. A destination (target group) and its first target
+curl -X POST "$PUBLIC_URL/api/v1/projects/$PROJECT_ID/target-groups" \
+  -H "authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"name":"My app"}'
+curl -X POST "$PUBLIC_URL/api/v1/target-groups/$GROUP_ID/targets" \
+  -H "authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"name":"My app","deliveryUrl":"https://app.example.com/webhooks"}'
+
+# 2. A route (endpoint) that delivers to it; the answer carries ingressUrl
+curl -X POST "$PUBLIC_URL/api/v1/projects/$PROJECT_ID/endpoints" \
+  -H "authorization: Bearer $TOKEN" -H "content-type: application/json" \
+  -d '{"name":"Stripe","slug":"stripe","groupId":"'"$GROUP_ID"'"}'
+
+# 3. A test event to the receiving URL
+curl -X POST "$INGRESS_URL" -H "content-type: application/json" -d '{"type":"payloadbay.test"}'
+```
+
+`POST /api/v1/targets/{targetId}/test` sends a test event straight to a target, without a route. See the [API reference](api.md#forwarding-to-healthy-targets) for every field.
 
 ## Next steps
 

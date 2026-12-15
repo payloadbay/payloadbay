@@ -6,15 +6,15 @@ import { IconChevronLeft } from "@tabler/icons-react";
 import { cn } from "@lib/cn";
 
 type EditorPanesProps = {
-	/** File or module list on the left. */
-	list: ReactNode;
+	/** File or module list on the left. Omit when the list page already does that job; the editor then takes the width. */
+	list?: ReactNode;
 	/** Editor pane in the middle. */
 	editor: ReactNode;
 	/** Inspector on the right (Settings, Preview…). Omit to give the editor the space. */
 	inspector?: ReactNode;
 	/** Below 1024 px only one of list and editor shows; pass true while a file is open. */
 	fileOpen: boolean;
-	/** Label for the list landmark: "Files", "Notification modules". */
+	/** Label for the list landmark: "Files", "Notification channels". */
 	listLabel: string;
 };
 
@@ -25,6 +25,14 @@ type EditorPanesProps = {
  * take turns.
  */
 export function EditorPanes({ list, editor, inspector, fileOpen, listLabel }: EditorPanesProps) {
+	if (list === undefined)
+		return (
+			<div className={cn("grid min-w-0 items-start gap-4", inspector ? "xl:grid-cols-[minmax(0,1fr)_20rem]" : undefined)}>
+				<div className='flex min-w-0 flex-col gap-4'>{editor}</div>
+				{inspector && <div className='border-border bg-surface flex min-w-0 flex-col gap-4 rounded-2xl border p-4'>{inspector}</div>}
+			</div>
+		);
+
 	return (
 		<div className={cn("grid min-w-0 items-start gap-4", "lg:grid-cols-[15rem_minmax(0,1fr)]", inspector ? "xl:grid-cols-[15rem_minmax(0,1fr)_20rem]" : undefined)}>
 			<nav aria-label={listLabel} className={cn("border-border bg-surface min-w-0 flex-col gap-3 rounded-2xl border p-3 lg:row-span-2 lg:flex", fileOpen ? "hidden" : "flex")}>

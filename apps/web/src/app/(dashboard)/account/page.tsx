@@ -6,9 +6,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useEffect, useCallback, type ReactNode } from "react";
 import { AlertDialog, Avatar, Button, Card, Chip, FieldError, Form, Input, Label, Modal, Skeleton, Switch, TextField } from "@heroui/react";
-import { IconChevronRight, IconDevices, IconFingerprint, IconKey, IconLogin, IconLogout, IconMail, IconPlus } from "@tabler/icons-react";
+import { PlainInput } from "@components/ui/plain-input";
+import { IconChevronRight, IconDeviceDesktop, IconDeviceMobile, IconDevices, IconFingerprint, IconKey, IconLogin, IconLogout, IconMail, IconPlus } from "@tabler/icons-react";
 import { Page } from "@components/ui/page-header";
-import { ErrorState } from "@components/ui/page-state";
+import { RelativeTime } from "@components/ui/relative-time";
+import { ScopeName, type SettingsScopeType, scopeHref } from "@components/scoped-settings";
 import { CopyableValue } from "@components/ui/copyable-value";
 import { RowMenu } from "@components/ui/row-menu";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
@@ -25,6 +27,50 @@ import { resetApiCache } from "@lib/use-api-resource";
 type Passkey = { id: string; name?: string | null; createdAt?: Date | string | null };
 
 type TokenMetadata = { id: string; expires_at: string; revoked_at: string | null };
+
+type OwnGrant = {
+	scope: { type: "instance" | "organization" | "workspace" | "project"; id: string };
+	name: string | null;
+	organizationId: string | null;
+	workspaceId: string | null;
+	role: string;
+	version: number;
+};
+
+type DeviceSession = {
+	id: string;
+	token: string;
+	userAgent?: string | null;
+	ipAddress?: string | null;
+	updatedAt?: Date | string | null;
+	createdAt?: Date | string | null;
+};
+
+const roleNames: Record<string, string> = {
+	owner: "Owner",
+	admin: "Admin",
+	operator: "Operator",
+	viewer: "Viewer",
+	custom: "Custom",
+};
+
+const scopeTypeNames: Record<OwnGrant["scope"]["type"], string> = {
+	instance: "Instance",
+	organization: "Organization",
+	workspace: "Workspace",
+	project: "Project",
+};
+
+/** "Chrome on macOS" from a user agent; good enough to recognise your own devices. */
+function describeDevice(userAgent: string | null | undefined) {
+	const agent = userAgent ?? "";
+	const browser = /Edg\//.test(agent) ? "Edge" : /Firefox\//.test(agent) ? "Firefox" : /Chrome\//.test(agent) ? "Chrome" : /Safari\//.test(agent) ? "Safari" : null;
+	const system = /iPhone|iPad/.test(agent) ? "iOS" : /Android/.test(agent) ? "Android" : /Mac OS X|Macintosh/.test(agent) ? "macOS" : /Windows/.test(agent) ? "Windows" : /Linux/.test(agent) ? "Linux" : null;
+	const mobile = /iPhone|Android|Mobile/.test(agent);
+	const label = browser && system ? `${browser} on ${system}` : (browser ?? system ?? "Unknown device");
+
+	return { label, mobile };
+}
 
 function initialsOf(name: string) {
 	const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -108,6 +154,17 @@ export default function AccountPage() {
 
 	const [activeKeyCount, setActiveKeyCount] = useState<number | null>(null);
 
+	const [grants, setGrants] = useState<OwnGrant[] | null>(null);
+	const [grantsUnavailable, setGrantsUnavailable] = useState(false);
+	const [grantsRetry, setGrantsRetry] = useState(0);
+	const [leaving, setLeaving] = useState<OwnGrant | null>(null);
+
+	const [sessions, setSessions] = useState<DeviceSession[] | null>(null);
+	const [currentToken, setCurrentToken] = useState<string | null>(null);
+	const [sessionsUnavailable, setSessionsUnavailable] = useState(false);
+	const [sessionsRetry, setSessionsRetry] = useState(0);
+	const [revokingSession, setRevokingSession] = useState<DeviceSession | null>(null);
+
 	const [signingOut, setSigningOut] = useState<"others" | "everywhere" | null>(null);
 	const [signOutBusy, setSignOutBusy] = useState(false);
 
@@ -173,6 +230,67 @@ export default function AccountPage() {
 			active = false;
 		};
 	}, [me.instanceId]);
+
+	useEffect(() => {
+		let active = true;
+		api<OwnGrant[]>("/me/access")
+			.then((rows) => {
+				if (active) {
+					setGrants(rows);
+					setGrantsUnavailable(false);
+				}
+			})
+			.catch(() => {
+				if (active) setGrantsUnavailable(true);
+			});
+
+		return () => {
+			active = false;
+		};
+	}, [grantsRetry]);
+
+	useEffect(() => {
+		let active = true;
+		Promise.all([authClient.listSessions(), authClient.getSession()])
+			.then(([list, current]) => {
+				if (list.error) throw Error(list.error.message ?? "Could not load sessions");
+				if (active) {
+					setSessions((list.data ?? []) as DeviceSession[]);
+					setCurrentToken(current.data?.session.token ?? null);
+					setSessionsUnavailable(false);
+				}
+			})
+			.catch(() => {
+				if (active) setSessionsUnavailable(true);
+			});
+
+		return () => {
+			active = false;
+		};
+	}, [sessionsRetry]);
+
+	async function leave(grant: OwnGrant) {
+		try {
+			await api("/members", { method: "DELETE", version: grant.version, json: { scope: grant.scope, userId: me.user.id } });
+		} catch (cause) {
+			notify.failed(`Couldn't leave ${grant.name ?? "the instance"}`, { description: cause instanceof Error ? cause.message : undefined });
+			throw cause;
+		}
+
+		setGrantsRetry((value) => value + 1);
+		await reload();
+	}
+
+	async function revokeSession(session: DeviceSession) {
+		try {
+			const result = await authClient.revokeSession({ token: session.token });
+			if (result.error) throw Error(result.error.message ?? "Could not sign out that device");
+			setSessionsRetry((value) => value + 1);
+		} catch (cause) {
+			notify.failed("Couldn't sign out that device", { description: cause instanceof Error ? cause.message : undefined });
+			throw cause;
+		}
+	}
 
 	function retryPasskeys() {
 		setLoadingKeys(true);
@@ -291,6 +409,7 @@ export default function AccountPage() {
 			}
 
 			setSigningOut(null);
+			setSessionsRetry((value) => value + 1);
 			notify.done("Signed out of other devices", { description: "You're still signed in here." });
 		} catch {
 			notify.failed(signingOut === "everywhere" ? "Couldn't sign out everywhere" : "Couldn't sign out other devices", { description: "You're still signed in on your devices.", retry: () => void confirmSignOut() });
@@ -351,8 +470,49 @@ export default function AccountPage() {
 				</FieldRow>
 			</SettingsGroup>
 
+			<SettingsGroup title='Access' description='Where you were given access, and your role there.'>
+				{grantsUnavailable ? (
+					<SettingsRow title="Couldn't load your access">
+						<Button size='sm' variant='secondary' onPress={() => setGrantsRetry((value) => value + 1)} aria-label='Retry loading your access'>
+							Try again
+						</Button>
+					</SettingsRow>
+				) : grants === null ? (
+					<div className='flex flex-col gap-2 px-4 py-3' role='status' aria-label='Loading your access…'>
+						<Skeleton className='h-8 w-full rounded-lg' />
+						<Skeleton className='h-8 w-full rounded-lg' />
+					</div>
+				) : grants.length === 0 ? (
+					<SettingsRow title='No direct access yet' detail='Ask an admin to invite you to an organization, workspace or project.' />
+				) : (
+					<ul aria-label='Your access' className='divide-separator flex flex-col divide-y'>
+						{grants.map((grant) => {
+							const label = grant.name ?? "Payload Bay instance";
+
+							return (
+								<li key={grant.scope.type + grant.scope.id}>
+									<SettingsRow title={grant.scope.type === "instance" ? label : <ScopeName type={grant.scope.type as SettingsScopeType} name={label} href={scopeHref(grant.scope.type as SettingsScopeType, grant.scope.id)} />} detail={`${scopeTypeNames[grant.scope.type]} · ${roleNames[grant.role] ?? grant.role}`}>
+										<RowMenu
+											label={"Actions for " + label}
+											items={[
+												{
+													id: "leave",
+													label: `Leave ${label}`,
+													danger: true,
+													onAction: () => setLeaving(grant),
+												},
+											]}
+										/>
+									</SettingsRow>
+								</li>
+							);
+						})}
+					</ul>
+				)}
+			</SettingsGroup>
+
 			<SettingsGroup title='Preferences'>
-				<SettingsRow title='Single-key shortcuts'>
+				<SettingsRow title='Single-key shortcuts' detail='Press / to search, J and K to move through lists, ? for all shortcuts.'>
 					<Switch aria-label='Single-key shortcuts' isSelected={singleKey} onChange={setSingleKey}>
 						<Switch.Content>
 							<Switch.Control>
@@ -369,7 +529,7 @@ export default function AccountPage() {
 						Always on
 					</Chip>
 				</SettingsRow>
-				<SettingsRow icon={<IconFingerprint />} title='Passkeys' detail={loadingKeys ? "Loading…" : keysUnavailable ? "Couldn't load your passkeys" : passkeys.length ? pluralize(passkeys.length, "passkey") : "No passkeys registered yet."}>
+				<SettingsRow icon={<IconFingerprint />} title='Passkeys' detail={loadingKeys ? "Loading…" : keysUnavailable ? undefined : passkeys.length ? pluralize(passkeys.length, "passkey") : "No passkeys registered yet."}>
 					<Button size='sm' variant='secondary' onPress={() => setAddingPasskey(true)} isDisabled={loadingKeys}>
 						<IconPlus size={16} aria-hidden='true' />
 						Add passkey
@@ -380,7 +540,11 @@ export default function AccountPage() {
 						<Skeleton className='h-8 w-full rounded-lg' />
 					</div>
 				) : keysUnavailable ? (
-					<ErrorState title='Passkeys could not be loaded.' retryLabel='Retry loading passkeys' onRetry={retryPasskeys} />
+					<SettingsRow nested title="Couldn't load your passkeys">
+						<Button size='sm' variant='secondary' onPress={retryPasskeys} aria-label='Retry loading passkeys'>
+							Try again
+						</Button>
+					</SettingsRow>
 				) : passkeys.length ? (
 					<ul aria-label='Your passkeys' className='divide-separator flex flex-col divide-y'>
 						{passkeys.map((key) => {
@@ -409,7 +573,12 @@ export default function AccountPage() {
 					</ul>
 				) : null}
 
-				{loadingProviders ? null : providersUnavailable ? (
+				{loadingProviders ? (
+					<div className='flex min-h-16 items-center gap-3 px-4 py-3' role='status' aria-label='Loading sign-in providers…'>
+						<Skeleton className='size-9 shrink-0 rounded-xl' />
+						<Skeleton className='h-4 w-40 rounded' />
+					</div>
+				) : providersUnavailable ? (
 					<SettingsRow icon={<IconLogin />} title='Sign-in providers' detail="Couldn't load your connected providers">
 						<Button size='sm' variant='secondary' onPress={retryProviders} aria-label='Retry loading sign-in methods'>
 							Try again
@@ -455,6 +624,68 @@ export default function AccountPage() {
 			</SettingsGroup>
 
 			<SettingsGroup title='Sessions' description='Where you are signed in.'>
+				{sessionsUnavailable ? (
+					<SettingsRow title="Couldn't load your sessions">
+						<Button size='sm' variant='secondary' onPress={() => setSessionsRetry((value) => value + 1)} aria-label='Retry loading sessions'>
+							Try again
+						</Button>
+					</SettingsRow>
+				) : sessions === null ? (
+					<div className='px-4 py-3' role='status' aria-label='Loading sessions…'>
+						<Skeleton className='h-8 w-full rounded-lg' />
+					</div>
+				) : (
+					<ul aria-label='Signed-in devices' className='divide-separator flex flex-col divide-y'>
+						{[...sessions]
+							.sort((a, b) => Number(b.token === currentToken) - Number(a.token === currentToken) || new Date(b.updatedAt ?? 0).getTime() - new Date(a.updatedAt ?? 0).getTime())
+							.map((session) => {
+								const device = describeDevice(session.userAgent);
+								const current = session.token === currentToken;
+
+								return (
+									<li key={session.id}>
+										<SettingsRow
+											icon={device.mobile ? <IconDeviceMobile /> : <IconDeviceDesktop />}
+											title={
+												<span className='inline-flex min-w-0 items-center gap-2'>
+													<span className='truncate'>{device.label}</span>
+													{current && (
+														<Chip size='sm' variant='soft' color='success' className='shrink-0'>
+															This device
+														</Chip>
+													)}
+												</span>
+											}
+											detail={
+												<>
+													{session.ipAddress ? session.ipAddress + " · " : ""}
+													{session.updatedAt ? (
+														<>
+															Active <RelativeTime value={session.updatedAt} />
+														</>
+													) : null}
+												</>
+											}
+										>
+											{!current && (
+												<RowMenu
+													label={"Actions for " + device.label}
+													items={[
+														{
+															id: "sign-out",
+															label: "Sign out",
+															danger: true,
+															onAction: () => setRevokingSession(session),
+														},
+													]}
+												/>
+											)}
+										</SettingsRow>
+									</li>
+								);
+							})}
+					</ul>
+				)}
 				<SettingsRow icon={<IconDevices />} title='Other devices' detail='You stay signed in here.'>
 					<Button size='sm' variant='secondary' onPress={() => setSigningOut("others")}>
 						Sign out of all other devices
@@ -491,7 +722,7 @@ export default function AccountPage() {
 							<Modal.Body className='flex flex-col gap-4'>
 								<TextField value={passkeyName} onChange={setPasskeyName} maxLength={100} autoFocus>
 									<Label>Passkey name</Label>
-									<Input variant='secondary' placeholder='For example: Work laptop' />
+									<PlainInput placeholder='For example: Work laptop' />
 								</TextField>
 							</Modal.Body>
 							<DialogFooter submit busy={passkeyBusy} submitLabel='Add passkey' onCancel={() => setAddingPasskey(false)} />
@@ -499,6 +730,14 @@ export default function AccountPage() {
 					</Modal.Dialog>
 				</Modal.Container>
 			</Modal.Backdrop>
+
+			<ConfirmDialog isOpen={leaving !== null} onClose={() => setLeaving(null)} title={`Leave ${leaving?.name ?? "the instance"}?`} confirmLabel='Leave' onConfirm={() => (leaving ? leave(leaving) : undefined)}>
+				{`You lose your ${roleNames[leaving?.role ?? ""] ?? ""} access to ${leaving?.name ?? "the instance"}. Access you have through a parent stays. To come back, someone has to invite you again.`}
+			</ConfirmDialog>
+
+			<ConfirmDialog isOpen={revokingSession !== null} onClose={() => setRevokingSession(null)} title={`Sign out ${describeDevice(revokingSession?.userAgent).label}?`} confirmLabel='Sign out' onConfirm={() => (revokingSession ? revokeSession(revokingSession) : undefined)}>
+				That device has to sign in again. You stay signed in here.
+			</ConfirmDialog>
 
 			<ConfirmDialog isOpen={removingPasskey !== null} onClose={() => setRemovingPasskey(null)} title={`Remove ${removingPasskey?.name || "Unnamed passkey"}?`} confirmLabel='Remove passkey' onConfirm={() => (removingPasskey ? removePasskey(removingPasskey) : undefined)}>
 				You can no longer sign in with this passkey. Email codes keep working.

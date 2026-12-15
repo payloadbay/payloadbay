@@ -37,6 +37,9 @@ function Separator({ className }: { className?: string }) {
  * then the page name when the page isn't the scope's landing page. Phones show only the current scope as a
  * switcher pill; `ScopeCaption` names the ancestors above the page.
  */
+/** The earliest ancestors give way first (organization before workspace before project), so the scope in view stays readable. */
+const ancestorShrink = ["shrink-[2]", "shrink-[3]", "shrink-[4]", "shrink-[5]"];
+
 export function ScopeBar({ model, data, recentProjectIds, onNavigate }: ScopeBarProps) {
 	const last = model.trail.length - 1;
 
@@ -51,7 +54,7 @@ export function ScopeBar({ model, data, recentProjectIds, onNavigate }: ScopeBar
 					return (
 						<Fragment key={segment.kind + (segment.id ?? "")}>
 							{index > 0 && <Separator className='max-md:hidden' />}
-							<li className={cn("flex min-w-0 items-center rounded-[10px]", current ? "shrink" : "shrink-[2] max-md:hidden", current && "font-semibold")}>
+							<li className={cn("flex min-w-0 items-center rounded-[10px]", current ? "shrink md:min-w-[6rem]" : cn("max-md:hidden md:min-w-[5rem]", ancestorShrink[Math.min(last - index, ancestorShrink.length) - 1]), current && "font-semibold")}>
 								<Tooltip delay={500}>
 									<Link href={segment.href} aria-current={page ? "page" : undefined} className='hover:bg-default flex h-8 min-w-0 items-center gap-2 rounded-[10px] px-2 text-[13.5px] no-underline outline-offset-2 max-md:h-9 max-md:text-sm' onClick={follow(onNavigate, segment.href)}>
 										<ScopeTile kind={segment.kind} label={segment.label} />

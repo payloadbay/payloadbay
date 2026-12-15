@@ -3,13 +3,14 @@
 import type { CompilationDiagnostic } from "@contracts/compilation";
 import { scriptTestContextDeclaration } from "@contracts/script-test";
 import { helperModuleBindings } from "@lib/helper-resolution";
-import { LoadingState } from "@components/ui/page-state";
+import { ErrorState } from "@components/ui/page-state";
 import { pluralize } from "@lib/format";
+import { notify } from "@lib/feedback";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { scriptFrame, formatScript, type ScriptStage } from "@lib/script-document";
 import { api } from "@lib/api-client";
 import { sdkDeclarations } from "@sdk/declarations.generated";
-import { Alert, Button, Disclosure } from "@heroui/react";
+import { Button, Disclosure } from "@heroui/react";
 import type { editor as MonacoEditor } from "monaco-editor";
 
 type CodeEditorProps = {
@@ -27,7 +28,25 @@ type CodeEditorProps = {
 	status?: ReactNode;
 	/** Height of the editor surface; defaults to `h-96`. */
 	heightClassName?: string;
+	/** Reports how many problems the editor lists, so pages can flag a draft that can't be published yet. */
+	onProblemsChange?: (count: number) => void;
 };
+
+/** Monaco needs hex colors; the theme tokens are oklch, so let the browser convert them. */
+function tokenColor(name: string, fallback: string) {
+	const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+	if (!value) return fallback;
+	const canvas = document.createElement("canvas");
+	canvas.width = canvas.height = 1;
+	const context = canvas.getContext("2d");
+	if (!context) return fallback;
+	context.fillStyle = fallback;
+	context.fillStyle = value;
+	context.fillRect(0, 0, 1, 1);
+	const [red, green, blue] = context.getImageData(0, 0, 1, 1).data;
+
+	return "#" + [red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("");
+}
 
 const languageNames = {
 	typescript: "TypeScript",
@@ -36,7 +55,7 @@ const languageNames = {
 	plaintext: "Plain text",
 } as const;
 
-export function CodeEditor({ value, onChange, label, readOnly = false, language = "typescript", stage, bindings, onSave, helperScope, diagnostics, status, heightClassName = "h-96" }: CodeEditorProps) {
+export function CodeEditor({ value, onChange, label, readOnly = false, language = "typescript", stage, bindings, onSave, helperScope, diagnostics, status, heightClassName = "h-96", onProblemsChange }: CodeEditorProps) {
 	const helperType = helperScope?.type;
 	const helperId = helperScope?.id;
 
@@ -63,7 +82,13 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 
 	useEffect(() => {
 		current.current = prefix + value + suffix;
-		if (editor.current && editor.current.getValue() !== current.current) editor.current.setValue(current.current);
+		const instance = editor.current;
+		const model = instance?.getModel();
+		if (!instance || !model || model.getValue() === current.current) return;
+		// One undoable edit instead of setValue, so Undo brings back code replaced by a template, Format or an import.
+		instance.pushUndoStop();
+		model.pushEditOperations(instance.getSelections() ?? [], [{ range: model.getFullModelRange(), text: current.current }], () => null);
+		instance.pushUndoStop();
 	}, [value, prefix, suffix]);
 
 	useEffect(() => {
@@ -77,7 +102,7 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 		let observer: MutationObserver | undefined;
 		const cleanups: { dispose(): void }[] = [];
 
-		const theme = () => (document.documentElement.classList.contains("dark") || document.documentElement.dataset.theme === "dark" ? "vs-dark" : "vs");
+		const dark = () => document.documentElement.classList.contains("dark") || document.documentElement.dataset.theme === "dark";
 
 		async function mount() {
 			try {
@@ -133,6 +158,23 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 						},
 					}),
 				);
+				// The editor takes the app's field and surface colors so it reads as part of the card, not a foreign widget.
+				const theme = () => {
+					const isDark = dark();
+					monaco.editor.defineTheme("payloadbay", {
+						base: isDark ? "vs-dark" : "vs",
+						inherit: true,
+						rules: [],
+						colors: {
+							"editor.background": tokenColor("--field-background", isDark ? "#1e1e1e" : "#ffffff"),
+							"editorGutter.background": tokenColor("--field-background", isDark ? "#1e1e1e" : "#ffffff"),
+							"editor.lineHighlightBackground": tokenColor("--surface-secondary", isDark ? "#2a2d2e" : "#f3f3f3"),
+						},
+					});
+
+					return "payloadbay";
+				};
+
 				const instance = monaco.editor.create(container.current, {
 					model: monaco.editor.createModel(current.current, language, monaco.Uri.parse("file:///scripts/" + crypto.randomUUID() + (language === "typescript" ? ".ts" : language === "json" ? ".json" : language === "xml" ? ".xml" : ".txt"))),
 					theme: theme(),
@@ -140,12 +182,12 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 					readOnly: locked.current,
 					automaticLayout: true,
 					minimap: { enabled: false },
-					fontSize: 14,
+					fontSize: 13,
 					tabSize: 4,
 					insertSpaces: false,
 					scrollBeyondLastLine: false,
 					scrollbar: { alwaysConsumeMouseWheel: false },
-					wordWrap: "off",
+					wordWrap: window.matchMedia("(max-width: 639px)").matches ? "on" : "off",
 					fixedOverflowWidgets: true,
 					padding: { top: 12, bottom: 12 },
 				});
@@ -226,7 +268,7 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 								const body = prefix ? text.slice(prefix.length, -suffix.length) : text;
 								changed.current(language === "typescript" ? await formatScript(body, stage, bindings) : language === "json" ? JSON.stringify(JSON.parse(body), null, "\t") + "\n" : body);
 							} catch {
-								setError("Fix the document syntax before formatting.");
+								notify.failed("Couldn't format", { description: "Fix the problems listed under the editor first." });
 							}
 						},
 					}),
@@ -241,7 +283,7 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 
 				if (!disposed) setReady(true);
 			} catch {
-				if (!disposed) setError("Could not load the code editor. Reload this page to retry.");
+				if (!disposed) setError("The code editor didn't load.");
 			}
 		}
 
@@ -260,25 +302,31 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 	}, [label, prefix, suffix, stage, bindings, helperType, helperId, language]);
 
 	const listedProblems = [...new Map([...problems.map((problem) => ({ line: problem.startLineNumber, column: problem.startColumn, message: problem.message })), ...(diagnostics ?? [])].map((problem) => [`${problem.line}:${problem.column}:${problem.message}`, problem])).values()];
+	const problemCount = listedProblems.length;
+
+	useEffect(() => {
+		onProblemsChange?.(problemCount);
+	}, [problemCount, onProblemsChange]);
+
+	const corners = status === undefined ? "rounded-lg" : "rounded-t-lg";
 
 	return (
 		<div className='min-w-0 w-full'>
-			{error && (
-				<Alert status='danger' role='alert' className='mb-2'>
-					<Alert.Indicator />
-					<Alert.Content>
-						<Alert.Description>{error}</Alert.Description>
-					</Alert.Content>
-				</Alert>
-			)}
-			{prefix && <p className='text-muted mb-2 text-xs'>The shaded lines stay fixed. Hover ctx to see what it offers.</p>}
-			<div className='relative'>
+			{prefix && <p className='text-muted mb-2 text-xs'>Shaded lines are fixed. Point at ctx to see what it offers.</p>}
+			<div className={`relative ${heightClassName}`}>
 				{!ready && !error && (
-					<div className='bg-background absolute inset-0 z-10 flex items-center justify-center rounded-lg'>
-						<LoadingState label='Loading code editor…' />
-					</div>
+					// The code is readable at once; the editor replaces this plain copy when it has loaded.
+					<pre aria-hidden='true' className={`border-border bg-field-background text-muted absolute inset-0 z-10 overflow-hidden border px-4 py-3 font-mono text-[13px] leading-[19px] whitespace-pre ${corners}`}>
+						{prefix + value + suffix}
+					</pre>
 				)}
-				<div ref={container} className={`border-border min-w-0 w-full overflow-hidden border ${status === undefined ? "rounded-lg" : "rounded-t-lg"} ${heightClassName}`} />
+				{error ? (
+					<div className={`border-border flex h-full items-center justify-center border ${corners}`}>
+						<ErrorState title={error} description='Reload the page to try again.' onRetry={() => window.location.reload()} retryLabel='Reload' />
+					</div>
+				) : (
+					<div ref={container} className={`border-border h-full min-w-0 w-full overflow-hidden border ${corners}`} />
+				)}
 			</div>
 			{status !== undefined && (
 				<div className='border-border text-muted flex min-h-8 min-w-0 flex-wrap items-center gap-x-4 gap-y-1 rounded-b-lg border border-t-0 px-3 py-1 text-xs'>
@@ -295,7 +343,7 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 				<section aria-label='Code problems'>
 					<Disclosure defaultExpanded className='mt-3 rounded-lg border border-border p-3'>
 						<Disclosure.Heading>
-							<Disclosure.Trigger className='font-medium'>
+							<Disclosure.Trigger className='flex w-full items-center justify-between gap-2 font-medium'>
 								Problems ({listedProblems.length})
 								<Disclosure.Indicator />
 							</Disclosure.Trigger>

@@ -13,7 +13,7 @@ import { openApiDocument } from "../../packages/contracts/src/openapi.ts";
 import { receiveIngress } from "../../packages/domain/src/ingress.ts";
 import { processEventTask } from "../../apps/worker/src/tasks/process-event.ts";
 import { addTarget, createForwardEndpoint, createTargetGroup, listTargetGroups, probeDueTargets, updateTarget } from "../../packages/domain/src/forwarding.ts";
-import { addCraneCredentialTargets, claimCraneDelivery, completeCraneDelivery, createProjectCraneCredential, createTargetCraneCredential, listProjectCraneCredentials, removeCraneCredentialTarget, revokeProjectCraneCredential, revokeTargetCraneCredential } from "../../packages/domain/src/crane.ts";
+import { addCraneCredentialTargets, claimCraneDelivery, completeCraneDelivery, createProjectCraneCredential, createTargetCraneCredential, getProjectCraneCredential, listProjectCraneCredentials, renameProjectCraneCredential, removeCraneCredentialTarget, revokeProjectCraneCredential, revokeTargetCraneCredential } from "../../packages/domain/src/crane.ts";
 import { openCraneStream } from "../../packages/domain/src/crane-stream.ts";
 
 const owner = { userId: "fixture-owner" };
@@ -508,4 +508,32 @@ test("MT10 the target and binding contracts and the OpenAPI reference describe t
 	assert.ok(document.paths["/api/v1/crane-credentials/{credentialId}/targets"].post);
 	assert.ok(document.paths["/api/v1/crane-credentials/{credentialId}/targets/{targetId}"].delete);
 	assert.equal(document.paths["/api/v1/crane/connect"].get.requestBody, undefined, "opening the tunnel has no body");
+});
+
+test("MT12 a Crane has a name, can be renamed and read, takes targets from another Crane with move, and reports when it was last seen", async () => {
+	await fixture(async ({ pool, scope }) => {
+		const laptop = await localRoute(pool, scope.project, "laptop-app");
+		const server = await localRoute(pool, scope.project, "server-app");
+
+		const first = await createProjectCraneCredential(pool, owner, scope.project, [laptop.target.id], { name: "  Laptop  " });
+		assert.equal(first.name, "Laptop");
+		assert.equal(first.state, "never_connected");
+		assert.equal(first.lastSeenAt, null);
+		assert.equal((await renameProjectCraneCredential(pool, owner, first.id, "Office")).name, "Office");
+		await rejects(renameProjectCraneCredential(pool, owner, first.id, "   "), "invalid_input", 400);
+		assert.equal((await getProjectCraneCredential(pool, owner, first.id)).name, "Office");
+
+		const second = await createProjectCraneCredential(pool, owner, scope.project, [server.target.id], { name: "Server" });
+		await rejects(addCraneCredentialTargets(pool, owner, second.id, [laptop.target.id]), "crane_target_bound", 409);
+		const moved = await addCraneCredentialTargets(pool, owner, second.id, [laptop.target.id], { move: true });
+		assert.deepEqual(moved.targets.map((target) => target.name).sort(), ["laptop-app", "server-app"]);
+		await rejects(getProjectCraneCredential(pool, owner, first.id), "not_found", 404);
+
+		await connectCrane(pool, second.token, { [local("laptop-app")]: { status: 200 }, [local("server-app")]: { status: 200 } });
+		await untilPresent(pool, server.target.id);
+		const seen = await getProjectCraneCredential(pool, owner, second.id);
+		assert.equal(seen.state, "connected");
+		assert.notEqual(seen.lastSeenAt, null);
+		await rejects(getProjectCraneCredential(pool, { userId: "stranger" }, second.id), "unauthenticated", 401);
+	});
 });

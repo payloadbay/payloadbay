@@ -13,10 +13,10 @@ export default function OrganizationMembersPage({ params }: { params: Promise<{ 
 
 	const organization = organizations.find((item) => item.id === organizationId);
 	if (!organization) return <NotFoundState title='Organization not found' backHref='/' backLabel='Back to overview' />;
-	if (!organization.permissions.includes("members.manage"))
+	if (!organization.permissions.includes("members.manage") && !organization.permissions.includes("metadata.read"))
 		return (
 			<Page title='Members'>
-				<NoAccessState title='Members are restricted' description={`Ask an owner or admin of ${organization.name} for permission to manage members.`} />
+				<NoAccessState title='Members are restricted' description={`Ask an owner or admin of ${organization.name} for access.`} />
 			</Page>
 		);
 

@@ -2,6 +2,26 @@
 
 Payload Bay admits users to an instance separately from granting resource access. Admission by itself grants no global role. Every API request checks current admission and the relevant grants; neither session caching nor a token snapshot preserves removed rights.
 
+## Roles and access
+
+Pick a role when you invite someone or change their access. Each role is a preset of permissions:
+
+- **Owner**: everything, including transferring ownership and removing other owners.
+- **Admin**: everything except transferring ownership.
+- **Operator**: reads events and payloads, replays events, pauses routes, reads and tests code. Operators cannot edit or publish code, change routes or destinations, or manage members.
+- **Viewer**: sees routes, events and alerts, but not payloads or code.
+- **Custom**: exactly the permissions you tick.
+
+Access flows down: a role in an organization applies to all its workspaces and projects, and a role in a workspace applies to all its projects. For example, a Viewer of the Acme organization is a Viewer in every Acme project. To give someone a single project, invite them from that project's Members page, or choose "Selected projects" when inviting from a workspace or organization.
+
+Members pages list everyone with access to a place, with their role and where it is set ("Viewer, set in Acme"). Anyone who can see a place can see its members; only people with Manage members can invite, change roles or remove someone. Removing a person takes away their direct access to that place only; access inherited from a parent stays and is changed where it is set. Anyone can leave a place where they have direct access. The last owner of a place cannot be removed or leave; make someone else an owner first. Removing an owner needs Transfer ownership. Every removal is recorded in the audit log as `membership.removed`. At the instance level, removing a member takes away their instance role only; their access to organizations, workspaces and projects stays.
+
+Your account page lists your own direct access with a Leave action.
+
+Admins (Manage members) can rename an organization, workspace or project; its URL name stays. Only owners (Transfer ownership) can archive one. An archived place leaves every list and stops accepting webhooks at once; deliveries already queued still finish, its data is kept, and restoring it needs an instance operator.
+
+Some permissions only mean something at a higher level and are left out of grants and API keys below it: creating organizations, managing instance settings and platform jobs exist only on the instance; admitting people works on the instance or an organization; creating workspaces needs an organization or the instance; creating projects needs a workspace or above.
+
 ## Deployment modes
 
 `PAYLOADBAY_DEPLOYMENT_MODE` selects who the instance owner is relative to organizations. Valid values are `hosted` and `self-hosted`; any other value is a configuration error. When unset the mode is `hosted`, the least-privileged choice, so a missing setting can never widen access. The self-hosted stack with scripts (`deploy/compose.scripts.image.yml`) always runs in `self-hosted` mode. The single-container Compose files (`deploy/compose.single.yml`, `deploy/compose.single.image.yml`) and the preview Compose file set `self-hosted` as the default; override with `PAYLOADBAY_DEPLOYMENT_MODE=hosted` for a multi-customer service. The hosted stack (`deploy/compose.hosted.image.yml`) always runs in `hosted` mode. Web and worker processes must receive the same value.
@@ -11,7 +31,7 @@ Payload Bay admits users to an instance separately from granting resource access
 
 In both modes organization grants inherit into its workspaces/projects, and workspace grants inherit into its projects. There is no child deny rule: use separate owners and scoped memberships for departments that must be private from each other. An organization owner intentionally has organization-wide authority. Customer invitations may explicitly grant staff ordinary scoped membership; acceptance and later revocation are enforced normally. An account holding both platform and organization ownership retains the latter authority independently. Setup explicitly creates both memberships for the first owner; in hosted mode, transfer organization ownership and remove that membership when separating infrastructure operators from business owners.
 
-Instance-scoped API keys are for instance operations, not customer APIs. Personal keys can target an explicitly authorized organization, workspace or project. Resource lists, direct IDs, membership lists, live updates and tokens use the same current boundary for the active deployment mode. In hosted mode instance audit contains platform actions only. A customer audit query requires audit.read on its requested organization, workspace or project and includes only its descendants; private diffs and event/secret content are excluded.
+API keys are created for an organization, workspace or project, or as personal keys; instance-scoped keys cannot be created. Personal keys act as your user with your current access everywhere and cannot yet be narrowed to one place. Organization keys can be limited to selected workspaces. Resource lists, direct IDs, membership lists, live updates and tokens use the same current boundary for the active deployment mode. In hosted mode instance audit contains platform actions only. A customer audit query requires audit.read on its requested organization, workspace or project and includes only its descendants; private diffs and event/secret content are excluded.
 
 Configured customer middleware and helper/secret dependencies start at the organization boundary. Instance middleware is not executed for customer events, including old snapshots. Old compiled helpers outside that boundary block execution until the customer owner republishes; no immutable history is rewritten. Old instance-secret bindings must be replaced with customer-scoped secrets before republishing. Pending work and event history are retained.
 
@@ -38,7 +58,7 @@ that person should administer infrastructure without customer access.
 | Owner    | All permissions, including ownership transfer                                  |
 | Admin    | All permissions except ownership transfer                                      |
 | Operator | Metadata, payloads, replay, pause, code read and test, job read, notifications |
-| Viewer   | Metadata and notifications                                                     |
+| Viewer   | Metadata and notifications (no payloads, no code)                              |
 | Custom   | Explicit selected permissions                                                  |
 
 Preset selection supplies initial permissions; saved permissions are authoritative. Owners retain all permissions so a nominal owner cannot accidentally lose the ability to maintain ownership. Reading metadata does not imply reading payloads, code, secrets, or job details. Testing code does not imply permission to enable real effects.
@@ -47,7 +67,7 @@ A member administrator can grant only rights they currently hold at the selected
 
 Creating an organization, workspace or project establishes full local ownership. The current service therefore requires both the corresponding create permission and ownership-transfer authority on its parent. This is separate from inviting an already admitted user into a project.
 
-API tokens have an explicit scope, selected permissions, and expiry. The secret is returned once; the database stores only its SHA-256 hash. Authorization intersects the stored token permissions with the user's current inherited rights. Token scope applies downward only. Revocation, expiry, or inactive admission invalidates access immediately. A supplied invalid bearer token does not fall back to a browser cookie. Token listing never returns the secret or hash.
+API tokens have an explicit scope, selected permissions, and expiry. The secret is returned once; the database stores only its SHA-256 hash. Authorization intersects the stored token permissions with the user's current inherited rights. Token scope applies downward only. Revocation, expiry, or inactive admission invalidates access immediately. A supplied invalid bearer token does not fall back to a browser cookie. Token listing never returns the secret or hash. Everyone with Manage API keys in a place sees and can revoke every key of that place, with the name of the person who created it.
 
 Browser sessions expire after 30 days without renewal. Authenticated API use renews the session at most once per day and forwards the refreshed HTTP-only cookie to the browser. Admission and permission checks still run on each request, so renewal does not preserve revoked access. Signing out invalidates the session. Disposable preview rebuilds reset the database and therefore invalidate existing sessions regardless of this lifetime.
 
@@ -70,6 +90,8 @@ Organization administrators with `members.admit` can invite a new identity to
 their authorized scope. Existing inactive instance admission cannot be restored
 by invitation. Invitations grant no resource access until verified acceptance;
 project-only invitees are not forced to create another organization.
+
+An invitation link shows the places it opens, the roles and who sent it while it is pending; once it is expired, cancelled or accepted it says which, and only an accepted link names its places again so the person can open them. Expired invitations stay on the Members page for 30 days marked Expired. "Resend invitation" sends a new link that works for 7 days; the earlier link stops working. After sending an invitation, the inviter can copy its link to share it directly.
 
 ## Optional sign-in information
 

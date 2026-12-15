@@ -7,7 +7,7 @@ import { api } from "@lib/api-client";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from "react";
 import { Alert, Button, Card, FieldError, Form, Input, Label, Spinner, TextField } from "@heroui/react";
-import { IconBrandApple, IconBrandDiscord, IconBrandDropbox, IconBrandFacebook, IconBrandFigma, IconBrandGithub, IconBrandGitlab, IconBrandGoogle, IconBrandLinkedin, IconBrandNotion, IconBrandPaypal, IconBrandReddit, IconBrandSlack, IconBrandTwitch, IconBrandWindows, IconBrandX, IconFingerprint, IconFingerprintOff, IconInfoCircle, IconLock, IconLogin2, IconMail } from "@tabler/icons-react";
+import { IconBrandApple, IconBrandDiscord, IconBrandDropbox, IconBrandFacebook, IconBrandFigma, IconBrandGithub, IconBrandGitlab, IconBrandGoogle, IconBrandLinkedin, IconBrandNotion, IconBrandPaypal, IconBrandReddit, IconBrandSlack, IconBrandTwitch, IconBrandWindows, IconBrandX, IconFingerprint, IconFingerprintOff, IconInfoCircle, IconLock, IconLogin2 } from "@tabler/icons-react";
 import { AuthHeader, IdentityRow, OrSeparator } from "@components/auth-card";
 import { CodeRequestFailure, CodeStep, sendSignInCode, useCodeCooldown } from "@components/auth-code-step";
 
@@ -26,6 +26,11 @@ type AuthPanelProps = {
 	codeLead?: ReactNode;
 	/** Open on the code step: a code was just sent to `lockedEmail` at this time. */
 	codeSentAt?: number;
+	/**
+	 * Called instead of navigating once signed in, for a page that signs in where it already is (an invitation): pushing
+	 * the same URL keeps the page's state, so it would stay on this panel.
+	 */
+	onSignedIn?: () => Promise<void> | void;
 };
 
 const providerIcons: Partial<Record<string, ComponentType<{ size?: number; "aria-hidden"?: boolean | "true" }>>> = {
@@ -49,12 +54,15 @@ const providerIcons: Partial<Record<string, ComponentType<{ size?: number; "aria
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** A sent code stays usable this long, so going back to the email step can return to it. */
+const codeLifetime = 5 * 60 * 1000;
+
 function safeReturnTo(returnTo: string) {
 	return returnTo.startsWith("/") && !returnTo.startsWith("//") && !returnTo.includes("\\") ? returnTo : "/";
 }
 
 function emailProblem(value: string) {
-	return emailPattern.test(value.trim()) ? "" : "Enter a full email address, like name@company.com.";
+	return emailPattern.test(value.trim()) ? "" : "Enter a valid email address.";
 }
 
 /**
@@ -63,7 +71,7 @@ function emailProblem(value: string) {
  * Better Auth does the work: email OTP, passkeys (also offered in the email
  * field's autofill) and the instance's OAuth providers.
  */
-export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, introLabel = "or", codeLead, codeSentAt }: AuthPanelProps) {
+export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, introLabel = "or", codeLead, codeSentAt, onSignedIn }: AuthPanelProps) {
 	const router = useRouter();
 
 	const [view, setView] = useState<"identify" | "passkey" | "code">(codeSentAt ? "code" : "identify");
@@ -71,6 +79,7 @@ export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, intro
 	const [emailError, setEmailError] = useState("");
 	const [touched, setTouched] = useState(false);
 	const [sentAt, setSentAt] = useState(codeSentAt ?? 0);
+	const [sentTo, setSentTo] = useState(codeSentAt && lockedEmail ? lockedEmail : "");
 	const [sending, setSending] = useState(false);
 	const [provider, setProvider] = useState("");
 	const [passkeyFailed, setPasskeyFailed] = useState(false);
@@ -118,7 +127,14 @@ export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, intro
 		};
 	}, [view, lockedEmail, destination, router]);
 
-	function finishSignIn() {
+	async function finishSignIn() {
+		if (onSignedIn) {
+			await onSignedIn();
+			router.refresh();
+
+			return;
+		}
+
 		router.push(destination);
 		router.refresh();
 	}
@@ -128,13 +144,14 @@ export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, intro
 		setPasskeyFailed(false);
 		setView("passkey");
 		const result = await authClient.signIn.passkey().catch(() => null);
-		if (attempt !== passkeyAttempt.current) return;
+		// A passkey confirmed after Cancel still signed the person in, so finish instead of ignoring it.
 		if (result && !result.error) {
-			finishSignIn();
+			await finishSignIn();
 
 			return;
 		}
 
+		if (attempt !== passkeyAttempt.current) return;
 		setPasskeyFailed(true);
 		setView("identify");
 	}
@@ -153,7 +170,11 @@ export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, intro
 	async function requestCode() {
 		await sendSignInCode(email.trim());
 		setSentAt(Date.now());
+		setSentTo(email.trim().toLowerCase());
 	}
+
+	// Going back to check the address keeps the code already sent; only a different address needs a new one.
+	const codeStillValid = !lockedEmail && Boolean(sentTo) && sentTo === email.trim().toLowerCase() && Date.now() - sentAt < codeLifetime;
 
 	async function sendCode() {
 		setSending(true);
@@ -174,15 +195,20 @@ export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, intro
 		const problem = lockedEmail ? "" : emailProblem(email);
 		setTouched(true);
 		setEmailError(problem);
-		if (!problem) void sendCode();
+		if (problem) return;
+		if (codeStillValid) setView("code");
+		else void sendCode();
 	}
 
+	// An invited address always gets its code, so the invitation flow can say so plainly.
 	if (view === "code")
 		return (
 			<CodeStep
 				email={email.trim()}
 				sentAt={sentAt}
 				lead={codeLead}
+				description={lockedEmail ? "Enter the 6-digit code we sent to:" : undefined}
+				footer={lockedEmail ? "Not in your inbox? Check spam, or search for “Payload Bay”." : undefined}
 				onChangeEmail={
 					lockedEmail
 						? undefined
@@ -225,21 +251,9 @@ export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, intro
 
 	return (
 		<>
-			{intro ?? <AuthHeader title='Sign in to Payload Bay' description='Enter your email to get started.' />}
+			{intro ?? <AuthHeader title='Sign in to Payload Bay' />}
 			<Card.Content>
 				<Form validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submit}>
-					{passkeyFailed && (
-						<Alert status='danger' role='alert'>
-							<Alert.Indicator>
-								<IconFingerprintOff size={18} aria-hidden='true' />
-							</Alert.Indicator>
-							<Alert.Content>
-								<Alert.Title>Passkey sign-in didn&apos;t finish</Alert.Title>
-								<Alert.Description>It was cancelled or no passkey for this site was found. Try again, or use an email code.</Alert.Description>
-							</Alert.Content>
-						</Alert>
-					)}
-
 					{hint && !intro && (
 						<Alert status='accent' role='note' aria-label='Sign-in information'>
 							<Alert.Indicator>
@@ -274,25 +288,32 @@ export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, intro
 						>
 							<Label>Email address</Label>
 							<Input variant='secondary' placeholder='you@company.com' autoComplete='email webauthn' />
-							<div className='min-h-4'>
-								<FieldError>{emailError}</FieldError>
+							<div className='min-h-5'>
+								<FieldError className='px-0 leading-5'>{emailError}</FieldError>
 							</div>
 						</TextField>
 					)}
 
-					<Button type='submit' fullWidth isPending={sending} isDisabled={Boolean(provider) || cooldown > 0}>
+					<Button type='submit' fullWidth isPending={sending} isDisabled={Boolean(provider) || (cooldown > 0 && !codeStillValid)}>
 						{sending && <Spinner size='sm' color='current' />}
-						{sending ? "Sending code…" : cooldown > 0 ? `Send code in ${cooldown}s` : "Send sign-in code"}
-						{lockedEmail && !sending && <IconMail size={18} aria-hidden='true' />}
+						{sending ? "Sending code…" : codeStillValid ? "Enter the code" : cooldown > 0 ? `Send code in ${cooldown}s` : "Send sign-in code"}
 					</Button>
 
-					{!intro && <OrSeparator />}
+					{/* The invitation's address is fixed, so a passkey (which may belong to another account) is not offered there. */}
+					{(!lockedEmail || oauthProviders.length > 0) && <OrSeparator />}
 
 					<div className='flex flex-col gap-2'>
-						<Button variant='secondary' fullWidth isDisabled={busy} onPress={() => void signInWithPasskey()}>
-							<PasskeyIcon size={18} aria-hidden='true' />
-							{passkeyFailed ? "Try passkey again" : "Sign in with a passkey"}
-						</Button>
+						{!lockedEmail && (
+							<div className='flex flex-col gap-1'>
+								<Button variant='secondary' fullWidth isDisabled={busy} onPress={() => void signInWithPasskey()}>
+									<PasskeyIcon size={18} aria-hidden='true' />
+									{passkeyFailed ? "Try passkey again" : "Sign in with a passkey"}
+								</Button>
+								<p aria-live='polite' className='text-muted min-h-4 text-xs leading-4'>
+									{passkeyFailed ? "Passkey didn’t finish. Try again or use a code." : ""}
+								</p>
+							</div>
+						)}
 						<div className={oauthProviders.length >= 4 ? "grid grid-cols-1 gap-2 sm:grid-cols-2" : "flex flex-col gap-2"}>
 							{oauthProviders.map((name) => {
 								const ProviderIcon = providerIcons[name] ?? IconLogin2;

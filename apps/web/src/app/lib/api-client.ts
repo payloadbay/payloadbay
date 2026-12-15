@@ -35,7 +35,7 @@ export async function api<T>(
 	});
 	if (!response.ok) {
 		const parsed = errorEnvelope.safeParse(await response.json().catch(() => null));
-		throw new ApiFailure(parsed.success ? parsed.data.error.code : "request_failed", response.status, parsed.success ? parsed.data.error.message : "Request failed", parsed.success ? parsed.data.error.correlationId : undefined, parsed.success ? parsed.data.error.diagnostics : undefined);
+		throw new ApiFailure(parsed.success ? parsed.data.error.code : "request_failed", response.status, parsed.success ? parsed.data.error.message : `The server didn't respond as expected (HTTP ${response.status}). Try again in a moment.`, parsed.success ? parsed.data.error.correlationId : undefined, parsed.success ? parsed.data.error.diagnostics : undefined);
 	}
 
 	if (response.status === 204) return undefined as T;

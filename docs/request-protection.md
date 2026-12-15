@@ -26,14 +26,13 @@ tenant boundaries, inherited restrictions and real mobile drag gestures.
 
 ## Evaluation and editing
 
-Request protection appears under Settings for organizations, workspaces, projects
-and ingress routes. Parent policies run first. Filters run before middleware and
+Request protection appears in the sidebar under Configure for organizations, workspaces, projects and routes, next to Secrets. Parent policies run first. Filters run before middleware and
 configured ingress code; blocked requests are stored as rejected events with the
 responsible policy and rule, without creating a processing execution.
 
-Within a policy, the first enabled matching filter blocks with HTTP 403 or skips
-remaining filters at that scope. The configured default applies when no rule
-matches. Skip never bypasses ancestor policies, quotas or script validation.
+Within a policy, the first enabled matching filter either blocks with HTTP 403 or skips the rest. The dashboard calls the second action **Skip the rest**: it stops checking the remaining filters at that scope only. The configured default applies when no rule matches; choosing Block as the default asks for confirmation, because it can stop every request the filters don't name. Skip the rest never bypasses ancestor policies, quotas or script validation.
+
+A blocked request gets HTTP 403 with the body `Blocked by request protection`. The event log links the deciding filter to the Request protection page of the scope that holds it.
 Rate rules have independent enabled states.
 
 The visual editor groups conditions with All (AND) or Any (OR), with optional NOT
@@ -56,11 +55,9 @@ inspectable evaluation-limit outcome. Draft simulation reports the limit without
 consuming quota. This bounds aggregate matching work, not wall-clock time or all
 configuration parsing costs.
 
-Add rule offers scratch or template creation. Templates open in the regular
-editor for changes before applying. Browser templates check navigation metadata
+Add filter offers scratch or template creation. Templates open in the regular editor for changes before applying. Ready templates cover blocking browser-like clients, requiring a header, only allowing POST, only allowing JSON bodies and limiting body size. The HTTP method field offers the methods as a list. Source IP is listed but unavailable, see above. Browser templates check navigation metadata
 or browser client hints/names, rather than treating Mozilla alone as proof.
-These are spoofable heuristics, not authentication. Keep provider signatures and
-business validation in ingress code.
+These are spoofable heuristics, not authentication. Provider signatures need the raw body and a secret, so they are verified in the route's ingress script. **Verify a provider signature** in the Add filter menu of a route opens Scripts with the ingress templates (Stripe, Generic HMAC, Twitch EventSub); on other scopes it explains this instead.
 
 Token bucket refills continuously with a separate burst capacity. Rolling window
 counts admitted requests in the preceding interval. Fixed window starts with its
@@ -95,7 +92,7 @@ A route delivers only through its target group: the processing script returns
 different body, and the group's delivery retries and fails over without running the
 script again. Notification modules use a separate restricted HTTP transport.
 
-**Time to live.** A route can set a time to live (`PATCH /api/v1/endpoints/{endpointId}` with `deliveryTtlSeconds`, or Delivery options on the route overview). It counts from when Payload Bay received the event. An event that has not been delivered when it passes is never delivered, also not on a retry or when a Crane reconnects: it fails with reason `expired`. A delivery already in flight finishes.
+**Time to live.** A route can set a time to live (`PATCH /api/v1/endpoints/{endpointId}` with `deliveryTtlSeconds`, or Delivery settings on the route overview). It counts from when Payload Bay received the event. An event that has not been delivered when it passes is never delivered, also not on a retry or when a Crane reconnects: it fails with reason `expired`. A delivery already in flight finishes.
 
 Instance shared-code pages are unavailable. Customer helpers and middleware
 remain within their organization boundary. An instance role alone grants no

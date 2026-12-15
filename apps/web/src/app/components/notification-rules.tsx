@@ -1,11 +1,14 @@
 "use client";
 
 import { useCallback, useState, type FormEvent } from "react";
-import { Button, Card, Checkbox, Chip, Label, ListBox, Modal, NumberField, Select, Switch, Tabs } from "@heroui/react";
+import { Button, Card, Checkbox, Chip, Label, ListBox, Modal, NumberField, Select, Switch } from "@heroui/react";
+import Link from "next/link";
+import { Segment } from "@components/ui/segment";
+import { plainFieldProps } from "@components/ui/plain-input";
 import { IconBellBolt, IconPlus } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
-import { ErrorState, ListSkeleton, NoAccessState } from "@components/ui/page-state";
+import { EmptyState, ErrorState, ListSkeleton, NoAccessState } from "@components/ui/page-state";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { ResourceTable, type ResourceColumn } from "@components/ui/resource-table";
 import { RowMenu } from "@components/ui/row-menu";
@@ -15,7 +18,7 @@ import { api } from "@lib/api-client";
 import { useApiResource } from "@lib/use-api-resource";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { notify } from "@lib/feedback";
-import { formatNumber } from "@lib/format";
+import { formatSpan, ruleSentence } from "@lib/format";
 import { resolveStatus } from "@lib/status";
 
 type Rule = {
@@ -71,19 +74,12 @@ const cooldownChoices = [0, 300, 900, 1800, 3600, 21600, 86400];
 
 const severities: Rule["severity"][] = ["info", "warning", "critical"];
 
-/** "30 seconds", "5 minutes", "1 hour", "1 day" */
-export function formatDuration(seconds: number) {
-	if (seconds % 86400 === 0) return seconds === 86400 ? "1 day" : `${formatNumber(seconds / 86400)} days`;
-	if (seconds % 3600 === 0) return seconds === 3600 ? "1 hour" : `${formatNumber(seconds / 3600)} hours`;
-	if (seconds % 60 === 0) return seconds === 60 ? "1 minute" : `${formatNumber(seconds / 60)} minutes`;
-
-	return seconds === 1 ? "1 second" : `${formatNumber(seconds)} seconds`;
-}
-
-/** A rule as a sentence: "3 operations fail within 15 minutes". */
-export function ruleSentence(rule: Pick<Rule, "count" | "windowSeconds">) {
-	return `${formatNumber(rule.count)} ${rule.count === 1 ? "operation fails" : "operations fail"} within ${formatDuration(rule.windowSeconds)}`;
-}
+/** What each level changes, shown under the choice. */
+const severityHints: Record<Rule["severity"], string> = {
+	info: "Shows in the inbox without a color.",
+	warning: "Shows in amber and turns the bell badge amber.",
+	critical: "Shows in red and turns the bell badge red.",
+};
 
 function base(scope: RuleScope) {
 	return scope.projectId ? "/projects/" + scope.projectId : "/workspaces/" + scope.workspaceId;
@@ -157,21 +153,26 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 
 	const canInheritFromWorkspace = Boolean(projectId && workspace?.permissions.includes("notifications.read"));
 
-	const ruleList = useApiResource<Rule[]>(address + "/notification-rules");
-	const preferenceList = useApiResource<Preference[]>(address + "/notification-subscriptions");
+	// Without notifications.rules.manage the rules still show, read only, from the subscription list everyone who can read alerts may see.
+	const canManage = Boolean(resource?.permissions.includes("notifications.rules.manage"));
+	const canRead = Boolean(resource?.permissions.includes("notifications.read"));
+
+	const ruleList = useApiResource<Rule[]>(canManage ? address + "/notification-rules" : null);
+	const preferenceList = useApiResource<Preference[]>(canRead || canManage ? address + "/notification-subscriptions" : null);
 	const parentList = useApiResource<Preference[]>(canInheritFromWorkspace && workspace ? "/workspaces/" + workspace.id + "/notification-subscriptions" : null);
 	const routeList = useApiResource<Target[]>(projectId ? address + "/endpoints" : null);
 	const channelList = useApiResource<Channel[]>("/notification-channels");
 
-	// Rules and routes are required; subscriptions and modules are optional extras.
-	const required = projectId ? [ruleList, routeList] : [ruleList];
-	const optional = [preferenceList, ...(canInheritFromWorkspace ? [parentList] : []), channelList];
+	// Rules (or, read only, the subscription list) and routes are required; the rest are optional extras.
+	const primary = canManage ? ruleList : preferenceList;
+	const required = projectId ? [primary, routeList] : [primary];
+	const optional = [...(canManage ? [preferenceList] : []), ...(canInheritFromWorkspace ? [parentList] : []), channelList];
 	const loading = [...required, ...optional].some((item) => item.isLoading);
 	const failure = required.find((item) => item.data === undefined && item.error)?.error;
 	const loadError = failure ? message(failure, "") || "Notification rules are unavailable." : "";
 	const isRefreshing = [...required, ...optional].some((item) => item.isRefreshing);
 
-	const rules = ruleList.data ?? [];
+	const rules: Rule[] = (canManage ? ruleList.data : preferenceList.data) ?? [];
 	const setRules = ruleList.mutate;
 	const mine: Record<string, Preference> = Object.fromEntries((preferenceList.data ?? []).map((item) => [item.id, item]));
 	const inherited = (canInheritFromWorkspace && parentList.data) || [];
@@ -196,7 +197,7 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 	}
 
 	function channelName(id: string) {
-		return id === "smtp" ? "Email" : (channels.find((channel) => channel.id === id)?.name ?? "HTTP module");
+		return id === "smtp" ? "Email" : (channels.find((channel) => channel.id === id)?.name ?? "Webhook");
 	}
 
 	function target(rule: Pick<Rule, "endpointId">) {
@@ -304,10 +305,18 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 		}
 	}
 
-	if (!resource || !resource.permissions.includes("notifications.rules.manage"))
+	if (!resource || (!canManage && !canRead))
 		return (
 			<Page title='Notification rules'>
-				<NoAccessState title='Notification rules are restricted' />
+				<NoAccessState
+					title={`You can't view notification rules in ${scopeName}`}
+					description={`Ask an owner or admin of ${scopeName} for access.`}
+					action={
+						<Link href='/account/notifications' className='button button--secondary'>
+							Open notification settings
+						</Link>
+					}
+				/>
 			</Page>
 		);
 
@@ -350,16 +359,19 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 			id: "status",
 			label: "Status",
 			width: 120,
-			render: (rule) => (
-				<Switch aria-label={`Rule ${ruleSentence(rule)} on`} isSelected={rule.enabled} onChange={(enabled) => void setEnabled(rule, enabled)}>
-					<Switch.Content>
-						<Switch.Control>
-							<Switch.Thumb />
-						</Switch.Control>
-						<span className='text-sm'>{ruleState(rule.enabled)}</span>
-					</Switch.Content>
-				</Switch>
-			),
+			render: (rule) =>
+				!canManage ? (
+					<StatusChip domain='toggle' status={rule.enabled ? "active" : "paused"} />
+				) : (
+					<Switch aria-label={`Rule ${ruleSentence(rule)} on`} isSelected={rule.enabled} onChange={(enabled) => void setEnabled(rule, enabled)}>
+						<Switch.Content>
+							<Switch.Control>
+								<Switch.Thumb />
+							</Switch.Control>
+							<span className='text-sm'>{ruleState(rule.enabled)}</span>
+						</Switch.Content>
+					</Switch>
+				),
 		},
 	];
 
@@ -396,9 +408,9 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 	return (
 		<Page
 			title='Notification rules'
-			description={`Alerts when operations in ${scopeName} keep failing`}
+			description={canManage ? `Alerts when operations in ${scopeName} keep failing` : `Only owners and admins of ${scopeName} change these rules; you choose how they reach you.`}
 			actions={
-				!loading && !loadError ? (
+				!loading && !loadError && canManage ? (
 					<>
 						<RefreshHint isRefreshing={isRefreshing} />
 						{newRule}
@@ -412,7 +424,8 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 				<ErrorState title='Notification rules are unavailable.' description={loadError || undefined} retryLabel='Retry loading notification rules' onRetry={() => void reload()} />
 			) : (
 				<div className='flex min-w-0 flex-col gap-6'>
-					{rules.length === 0 && (
+					{rules.length === 0 && !canManage && inherited.length === 0 && <EmptyState title='No notification rules yet' description={`Owners and admins of ${scopeName} can add one.`} />}
+					{rules.length === 0 && canManage && (
 						<Card className='gap-4 p-5'>
 							<div className='flex min-w-0 items-start gap-3'>
 								<span className='bg-accent-soft text-accent flex size-9 shrink-0 items-center justify-center rounded-xl'>
@@ -464,13 +477,17 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 								rows={rules}
 								getId={(rule) => rule.id}
 								columns={localColumns}
-								onRowAction={(rule) => open(rule)}
+								onRowAction={canManage ? (rule) => open(rule) : undefined}
 								renderMenu={(rule) => (
 									<RowMenu
 										label={`Actions for ${ruleSentence(rule)}`}
 										items={[
-											{ id: "edit", label: "Edit rule", onAction: () => open(rule) },
-											{ id: "toggle", label: rule.enabled ? "Pause rule" : "Resume rule", onAction: () => void setEnabled(rule, !rule.enabled) },
+											...(canManage
+												? [
+														{ id: "edit", label: "Edit rule", onAction: () => open(rule) },
+														{ id: "toggle", label: rule.enabled ? "Pause rule" : "Resume rule", onAction: () => void setEnabled(rule, !rule.enabled) },
+													]
+												: []),
 											{ id: "email", label: delivery(rule.id).includes("smtp") ? "Stop emailing me" : "Email me these alerts", onAction: () => void toggleEmail(rule, !delivery(rule.id).includes("smtp")) },
 										]}
 									/>
@@ -530,7 +547,7 @@ function DurationSelect({ label, value, choices, onChange, zero }: DurationSelec
 			<Select.Popover>
 				<ListBox>
 					{options.map((seconds) => {
-						const text = seconds === 0 && zero ? zero : formatDuration(seconds);
+						const text = seconds === 0 && zero ? zero : formatSpan(seconds);
 
 						return (
 							<ListBox.Item key={seconds} id={String(seconds)} textValue={text}>
@@ -603,7 +620,7 @@ function RuleDialog({ isNew, draft, onChange, onSubmit, onClose, busy, projectSc
 										<span>Alert when</span>
 										<NumberField aria-label='Failed operations' variant='secondary' className='w-24' minValue={1} maxValue={1000000} value={draft.count} onChange={(count) => set({ count: Number.isFinite(count) ? count : 1 })}>
 											<NumberField.Group>
-												<NumberField.Input className='w-full min-w-0' />
+												<NumberField.Input {...plainFieldProps} className='w-full min-w-0' />
 											</NumberField.Group>
 										</NumberField>
 										<span>{draft.count === 1 ? "operation fails within" : "operations fail within"}</span>
@@ -619,19 +636,9 @@ function RuleDialog({ isNew, draft, onChange, onSubmit, onClose, busy, projectSc
 								</div>
 
 								<div className='flex min-w-0 flex-col gap-2'>
-									<Label id='rule-severity-label'>Severity</Label>
-									<Tabs selectedKey={draft.severity} onSelectionChange={(key) => set({ severity: String(key) as Rule["severity"] })} variant='secondary'>
-										<Tabs.ListContainer className='w-full sm:w-auto'>
-											<Tabs.List aria-labelledby='rule-severity-label' className='w-full sm:w-auto'>
-												{severities.map((severity) => (
-													<Tabs.Tab key={severity} id={severity} className='w-auto min-w-0 flex-1 sm:flex-none'>
-														{resolveStatus("severity", severity).label}
-														<Tabs.Indicator />
-													</Tabs.Tab>
-												))}
-											</Tabs.List>
-										</Tabs.ListContainer>
-									</Tabs>
+									<span className='text-sm font-medium'>Severity</span>
+									<Segment label='Severity' value={draft.severity} onChange={(severity) => set({ severity: severity as Rule["severity"] })} items={severities.map((severity) => ({ id: severity, label: resolveStatus("severity", severity).label }))} />
+									<p className='text-muted text-xs'>{severityHints[draft.severity]}</p>
 								</div>
 
 								<div className='grid min-w-0 gap-4 sm:grid-cols-2'>
@@ -678,7 +685,7 @@ function RuleDialog({ isNew, draft, onChange, onSubmit, onClose, busy, projectSc
 													<Checkbox.Indicator />
 												</Checkbox.Control>
 												<Label className='truncate'>{channel.name}</Label>
-												<span className='text-muted shrink-0 text-xs'>HTTP module</span>
+												<span className='text-muted shrink-0 text-xs'>Webhook</span>
 											</Checkbox.Content>
 										</Checkbox>
 									))}

@@ -20,6 +20,20 @@ export interface CodeBlockProps {
 	lineNumbers?: boolean;
 }
 
+/** Readable names for highlighter ids, so a code block never shows an internal id such as "shellscript". */
+const languageLabels: Record<string, string> = {
+	shellscript: "Shell",
+	text: "Text",
+	json: "JSON",
+	yaml: "YAML",
+	javascript: "JavaScript",
+	typescript: "TypeScript",
+	http: "HTTP",
+	python: "Python",
+	sql: "SQL",
+	html: "HTML",
+};
+
 export function CodeBlock({ code, language = "text", title, lineNumbers = false }: CodeBlockProps) {
 	const [highlight, setHighlight] = useState<{ code: string; language: string; lines: ThemedToken[][] } | null>(null);
 	const [copied, setCopied] = useState(false);
@@ -67,7 +81,7 @@ export function CodeBlock({ code, language = "text", title, lineNumbers = false 
 	return (
 		<figure className='bg-surface-secondary my-2 overflow-hidden rounded-2xl border-0'>
 			<figcaption className='text-foreground flex items-center justify-between px-3 pt-2 text-sm'>
-				<span className='text-muted text-xs uppercase'>{title ?? language}</span>
+				<span className='text-muted text-xs uppercase'>{title ?? languageLabels[language] ?? language}</span>
 				<Tooltip>
 					<Button
 						isIconOnly
@@ -92,7 +106,7 @@ export function CodeBlock({ code, language = "text", title, lineNumbers = false 
 					<Tooltip.Content>{copied ? "Copied" : "Copy code"}</Tooltip.Content>
 				</Tooltip>
 			</figcaption>
-			<pre className='max-h-105 overflow-auto px-3 py-2 font-mono text-[13px] leading-relaxed [tab-size:4]' tabIndex={0} aria-label={`${language} code`}>
+			<pre className='max-h-105 overflow-auto px-3 py-2 font-mono text-[13px] leading-relaxed [tab-size:4]' tabIndex={0} aria-label={`${typeof title === "string" ? title : (languageLabels[language] ?? language)} code`}>
 				<code>
 					{displayed.map((line, index) => (
 						<span key={index}>

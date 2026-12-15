@@ -6,7 +6,7 @@ import type { ChangeKind } from "@domain/changes";
 type LiveKind = ChangeKind | "resync-required";
 type Listener = () => void;
 type LiveState = {
-	status: "connecting" | "connected" | "reconnecting";
+	status: "connecting" | "connected" | "reconnecting" | "offline";
 	subscribe: (kind: LiveKind, listener: Listener) => () => void;
 };
 
@@ -40,12 +40,14 @@ export function LiveSubscription({ instanceId, onReconnect, children }: { instan
 	useEffect(() => {
 		const source = new EventSource("/api/v1/changes?scopeType=accessible&scopeId=" + encodeURIComponent(instanceId));
 		let opened = false;
+		let failures = 0;
 
 		const notify = (kind: LiveKind) => {
 			for (const listener of listeners.current.get(kind) ?? []) listener();
 		};
 
 		source.onopen = () => {
+			failures = 0;
 			setStatus("connected");
 			if (opened) {
 				notify("resync-required");
@@ -55,7 +57,13 @@ export function LiveSubscription({ instanceId, onReconnect, children }: { instan
 			opened = true;
 		};
 
-		source.onerror = () => setStatus("reconnecting");
+		// The browser keeps retrying; after a few failures in a row say the view is not live instead of an endless "Reconnecting…".
+		source.onerror = (event) => {
+			failures += 1;
+			if (failures === 3) console.warn("Live updates unavailable; the page refreshes when it reconnects.", event);
+			setStatus(failures >= 3 ? "offline" : "reconnecting");
+		};
+
 		for (const kind of kinds) source.addEventListener(kind, () => notify(kind));
 
 		return () => source.close();

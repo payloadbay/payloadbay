@@ -11,6 +11,7 @@ import { pluralize } from "@lib/format";
 import type { ProjectSummary } from "@types";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { CreateScopeDialog } from "@components/ui/dialog-form";
+import { rememberedOrganizationId, rememberedWorkspaceId } from "@components/shell/dashboard-shell";
 import { FilterBar, FilterSelect } from "@components/ui/filter-bar";
 import { Page } from "@components/ui/page-header";
 import { EmptyState } from "@components/ui/page-state";
@@ -206,6 +207,7 @@ export default function ProjectsPage() {
 				isOpen={dialog === "workspace"}
 				onClose={() => setDialog(null)}
 				parents={ownedOrganizations}
+				defaultParentId={ownedOrganizations.find((item) => item.id === rememberedOrganizationId())?.id}
 				parentLabel='Organization'
 				onCreate={async ({ parentId, name, slug }) => {
 					const workspace = await api<{ id: string }>("/workspaces", { method: "POST", json: { parentId, name, slug } });
@@ -218,7 +220,7 @@ export default function ProjectsPage() {
 				isOpen={dialog === "project"}
 				onClose={() => setDialog(null)}
 				parents={creatable}
-				defaultParentId={filter || undefined}
+				defaultParentId={filter || creatable.find((item) => item.id === rememberedWorkspaceId(projects))?.id}
 				parentLabel='Workspace'
 				parentAriaLabel='Project workspace'
 				onCreate={async ({ parentId, name, slug }) => {

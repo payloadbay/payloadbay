@@ -2,25 +2,27 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Card, Chip, Kbd, Label, ListBox, Select, Tabs, Tooltip } from "@heroui/react";
-import { IconArrowLeft, IconArrowsSplit, IconBolt, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp, IconCode, IconDownload, IconLink, IconRefresh, IconRoute, IconTerminal2, IconWebhook, IconWorld } from "@tabler/icons-react";
+import { IconArrowLeft, IconArrowsSplit, IconBolt, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp, IconCode, IconDownload, IconLink, IconPencil, IconRefresh, IconRoute, IconTerminal2, IconWebhook, IconWorld } from "@tabler/icons-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, ApiFailure } from "@lib/api-client";
 import { notify } from "@lib/feedback";
-import { formatBytes, formatDateTime, formatElapsed, formatNumber, formatTime, pluralize } from "@lib/format";
+import { formatBytes, formatDateTime, formatElapsed, formatNumber, formatRelative, formatTime, pluralize } from "@lib/format";
+import { httpStatusOf } from "@lib/status";
 import { routingSummary } from "@lib/routing";
 import { cn } from "@lib/cn";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { CopyableValue } from "@components/ui/copyable-value";
 import { ErrorState, ListSkeleton, LoadingState, NoAccessState } from "@components/ui/page-state";
+import { ProblemAlert } from "@components/ui/problem-alert";
 import { RelativeTime } from "@components/ui/relative-time";
 import { RowMenu } from "@components/ui/row-menu";
 import { StatusChip } from "@components/ui/status-chip";
 import { useSingleKeyShortcut } from "@components/ui/use-shortcuts";
-import { BodyViewer } from "@components/events/body-viewer";
+import { BodyViewer, HeadersTable } from "@components/events/body-viewer";
 import { EventReplayDialog } from "@components/events/event-replay";
-import { attemptOutcome, attemptResult, attentionStage, curlCommand, decode, ingressSummary, outgoingSummary, primaryExecutions, processingSummary, stageLabels, stages, type Attempt, type AttemptDetail, type EventDetailData, type EventPayload, type Publication, type Stage, type StageSummary } from "@components/events/event-model";
+import { attemptHint, attemptOutcome, attemptResult, attentionStage, curlCommand, decode, deliveryFailureOf, detailStatus, failureReasonHint, failureReasonLabel, isFailureCode, extensionFor, ingressSummary, latestRunAttempts, nextTryText, outgoingSummary, primaryExecutions, processingSummary, stageLabels, stages, type Attempt, type AttemptDetail, type EventDetailData, type EventPayload, type Publication, type Stage, type StageSummary } from "@components/events/event-model";
 
 type EventDetailProps = {
 	eventId: string;
@@ -58,9 +60,9 @@ const toneRing: Record<StageSummary["tone"], string> = {
 
 function Facts({ items }: { items: { label: string; value: ReactNode }[] }) {
 	return (
-		<dl className='flex min-w-0 flex-col gap-3 text-sm'>
+		<dl className='@container/facts flex min-w-0 flex-col gap-3 text-sm'>
 			{items.map((item) => (
-				<div key={item.label} className='grid min-w-0 grid-cols-[7.5rem_minmax(0,1fr)] items-center gap-3'>
+				<div key={item.label} className='grid min-w-0 grid-cols-1 gap-x-3 gap-y-0.5 @min-[20rem]/facts:grid-cols-[7.5rem_minmax(0,1fr)] @min-[20rem]/facts:items-center'>
 					<dt className='text-muted'>{item.label}</dt>
 					<dd className='flex min-w-0 items-center gap-2'>{item.value}</dd>
 				</div>
@@ -86,6 +88,8 @@ export function EventDetail({ eventId, stage, onStageChange, backHref, position,
 	const [payload, setPayload] = useState<EventPayload | null>(null);
 	const [publications, setPublications] = useState<Publication[]>([]);
 	const [ingressUrl, setIngressUrl] = useState("");
+	const [route, setRoute] = useState<{ version: number; paused: boolean } | null>(null);
+	const [resuming, setResuming] = useState(false);
 	const [error, setError] = useState<{ status?: number; message: string } | null>(null);
 	const [attemptRevision, setAttemptRevision] = useState(0);
 	// Kept here because the Outgoing tab panel unmounts when another stage is shown.
@@ -139,15 +143,19 @@ export function EventDetail({ eventId, stage, onStageChange, backHref, position,
 			(rows) => active && setPublications(rows),
 			() => undefined,
 		);
-		api<{ ingressUrl?: string }>("/endpoints/" + endpointId).then(
-			(route) => active && setIngressUrl(route.ingressUrl ?? ""),
+		api<{ ingressUrl?: string; version: number; paused: boolean }>("/endpoints/" + endpointId).then(
+			(next) => {
+				if (!active) return;
+				setIngressUrl(next.ingressUrl ?? "");
+				setRoute({ version: next.version, paused: next.paused });
+			},
 			() => undefined,
 		);
 
 		return () => {
 			active = false;
 		};
-	}, [endpointId]);
+	}, [endpointId, detail?.routePaused]);
 
 	// J / K step through the filtered list, like the log.
 	useSingleKeyShortcut(["j", "k"], (key) => {
@@ -197,10 +205,13 @@ export function EventDetail({ eventId, stage, onStageChange, backHref, position,
 
 	const available = stages.filter((item) => item === "ingress" || summaries[item]);
 	const currentStage: Stage = available.includes(stage as Stage) ? (stage as Stage) : attentionStage(detail, summaries);
-	const headline = summaries.outgoing?.status ?? summaries.processing?.status ?? detail.ingressOutcome;
-	const headlineDomain = summaries.outgoing ? "event" : summaries.processing ? "run" : "event";
-	const shareUrl = typeof window === "undefined" ? "" : `${window.location.origin}/events/${detail.id}`;
+	// One status for the event, the same one the list shows.
+	const headline = detailStatus(detail);
+	// The link keeps the scope it was copied in (project, route, filters), so it opens the same context.
+	const shareUrl = typeof window === "undefined" ? "" : window.location.href;
 	const body = payload ? decode(payload.originalBody) : "";
+	const extension = extensionFor(payload?.contentType ?? detail.contentType);
+	const canPause = Boolean(project?.permissions.includes("endpoints.pause"));
 
 	async function copyText(text: string, title: string) {
 		try {
@@ -215,9 +226,23 @@ export function EventDetail({ eventId, stage, onStageChange, backHref, position,
 		const url = URL.createObjectURL(new Blob([body], { type: detail?.contentType || "text/plain" }));
 		const link = document.createElement("a");
 		link.href = url;
-		link.download = `event-${detail?.id.slice(0, 8)}.txt`;
+		link.download = `event-${detail?.id.slice(0, 8)}.${extension}`;
 		link.click();
 		URL.revokeObjectURL(url);
+	}
+
+	async function resumeDelivery() {
+		if (!detail || !route) return;
+		setResuming(true);
+		try {
+			await api("/endpoints/" + detail.endpointId + "/resume", { method: "POST", version: route.version, json: {} });
+			notify.done("Delivery resumed", { description: `${detail.endpointName} sends its held events now.` });
+			setRetry((value) => value + 1);
+		} catch (cause) {
+			notify.failed("Couldn't resume delivery", { description: cause instanceof Error ? cause.message : undefined, retry: () => void resumeDelivery() });
+		} finally {
+			setResuming(false);
+		}
 	}
 
 	const curl = ingressUrl && payload ? curlCommand(ingressUrl, detail.method, payload.contentType ?? detail.contentType, body) : "";
@@ -247,7 +272,7 @@ export function EventDetail({ eventId, stage, onStageChange, backHref, position,
 						<Chip size='sm' variant='soft'>
 							{detail.method}
 						</Chip>
-						<StatusChip domain={headlineDomain} status={headline} />
+						<StatusChip domain='event' status={headline} />
 					</div>
 					<div className='text-muted flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm'>
 						{project && <span className='truncate'>{project.name}</span>}
@@ -279,14 +304,6 @@ export function EventDetail({ eventId, stage, onStageChange, backHref, position,
 						label='More event actions'
 						items={[
 							{
-								id: "curl",
-								label: "Copy as cURL",
-								icon: <IconTerminal2 />,
-								isDisabled: !curl,
-								description: curl ? undefined : "Needs the route URL and body",
-								onAction: () => void copyText(curl, "cURL command copied"),
-							},
-							{
 								id: "download",
 								label: "Download request body",
 								icon: <IconDownload />,
@@ -303,6 +320,8 @@ export function EventDetail({ eventId, stage, onStageChange, backHref, position,
 					/>
 				</div>
 			</header>
+
+			<EventAlert detail={detail} status={headline} canResume={canPause && Boolean(route)} resuming={resuming} onResume={() => void resumeDelivery()} onOutgoing={() => onStageChange("outgoing")} />
 
 			<Tabs selectedKey={currentStage} onSelectionChange={(key) => onStageChange(String(key) as Stage)} className='min-w-0'>
 				<Tabs.ListContainer className='w-full'>
@@ -330,7 +349,7 @@ export function EventDetail({ eventId, stage, onStageChange, backHref, position,
 				</Tabs.ListContainer>
 
 				<Tabs.Panel id='ingress' className='pt-4'>
-					<IngressPanel detail={detail} payload={payload} canReadPayload={canReadPayload} ingressUrl={ingressUrl} curl={curl} onCopy={copyText} />
+					<IngressPanel detail={detail} payload={payload} canReadPayload={canReadPayload} curl={curl} onCopy={copyText} />
 				</Tabs.Panel>
 				<Tabs.Panel id='processing' className='pt-4'>
 					<ProcessingPanel detail={detail} versionOf={versionOf} activeId={publications.find((publication) => publication.active)?.id} />
@@ -348,7 +367,17 @@ export function EventDetail({ eventId, stage, onStageChange, backHref, position,
 					isOpen={replayOpen}
 					onOpenChange={setReplayOpen}
 					onReplayed={(run) => {
-						notify.done("Replay queued", { description: `Run ${formatNumber(run)}`, action: { label: "View", onPress: () => onStageChange("processing") } });
+						notify.done("Replay queued", {
+							description: `Run ${formatNumber(run)} of this event`,
+							action: {
+								label: "View",
+								onPress: () => {
+									setSelectedAttemptId(null);
+									onStageChange("outgoing");
+								},
+							},
+						});
+						setRetry((value) => value + 1);
 						onReplayed();
 					}}
 				/>
@@ -379,7 +408,62 @@ function StepButton({ href, label, shortcut, icon }: StepButtonProps) {
 	);
 }
 
+type EventAlertProps = {
+	detail: EventDetailData;
+	status: string;
+	canResume: boolean;
+	resuming: boolean;
+	onResume: () => void;
+	onOutgoing: () => void;
+};
+
+/** The ongoing problem with this event, with the fix: held by a paused route, waiting for a target, retrying, or failed. */
+function EventAlert({ detail, status, canResume, resuming, onResume, onOutgoing }: EventAlertProps) {
+	const destination = detail.destination;
+	const openDestination = destination ? { label: "Open destination", href: `/projects/${detail.projectId}/targets` } : undefined;
+	const until = detail.givesUpAt ? `until ${formatDateTime(detail.givesUpAt)}` : "";
+
+	if (status === "held") return <ProblemAlert status='warning' title={`${detail.endpointName} is paused`} cause='This event is sent when delivery resumes.' action={canResume ? { label: resuming ? "Resuming…" : "Resume delivery", onPress: onResume } : undefined} />;
+
+	if (status === "waiting") return <ProblemAlert status='warning' title='Waiting for a target' cause={[`No target${destination ? ` of ${destination.name}` : ""} can take it yet. It's sent as soon as one can`, until ? `, ${until}.` : "."].join("")} action={openDestination} />;
+
+	if (status === "retry_wait") {
+		const next = nextTryText(detail.nextAttemptAt);
+		const latest = latestRunAttempts(detail)[0];
+
+		return <ProblemAlert status='warning' title={latest ? `Retrying: ${attemptResult(latest)}${latest.target_name ? ` from ${latest.target_name}` : ""}` : "Retrying"} cause={[next ? next.charAt(0).toUpperCase() + next.slice(1) : "", until ? `keeps trying ${until}` : "", "fix the target and it delivers on its own"].filter(Boolean).join(" · ")} action={{ label: "View attempts", onPress: onOutgoing }} secondary={openDestination} />;
+	}
+
+	if (status === "delivery_failed" || status === "failed" || status === "partial") {
+		const latest = latestRunAttempts(detail)[0];
+		const reason = deliveryFailureOf(detail);
+
+		// Given up before anything was sent: say why instead of showing an attempt.
+		if (!latest && reason) return <ProblemAlert status='danger' title={failureReasonLabel(reason)} cause={failureReasonHint(reason, destination?.name)} action={openDestination} />;
+		const hint = latest ? attemptHint(latest, latest.target_name ?? destination?.name ?? "the target") : "";
+
+		return <ProblemAlert status='danger' title={latest ? `Delivery failed: ${attemptResult(latest)}${latest.target_name ? ` from ${latest.target_name}` : ""}` : "Delivery failed"} cause={[hint, "Fix the cause, then replay the event."].filter(Boolean).join(" ")} action={{ label: "View attempts", onPress: onOutgoing }} secondary={openDestination} />;
+	}
+
+	return null;
+}
+
 /* ------------------------------------------------------------------ Ingress */
+
+/** Where the deciding filter lives, as a link to the Request protection page that holds it. */
+function protectionScopeLabel(type: string) {
+	if (type === "endpoint") return "Set in this route's request protection";
+
+	return `Set in the ${type}'s request protection`;
+}
+
+function protectionHref(scope: { type: string; id: string }, detail: { projectId: string; endpointId: string }) {
+	if (scope.type === "endpoint") return `/projects/${detail.projectId}/routes/${detail.endpointId}/protection`;
+	if (scope.type === "project") return `/projects/${scope.id}/protection`;
+	if (scope.type === "workspace") return `/workspaces/${scope.id}/protection`;
+
+	return `/organizations/${scope.id}/protection`;
+}
 
 function protectionTitle(kind: string) {
 	if (kind === "rate_limit") return "Rate limit exceeded";
@@ -392,12 +476,11 @@ type IngressPanelProps = {
 	detail: EventDetailData;
 	payload: EventPayload | null;
 	canReadPayload: boolean;
-	ingressUrl: string;
 	curl: string;
 	onCopy: (text: string, title: string) => Promise<void>;
 };
 
-function IngressPanel({ detail, payload, canReadPayload, ingressUrl, curl, onCopy }: IngressPanelProps) {
+function IngressPanel({ detail, payload, canReadPayload, curl, onCopy }: IngressPanelProps) {
 	const [view, setView] = useState<"body" | "headers" | "accepted">("body");
 
 	const original = payload ? decode(payload.originalBody) : "";
@@ -439,17 +522,19 @@ function IngressPanel({ detail, payload, canReadPayload, ingressUrl, curl, onCop
 							<section aria-label='Request protection result' className='bg-warning-soft flex flex-col gap-0.5 rounded-xl p-3 text-sm'>
 								<p className='font-semibold'>{protectionTitle(protection.kind)}</p>
 								<p>{protection.kind === "work_limit" ? "The request needs less costly regex conditions." : (protection.rule?.name ?? "Default block action")}</p>
-								<p className='text-muted capitalize'>{protection.scope.type === "endpoint" ? "Route" : protection.scope.type} policy</p>
+								<Link href={protectionHref(protection.scope, detail)} className='text-muted hover:underline'>
+									{protectionScopeLabel(protection.scope.type)}
+								</Link>
 							</section>
 						)}
 						{payload ? (
 							<>
 								{view === "headers" ? (
-									<BodyViewer value={JSON.stringify(payload.headers, null, 2)} label='Request headers' contentType='application/json' fileName={`event-${detail.id.slice(0, 8)}-headers.json`} toolbar={views} />
+									<HeadersTable headers={payload.headers} label='Request headers' toolbar={views} />
 								) : view === "accepted" && changed ? (
-									<BodyViewer value={accepted} label='Accepted event body' contentType={payload.contentType ?? detail.contentType} fileName={`event-${detail.id.slice(0, 8)}-accepted.txt`} toolbar={views} />
+									<BodyViewer value={accepted} label='Accepted event body' contentType={payload.contentType ?? detail.contentType} fileName={`event-${detail.id.slice(0, 8)}-accepted.${extensionFor(payload.contentType ?? detail.contentType)}`} toolbar={views} />
 								) : (
-									<BodyViewer value={original} label='Original request body' contentType={payload.contentType ?? detail.contentType} fileName={`event-${detail.id.slice(0, 8)}.txt`} toolbar={views} />
+									<BodyViewer value={original} label='Original request body' contentType={payload.contentType ?? detail.contentType} fileName={`event-${detail.id.slice(0, 8)}.${extensionFor(payload.contentType ?? detail.contentType)}`} toolbar={views} />
 								)}
 							</>
 						) : (
@@ -478,7 +563,6 @@ function IngressPanel({ detail, payload, canReadPayload, ingressUrl, curl, onCop
 										</Link>
 									),
 								},
-								...(ingressUrl ? [{ label: "Route URL", value: <CopyableValue value={ingressUrl} label='Route URL' tail={10} /> }] : []),
 								{ label: "Received", value: <RelativeTime value={detail.receivedAt} absolute seconds /> },
 							]}
 						/>
@@ -508,7 +592,8 @@ function ProcessingPanel({ detail, versionOf, activeId }: { detail: EventDetailD
 	const execution = detail.executions.find((item) => item.id === selected?.execution_id);
 	const executions = detail.executions;
 
-	if (!executions.length) return <p className='text-muted py-8 text-center text-sm'>This request didn&apos;t run a handler.</p>;
+	if (!executions.length) return <p className='text-muted py-8 text-center text-sm'>This request didn&apos;t run a script.</p>;
+	if (detail.processingScripted === false && !runs.length) return <p className='text-muted py-8 text-center text-sm'>This route has no processing script, so the request is delivered as received.</p>;
 
 	return (
 		<BentoGrid>
@@ -572,7 +657,14 @@ function ProcessingPanel({ detail, versionOf, activeId }: { detail: EventDetailD
 										...(execution ? [{ label: "Execution ID", value: <CopyableValue value={execution.id} label='Execution ID' tail={8} /> }] : []),
 									]}
 								/>
-								{selected.result?.reason && <p className='bg-surface-secondary rounded-xl p-3 font-mono text-xs break-words whitespace-pre-wrap'>{selected.result.reason}</p>}
+								{selected.result?.reason &&
+									(isFailureCode(selected.result.reason) ? (
+										<p className='bg-surface-secondary rounded-xl p-3 text-sm' title={selected.result.reason}>
+											{failureReasonLabel(selected.result.reason)}
+										</p>
+									) : (
+										<p className='bg-surface-secondary rounded-xl p-3 font-mono text-xs break-words whitespace-pre-wrap'>{selected.result.reason}</p>
+									))}
 							</section>
 						) : (
 							<p className='text-muted text-sm'>Waiting to run.</p>
@@ -616,13 +708,14 @@ function ProcessingPanel({ detail, versionOf, activeId }: { detail: EventDetailD
 
 /* ----------------------------------------------------------------- Outgoing */
 
-type AttemptGroup = { key: string; attempts: (Attempt & { number: number })[]; outcome: ReturnType<typeof attemptOutcome> };
+type NumberedAttempt = Attempt & { number: number };
 
-function groupAttempts(attempts: Attempt[]): AttemptGroup[] {
-	const chronological = [...attempts].reverse().map((attempt, index) => ({ ...attempt, number: index + 1 }));
+type AttemptGroup = { key: string; attempts: NumberedAttempt[]; outcome: ReturnType<typeof attemptOutcome> };
+
+function groupAttempts(attempts: NumberedAttempt[]): AttemptGroup[] {
 	const groups: AttemptGroup[] = [];
 
-	for (const attempt of chronological) {
+	for (const attempt of attempts) {
 		const signature = [attempt.target_name ?? attempt.operation_id, attempt.role, attempt.status_code, attempt.network_error].join("|");
 		const last = groups[groups.length - 1];
 
@@ -635,6 +728,27 @@ function groupAttempts(attempts: Attempt[]): AttemptGroup[] {
 
 const outcomeBar = { delivered: "bg-success", failed: "bg-danger", pending: "bg-warning" } as const;
 
+const targetHref = (projectId: string, targetId?: string | null) => `/projects/${projectId}/targets${targetId ? `?target=${targetId}` : ""}`;
+
+/** The run an attempt belongs to: "Run 2 · Replay · 04:46", or "Copy" for a best-effort copy. */
+function runLabels(detail: EventDetailData) {
+	const chronological = [...detail.executions].reverse();
+	const labels = new Map<string, string>();
+	let run = 0;
+
+	for (const execution of chronological) {
+		if (execution.role === "copy") {
+			labels.set(execution.id, "Copy");
+			continue;
+		}
+
+		run++;
+		labels.set(execution.id, [`Run ${formatNumber(run)}`, execution.replay_of_id ? "Replay" : "", formatRelative(execution.created_at)].filter(Boolean).join(" · "));
+	}
+
+	return labels;
+}
+
 type OutgoingPanelProps = {
 	detail: EventDetailData;
 	revision: number;
@@ -645,14 +759,23 @@ type OutgoingPanelProps = {
 function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }: OutgoingPanelProps) {
 	const [filter, setFilter] = useState<"all" | "failed" | "delivered">("all");
 	const [attempt, setAttempt] = useState<AttemptDetail | null>(null);
+	const [view, setView] = useState<"response" | "request">("response");
 
-	const groups = useMemo(() => groupAttempts(detail.attempts), [detail.attempts]);
+	const ordered = useMemo<NumberedAttempt[]>(() => [...detail.attempts].reverse().map((item, index) => ({ ...item, number: index + 1 })), [detail.attempts]);
 
-	const ordered = useMemo(() => groups.flatMap((group) => group.attempts), [groups]);
+	const labels = useMemo(() => runLabels(detail), [detail]);
+
+	const runCount = new Set(ordered.map((item) => item.execution_id)).size;
 
 	const failedCount = ordered.filter((item) => attemptOutcome(item) === "failed").length;
 	const deliveredCount = ordered.filter((item) => attemptOutcome(item) === "delivered").length;
-	const selected = ordered.find((item) => item.id === selectedId) ?? ordered[ordered.length - 1];
+	// Open on the newest attempt of the latest run, so a replay's result is what the page shows first.
+	const selected =
+		ordered.find((item) => item.id === selectedId) ??
+		latestRunAttempts(detail)
+			.map((item) => ordered.find((candidate) => candidate.id === item.id))
+			.find(Boolean) ??
+		ordered[ordered.length - 1];
 	const latestTargets = detail.deliveryTargets?.filter((target) => target.execution_id === primaryExecutions(detail)[0]?.id) ?? [];
 
 	const selectedAttemptId = selected?.id;
@@ -671,8 +794,26 @@ function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }
 		};
 	}, [selectedAttemptId, revision]);
 
-	const visibleGroups = groups.filter((group) => filter === "all" || group.outcome === filter);
+	// Sections per run (only labelled when the event ran more than once), each with its repeated results grouped.
+	const sections = useMemo(() => {
+		const visible = ordered.filter((item) => filter === "all" || attemptOutcome(item) === filter);
+		const byRun: { executionId: string; attempts: NumberedAttempt[] }[] = [];
+
+		for (const item of visible) {
+			const last = byRun[byRun.length - 1];
+			if (last && last.executionId === item.execution_id) last.attempts.push(item);
+			else byRun.push({ executionId: item.execution_id, attempts: [item] });
+		}
+
+		return byRun.map((section) => ({ ...section, groups: groupAttempts(section.attempts) }));
+	}, [ordered, filter]);
+
 	const index = selected ? ordered.indexOf(selected) : -1;
+	const loaded = attempt && attempt.id === selected?.id ? attempt : null;
+	const outcome = selected ? attemptOutcome(selected) : "pending";
+	const targetName = selected?.target_name ?? detail.destination?.name ?? "the target";
+	const hint = selected && outcome === "failed" ? attemptHint(selected, targetName) : "";
+	const result = selected ? httpStatusOf(selected.status_code, selected.network_error) : null;
 
 	return (
 		<div className='flex min-w-0 flex-col gap-4'>
@@ -682,7 +823,7 @@ function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }
 						<section aria-label='Routing decision' className='flex min-w-0 flex-col gap-3'>
 							<div className='flex min-w-0 flex-wrap items-center gap-2 text-sm'>
 								<span className='font-semibold'>Routing</span>
-								{detail.routing && <span className='text-muted min-w-0'>{routingSummary(detail.routing)}</span>}
+								{detail.routing && <span className='text-muted min-w-0'>{routingSummary(detail.routing, ordered.length > 0)}</span>}
 							</div>
 							{latestTargets.length > 0 && (
 								<ol aria-label='Targets' className='flex min-w-0 flex-wrap items-center gap-2'>
@@ -690,8 +831,10 @@ function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }
 										<li key={target.target_id} className='border-border flex min-w-0 items-center gap-2 rounded-full border py-1 pr-1 pl-2 text-sm'>
 											<span className='bg-default flex size-5 shrink-0 items-center justify-center rounded-full text-xs tabular-nums'>{position + 1}</span>
 											{target.target_kind === "crane" ? <IconTerminal2 size={16} aria-label='Crane' /> : <IconWorld size={16} aria-label='HTTP' />}
-											<span className='max-w-48 truncate'>{target.target_name}</span>
-											<StatusChip domain='event' status={target.state === "retry_wait" ? "retry_wait_target" : target.state} />
+											<Link href={targetHref(detail.projectId, target.target_id)} className='max-w-48 truncate hover:underline'>
+												{target.target_name}
+											</Link>
+											<StatusChip domain='event' status={detail.routePaused && target.state !== "delivered" && target.state !== "failed" ? "held" : target.state === "retry_wait" ? "retry_wait_target" : target.state} />
 											<span className='text-muted pr-1 text-xs'>{pluralize(target.attempts, "attempt")}</span>
 										</li>
 									))}
@@ -716,7 +859,7 @@ function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }
 			)}
 
 			{ordered.length === 0 ? (
-				<p className='text-muted py-8 text-center text-sm'>Nothing has been sent yet.</p>
+				<p className='text-muted py-8 text-center text-sm'>{deliveryFailureOf(detail) ? `Nothing was sent. ${failureReasonLabel(deliveryFailureOf(detail)!)}.` : "Nothing has been sent yet."}</p>
 			) : (
 				<BentoGrid>
 					<BentoGrid.Item span={7}>
@@ -758,10 +901,17 @@ function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }
 								</div>
 
 								<ul aria-label='Delivery attempts' className='flex min-w-0 flex-col gap-1'>
-									{visibleGroups.map((group) => (
-										<AttemptGroupRow key={group.key} group={group} selectedId={selected?.id} onSelect={setSelectedId} />
+									{sections.map((section) => (
+										<li key={section.executionId + section.attempts[0].id} className='flex min-w-0 flex-col gap-1'>
+											{runCount > 1 && <span className='text-muted px-3 pt-2 text-xs font-medium'>{labels.get(section.executionId) ?? "Run"}</span>}
+											<ul className='flex min-w-0 flex-col gap-1'>
+												{section.groups.map((group) => (
+													<AttemptGroupRow key={group.key} group={group} selectedId={selected?.id} onSelect={setSelectedId} />
+												))}
+											</ul>
+										</li>
 									))}
-									{visibleGroups.length === 0 && <li className='text-muted py-4 text-center text-sm'>No attempts match.</li>}
+									{sections.length === 0 && <li className='text-muted py-4 text-center text-sm'>No attempts match.</li>}
 								</ul>
 							</Card.Content>
 						</Card>
@@ -769,7 +919,7 @@ function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }
 					<BentoGrid.Item span={5}>
 						<Card className='min-w-0'>
 							<Card.Content className='flex min-w-0 flex-col gap-4'>
-								{selected && (
+								{selected && result && (
 									<section aria-label='Selected delivery attempt' className='flex min-w-0 flex-col gap-4'>
 										<CardTitle
 											actions={
@@ -784,6 +934,7 @@ function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }
 											}
 										>
 											Attempt {formatNumber(selected.number)}
+											{runCount > 1 && <span className='text-muted ml-2 text-sm font-normal'>{labels.get(selected.execution_id)?.split(" · ").slice(0, 2).join(" · ")}</span>}
 										</CardTitle>
 										<Facts
 											items={[
@@ -791,9 +942,16 @@ function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }
 													label: "Response",
 													value: (
 														<>
-															<Chip size='sm' variant='soft' color={attemptOutcome(selected) === "delivered" ? "success" : attemptOutcome(selected) === "failed" ? "danger" : "default"}>
-																{attemptResult(selected)}
-															</Chip>
+															{selected.network_error ? (
+																<Tooltip delay={300}>
+																	<Tooltip.Trigger aria-label={`${attemptResult(selected)}: ${selected.network_error}`}>
+																		<StatusChip domain='http' status={result.key} label={attemptResult(selected)} />
+																	</Tooltip.Trigger>
+																	<Tooltip.Content className='font-mono text-xs'>{selected.network_error}</Tooltip.Content>
+																</Tooltip>
+															) : (
+																<StatusChip domain='http' status={result.key} label={result.label} />
+															)}
 															{selected.duration_ms !== null && <span className='text-muted'>in {formatElapsed(selected.duration_ms)}</span>}
 														</>
 													),
@@ -803,7 +961,9 @@ function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }
 													value: (
 														<span className='flex min-w-0 items-center gap-1.5'>
 															{selected.target_kind === "crane" ? <IconTerminal2 size={16} aria-label='Crane' /> : selected.target_kind === "http" ? <IconWorld size={16} aria-label='HTTP' /> : null}
-															<span className='truncate'>{selected.target_name ?? "Destination"}</span>
+															<Link href={targetHref(detail.projectId, loaded?.targetId)} className='truncate hover:underline'>
+																{selected.target_name ?? detail.destination?.name ?? "Destination"}
+															</Link>
 															{selected.role === "copy" && (
 																<Chip size='sm' variant='soft'>
 																	Copy
@@ -812,11 +972,21 @@ function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }
 														</span>
 													),
 												},
+												...(loaded?.url ? [{ label: "URL", value: <CopyableValue value={loaded.url} label='Target URL' tail={14} /> }] : []),
 												{ label: "Sent", value: formatDateTime(selected.started_at, { seconds: true }) },
 												{ label: "Attempt ID", value: <CopyableValue value={selected.id} label='Attempt ID' tail={8} /> },
 											]}
 										/>
-										{!attempt || attempt.id !== selected.id ? <LoadingState label='Loading response…' /> : attempt.responseBody !== undefined ? <BodyViewer value={attempt.responseBody ? decode(attempt.responseBody) : ""} label='Delivery response body' fileName={`attempt-${selected.number}-response.txt`} toolbar={<span className='text-sm font-medium'>Response body</span>} /> : <p className='text-muted text-sm'>You can&apos;t view response bodies in this project.</p>}
+										{hint && (
+											<div className='bg-surface-secondary flex min-w-0 flex-col gap-2 rounded-xl p-3 text-sm'>
+												<p>{hint}</p>
+												<Link href={targetHref(detail.projectId, loaded?.targetId)} className='button button--sm button--secondary self-start'>
+													<IconPencil size={16} aria-hidden='true' />
+													Edit target
+												</Link>
+											</div>
+										)}
+										{!loaded ? <LoadingState label='Loading response…' /> : loaded.responseBody === undefined ? <p className='text-muted text-sm'>You can&apos;t view request and response bodies in this project.</p> : <AttemptExchange attempt={loaded} number={selected.number} noResponse={!selected.status_code && Boolean(selected.network_error) ? `No response: ${attemptResult(selected).toLowerCase()}.` : ""} view={view} onViewChange={setView} />}
 									</section>
 								)}
 							</Card.Content>
@@ -828,8 +998,61 @@ function OutgoingPanel({ detail, revision, selectedId, onSelect: setSelectedId }
 	);
 }
 
+type AttemptExchangeProps = {
+	attempt: AttemptDetail;
+	number: number;
+	/** Shown instead of an empty body when the target never answered. */
+	noResponse: string;
+	view: "response" | "request";
+	onViewChange: (view: "response" | "request") => void;
+};
+
+/** Response and Request of one attempt, side by side as tabs. */
+function AttemptExchange({ attempt, number, noResponse, view, onViewChange }: AttemptExchangeProps) {
+	const tabs = (
+		<Tabs selectedKey={view} onSelectionChange={(key) => onViewChange(String(key) as "response" | "request")} variant='secondary'>
+			<Tabs.ListContainer>
+				<Tabs.List aria-label='Attempt parts'>
+					<Tabs.Tab id='response'>
+						Response
+						<Tabs.Indicator />
+					</Tabs.Tab>
+					<Tabs.Tab id='request'>
+						Request
+						<Tabs.Indicator />
+					</Tabs.Tab>
+				</Tabs.List>
+			</Tabs.ListContainer>
+		</Tabs>
+	);
+
+	if (view === "request" && attempt.request) {
+		const request = attempt.request;
+
+		return (
+			<div className='flex min-w-0 flex-col gap-3'>
+				{tabs}
+				<p className='flex min-w-0 items-center gap-2 text-sm'>
+					<span className='font-mono text-xs font-semibold'>{request.method}</span>
+					{attempt.url ? <CopyableValue value={attempt.url} label='Target URL' tail={14} /> : <span className='text-muted'>Sent through the Crane</span>}
+				</p>
+				<HeadersTable headers={request.headers} label='Delivery request headers' />
+				<p className='text-muted text-xs'>Headers set on the target, such as credentials, are added too and aren&apos;t shown.</p>
+				<BodyViewer value={decode(request.body)} label='Delivery request body' contentType={request.contentType ?? undefined} fileName={`attempt-${number}-request.${extensionFor(request.contentType)}`} toolbar={<span className='text-sm font-medium'>Body</span>} />
+			</div>
+		);
+	}
+
+	return (
+		<div className='flex min-w-0 flex-col gap-3'>
+			{tabs}
+			{noResponse ? <p className='bg-surface-secondary text-muted rounded-xl px-4 py-3 text-sm'>{noResponse}</p> : <BodyViewer value={attempt.responseBody ? decode(attempt.responseBody) : ""} label='Delivery response body' fileName={`attempt-${number}-response.txt`} toolbar={<span className='text-sm font-medium'>Body</span>} />}
+		</div>
+	);
+}
+
 type AttemptRowProps = {
-	attempt: Attempt & { number: number };
+	attempt: NumberedAttempt;
 	selected: boolean;
 	onSelect: (id: string) => void;
 	extra?: ReactNode;
@@ -841,16 +1064,18 @@ function AttemptRow({ attempt, selected, onSelect, extra }: AttemptRowProps) {
 	return (
 		<button type='button' aria-pressed={selected} onClick={() => onSelect(attempt.id)} className={cn("hover:bg-default flex min-h-10 w-full min-w-0 items-center gap-3 rounded-xl px-3 py-1.5 text-left text-sm transition-colors", selected && "bg-accent-soft hover:bg-accent-soft")}>
 			<span className={cn("size-2 shrink-0 rounded-full", outcomeBar[outcome])} aria-hidden='true' />
-			<span className='w-12 shrink-0 tabular-nums'>#{formatNumber(attempt.number)}</span>
-			<span className={cn("shrink-0 font-medium", outcome === "failed" && "text-danger", outcome === "delivered" && "text-success")}>{attemptResult(attempt)}</span>
-			<span className='text-muted min-w-0 flex-1 truncate'>{extra ?? attempt.target_name ?? ""}</span>
-			<span className='text-muted shrink-0 text-xs tabular-nums'>{formatTime(attempt.started_at, { seconds: true })}</span>
+			<span className='w-12 shrink-0 tabular-nums max-sm:w-10'>#{formatNumber(attempt.number)}</span>
+			<span className={cn("min-w-0 truncate font-medium sm:shrink-0", outcome === "failed" && "text-danger", outcome === "delivered" && "text-success")}>{attemptResult(attempt)}</span>
+			<span className='text-muted min-w-0 flex-1 truncate max-sm:hidden'>{extra ?? attempt.target_name ?? ""}</span>
+			<span className='text-muted ml-auto shrink-0 text-xs tabular-nums'>{formatTime(attempt.started_at, { seconds: true })}</span>
 		</button>
 	);
 }
 
 function AttemptGroupRow({ group, selectedId, onSelect }: { group: AttemptGroup; selectedId?: string; onSelect: (id: string) => void }) {
-	const [expanded, setExpanded] = useState(false);
+	const containsSelected = group.attempts.some((item) => item.id === selectedId);
+	// Opens once on the selected attempt; after that only the header toggles it.
+	const [expanded, setExpanded] = useState(containsSelected);
 	const [showAll, setShowAll] = useState(false);
 
 	const first = group.attempts[0];
@@ -864,28 +1089,28 @@ function AttemptGroupRow({ group, selectedId, onSelect }: { group: AttemptGroup;
 		);
 
 	const newestFirst = [...group.attempts].reverse();
-	const containsSelected = group.attempts.some((item) => item.id === selectedId);
 	const selectedHidden = containsSelected && !newestFirst.slice(0, 3).some((item) => item.id === selectedId);
 	const shown = showAll || selectedHidden ? newestFirst : newestFirst.slice(0, 3);
 	const hidden = newestFirst.length - shown.length;
 
 	return (
 		<li className='flex min-w-0 flex-col'>
-			<button type='button' aria-expanded={expanded || containsSelected} onClick={() => setExpanded((value) => !value)} className={cn("hover:bg-default flex min-h-10 w-full min-w-0 items-center gap-3 rounded-xl px-3 py-1.5 text-left text-sm transition-colors")}>
+			<button type='button' aria-expanded={expanded} onClick={() => setExpanded((value) => !value)} className={cn("hover:bg-default flex min-h-10 w-full min-w-0 items-center gap-3 rounded-xl px-3 py-1.5 text-left text-sm transition-colors")}>
 				<span className={cn("size-2 shrink-0 rounded-full", outcomeBar[group.outcome])} aria-hidden='true' />
 				<span className='shrink-0 tabular-nums'>
 					#{formatNumber(first.number)}–{formatNumber(last.number)}
 				</span>
-				<span className={cn("shrink-0 font-medium", group.outcome === "failed" && "text-danger", group.outcome === "delivered" && "text-success")}>
-					{attemptResult(first)} ×{formatNumber(group.attempts.length)}
+				<span className={cn("flex min-w-0 gap-1 font-medium sm:shrink-0", group.outcome === "failed" && "text-danger", group.outcome === "delivered" && "text-success")}>
+					<span className='min-w-0 truncate'>{attemptResult(first)}</span>
+					<span className='shrink-0'>×{formatNumber(group.attempts.length)}</span>
 				</span>
-				<span className='text-muted min-w-0 flex-1 truncate'>{first.target_name ?? ""}</span>
-				<span className='text-muted shrink-0 text-xs tabular-nums'>
+				<span className='text-muted min-w-0 flex-1 truncate max-sm:hidden'>{first.target_name ?? ""}</span>
+				<span className='text-muted shrink-0 text-xs tabular-nums max-sm:hidden'>
 					{formatTime(first.started_at)}–{formatTime(last.started_at)}
 				</span>
-				<IconChevronDown size={16} aria-hidden='true' className={cn("text-muted shrink-0 transition-transform", (expanded || containsSelected) && "rotate-180")} />
+				<IconChevronDown size={16} aria-hidden='true' className={cn("text-muted ml-auto shrink-0 transition-transform", expanded && "rotate-180")} />
 			</button>
-			{(expanded || containsSelected) && (
+			{expanded && (
 				<ul className='border-border ml-4 flex min-w-0 flex-col gap-0.5 border-l pl-2'>
 					{shown.map((item) => (
 						<li key={item.id}>

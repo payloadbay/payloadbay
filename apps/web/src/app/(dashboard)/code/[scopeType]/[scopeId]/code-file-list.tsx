@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { Button, SearchField, Tabs } from "@heroui/react";
+import { plainFieldProps } from "@components/ui/plain-input";
 import { IconGripVertical, IconLock, IconPlus } from "@tabler/icons-react";
 import { StatusChip } from "@components/ui/status-chip";
 import { useTableReorder } from "@components/ui/use-table-reorder";
@@ -109,7 +110,7 @@ export function CodeFileList({ helpers, ingress, processing, scopeName, selected
 				<SearchField aria-label='Find a file' value={search} onChange={setSearch} className='min-w-0'>
 					<SearchField.Group>
 						<SearchField.SearchIcon />
-						<SearchField.Input placeholder='Find a file' />
+						<SearchField.Input {...plainFieldProps} placeholder='Find a file' />
 						<SearchField.ClearButton />
 					</SearchField.Group>
 				</SearchField>

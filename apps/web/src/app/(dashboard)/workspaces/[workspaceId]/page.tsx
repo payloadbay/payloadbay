@@ -12,6 +12,7 @@ import { pluralize } from "@lib/format";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { CreateScopeDialog } from "@components/ui/dialog-form";
+import { ScopeActionsMenu } from "@components/scope-actions-menu";
 import { Page } from "@components/ui/page-header";
 import { EmptyState, NotFoundState } from "@components/ui/page-state";
 import { ProblemAlert } from "@components/ui/problem-alert";
@@ -138,6 +139,7 @@ export default function WorkspacePage({ params }: { params: Promise<{ workspaceI
 							New project
 						</Button>
 					)}
+					<ScopeActionsMenu type='workspace' id={workspaceId} name={workspace.name} permissions={workspace.permissions} parentHref={`/organizations/${workspace.organization_id}`} contents={`its ${pluralize(visible.length, "project")}`} />
 				</>
 			}
 		>
@@ -223,7 +225,6 @@ export default function WorkspacePage({ params }: { params: Promise<{ workspaceI
 				isOpen={open}
 				onClose={() => setOpen(false)}
 				parentId={workspaceId}
-				nameLabel='Project name'
 				onCreate={async ({ parentId, name, slug }) => {
 					const project = await api<{ id: string }>("/projects", { method: "POST", json: { parentId, name, slug } });
 					await reload();

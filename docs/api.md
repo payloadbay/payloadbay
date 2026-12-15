@@ -25,6 +25,39 @@ creation resource. Organization keys may additionally restrict workspaces. No
 instance-scoped keys can be created; the creation contract excludes that scope
 and the HTTP handler explicitly rejects it.
 
+A first request with a project key:
+
+```sh
+curl -H "Authorization: Bearer pb_..." https://payloadbay.example.com/api/v1/projects/<project-id>/endpoints
+```
+
+### Errors
+
+Every rejected request returns `{ "error": { "code", "message", "correlationId", ... } }`. `code` is stable; `reason` refines it where it helps a client decide what to do:
+
+| Status | `code`             | `reason`             | Meaning and next step                                                                                               |
+| ------ | ------------------ | -------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| 400    | `invalid_input`    |                      | The body did not match the contract; `fieldErrors` maps each field path to its messages.                            |
+| 401    | `unauthenticated`  | `token_revoked`      | The key was revoked. Create a new key.                                                                              |
+| 401    | `unauthenticated`  | `token_expired`      | The key expired. Create a new key.                                                                                  |
+| 401    | `unauthenticated`  |                      | No credentials, a malformed or unknown key, or inactive instance access.                                            |
+| 403    | `forbidden`        | `missing_permission` | The key or person lacks a permission here. `permission` names it and `scope` names the place it was checked in.     |
+| 403    | `forbidden`        | `out_of_scope`       | The key belongs to another organization, workspace or project. Use a key created for this place, or a personal key. |
+| 404    | `not_found`        |                      | The resource does not exist or is not visible to you.                                                               |
+| 409    | `version_conflict` |                      | Someone changed the resource; read it again and retry with the current `If-Match` version.                          |
+
+### Members and invitations
+
+`DELETE /api/v1/members` with `{ "scope", "userId" }` removes a person's direct access to one scope; send `If-Match` with the membership version to avoid removing a grant that changed meanwhile. It needs `members.manage`, or it is your own `userId` (leaving, from a signed-in session only). Removing an owner needs `ownership.transfer`, and the last owner cannot be removed (`409 last_owner`). Access inherited from a parent stays.
+
+`GET /api/v1/members` is readable with `metadata.read`; inviting, changing and removing still need `members.manage`. Each member carries `inherited_role` and `inherited_from` when a parent scope grants access.
+
+`POST /api/v1/invitations` returns the invitation `url` to the inviter. `POST /api/v1/invitations/{id}/resend` sends a pending or expired invitation again with a new link and a 7 day expiry; the earlier link stops working.
+
+`GET /api/v1/tokens` for an organization, workspace or project lists every key of that scope with `created_by`; `DELETE /api/v1/tokens` revokes any of them for holders of `tokens.manage`.
+
+`PATCH /api/v1/{organizations|workspaces|projects}/{id}` with `{ "name" }` renames; `DELETE` on the same path archives.
+
 `POST /api/v1/notifications/{incidentId}/snooze` accepts `minutes` of 15, 60 or 1440. Snoozing hides that incident from your account inbox until expiry. It does
 not resolve the incident, change another recipient's inbox, suppress email
 subscriptions or mute a later incident. Dismissal remains a separate action.
@@ -53,7 +86,11 @@ It does not overwrite the original request or promise exactly-once HTTP effects.
 
 Event status filters repeat the query key, for example
 `state=failed_terminal&state=succeeded`. `delivering` selects events whose
-processing script finished while its accepted sends are still being delivered. Usage reads require explicit increasing
+processing script finished while its accepted sends are still being delivered.
+
+`GET /api/v1/events` and `GET /api/v1/projects/{projectId}/events` filter on the server: `q` matches the start of an event ID or execution ID, part of a route name or URL name, or an exact HTTP method (up to 200 characters); `method` keeps one HTTP method; `from` and `to` are ISO timestamps with an offset and bound `receivedAt`; `tab=attention` or `tab=progress` keeps the events the dashboard lists under "Needs attention" or "In progress". `counts=true` adds `counts: { all, attention, progress, capped }` for the same filters without the tab; `capped` is true once more than 10,000 events match, and `all` then stops at 10,000. `POST /api/v1/events/replay-selection` accepts the same filters.
+
+Each listed event carries `status`, the one status the dashboard shows for its latest run: `queued`, `held` (the route is paused), `waiting` (an open run that has not sent anything because no target can take it yet), `retry_wait` (sent, failed and retried automatically), `pending`, `delivered`, `partial`, `failed` (broadcast), `delivery_failed`, `succeeded` (nothing to deliver), `failed_terminal` (the processing script failed), or the ingress outcome for requests that were not accepted. A run that was given up in delivery before any attempt, for example because no target could take it within the destination's time limit, is `delivery_failed`, and `deliveryFailure` carries the reason code (`delivery_time_limit`, `expired`, `target_removed` and so on); it is `null` otherwise. Event details carry the same code per run as `delivery_failure` in `executions`. `nextAttemptAt` is the time of the next try for open runs. `deliveryAttempts`, `failedAttempts` and `deliveredAttempts` count primary attempts over every run, `latestRunAttempts` those of the latest run, and `runs` the number of runs, so a replayed event reports its history and its current result separately. Usage reads require explicit increasing
 UTC `from`/`to` bounds. The window includes its start and excludes its end.
 Returned counts are decimal strings to retain integer precision.
 
@@ -77,6 +114,8 @@ publication dependencies. The server still enforces them. Successful response
 fields depend on the caller's permissions; the document does not expose internal
 tables as an automatically generated public SDK. Private errors use the shared
 safe envelope and correlation ID.
+
+A body that does not match the schema returns `400 invalid_input` with `error.fieldErrors`, a map from the field path to the schema's messages, for example `{ "groupId": ["Invalid input: expected string, received undefined"] }`. Submitted values are never echoed.
 
 ## Jobs and queues
 
@@ -105,6 +144,20 @@ default 50) and the opaque `nextCursor` to page through history. Cursors preserv
 timestamp precision and use the record identifier to order simultaneous actions.
 The dashboard exposes the same read-only collection under Administration → Audit log.
 
+Filters run on the server, so a match on an older page is found as well, and they combine with paging (send the same filters with `cursor`):
+
+| Parameter              | Meaning                                                                                                                                |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `scopeType`, `scopeId` | The organization, workspace or project whose log to read (with its children); instance when omitted.                                   |
+| `q`                    | Text in the action key (`membership.removed` or "membership removed"), the actor's name or email, or the recorded resource name or ID. |
+| `actor`                | One user ID, or `system`.                                                                                                              |
+| `operation`            | One action key.                                                                                                                        |
+| `scope`                | Only entries recorded on one scope, written `type:id`, for example `project:<id>`.                                                     |
+| `from`, `to`           | ISO 8601 times; `from` is inclusive and `to` exclusive.                                                                                |
+| `facets`               | `true` adds `facets: { actors, operations, scopes }`, every value in the unfiltered log of the scope, for building filter options.     |
+
+Invalid filters return `400 invalid_input` with `fieldErrors`. The dashboard keeps these filters in the page URL (`q`, `actor`, `operation`, `scope`, `range`).
+
 ### Installation configuration and service checks
 
 `GET /api/v1/installation/settings` and `GET /api/v1/health` require current
@@ -123,6 +176,19 @@ SMTP health verifies a connection and authentication, without sending an email;
 it does not establish mailbox delivery. Configured `runc`/`runsc` modes are
 reported separately for the app and executor, without claiming host attestation.
 This administrative snapshot is not an end-to-end readiness or delivery test.
+
+The dashboard calls publications **Versions** (route sidebar, Build group; older `?section=history` links redirect there). The version that handles new events is the **current** one. Middleware for a route is edited on its own page, linked from the route sidebar and from Scripts.
+
+## Write, test and publish a script
+
+1. Save the draft per stage with `PATCH /api/v1/endpoints/{id}/drafts/{ingress|processing}`, with the draft's version in `If-Match` and a JSON body with `body`, `sharedBindings` (helper name to shared version id) and `secretBindings` (secret name to secret version id). A stale version returns 409.
+2. Try it with `POST /api/v1/endpoints/{id}/test`. Compile errors come back with `diagnostics` (stage, line, message). When the installation can't run scripts the request fails with `executor_disabled` or `executor_isolation_required`; `GET /api/v1/me` reports this up front as `scripts: "enabled" | "disabled"`.
+3. Publish both drafts as one new version with `POST /api/v1/endpoints/{id}/publications`, sending the route's `expectedVersion` and the `draftVersions` you saved. Publishing fails with the same executor errors or with compile `diagnostics`; nothing changes then.
+4. To roll back, make an older version current with `PATCH /api/v1/endpoints/{id}/publications` and `{ publicationId, expectedVersion }`. Rolling back does not change the drafts. The dashboard offers to reset both drafts to the version it makes current (on by default), by reading `GET /api/v1/endpoints/{id}/publications?id=...` and saving its bodies and bindings as the drafts, and shows Undo, which makes the previous version current again and restores the drafts.
+
+## Secrets
+
+`GET /api/v1/secrets?scopeType=...&scopeId=...` lists secret versions visible at that scope. Each version carries `used_by`: the routes whose draft (`draft: true`) or current version (`current: true`) binds it, limited to projects the caller can read. `DELETE /api/v1/secrets/{secretId}` revokes one version; the dashboard blocks revoking a version that a current version of a route still uses, and its **Delete secret** action revokes every version owned by that scope. Values are never returned after saving.
 
 Publication history supports activation and reversible archival through the same
 version-checked PATCH command. Supply `archived: true` to archive, `false` to
@@ -143,11 +209,13 @@ pause a used route rather than delete its retained history.
 
 Every route delivers through a target group. `POST /api/v1/projects/{projectId}/endpoints`
 needs `groupId` next to `name` and `slug`, and publishes the route at once with empty
-(native) stages. Script destinations, the `/destinations` API and `ctx.destinations`
-were removed: a route that has no group yet (created before this change) fails each
-event with `no_target_group` until a group is chosen.
+(native) stages. A route that has no group yet (created before every route needed one) fails each event with `no_target_group` until a group is chosen.
 
-`PATCH /api/v1/endpoints/{endpointId}` with `If-Match` sets the route's delivery options: `deliveryTtlSeconds` (1 to 2,592,000, or `null` for no time to live) and `groupId`, the target group the route delivers to. Send either or both. It needs `endpoints.configure`, returns `{ id, deliveryTtlSeconds, groupId, version }` and is audited as `endpoint.delivery_options`. `GET /api/v1/endpoints/{endpointId}` returns `deliveryTtlSeconds`. An event older than the time to live is never delivered: it fails with reason `expired`.
+The create response keeps its snake case keys (`id`, `slug`, `forward_group_id`, ...) and adds `version` (send it as `If-Match` on the next change), `ingressKey` and `ingressUrl`, the receiving URL to give the webhook provider. When the group has no enabled target yet, `warnings` contains `group_has_no_targets`: the route is created, but its events wait until a target is added. `GET /api/v1/endpoints/{endpointId}` also returns `slug` and, for people who may configure the route, `deletable` (false once the route has events or other history, so it can only be paused).
+
+Changes: the earlier script-based destinations (the `/destinations` API and `ctx.destinations`) were removed. They are unrelated to the dashboard's **Destinations**, which are target groups.
+
+`PATCH /api/v1/endpoints/{endpointId}` with `If-Match` renames the route and sets its delivery options: `name` (1 to 100 characters; the slug and receiving URL stay the same), `deliveryTtlSeconds` (1 to 2,592,000, or `null` for no time to live) and `groupId`, the target group the route delivers to. Send any of them. It needs `endpoints.configure`, returns `{ id, name, deliveryTtlSeconds, groupId, version }` and is audited as `endpoint.renamed` and `endpoint.delivery_options`. `GET /api/v1/endpoints/{endpointId}` returns `deliveryTtlSeconds`. An event older than the time to live is never delivered: it fails with reason `expired`.
 
 `GET /api/v1/overview?endpointId=<uuid>` applies the same current metadata and token
 checks as endpoint access before returning exact route-filtered traffic buckets
@@ -157,7 +225,7 @@ view. The filter never broadens access through an instance role.
 ## Forwarding to healthy targets
 
 By default (`mode` `single`) a forwarding route delivers each accepted request to
-exactly one currently healthy target, which is either an HTTP target or a [Crane target](crane/forwarding-target.md)
+exactly one currently healthy target, which is either an HTTP target or a [Crane target](crane/reference.md)
 for a private receiver. It suits an application that runs as several instances at once, such
 as a developer machine behind a tunnel plus preview deployments sharing one
 database, where instances come and go. By default no script runs, so a
@@ -195,28 +263,29 @@ execution fails with reason `set_target_needs_target_group`.
 Configuration uses the `destinations.configure` permission; reading uses
 `metadata.read`.
 
-The dashboard manages the same resources under **Delivery targets** in a project:
-create, edit and delete groups and targets, choose between delivering to the first
-healthy target or to every target, edit the group's routing rules (**Edit routing**:
-conditions, one-target, every-target, random, primary-plus-copy and Crane-first
-actions, and a default), see each target's state, last check and last
-status, and create, replace or revoke a Crane token (shown once, with a copy
-button). A route that forwards to a group is created from **Add ingress route** by
-choosing the group under "Deliver events to"; a group that a route uses lists that
-route. `GET /api/v1/projects/{projectId}/endpoints` and `GET /api/v1/endpoints/{endpointId}`
-carry `forward_group_id` / `forwardGroupId` (and the group name) for such routes.
+In the dashboard a target group is called a **destination**. The names map one to one:
 
-| Operation                                                                                                                                   | Purpose                                                                                                                                                                                                       |
-| ------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `POST /api/v1/projects/{projectId}/target-groups`                                                                                           | Create a group with an optional `maxWaitSeconds` (60 to 2,592,000, default 86,400), `mode` (`single`, the default, or `broadcast`), `routingRules` and `defaultAction` (see [Routing rules](#routing-rules)). |
-| `GET /api/v1/projects/{projectId}/target-groups`                                                                                            | List groups with their targets and health state.                                                                                                                                                              |
-| `GET`/`PATCH`/`DELETE /api/v1/target-groups/{groupId}`                                                                                      | Read, rename or change the time limit, `mode`, `routingRules` or `defaultAction` of, and delete a group. A group that a route uses cannot be deleted.                                                         |
-| `POST /api/v1/target-groups/{groupId}/targets`                                                                                              | Add a target. `kind` is `http` (the default) or `crane`.                                                                                                                                                      |
-| `PATCH`/`DELETE /api/v1/targets/{targetId}`                                                                                                 | Change or remove a target. A target's kind cannot change. A target that a routing rule names cannot be removed (`409 target_in_routing`).                                                                     |
-| `POST`/`DELETE /api/v1/targets/{targetId}/crane`                                                                                            | Create (or rotate) and revoke the credential of a Crane target. The token is returned once.                                                                                                                   |
-| `GET`/`POST /api/v1/projects/{projectId}/crane-credentials`                                                                                 | List, or create one credential for several Crane targets of the project. See [One Crane for several targets](crane/forwarding-target.md#one-crane-for-several-targets).                                       |
-| `POST /api/v1/crane-credentials/{credentialId}/targets`, `DELETE .../targets/{targetId}`, `DELETE /api/v1/crane-credentials/{credentialId}` | Add or remove targets of a credential without a new token, or revoke it.                                                                                                                                      |
-| `POST /api/v1/projects/{projectId}/forward-endpoints`                                                                                       | Create a route that forwards to a group. The response carries `ingressKey`, the stable ingress URL segment.                                                                                                   |
+| Dashboard name | API resource | Path                                                                       |
+| -------------- | ------------ | -------------------------------------------------------------------------- |
+| Destination    | target group | `/api/v1/projects/{projectId}/target-groups`, `/api/v1/target-groups/{id}` |
+| Target         | target       | `/api/v1/target-groups/{groupId}/targets`, `/api/v1/targets/{id}`          |
+| Route          | endpoint     | `/api/v1/projects/{projectId}/endpoints`, `/api/v1/endpoints/{id}`         |
+
+The dashboard manages the same resources under **Destinations** in a project: create, edit and delete destinations and targets, choose between delivering to the first healthy target or to every target, edit a destination's routing rules (**Routing rules** in the destination's ⋯ menu: conditions, one-target, every-target, random, primary-plus-copy and Crane-first actions, and a default), see each target's state, last check and last status, and connect Crane targets to a Crane (**Connect a Crane**, or **Crane** when adding a target). Each Crane has its own page to rename it, add or remove targets, and replace or revoke its token, which is shown once with a copy button. A route is created from **New route** by choosing its destination under "Delivers to"; a destination that a route uses lists that route. `GET /api/v1/projects/{projectId}/endpoints` and `GET /api/v1/endpoints/{endpointId}` carry `forward_group_id` / `forwardGroupId` (and the group name) for such routes.
+
+| Operation                                                                                                            | Purpose                                                                                                                                                                                                                                                                                                                                                                                  |
+| -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `POST /api/v1/projects/{projectId}/target-groups`                                                                    | Create a group with an optional `maxWaitSeconds` (60 to 2,592,000, default 86,400), `mode` (`single`, the default, or `broadcast`), `routingRules` and `defaultAction` (see [Routing rules](#routing-rules)). An optional `target` (the body of `POST /api/v1/target-groups/{groupId}/targets`) creates the first target in the same transaction: if it is refused, no group is created. |
+| `GET /api/v1/projects/{projectId}/target-groups`                                                                     | List groups with their targets and health state.                                                                                                                                                                                                                                                                                                                                         |
+| `GET`/`PATCH`/`DELETE /api/v1/target-groups/{groupId}`                                                               | Read, rename or change the time limit, `mode`, `routingRules` or `defaultAction` of, and delete a group. A group that a route uses cannot be deleted.                                                                                                                                                                                                                                    |
+| `POST /api/v1/target-groups/{groupId}/targets`                                                                       | Add a target. `kind` is `http` (the default) or `crane`.                                                                                                                                                                                                                                                                                                                                 |
+| `PATCH`/`DELETE /api/v1/targets/{targetId}`                                                                          | Change or remove a target. A target's kind cannot change. A target that a routing rule names cannot be removed (`409 target_in_routing`).                                                                                                                                                                                                                                                |
+| `POST /api/v1/targets/{targetId}/test`                                                                               | Send one test event to an HTTP target now, without a route: a JSON body `{"type":"payloadbay.test",...}` with the target's delivery headers and `x-payloadbay-test: true`. Returns `{ delivered, status, durationMs, body }`, or `{ delivered: false, status: null, error }` with `error` `timeout` or `unreachable`. Nothing is stored as an event.                                     |
+| `POST /api/v1/targets/{targetId}/check`                                                                              | Run the target's health check now and return the target with its new health. HTTP targets only; a Crane target answers `409 unsupported_target`.                                                                                                                                                                                                                                         |
+| `POST`/`DELETE /api/v1/targets/{targetId}/crane`                                                                     | Create (or rotate) and revoke the credential of a Crane target. The token is returned once.                                                                                                                                                                                                                                                                                              |
+| `GET`/`POST /api/v1/projects/{projectId}/crane-credentials`                                                          | List, or create one credential for several Crane targets of the project. See [Crane tokens](crane/reference.md#crane-tokens).                                                                                                                                                                                                                                                            |
+| `GET`/`PATCH`/`DELETE /api/v1/crane-credentials/{credentialId}`, `POST .../targets`, `DELETE .../targets/{targetId}` | Read, rename or revoke a credential, and add or remove targets without a new token.                                                                                                                                                                                                                                                                                                      |
+| `POST /api/v1/projects/{projectId}/forward-endpoints`                                                                | Deprecated, use `POST /api/v1/projects/{projectId}/endpoints`. Creates a route that forwards to a group. The response carries `ingressKey`, the stable ingress URL segment.                                                                                                                                                                                                              |
 
 An HTTP target has a `deliveryUrl` (where events are sent), a `healthUrl` (checked with
 `GET`), optional `deliveryHeaders` and `healthHeaders` (for example an
@@ -224,6 +293,8 @@ authorization header), `position` (priority, lowest first), `healthIntervalSecon
 (2 to 3600, default 15), `healthTimeoutMs` and `deliveryTimeoutMs`. Header values
 are encrypted at rest and never returned; responses only say whether headers
 exist. Changing a health check marks the target unhealthy until it passes again.
+
+`healthUrl` is optional: without it the delivery URL is checked, and it keeps following the delivery URL when that changes while both were the same. A check of a separate health URL passes on `2xx`. A check of the delivery URL itself passes on any answer below `500`, since a webhook URL usually refuses a `GET` with `404` or `405` while the application is up.
 
 A Crane target (`"kind": "crane"`) has no health check to configure. It takes
 `name`, `position`, `enabled`, an optional `deliveryUrl` (its local URL, the address
@@ -234,7 +305,7 @@ connected; every target in `GET` responses carries its `kind`, and a Crane targe
 adds `crane.state`, `crane.lastSeenAt`, `crane.hasCredential` and
 `crane.credentialId`. Only the status of a Crane target's response is kept, never
 its body. See
-[Crane as a forwarding target](crane/forwarding-target.md).
+[Crane reference](crane/reference.md).
 
 **Ingress.** The request body bytes and headers are stored in one transaction
 before the provider receives `200`. Request protection policies still apply first.
@@ -261,6 +332,13 @@ itself is always kept. A route's time to live (`deliveryTtlSeconds`) also applie
 **Inspection and replay.** `GET /api/v1/events/{eventId}` lists every delivery
 attempt with its target (name, id and `target_kind`), status and time, and
 `POST /api/v1/events/{eventId}/replay` replays the event through the same group, to the targets chosen when it arrived unless `reevaluate` is set (see [Routing rules](#routing-rules)).
+The event also returns `routePaused`, `destination` (`{ id, name }` of the group the route delivers to), `nextAttemptAt` and `givesUpAt`, the time after which an open run stops retrying (the shorter of the group's `maxWaitSeconds` and the route's time to live, counted from `receivedAt`), and `processingScripted`, false when the run's processing stage has no script.
+
+`GET /api/v1/delivery-attempts/{attemptId}` returns the attempt with `targetId` and `url`, the target's current delivery URL (HTTP targets). With `payload.read` it also returns `responseBody` and `request`: `{ method, contentType, headers, body }`, the request as sent with the forwarding headers Payload Bay adds; `body` is base64. Headers configured on the target itself, such as credentials, are never returned.
+
+An attempt that got no HTTP response stores one of these `network_error` codes: `delivery_connection_refused`, `delivery_connection_reset`, `delivery_dns_failed`, `delivery_timeout`, `delivery_host_unreachable`, `delivery_tls_failed`, `delivery_aborted`, or `delivery_network_error` for any other failure and for addresses that are blocked by policy. Crane targets add `crane_unclaimed`, `crane_lease_expired` and `crane_local_delivery_failed`.
+
+**Pause and resume.** `POST /api/v1/endpoints/{endpointId}/pause` and `/resume` with `If-Match` and an empty JSON body need `endpoints.pause` and return `{ paused, version }`. A paused route still receives and accepts requests; its open executions are held and sent when delivery resumes, so they keep their place and are not counted as failed.
 
 ### Broadcast mode
 
@@ -306,6 +384,8 @@ fresh per-target state, so the event is sent to every target again, including
 targets that had already received it; the original execution's result is kept.
 Replay of only the failed targets is not available. Delivery remains at least
 once, so each receiver must deduplicate, for example by the provider's event id.
+
+The replay body takes `publicationPolicy`: `original` runs the version that first ran the event, `current` the route's active version, and `selected` the version named in `publicationId`. The single event replay may omit it and pass `publicationId` alone. `sourceExecutionId` replays a specific earlier run. `POST /api/v1/events/replay` takes `eventIds` (1 to 1,000) and needs `publicationPolicy`; both need an `idempotency-key` and the `events.replay` permission, and both answer once the runs are queued.
 
 Changing a group's `mode` applies to executions that start afterwards; an execution
 that already kept per-target state finishes in broadcast mode.

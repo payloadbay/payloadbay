@@ -3,6 +3,7 @@ import { pageQuery } from "./api.ts";
 import { scopeSchema } from "./resources.ts";
 import { middlewareScope } from "./code.ts";
 import { usageWindowInput } from "./usage.ts";
+import { auditQuery } from "./audit.ts";
 
 const scopeQuery = z.object({ scopeType: scopeSchema.shape.type, scopeId: scopeSchema.shape.id });
 const states = z.array(z.enum(["queued", "running", "delivering", "retry_wait", "succeeded", "failed_terminal", "reject", "respondOnly", "error", "accept", "delivered", "delivery_failed"])).optional();
@@ -12,13 +13,22 @@ const selection = z.object({
 	endpointId: z.uuid().optional(),
 	publicationId: z.uuid().optional(),
 	state: states,
+	q: z.string().max(200).optional().describe("Event ID or execution ID prefix, route name or URL name, or HTTP method"),
+	method: z.string().max(16).optional(),
+	from: z.iso.datetime({ offset: true }).optional().describe("Only events received at or after this time"),
+	to: z.iso.datetime({ offset: true }).optional().describe("Only events received at or before this time"),
+	tab: z.enum(["attention", "progress"]).optional().describe("attention: retrying, waiting for a target or failed; progress: queued, running or held by a paused route"),
 });
-const events = selection.extend({ ...pageQuery.shape, view: z.enum(["requests", "attempts"]).default("requests") });
+const events = selection.extend({
+	...pageQuery.shape,
+	view: z.enum(["requests", "attempts"]).default("requests"),
+	counts: z.enum(["true"]).optional().describe("Also return counts per quick tab for the same filters"),
+});
 
 /** Recognized HTTP filters, reusing canonical scope, page and usage primitives. */
 export const apiQuerySchemas: Record<string, z.ZodType> = {
 	"/api/v1/overview": z.object({ endpointId: z.uuid().optional() }),
-	"/api/v1/audit": pageQuery.extend({ scopeType: scopeSchema.shape.type.optional(), scopeId: scopeSchema.shape.id.optional() }).refine((value) => Boolean(value.scopeType) === Boolean(value.scopeId), "Choose a complete audit scope"),
+	"/api/v1/audit": auditQuery.extend({ scopeType: scopeSchema.shape.type.optional(), scopeId: scopeSchema.shape.id.optional() }).refine((value) => Boolean(value.scopeType) === Boolean(value.scopeId), "Choose a complete audit scope"),
 	"/api/v1/changes": z.object({
 		scopeType: z.enum(["instance", "workspace", "project", "accessible"]),
 		scopeId: z.uuid(),

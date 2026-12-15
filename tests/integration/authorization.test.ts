@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { authFixture } from "../helpers/auth-fixtures.ts";
+import { authFixture, identity } from "../helpers/auth-fixtures.ts";
 import { seedScope, seedEvent } from "../helpers/domain-fixtures.ts";
 import * as policy from "../../packages/domain/src/membership.ts";
 
@@ -43,7 +43,7 @@ test("U58 tokens intersect current user and stored token rights", async () => {
 		assert.deepEqual([...(await policy.actorPermissions(db, actor, { type: "project", id: scope.project }))], ["payload.read"], "stored token rights must cap the actor");
 		await db.query("UPDATE payloadbay.grant_record SET permissions=ARRAY['metadata.read'] WHERE user_id='fixture-owner'");
 		assert.deepEqual([...(await policy.actorPermissions(db, actor, { type: "project", id: scope.project }))], []);
-		await assert.rejects(policy.actorPermissions(db, actor, { type: "workspace", id: scope.workspace }), { code: "unauthenticated" });
+		await assert.rejects(policy.actorPermissions(db, actor, { type: "workspace", id: scope.workspace }), { code: "forbidden", status: 403 });
 	});
 });
 
@@ -405,7 +405,7 @@ test("HT01 hosted platform grants do not grant customer access or self-membershi
 		const { listResources } = await import("../../packages/domain/src/resources.ts");
 		for (const type of ["organization", "workspace", "project"] as const) assert.deepEqual(await listResources(pool, actor, type), []);
 		const token = (await db.query("INSERT INTO payloadbay.api_token(user_id,scope_type,scope_id,name,permissions,hash,expires_at) VALUES('fixture-owner','instance',$1,'platform',ARRAY['payload.read'],'hosted-platform-token',clock_timestamp()+interval '1 hour') RETURNING id", [scope.installation])).rows[0].id;
-		await assert.rejects(policy.actorPermissions(db, { ...actor, token: { id: token, scope: { type: "instance", id: scope.installation }, permissions: ["payload.read"] } }, { type: "project", id: scope.project }), { code: "unauthenticated" });
+		await assert.rejects(policy.actorPermissions(db, { ...actor, token: { id: token, scope: { type: "instance", id: scope.installation }, permissions: ["payload.read"] } }, { type: "project", id: scope.project }), { code: "forbidden", status: 403 });
 	});
 });
 
@@ -491,7 +491,7 @@ test("CF01 self-hosted platform grants do not grant departmental access or self-
 		const { listResources } = await import("../../packages/domain/src/resources.ts");
 		for (const type of ["organization", "workspace", "project"] as const) assert.deepEqual(await listResources(pool, actor, type), []);
 		const token = (await db.query("INSERT INTO payloadbay.api_token(user_id,scope_type,scope_id,name,permissions,hash,expires_at) VALUES('fixture-owner','instance',$1,'platform',ARRAY['payload.read'],'hosted-platform-token',clock_timestamp()+interval '1 hour') RETURNING id", [scope.installation])).rows[0].id;
-		await assert.rejects(policy.actorPermissions(db, { ...actor, token: { id: token, scope: { type: "instance", id: scope.installation }, permissions: ["payload.read"] } }, { type: "project", id: scope.project }), { code: "unauthenticated" });
+		await assert.rejects(policy.actorPermissions(db, { ...actor, token: { id: token, scope: { type: "instance", id: scope.installation }, permissions: ["payload.read"] } }, { type: "project", id: scope.project }), { code: "forbidden", status: 403 });
 	});
 });
 
@@ -649,5 +649,152 @@ test("audit labels resolve authorized resources without following foreign resour
 		assert.equal(page.items.find((item) => item.operation === "fixture.named")?.actorName, "Audit actor");
 		assert.equal(page.items.find((item) => item.operation === "fixture.foreign-reference")?.resourceName, null);
 		assert.equal(JSON.stringify(page).includes("Private other"), false);
+	});
+});
+
+test("AD03 audit filters and search run on the server across pages and return facets of the whole log", async () => {
+	const { listAudit } = await import("../../packages/domain/src/audit.ts");
+	await authFixture(async ({ db, pool }) => {
+		const scope = await seedScope(db);
+		await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','organization',$1,'custom',ARRAY['audit.read'])", [scope.organization]);
+		await db.query('INSERT INTO auth."user"(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$2,$3,true,clock_timestamp(),clock_timestamp()) ON CONFLICT(id) DO UPDATE SET name=EXCLUDED.name', ["fixture-owner", "Audit Searcher", "searcher@example.test"]);
+		// The match is the oldest of many entries, so it is never on the first page of an unfiltered list.
+		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,redacted_diff,created_at) VALUES('fixture-owner','project',$1,'membership.removed',$2,'2026-01-01T00:00:00Z')", [scope.project, JSON.stringify({ resourceName: "Needle route" })]);
+		for (let index = 0; index < 5; index++) await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,created_at) VALUES('system','workspace',$1,'fixture.noise',$2)", [scope.workspace, new Date(Date.UTC(2026, 5, 1 + index)).toISOString()]);
+		const target = { type: "organization" as const, id: scope.organization };
+
+		const unfiltered = await listAudit(pool, { userId: "fixture-owner" }, target, { limit: 2 });
+		assert.equal(unfiltered.facets, undefined, "facets only when asked");
+		assert.equal(
+			unfiltered.items.some((item) => item.operation === "membership.removed"),
+			false,
+		);
+
+		for (const filters of [{ q: "needle" }, { q: "Searcher" }, { q: "membership removed" }, { actor: "fixture-owner" }, { operation: "membership.removed" }, { scope: "project:" + scope.project }, { to: "2026-02-01T00:00:00Z" }]) {
+			const page = await listAudit(pool, { userId: "fixture-owner" }, target, { limit: 2, ...filters });
+			assert.deepEqual(
+				page.items.map((item) => item.operation),
+				["membership.removed"],
+				JSON.stringify(filters),
+			);
+		}
+
+		const recent = await listAudit(pool, { userId: "fixture-owner" }, target, { limit: 10, from: "2026-03-01T00:00:00Z", actor: "system" });
+		assert.equal(recent.items.length, 5);
+		assert.equal((await listAudit(pool, { userId: "fixture-owner" }, target, { q: "100%_" })).items.length, 0, "LIKE wildcards in search are literal");
+
+		const withFacets = await listAudit(pool, { userId: "fixture-owner" }, target, { limit: 1, operation: "fixture.noise", facets: "true" });
+		assert.deepEqual(withFacets.facets?.operations, ["fixture.noise", "membership.removed"], "facets ignore the filters");
+		assert.deepEqual(withFacets.facets?.actors.map((actor) => actor.name ?? actor.id).sort(), ["Audit Searcher", "system"]);
+		assert.deepEqual(withFacets.facets?.scopes.map((item) => item.type).sort(), ["project", "workspace"]);
+		await assert.rejects(listAudit(pool, { userId: "fixture-owner" }, target, { scope: "project:not-a-uuid" }), { code: "invalid_input", status: 400 });
+	});
+});
+
+test("M01 removing a member deletes only the direct grant, audits it and keeps inherited access", async () => {
+	await authFixture(async ({ pool, db }) => {
+		const scope = await seedScope(db);
+		await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		const { permissions } = await import("../../packages/contracts/src/permissions.ts");
+		await identity(db, "target");
+		await db.query("INSERT INTO payloadbay.admission(installation_id,user_id) VALUES($1,'target')", [scope.installation]);
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','project',$1,'owner',$2)", [scope.project, permissions]);
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('target','project',$1,'operator',ARRAY['metadata.read','payload.read'])", [scope.project]);
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('target','workspace',$1,'viewer',ARRAY['metadata.read'])", [scope.workspace]);
+		const project = { type: "project" as const, id: scope.project };
+
+		await assert.rejects(policy.removeMember(pool, { userId: "fixture-owner" }, { scope: project, userId: "target", expectedVersion: 7 }), { code: "version_conflict" });
+		const removed = await policy.removeMember(pool, { userId: "fixture-owner" }, { scope: project, userId: "target", expectedVersion: 1 });
+		assert.equal(removed.role, "operator");
+		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.grant_record WHERE user_id='target' AND scope_type='project'")).rows[0].n, 0);
+		assert.deepEqual([...(await policy.actorPermissions(db, { userId: "target" }, project))], ["metadata.read"], "access inherited from the workspace stays");
+		const audit = (await db.query("SELECT actor,redacted_diff FROM payloadbay.audit WHERE operation='membership.removed'")).rows;
+		assert.equal(audit.length, 1);
+		assert.equal(audit[0].actor, "fixture-owner");
+		assert.equal(audit[0].redacted_diff.userId, "target");
+		await assert.rejects(policy.removeMember(pool, { userId: "fixture-owner" }, { scope: project, userId: "target", expectedVersion: null }), { code: "not_found" });
+
+		const members = await policy.listMembers(pool, { userId: "fixture-owner" }, project);
+		const inherited = members.find((member) => member.user_id === "target");
+		assert.equal(inherited?.role_preset, "inherited");
+		assert.equal(inherited?.inherited_role, "viewer");
+		assert.deepEqual(inherited?.inherited_from, { type: "workspace", id: scope.workspace });
+	});
+});
+
+test("M02 member removal needs members.manage, refuses the last owner and lets people leave", async () => {
+	await authFixture(async ({ pool, db }) => {
+		const scope = await seedScope(db);
+		await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		const { permissions } = await import("../../packages/contracts/src/permissions.ts");
+		await identity(db, "admin");
+		for (const user of ["admin", "viewer", "second-owner"]) await db.query("INSERT INTO payloadbay.admission(installation_id,user_id) VALUES($1,$2)", [scope.installation, user]);
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','project',$1,'owner',$2)", [scope.project, permissions]);
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('admin','project',$1,'admin',$2)", [scope.project, permissions.filter((permission) => permission !== "ownership.transfer")]);
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('viewer','project',$1,'viewer',ARRAY['metadata.read'])", [scope.project]);
+		const project = { type: "project" as const, id: scope.project };
+
+		await assert.rejects(policy.removeMember(pool, { userId: "viewer" }, { scope: project, userId: "admin", expectedVersion: null }), { code: "forbidden", status: 403 });
+		await assert.rejects(policy.removeMember(pool, { userId: "admin" }, { scope: project, userId: "fixture-owner", expectedVersion: null }), { code: "forbidden" }, "removing an owner needs ownership.transfer");
+		await assert.rejects(policy.removeMember(pool, { userId: "fixture-owner" }, { scope: project, userId: "fixture-owner", expectedVersion: null }), { code: "last_owner" });
+
+		const viewerList = await policy.listMembers(pool, { userId: "viewer" }, project);
+		assert.ok(
+			viewerList.some((member) => member.user_id === "admin"),
+			"anyone who can see the project can see its members",
+		);
+
+		await policy.removeMember(pool, { userId: "viewer" }, { scope: project, userId: "viewer", expectedVersion: null });
+		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.grant_record WHERE user_id='viewer'")).rows[0].n, 0);
+
+		const key = (await db.query("INSERT INTO payloadbay.api_token(user_id,scope_type,scope_id,name,permissions,hash,expires_at) VALUES('admin','project',$1,'k',ARRAY['members.manage'],'leave-key',clock_timestamp()+interval '1 hour') RETURNING id", [scope.project])).rows[0].id;
+		await assert.rejects(policy.removeMember(pool, { userId: "admin", token: { id: key, scope: project, permissions: ["members.manage"] } }, { scope: project, userId: "admin", expectedVersion: null }), { code: "forbidden" }, "an API key cannot remove its own user");
+
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('second-owner','project',$1,'owner',$2)", [scope.project, permissions]);
+		await policy.removeMember(pool, { userId: "second-owner" }, { scope: project, userId: "fixture-owner", expectedVersion: null });
+		assert.equal((await db.query("SELECT owner_user_id FROM payloadbay.project WHERE id=$1", [scope.project])).rows[0].owner_user_id, "second-owner", "the recorded owner moves to a remaining owner");
+	});
+});
+
+test("M03 own access lists direct grants with names and permission errors name the permission", async () => {
+	await authFixture(async ({ pool, db }) => {
+		const scope = await seedScope(db);
+		await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','project',$1,'viewer',ARRAY['metadata.read'])", [scope.project]);
+		const access = await policy.listOwnAccess(pool, { userId: "fixture-owner" });
+		assert.deepEqual(
+			access.map((item) => [item.scope.type, item.name, item.role]),
+			[["project", "Fixture", "viewer"]],
+		);
+		await assert.rejects(policy.requirePermission(db, { userId: "fixture-owner" }, { type: "project", id: scope.project }, "members.manage"), (error: { code: string; details?: { reason?: string; permission?: string } }) => error.code === "forbidden" && error.details?.reason === "missing_permission" && error.details.permission === "members.manage");
+	});
+});
+
+test("M04 key lists show every key in the scope with its creator; revoked keys say so", async () => {
+	const tokens = await import("../../packages/domain/src/tokens.ts");
+	await authFixture(async ({ pool, db }) => {
+		const scope = await seedScope(db);
+		await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		await identity(db, "colleague");
+		await db.query("INSERT INTO payloadbay.admission(installation_id,user_id) VALUES($1,'colleague')", [scope.installation]);
+		for (const user of ["fixture-owner", "colleague"]) await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES($1,'project',$2,'custom',ARRAY['tokens.manage','metadata.read'])", [user, scope.project]);
+		const target = { type: "project" as const, id: scope.project };
+		const created = await tokens.createToken(
+			pool,
+			{ userId: "colleague" },
+			{
+				scope: target,
+				name: "colleague key",
+				permissions: ["metadata.read"],
+				expiresAt: new Date(Date.now() + 60000),
+			},
+		);
+		const listed = await tokens.listTokens(pool, { userId: "fixture-owner" }, target);
+		assert.equal(listed.length, 1);
+		assert.equal(listed[0].created_by_id, "colleague");
+		await tokens.revokeToken(pool, { userId: "fixture-owner" }, target, created.id);
+		const rejection = await tokens.tokenRejection(pool, created.secret);
+		assert.equal(rejection?.details?.reason, "token_revoked");
 	});
 });

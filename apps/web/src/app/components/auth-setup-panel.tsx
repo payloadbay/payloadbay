@@ -155,7 +155,7 @@ export function SetupPanel() {
 	function submitOwner(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		const nameProblem = name.trim() ? "" : "Enter your name.";
-		const emailProblem = emailPattern.test(email.trim()) ? "" : "Enter a full email address, like name@company.com.";
+		const emailProblem = emailPattern.test(email.trim()) ? "" : "Enter a valid email address.";
 		setNameError(nameProblem);
 		setEmailError(emailProblem);
 		if (!nameProblem && !emailProblem) void sendCode();
@@ -212,7 +212,7 @@ export function SetupPanel() {
 			</>
 		);
 
-	if (stage === "code") return <CodeStep email={email.trim()} sentAt={sentAt} lead={<StepMeter step={3} total={STEP_COUNT} label='Verify email' />} label='Verification code' submitLabel='Finish setup' pendingLabel='Setting up Payload Bay…' onChangeEmail={() => setStage("owner")} onResend={requestCode} onVerified={finishSetup} />;
+	if (stage === "code") return <CodeStep email={email.trim()} sentAt={sentAt} lead={<StepMeter step={3} total={STEP_COUNT} label='Verify email' />} label='Verification code' description='Enter the 6-digit code we sent to:' footer='Not in your inbox? Check spam.' submitLabel='Finish setup' pendingLabel='Setting up Payload Bay…' onChangeEmail={() => setStage("owner")} onResend={requestCode} onVerified={finishSetup} />;
 
 	if (stage === "owner")
 		return (
@@ -234,8 +234,8 @@ export function SetupPanel() {
 						>
 							<Label>Your name</Label>
 							<Input variant='secondary' autoComplete='name' />
-							<div className='min-h-4'>
-								<FieldError>{nameError}</FieldError>
+							<div className='min-h-5'>
+								<FieldError className='px-0 leading-5'>{nameError}</FieldError>
 							</div>
 						</TextField>
 						<TextField
@@ -252,14 +252,13 @@ export function SetupPanel() {
 						>
 							<Label>Email address</Label>
 							<Input variant='secondary' placeholder='you@company.com' autoComplete='email' />
-							<div className='min-h-4'>
-								<FieldError>{emailError}</FieldError>
+							<div className='min-h-5'>
+								<FieldError className='px-0 leading-5'>{emailError}</FieldError>
 							</div>
 						</TextField>
 						<Button type='submit' fullWidth isPending={sending} isDisabled={cooldown > 0}>
 							{sending && <Spinner size='sm' color='current' />}
 							{sending ? "Sending code…" : cooldown > 0 ? `Send code in ${cooldown}s` : "Send verification code"}
-							{!sending && <IconMail size={18} aria-hidden='true' />}
 						</Button>
 						<Button size='sm' variant='ghost' className='self-center' isDisabled={sending} onPress={() => setStage("secret")}>
 							Back
@@ -291,15 +290,15 @@ export function SetupPanel() {
 					>
 						<Label>Setup secret</Label>
 						<InputGroup variant='secondary' fullWidth>
-							<InputGroup.Input placeholder='Paste the secret' autoComplete='off' spellCheck={false} />
+							<InputGroup.Input placeholder='Paste the secret' autoComplete='off' spellCheck={false} data-1p-ignore data-lpignore='true' data-bwignore />
 							<InputGroup.Suffix className='pr-1'>
 								<Button isIconOnly size='sm' variant='ghost' aria-label={secretVisible ? "Hide setup secret" : "Show setup secret"} onPress={() => setSecretVisible((visible) => !visible)}>
 									{secretVisible ? <IconEyeOff size={16} aria-hidden='true' /> : <IconEye size={16} aria-hidden='true' />}
 								</Button>
 							</InputGroup.Suffix>
 						</InputGroup>
-						<div className='min-h-4'>
-							<FieldError>{secretError}</FieldError>
+						<div className='min-h-5'>
+							<FieldError className='px-0 leading-5'>{secretError}</FieldError>
 						</div>
 					</TextField>
 					<Button type='submit' fullWidth>

@@ -1,9 +1,9 @@
 import { afterEach, test } from "node:test";
+import { register } from "node:module";
 import assert from "node:assert/strict";
 import { AppRouterContext, type AppRouterInstance } from "next/dist/shared/lib/app-router-context.shared-runtime";
 import { cleanup, render, act } from "../helpers/component.ts";
 import RouteError from "../../apps/web/src/app/error";
-import GlobalError from "../../apps/web/src/app/global-error";
 import NotFound from "../../apps/web/src/app/not-found";
 import Loading from "../../apps/web/src/app/loading";
 import { StaleAlert, deliveryHealth } from "@components/overview-widgets";
@@ -19,14 +19,26 @@ test("route error page shows a focused title and retries through reset", async (
 	const heading = container.querySelector("h3");
 	assert.equal(heading?.textContent, "Something went wrong");
 	assert.equal(document.activeElement, heading);
-	assert.equal(container.querySelectorAll("p").length, 0);
+	assert.match(container.textContent ?? "", /If it keeps happening/);
+	assert.equal([...container.querySelectorAll("a")].find((link) => link.textContent === "Go to Overview")?.getAttribute("href"), "/");
 	const button = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === "Try again");
 	assert.ok(button);
 	await act(async () => button.click());
 	assert.equal(resets, 1);
 });
 
+test("route error page shows the error reference to quote to an admin", async () => {
+	const failure = Object.assign(new Error("boom"), { digest: "4096731551" });
+	const { container } = await render(<RouteError error={failure} reset={() => {}} />);
+	assert.match(container.textContent ?? "", /Reference/);
+	assert.ok(container.querySelector("[aria-label='Reference: 4096731551']"));
+});
+
+// The root error page loads the app's stylesheet and font itself; in Node those imports become empty modules.
+register("data:text/javascript," + encodeURIComponent('export async function load(url, context, next) { return url.endsWith(".css") ? { format: "module", source: "", shortCircuit: true } : next(url, context); }'));
+
 test("global error page renders its own document shell with a retry", async () => {
+	const { default: GlobalError } = await import("../../apps/web/src/app/global-error");
 	let resets = 0;
 	const { container } = await render(<GlobalError error={new Error("boom")} reset={() => resets++} />);
 	const button = [...container.querySelectorAll("button")].find((candidate) => candidate.textContent === "Try again");
@@ -40,8 +52,9 @@ test("not-found page shows a focused title and a link back", async () => {
 	const heading = container.querySelector("h3");
 	assert.equal(heading?.textContent, "Page not found");
 	assert.equal(document.activeElement, heading);
-	assert.equal(container.querySelector("a")?.getAttribute("href"), "/");
-	assert.equal(container.querySelectorAll("p").length, 0);
+	const back = [...container.querySelectorAll("a")].find((link) => link.textContent === "Go to Payload Bay");
+	assert.equal(back?.getAttribute("href"), "/");
+	assert.match(container.textContent ?? "", /The link may be old or mistyped\./);
 });
 
 test("loading page announces its status", async () => {

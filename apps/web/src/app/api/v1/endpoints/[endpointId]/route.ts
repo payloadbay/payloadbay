@@ -2,7 +2,7 @@ import { protectedRoute } from "@api/protected";
 import { uuid, version } from "@api/parameters";
 import { readJson } from "@api/handler";
 import { endpointDeliveryInput } from "@contracts/http-inputs";
-import { endpointFor, deleteEndpoint, updateEndpointDelivery } from "@domain/endpoints";
+import { endpointFor, endpointHasHistory, deleteEndpoint, updateEndpointDelivery } from "@domain/endpoints";
 
 export const runtime = "nodejs";
 
@@ -11,6 +11,7 @@ export const dynamic = "force-dynamic";
 export async function GET(request: Request, { params }: { params: Promise<{ endpointId: string }> }) {
 	return protectedRoute(request, async ({ pool, config }, actor) => {
 		const { endpoint: e, permissions } = await endpointFor(pool, actor, uuid((await params).endpointId));
+		const configurable = permissions.includes("endpoints.configure");
 
 		return {
 			id: e.id,
@@ -25,7 +26,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ endp
 			version: e.config_version,
 			activePublicationId: e.active_publication_id,
 			permissions,
-			...(permissions.includes("endpoints.configure") ? { ingressUrl: new URL("/ingress/" + e.ingress_key, config.publicUrl).href } : {}),
+			...(configurable ? { ingressUrl: new URL("/ingress/" + e.ingress_key, config.publicUrl).href, deletable: !(await endpointHasHistory(pool, e.id)) } : {}),
 		};
 	});
 }

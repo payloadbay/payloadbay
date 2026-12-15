@@ -1,16 +1,20 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Card, Skeleton } from "@heroui/react";
 import { IconActivity, IconFolderPlus, IconPlugConnected, IconPlus, IconUsers } from "@tabler/icons-react";
 
 import { api } from "@lib/api-client";
+import { useApiResource } from "@lib/use-api-resource";
+import { canDeliver, type Destination } from "@components/destinations-shared";
+import { SetupChecklist, type SetupStep } from "./projects/[projectId]/project-overview-parts";
 import { pluralize } from "@lib/format";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { CreateScopeDialog } from "@components/ui/dialog-form";
+import { rememberedWorkspaceId } from "@components/shell/dashboard-shell";
 import { Page } from "@components/ui/page-header";
 import { EmptyState, ErrorState } from "@components/ui/page-state";
 import { RefreshHint } from "@components/ui/refresh-hint";
@@ -18,7 +22,38 @@ import { StatusChip } from "@components/ui/status-chip";
 import { TrafficChart, TrafficHistogram } from "@components/traffic-chart";
 import { DeliveryAlert, IconTile, KpiSkeletons, LinkList, ProjectList, RecentExecutions, RecentExecutionsSkeleton, StaleAlert, TrafficKpis, WidgetCard, useOverviewSnapshot } from "@components/overview-widgets";
 
-const checklist = [{ title: "Create a project" }, { title: "Add a route" }, { title: "Add a destination" }, { title: "Send a test request" }];
+/** The same steps, in the same order, as the checklist inside a project. Only the first one can start before there is a project. */
+const lockedReason = "Create a project first";
+
+const firstRunSteps = (onCreate: () => void): SetupStep[] => [
+	{
+		title: "Create a project",
+		description: "A project holds your routes and where they deliver.",
+		done: false,
+		actions: [{ label: "New project", onPress: onCreate, icon: <IconPlus size={16} aria-hidden='true' /> }],
+	},
+	{
+		title: "Add a destination",
+		description: "Where events go: your app's webhook URL or a local app.",
+		done: false,
+		lockedReason,
+		actions: [{ label: "Add destination" }],
+	},
+	{
+		title: "Create a route",
+		description: "Gives you a receiving URL for your webhook provider.",
+		done: false,
+		lockedReason,
+		actions: [{ label: "Create route" }],
+	},
+	{
+		title: "Send a test event",
+		description: "See it arrive in your app.",
+		done: false,
+		lockedReason,
+		actions: [{ label: "Send test event" }],
+	},
+];
 
 export default function DashboardPage() {
 	const { me, organizations, projects, workspaces, reload } = useDashboard();
@@ -44,6 +79,7 @@ export default function DashboardPage() {
 			isOpen={creating}
 			onClose={() => setCreating(false)}
 			parents={creatable}
+			defaultParentId={creatable.find((item) => item.id === rememberedWorkspaceId(projects))?.id}
 			parentLabel='Workspace'
 			parentAriaLabel='Project workspace'
 			onCreate={async ({ parentId, name, slug }) => {
@@ -96,6 +132,7 @@ export default function DashboardPage() {
 			}
 		>
 			<BentoGrid className='lg:grid-cols-5'>
+				{projects.length === 1 && <ContinueSetup projectId={projects[0].id} />}
 				{overview && error && <StaleAlert updatedAt={updatedAt} liveStatus={liveStatus} onReconnect={() => void load()} />}
 
 				{overview ? (
@@ -173,31 +210,7 @@ function FirstRun({ canCreate, onCreate, admin }: { canCreate: boolean; onCreate
 	return (
 		<BentoGrid>
 			<BentoGrid.Item span={8}>
-				<Card className='gap-5 p-6'>
-					<Card.Header>
-						<Card.Title className='text-lg font-semibold'>Relay your first webhook</Card.Title>
-					</Card.Header>
-					<Card.Content>
-						<ol className='divide-separator flex flex-col divide-y'>
-							{checklist.map((step, index) => (
-								<li key={step.title} aria-current={index === 0 ? "step" : undefined} className='flex min-w-0 items-center gap-3.5 py-4'>
-									<span aria-hidden='true' className={`flex size-7 shrink-0 items-center justify-center self-start rounded-full text-sm font-semibold tabular-nums ${index === 0 ? "bg-accent text-accent-foreground" : "bg-default text-muted"}`}>
-										{index + 1}
-									</span>
-									<span className='flex min-w-0 flex-1 flex-col'>
-										<span className={index === 0 ? "font-medium" : "text-muted font-medium"}>{step.title}</span>
-									</span>
-									{index === 0 && (
-										<Button size='sm' onPress={onCreate} className='shrink-0'>
-											<IconPlus size={16} aria-hidden='true' />
-											New project
-										</Button>
-									)}
-								</li>
-							))}
-						</ol>
-					</Card.Content>
-				</Card>
+				<SetupChecklist steps={firstRunSteps(onCreate)} />
 			</BentoGrid.Item>
 			<BentoGrid.Item span={4}>
 				<div className='flex flex-col gap-4'>
@@ -216,7 +229,7 @@ function FirstRun({ canCreate, onCreate, admin }: { canCreate: boolean; onCreate
 														id: "channels",
 														href: "/admin/notification-channels",
 														leading: <IconTile icon={<IconPlugConnected size={16} />} />,
-														title: "Notification modules",
+														title: "Notification channels",
 													},
 												]
 											: []),
@@ -238,5 +251,70 @@ function FirstRun({ canCreate, onCreate, admin }: { canCreate: boolean; onCreate
 				</div>
 			</BentoGrid.Item>
 		</BentoGrid>
+	);
+}
+
+type SetupRoute = { id: string };
+
+/** A single project that hasn't delivered an event yet keeps its setup checklist on the home page, with the way back to it. */
+function ContinueSetup({ projectId }: { projectId: string }) {
+	const doneKey = "payloadbay:project-setup-done:" + projectId;
+
+	const [putAway, setPutAway] = useState(true);
+
+	useEffect(() => {
+		// eslint-disable-next-line react-hooks/set-state-in-effect -- the dismissal is stored in the browser, as on the project page
+		setPutAway(window.localStorage.getItem(doneKey) === "1");
+	}, [doneKey]);
+
+	const delivered = useApiResource<{ items: unknown[] }>(putAway ? null : "/projects/" + projectId + "/events?limit=1&state=delivered");
+	const routes = useApiResource<SetupRoute[]>(putAway || !delivered.data || delivered.data.items.length ? null : "/projects/" + projectId + "/endpoints");
+	const destinations = useApiResource<Destination[]>(putAway || !delivered.data || delivered.data.items.length ? null : "/projects/" + projectId + "/target-groups");
+
+	if (putAway || !routes.data || !destinations.data) return null;
+
+	const projectHref = "/projects/" + projectId;
+	const hasDestination = destinations.data.some(canDeliver);
+	const hasRoute = routes.data.length > 0;
+
+	const steps: SetupStep[] = [
+		{ title: "Create a project", done: true, actions: [] },
+		{
+			title: "Add a destination",
+			description: "Where events go: your app's webhook URL or a local app.",
+			done: hasDestination,
+			actions: [{ label: "Add destination", href: projectHref + "?new=destination" }],
+		},
+		{
+			title: "Create a route",
+			description: "Gives you a receiving URL for your webhook provider.",
+			done: hasRoute,
+			lockedReason: hasDestination ? undefined : "Add a destination first",
+			actions: [{ label: "Create route", href: projectHref + "?new=route" }],
+		},
+		{
+			title: "Send a test event",
+			description: "See it arrive in your app.",
+			done: false,
+			lockedReason: hasRoute ? undefined : "Create a route first",
+			actions: [{ label: "Continue in project", href: projectHref }],
+		},
+	];
+
+	return (
+		<BentoGrid.Item span={5}>
+			<SetupChecklist
+				steps={steps}
+				onDismiss={() => {
+					window.localStorage.setItem(doneKey, "1");
+					setPutAway(true);
+				}}
+				headerAction={
+					<Link href={projectHref} className='button button--sm button--secondary'>
+						Continue setup
+					</Link>
+				}
+			/>
+		</BentoGrid.Item>
 	);
 }

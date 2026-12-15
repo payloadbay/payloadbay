@@ -36,7 +36,7 @@ export function RoutePlayground({ workspace, request, onRequestChange }: RoutePl
 	const [fieldError, setFieldError] = useState("");
 
 	const liveVersion = history.find((publication) => publication.id === route.activePublicationId);
-	const description = route.forwardGroupId ? `Send a real HTTP request to this route's receiving URL. It is delivered to ${route.forwardGroupName ?? "its target group"} like any other event.` : `Send a real HTTP request to this route's receiving URL. It runs the current version${liveVersion ? ` (v${liveVersion.version_number})` : ""} and is delivered like any other event.`;
+	const description = route.forwardGroupId ? `Send a real HTTP request to this route's receiving URL. It is delivered to ${route.forwardGroupName ?? "its destination"} like any other event.` : `Send a real HTTP request to this route's receiving URL. It runs the current version${liveVersion ? ` (v${liveVersion.version_number})` : ""} and is delivered like any other event.`;
 	const bodyless = ["GET", "HEAD"].includes(request.method);
 
 	if (!route.ingressUrl)
@@ -107,7 +107,7 @@ export function RoutePlayground({ workspace, request, onRequestChange }: RoutePl
 				<Alert status='warning'>
 					<Alert.Indicator />
 					<Alert.Content className='min-w-0'>
-						<Alert.Title>{route.forwardGroupId ? `Requests sent here are delivered to ${route.forwardGroupName ?? "the target group"}` : "Requests sent here run the current version and are delivered like any other event"}</Alert.Title>
+						<Alert.Title>{route.forwardGroupId ? `Requests sent here are delivered to ${route.forwardGroupName ?? "its destination"}` : "Requests sent here run the current version and are delivered like any other event"}</Alert.Title>
 						<Alert.Description>Use test data. To try scripts without delivering anything, use Script test.</Alert.Description>
 					</Alert.Content>
 					{can("code.test") && (
@@ -124,7 +124,7 @@ export function RoutePlayground({ workspace, request, onRequestChange }: RoutePl
 						<Alert.Description>The receiving URL rejects requests until the first version is published.</Alert.Description>
 					</Alert.Content>
 					{can("code.publish") && (
-						<Link href='?section=history' className='button button--sm button--secondary shrink-0'>
+						<Link href='?section=versions' className='button button--sm button--secondary shrink-0'>
 							Review and publish
 						</Link>
 					)}

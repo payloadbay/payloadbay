@@ -13,10 +13,10 @@ export default function WorkspaceMembersPage({ params }: { params: Promise<{ wor
 
 	const workspace = workspaces.find((item) => item.id === workspaceId);
 	if (!workspace) return <NotFoundState title='Workspace not found' backHref='/' backLabel='Back to overview' />;
-	if (!workspace.permissions.includes("members.manage"))
+	if (!workspace.permissions.includes("members.manage") && !workspace.permissions.includes("metadata.read"))
 		return (
 			<Page title='Members'>
-				<NoAccessState title='Members are restricted' description={`Ask an owner or admin of ${workspace.name} for permission to manage members.`} />
+				<NoAccessState title='Members are restricted' description={`Ask an owner or admin of ${workspace.name} for access.`} />
 			</Page>
 		);
 

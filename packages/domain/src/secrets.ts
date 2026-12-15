@@ -119,5 +119,62 @@ export async function listSecrets(pool: Pool, actor: Actor, scope: ScopeRef) {
 		return `(scope_type=$${parameters.length - 1} AND scope_id=$${parameters.length}::uuid)`;
 	});
 
-	return (await pool.query("SELECT id,scope_type,scope_id,name,version,key_id,revoked_at FROM payloadbay.secret_version WHERE " + clauses.join(" OR ") + " ORDER BY name,version DESC,id LIMIT 200", parameters)).rows;
+	const rows = (await pool.query("SELECT id,scope_type,scope_id,name,version,key_id,revoked_at FROM payloadbay.secret_version WHERE " + clauses.join(" OR ") + " ORDER BY name,version DESC,id LIMIT 200", parameters)).rows;
+	const usage = await secretUsage(pool, actor, scope);
+
+	return rows.map((row) => ({ ...row, used_by: usage.get(row.id) ?? [] }));
+}
+
+/** A route that reads a secret version: in its unpublished draft, in its current publication, or both. */
+export type SecretUse = {
+	endpoint_id: string;
+	endpoint_name: string;
+	project_id: string;
+	draft: boolean;
+	current: boolean;
+};
+
+/**
+ * Which routes read each secret version, so revoking or rotating never happens blind. Only routes in projects below
+ * `scope` that the actor may see are counted; names of other routes never leak.
+ */
+async function secretUsage(pool: Pool, actor: Actor, scope: ScopeRef) {
+	const candidates: string[] =
+		scope.type === "project"
+			? [scope.id]
+			: scope.type === "workspace"
+				? (await pool.query("SELECT id FROM payloadbay.project WHERE workspace_id=$1 AND archived_at IS NULL ORDER BY id LIMIT 200", [scope.id])).rows.map((row) => row.id)
+				: scope.type === "organization"
+					? (await pool.query("SELECT p.id FROM payloadbay.project p JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE w.organization_id=$1 AND p.archived_at IS NULL AND w.archived_at IS NULL ORDER BY p.id LIMIT 200", [scope.id])).rows.map((row) => row.id)
+					: [];
+	const visible: string[] = [];
+	for (const projectId of candidates) if ((await actorPermissions(pool, actor, { type: "project", id: projectId })).has("metadata.read")) visible.push(projectId);
+	const usage = new Map<string, SecretUse[]>();
+	if (!visible.length) return usage;
+
+	const endpoints = (await pool.query("SELECT e.id,e.name,e.project_id,p.shared_versions,(SELECT jsonb_agg(d.secret_bindings) FROM payloadbay.draft d WHERE d.endpoint_id=e.id) AS drafts FROM payloadbay.endpoint e LEFT JOIN payloadbay.publication p ON p.id=e.active_publication_id WHERE e.project_id=ANY($1::uuid[]) ORDER BY e.name,e.id", [visible])).rows as {
+		id: string;
+		name: string;
+		project_id: string;
+		shared_versions: Record<string, { secrets?: Record<string, string> }> | null;
+		drafts: Record<string, string>[] | null;
+	}[];
+
+	for (const endpoint of endpoints) {
+		const inDraft = new Set((endpoint.drafts ?? []).flatMap((bindings) => Object.values(bindings ?? {})));
+		const inCurrent = new Set(Object.values(endpoint.shared_versions ?? {}).flatMap((stage) => Object.values(stage?.secrets ?? {})));
+		for (const id of new Set([...inDraft, ...inCurrent])) {
+			const list = usage.get(id) ?? [];
+			list.push({
+				endpoint_id: endpoint.id,
+				endpoint_name: endpoint.name,
+				project_id: endpoint.project_id,
+				draft: inDraft.has(id),
+				current: inCurrent.has(id),
+			});
+			usage.set(id, list);
+		}
+	}
+
+	return usage;
 }

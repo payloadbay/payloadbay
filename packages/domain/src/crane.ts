@@ -57,9 +57,11 @@ async function lockCredential(db: PoolClient, actor: Actor, credentialId: string
 
 /**
  * Check that every target exists, is a Crane target of `projectId` and is not bound to another active credential,
- * locking the target rows so two credentials cannot take the same target concurrently.
+ * locking the target rows so two credentials cannot take the same target concurrently. With `move`, a target bound to
+ * another credential is taken out of it instead (a credential left without targets is revoked), so a target can change
+ * its Crane in one step.
  */
-async function bindableTargets(db: PoolClient, projectId: string, targetIds: string[], credentialId?: string) {
+async function bindableTargets(db: PoolClient, projectId: string, targetIds: string[], credentialId?: string, move = false) {
 	const unique = [...new Set(targetIds)];
 	const rows = (
 		await db.query(
@@ -76,7 +78,9 @@ async function bindableTargets(db: PoolClient, projectId: string, targetIds: str
 	// A target in another project is reported exactly like a missing one, so a binding request reveals nothing outside the project.
 	if (rows.length !== unique.length || rows.some((row) => row.project_id !== projectId)) throw new AppError("not_found", 404, "Target unavailable");
 	if (rows.some((row) => row.kind !== "crane")) throw new AppError("invalid_target", 409, "Only a Crane target can have a Crane credential");
-	if (rows.some((row) => row.credential_id && row.credential_id !== credentialId)) throw new AppError("crane_target_bound", 409, "A target already has a Crane credential; remove it there first");
+	const elsewhere = rows.filter((row) => row.credential_id && row.credential_id !== credentialId);
+	if (elsewhere.length && !move) throw new AppError("crane_target_bound", 409, "A target already has a Crane credential; remove it there first");
+	for (const row of elsewhere) await releaseTarget(db, row.id);
 
 	return rows;
 }
@@ -91,9 +95,9 @@ async function assertAddressed(db: PoolClient, credentialId: string) {
 	if (rows.length > 1 && rows.some((row) => !row.delivery_url)) throw new AppError("crane_url_required", 409, "Give every target a local URL before one Crane serves several targets");
 }
 
-async function insertCredential(db: PoolClient, actor: Actor, projectId: string) {
+async function insertCredential(db: PoolClient, actor: Actor, projectId: string, name: string | null = null) {
 	const token = "pabc_" + randomBytes(32).toString("hex");
-	const record = (await db.query("INSERT INTO payloadbay.runner_credential(project_id,token_digest,created_by,parent_token) VALUES($1,$2,$3,$4) RETURNING id", [projectId, digest(token), actor.userId, actor.token ? JSON.stringify(actor.token) : null])).rows[0];
+	const record = (await db.query("INSERT INTO payloadbay.runner_credential(project_id,token_digest,created_by,parent_token,name) VALUES($1,$2,$3,$4,$5) RETURNING id", [projectId, digest(token), actor.userId, actor.token ? JSON.stringify(actor.token) : null, name])).rows[0];
 
 	return { id: record.id as string, token };
 }
@@ -112,12 +116,35 @@ async function audit(db: PoolClient, actor: Actor, projectId: string, operation:
 	await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,$3,$4)", [actor.userId, projectId, operation, resourceId]);
 }
 
+/** Whether a Crane uses the credential right now, from its last heartbeat: the same presence window as its targets. */
+const credentialStateSql = `(CASE WHEN c.last_seen_at IS NULL THEN 'never_connected' WHEN c.last_seen_at>clock_timestamp()-make_interval(secs=>${cranePresenceSeconds}) THEN 'connected' ELSE 'disconnected' END)`;
+
+export type CraneCredentialView = {
+	id: string;
+	projectId: string;
+	/** What people call this Crane; null for a credential created without one. */
+	name: string | null;
+	createdAt: string;
+	/** The last time a Crane using this credential was seen, or null before its first connection. */
+	lastSeenAt: string | null;
+	state: "never_connected" | "connected" | "disconnected";
+	targets: {
+		id: string;
+		name: string;
+		deliveryUrl: string | null;
+		groupId: string;
+		groupName: string;
+	}[];
+};
+
 /** A project credential as clients see it. The token itself is only ever returned once, on creation. */
-async function credentialView(db: Pool | PoolClient, credentialId: string) {
+async function credentialView(db: Pool | PoolClient, credentialId: string): Promise<CraneCredentialView> {
 	const row = (
 		await db.query(
-			`SELECT c.id,c.project_id,c.created_at,COALESCE(jsonb_agg(jsonb_build_object('id',t.id,'name',t.name,'deliveryUrl',t.delivery_url) ORDER BY t.name,t.id) FILTER (WHERE t.id IS NOT NULL),'[]') AS targets
+			`SELECT c.id,c.project_id,c.name,c.created_at,c.last_seen_at,${credentialStateSql} AS state,
+ COALESCE(jsonb_agg(jsonb_build_object('id',t.id,'name',t.name,'deliveryUrl',t.delivery_url,'groupId',g.id,'groupName',g.name) ORDER BY t.name,t.id) FILTER (WHERE t.id IS NOT NULL),'[]') AS targets
  FROM payloadbay.runner_credential c LEFT JOIN payloadbay.runner_credential_target b ON b.credential_id=c.id LEFT JOIN payloadbay.target t ON t.id=b.target_id
+ LEFT JOIN payloadbay.target_group g ON g.id=t.group_id
  WHERE c.id=$1 GROUP BY c.id`,
 			[credentialId],
 		)
@@ -126,8 +153,11 @@ async function credentialView(db: Pool | PoolClient, credentialId: string) {
 	return {
 		id: row.id as string,
 		projectId: row.project_id as string,
+		name: (row.name as string | null) ?? null,
 		createdAt: (row.created_at as Date).toISOString(),
-		targets: row.targets as { id: string; name: string; deliveryUrl: string | null }[],
+		lastSeenAt: (row.last_seen_at as Date | null)?.toISOString() ?? null,
+		state: row.state as CraneCredentialView["state"],
+		targets: row.targets as CraneCredentialView["targets"],
 	};
 }
 
@@ -135,22 +165,60 @@ const bindingCount = (targetIds: string[]) => {
 	if (targetIds.length < 1 || new Set(targetIds).size > craneBindingLimit) throw new AppError("invalid_input", 400, `Choose from 1 to ${craneBindingLimit} Crane targets`);
 };
 
+export type CraneCredentialOptions = {
+	/** What people call this Crane, such as "My laptop". */
+	name?: string;
+	/** Take targets that another credential serves out of it instead of refusing with `crane_target_bound`. */
+	move?: boolean;
+};
+
+const cleanName = (name: string | undefined) => {
+	const trimmed = name?.trim();
+	if (trimmed !== undefined && (trimmed.length < 1 || trimmed.length > 100)) throw new AppError("invalid_input", 400, "Give the Crane a name of 1 to 100 characters");
+
+	return trimmed || null;
+};
+
 /**
- * Issue one credential for a set of Crane targets of one project. Every target must be free: a target has at most one
- * active credential. The token is returned once.
+ * Issue one credential for a set of Crane targets of one project. Every target must be free unless `move` is set: a
+ * target has at most one active credential. The token is returned once.
  */
-export async function createProjectCraneCredential(pool: Pool, actor: Actor, projectId: string, targetIds: string[]) {
+export async function createProjectCraneCredential(pool: Pool, actor: Actor, projectId: string, targetIds: string[], options: CraneCredentialOptions = {}) {
 	bindingCount(targetIds);
+	const name = cleanName(options.name);
 
 	return transaction(pool, async (db) => {
 		await projectPermission(db, actor, projectId);
-		await bindableTargets(db, projectId, targetIds);
-		const credential = await insertCredential(db, actor, projectId);
+		await bindableTargets(db, projectId, targetIds, undefined, options.move);
+		const credential = await insertCredential(db, actor, projectId, name);
 		await bind(db, credential.id, projectId, targetIds);
 		await assertAddressed(db, credential.id);
 		await audit(db, actor, projectId, "crane.credential.created", credential.id);
 
 		return { ...(await credentialView(db, credential.id)), token: credential.token };
+	});
+}
+
+/** One active project credential and the targets it serves. */
+export async function getProjectCraneCredential(pool: Pool, actor: Actor, credentialId: string) {
+	const row = (await pool.query("SELECT project_id FROM payloadbay.runner_credential WHERE id=$1 AND project_id IS NOT NULL AND revoked_at IS NULL", [credentialId])).rows[0];
+	if (!row) throw new AppError("not_found", 404, "Crane credential unavailable");
+	await projectPermission(pool, actor, row.project_id);
+
+	return credentialView(pool, credentialId);
+}
+
+/** Rename a Crane. The token and the running Crane stay as they are. */
+export async function renameProjectCraneCredential(pool: Pool, actor: Actor, credentialId: string, name: string) {
+	const cleaned = cleanName(name);
+	if (!cleaned) throw new AppError("invalid_input", 400, "Give the Crane a name of 1 to 100 characters");
+
+	return transaction(pool, async (db) => {
+		const credential = await lockCredential(db, actor, credentialId);
+		await db.query("UPDATE payloadbay.runner_credential SET name=$2 WHERE id=$1", [credential.id, cleaned]);
+		await audit(db, actor, credential.project_id, "crane.credential.updated", credential.id);
+
+		return credentialView(db, credential.id);
 	});
 }
 
@@ -162,13 +230,16 @@ export async function listProjectCraneCredentials(pool: Pool, actor: Actor, proj
 	return { credentials: await Promise.all(ids.map((row) => credentialView(pool, row.id))) };
 }
 
-/** Bind more targets to an active credential. The token stays the same and the running Crane needs no change. */
-export async function addCraneCredentialTargets(pool: Pool, actor: Actor, credentialId: string, targetIds: string[]) {
+/**
+ * Bind more targets to an active credential. The token stays the same and the running Crane needs no change. With
+ * `move`, targets served by another credential change to this one.
+ */
+export async function addCraneCredentialTargets(pool: Pool, actor: Actor, credentialId: string, targetIds: string[], options: Pick<CraneCredentialOptions, "move"> = {}) {
 	bindingCount(targetIds);
 
 	return transaction(pool, async (db) => {
 		const credential = await lockCredential(db, actor, credentialId);
-		await bindableTargets(db, credential.project_id, targetIds, credential.id);
+		await bindableTargets(db, credential.project_id, targetIds, credential.id, options.move);
 		await bind(db, credential.id, credential.project_id, targetIds);
 		await assertAddressed(db, credential.id);
 		await audit(db, actor, credential.project_id, "crane.credential.updated", credential.id);
@@ -255,6 +326,7 @@ export async function authenticate(db: PoolClient, token: string): Promise<Crane
 
 /** Every heartbeat, claim or acknowledgement of a connected Crane refreshes the presence of every target it serves. */
 export async function recordPresence(db: PoolClient, access: CraneAccess) {
+	await db.query("UPDATE payloadbay.runner_credential SET last_seen_at=clock_timestamp() WHERE id=$1", [access.credentialId]);
 	if (access.targetIds?.length) await db.query("UPDATE payloadbay.target SET runner_seen_at=clock_timestamp() WHERE id=ANY($1::uuid[])", [access.targetIds]);
 }
 

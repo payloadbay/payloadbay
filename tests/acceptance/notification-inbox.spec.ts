@@ -13,11 +13,11 @@ test("U180 U181 notification attention describes severity and follows real scope
 	expect(created.status()).toBe(200);
 	const project = await created.json();
 	await page.goto(`/projects/${project.id}`);
-	const attention = page.getByRole("button", { name: "Notifications", exact: true });
+	const attention = page.getByRole("button", { name: "Inbox", exact: true });
 	await attention.click();
-	const initial = page.getByRole("dialog", { name: "Notifications", exact: true });
-	await initial.getByRole("button", { name: "Acknowledge notification Scripts run under gVisor (runsc) containment", exact: true }).click();
-	await initial.getByRole("button", { name: "Close notifications", exact: true }).click();
+	const initial = page.getByRole("dialog", { name: "Inbox", exact: true });
+	await initial.getByRole("button", { name: "Dismiss notification Scripts run under gVisor (runsc) containment", exact: true }).click();
+	await initial.getByRole("button", { name: "Close inbox", exact: true }).click();
 	await expect(attention).toHaveAccessibleDescription("No active notifications.");
 	const pool = database(process.env.DATABASE_URL!);
 	try {
@@ -37,10 +37,10 @@ test("U180 U181 notification attention describes severity and follows real scope
 
 		for (const [index, severity] of (["critical", "warning", "info"] as const).entries()) {
 			await attention.click();
-			const dialog = page.getByRole("dialog", { name: "Notifications", exact: true });
-			await dialog.getByRole("button", { name: `Acknowledge notification Fixture ${severity} condition`, exact: true }).click();
+			const dialog = page.getByRole("dialog", { name: "Inbox", exact: true });
+			await dialog.getByRole("button", { name: `Dismiss notification Fixture ${severity} condition`, exact: true }).click();
 			await expect(dialog.getByRole("button", { name: `Fixture ${severity} condition`, exact: true })).toHaveCount(0);
-			await dialog.getByRole("button", { name: "Close notifications", exact: true }).click();
+			await dialog.getByRole("button", { name: "Close inbox", exact: true }).click();
 			await expect(dialog).toHaveCount(0);
 			const remaining = 2 - index;
 			await expect(attention).toHaveAccessibleDescription(remaining === 0 ? "No active notifications." : `${remaining} active notification${remaining === 1 ? "" : "s"}. Highest severity: ${index === 0 ? "warning" : "info"}.`);
@@ -54,8 +54,8 @@ test("UX72 notification snooze persists after navigation and returns after expir
 	await ensureBrowserOwner(page);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.goto("/");
-	await page.getByRole("button", { name: "Notifications", exact: true }).click();
-	const dialog = page.getByRole("dialog", { name: "Notifications", exact: true });
+	await page.getByRole("button", { name: "Inbox", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "Inbox", exact: true });
 	const subject = "Scripts run under gVisor (runsc) containment";
 	await expect(dialog.getByRole("button", { name: subject, exact: true })).toBeVisible();
 	const snooze = dialog.getByRole("button", { name: "Snooze notification " + subject });
@@ -75,12 +75,12 @@ test("UX72 notification snooze persists after navigation and returns after expir
 	await page.screenshot({ path: "/tmp/pab-mobile-review-snooze.png", animations: "disabled" });
 	await page
 		.getByRole("menu", { name: "Snooze notification " + subject, exact: true })
-		.getByRole("menuitem", { name: "One hour", exact: true })
+		.getByRole("menuitem", { name: "1 hour", exact: true })
 		.click();
 	await expect(dialog.getByRole("button", { name: subject, exact: true })).toHaveCount(0);
 	await page.reload();
-	await page.getByRole("button", { name: "Notifications", exact: true }).click();
-	await expect(page.getByRole("dialog", { name: "Notifications", exact: true })).toContainText("No active notifications.");
+	await page.getByRole("button", { name: "Inbox", exact: true }).click();
+	await expect(page.getByRole("dialog", { name: "Inbox", exact: true })).toContainText("No active notifications.");
 	const pool = database(process.env.DATABASE_URL!);
 	try {
 		await pool.query("UPDATE payloadbay.notification_recipient_state SET snoozed_until=clock_timestamp()-interval '1 second' WHERE snoozed_until IS NOT NULL");
@@ -90,6 +90,6 @@ test("UX72 notification snooze persists after navigation and returns after expir
 
 	await page.setViewportSize({ width: 1440, height: 1000 });
 	await page.reload();
-	await page.getByRole("button", { name: "Notifications", exact: true }).click();
-	await expect(page.getByRole("dialog", { name: "Notifications", exact: true }).getByRole("button", { name: subject, exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Inbox", exact: true }).click();
+	await expect(page.getByRole("dialog", { name: "Inbox", exact: true }).getByRole("button", { name: subject, exact: true })).toBeVisible();
 });

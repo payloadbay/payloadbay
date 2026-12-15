@@ -79,3 +79,36 @@ export async function createResource(
 		throw error;
 	});
 }
+
+type ScopeResource = "organization" | "workspace" | "project";
+
+/** Renames an organization, workspace or project. Admins (`members.manage`) may rename; the URL name stays. */
+export async function renameResource(pool: Pool, actor: Actor, input: { type: ScopeResource; id: string; name: string }) {
+	const name = input.name.trim();
+	if (!name || name.length > 100) throw new AppError("invalid_input", 400, "Enter a name of up to 100 characters", { fieldErrors: { name: ["Enter a name of up to 100 characters"] } });
+
+	return transaction(pool, async (db) => {
+		await requirePermission(db, actor, { type: input.type, id: input.id }, "members.manage");
+		const before = (await db.query(`SELECT name FROM payloadbay.${input.type} WHERE id=$1 AND archived_at IS NULL FOR UPDATE`, [input.id])).rows[0];
+		if (!before) throw new AppError("not_found", 404, "Resource unavailable");
+		const row = (await db.query(`UPDATE payloadbay.${input.type} SET name=$1 WHERE id=$2 RETURNING id,name,slug`, [name, input.id])).rows[0];
+		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,$2,$3::uuid,'scope.renamed',$3::text,$4)", [actor.userId, input.type, input.id, JSON.stringify({ name: { from: before.name, to: name } })]);
+
+		return row as { id: string; name: string; slug: string };
+	});
+}
+
+/**
+ * Archives an organization, workspace or project. Only owners (`ownership.transfer`) may archive. Archived scopes
+ * leave every list, stop accepting webhooks at once and keep their data; deliveries already queued still finish.
+ */
+export async function archiveResource(pool: Pool, actor: Actor, input: { type: ScopeResource; id: string }) {
+	return transaction(pool, async (db) => {
+		await requirePermission(db, actor, { type: input.type, id: input.id }, "ownership.transfer");
+		const row = (await db.query(`UPDATE payloadbay.${input.type} SET archived_at=clock_timestamp() WHERE id=$1 AND archived_at IS NULL RETURNING id`, [input.id])).rows[0];
+		if (!row) throw new AppError("not_found", 404, "Resource unavailable");
+		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,$2,$3::uuid,'scope.archived',$3::text)", [actor.userId, input.type, input.id]);
+
+		return { archived: true };
+	});
+}

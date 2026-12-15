@@ -516,6 +516,8 @@ test("U155d OpenAPI exposes actual GET filters including repeated statuses and r
 	const { readFileSync } = await import("node:fs");
 	const ts = await import("typescript");
 	const document = openApiDocument({ includeInternal: true });
+	const domainEvents = readFileSync("packages/domain/src/events.ts", "utf8");
+	const sharedFilterSource = domainEvents.slice(domainEvents.indexOf("export function eventFilterQuery"), domainEvents.indexOf("export async function listEvents"));
 	const files = sourceFiles("apps/web/src/app/api/v1");
 	for (const file of files.filter((file) => file.endsWith("/route.ts"))) {
 		const path = file
@@ -525,7 +527,8 @@ test("U155d OpenAPI exposes actual GET filters including repeated statuses and r
 		const tree = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
 		for (const statement of tree.statements) {
 			if (!ts.isFunctionDeclaration(statement) || statement.name?.text !== "GET" || !statement.body) continue;
-			const names = [...new Set([...statement.body.getText(tree).matchAll(/(?:\b(?:query|q)|\.searchParams)\.(?:get|getAll|has)\("([^\"]+)"\)/g)].map((match) => match[1]))];
+			const body = statement.body.getText(tree) + (statement.body.getText(tree).includes("eventFilterQuery(") ? sharedFilterSource : "");
+			const names = [...new Set([...body.matchAll(/(?:\b(?:query|q)|\.searchParams)\.(?:get|getAll|has)\("([^\"]+)"\)/g)].map((match) => match[1]))];
 			const actual = document.paths[path].get.parameters.filter((parameter) => parameter.in === "query").map((parameter) => parameter.name);
 			assert.deepEqual(actual.sort(), names.sort(), path + " query contract");
 		}

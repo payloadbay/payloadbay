@@ -1007,6 +1007,10 @@ export const craneCredential = domain.table(
 		createdBy: text("created_by").notNull(),
 		createdAt: time("created_at").notNull().defaultNow(),
 		revokedAt: time("revoked_at"),
+		/** What people call this Crane, such as "My laptop". Optional: older credentials have none. */
+		name: text("name"),
+		/** The last heartbeat, claim or acknowledgement of a Crane using this credential. */
+		lastSeenAt: time("last_seen_at"),
 	},
 	(t) => [check("runner_credential_scope", sql`COALESCE(${t.targetId},${t.projectId}) IS NOT NULL`), index("runner_credential_project").on(t.projectId)],
 );

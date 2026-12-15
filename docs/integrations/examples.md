@@ -29,7 +29,7 @@ starting a processing execution. Notifications and revocations are accepted as
 original bytes with their message ID attached as metadata.
 
 The template also works on a route that delivers to a target group, for example a
-[Crane target](../crane/forwarding-target.md) on a developer machine: the challenge
+[Crane target](../crane/reference.md) on a developer machine: the challenge
 is answered by Payload Bay, and only verified notifications reach the target. Add
 `ctx.setTarget("name")` before `ctx.accept(...)` to pick the target yourself.
 
@@ -57,20 +57,17 @@ history and retries are covered by `tests/integration/delivery.test.ts`.
 These use synthetic credentials and local receivers. They do not certify a live
 provider account, public TLS callback, or an unreleased image installation.
 
-## Notification modules
+## Notification channels
 
-Notification modules customize how failure alerts are delivered. Administrators
-manage them under Administration, Notification modules.
+Notification channels customize how failure alerts are delivered. Administrators manage them under Administration, Notification channels. Each channel is backed by a small code module (its Source tab); the channel type is Email or Webhook.
 
-- The built-in email module is read-only. Fork it to customize alert content; email
-  still uses the installation's SMTP transport, and recipients and credentials are
-  controlled by the platform. An email module returns `ctx.email(message)`.
-- An HTTP module is for a service such as Discord or a custom webhook. It uses
-  `fetch` and returns `ctx.complete()`, `ctx.retry()` or `ctx.fail()`.
+- The built-in Email channel is read-only. Fork it to customize alert content; email still uses the installation's SMTP transport, and recipients and credentials are controlled by the platform. An email channel's module returns `ctx.email(message)`.
+- A Webhook channel is for a service such as Discord or a custom webhook. It uses `fetch` and returns `ctx.complete()`, `ctx.retry()` or `ctx.fail()`.
 - Each user explicitly enables the published version they have reviewed. Publishing
   an update does not change anyone's subscription, and queued messages keep their
   pinned version.
 - Sign-in codes and invitations always use trusted built-in email handling. Custom
   modules never receive those messages.
-- "Preview output" does not send anything. "Send published test" delivers a real
-  message to your own recipient; an HTTP module may contact its configured endpoint.
+- "Preview" does not send anything. "Send test email" and "Send test to webhook" queue a
+  real message with the active version: email goes to your own address, a Webhook channel
+  contacts its configured endpoint. The result shows under Jobs and queues.

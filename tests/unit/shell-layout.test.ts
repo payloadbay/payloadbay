@@ -71,12 +71,12 @@ test("instance pages list administration and lead back to the organization", () 
 	expect(instance.kind).toBe("instance");
 	expect(instance.trail.map((segment) => segment.label)).toEqual(["Instance"]);
 	expect(instance.up).toEqual({ label: "Back to Org", href: "/" });
-	expect(groupItems(instance)[1]).toEqual(["instance-members", "instance-audit", "instance-jobs", "notification-modules", "installation"]);
+	expect(groupItems(instance)[1]).toEqual(["instance-members", "instance-audit", "instance-jobs", "notification-channels", "installation"]);
 
 	const channel = model("/admin/notification-channels/c1");
-	expect(channel.activeId).toBe("notification-modules");
-	expect(channel.pageLabel).toBe("Notification module");
-	expect(channel.pageParent).toEqual({ label: "Notification modules", href: "/admin/notification-channels" });
+	expect(channel.activeId).toBe("notification-channels");
+	expect(channel.pageLabel).toBe("Notification channel");
+	expect(channel.pageParent).toEqual({ label: "Notification channels", href: "/admin/notification-channels" });
 });
 
 test("a project page resolves its ancestry, its groups and the way up", () => {
@@ -89,8 +89,8 @@ test("a project page resolves its ancestry, its groups and the way up", () => {
 	expect(project.pageLabel).toBe("Destinations");
 	expect(project.up).toEqual({ label: "Up to Space", href: "/workspaces/w1" });
 	expect(groupItems(project)).toEqual([
-		["project-overview", "project-targets", "project-events"],
-		["project-code", "project-protection", "project-notifications"],
+		["project-overview", "project-routes", "project-targets", "project-events"],
+		["project-code", "project-secrets", "project-protection", "project-notifications"],
 		["project-members", "project-api-keys", "project-audit"],
 	]);
 	expect(model("/projects/p1").pageLabel).toBeUndefined();
@@ -105,7 +105,12 @@ test("a route page lists route sections under the route's name", () => {
 	expect(route.routeAddress).toBe("/projects/p1/routes/r1");
 	expect(route.trail.at(-1)).toMatchObject({ kind: "route", label: "Orders", href: "/projects/p1/routes/r1?section=overview" });
 	expect(route.up).toEqual({ label: "Up to Proj", href: "/projects/p1" });
-	expect(groupItems(route)).toEqual([["overview", "events", "playground"], ["code", "middleware", "test", "secrets", "history"], ["protection"]]);
+	expect(groupItems(route)).toEqual([
+		["overview", "events", "playground"],
+		["code", "middleware", "test", "versions"],
+		["secrets", "protection"],
+	]);
+	expect(model("/projects/p1/routes/r1", { section: "history" }).routeSection).toBe("versions");
 	expect(model("/projects/p1/routes/r1").scopeName).toBe("Route");
 	expect(model("/projects/p1/routes/r1/protection").routeSection).toBe("protection");
 	expect(model("/code/endpoint/r1", { projectId: "p1" })).toMatchObject({ kind: "route", routeSection: "middleware" });
@@ -145,4 +150,10 @@ test("administration pages without a sidebar item are still labeled", () => {
 	expect(administrationLabel("/admin/other")).toBe("Administration");
 	expect(extraPageLabel("/projects")).toBeUndefined();
 	expect(extraPageLabel("/admin/notification-channels/c1")?.parent?.href).toBe("/admin/notification-channels");
+});
+
+test("notification channel crumbs name the built-in email channel and a new one", () => {
+	expect(administrationLabel("/admin/notification-channels/smtp")).toBe("Email");
+	expect(administrationLabel("/admin/notification-channels/new")).toBe("New channel");
+	expect(administrationLabel("/admin/notification-channels/c1")).toBe("Notification channel");
 });

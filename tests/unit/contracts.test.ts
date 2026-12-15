@@ -331,3 +331,42 @@ test("UX82 provider requirements reject incomplete Cognito and unrecognized conf
 	expect(oauthClients.safeParse({ unknown: { clientId: "client" } }).success).toBe(false);
 	expect(oauthClients.safeParse({ discord: { clientId: "client", domain: "fixture.auth.us-east-1.amazoncognito.com" } }).success).toBe(false);
 });
+
+import { readJson } from "../../apps/web/src/app/lib/api/handler.ts";
+
+test("invalid input names the failing fields without echoing values", async () => {
+	const schema = { safeParse: () => ({ success: false as const, error: { issues: [{ path: ["groupId"], message: "Invalid input: expected string, received number" }] } }) };
+	const request = new Request("http://localhost/api", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: "fixture-secret-value", groupId: 7 }) });
+	const failure = await readJson(request, schema).catch((error: unknown) => error);
+	const body = publicError(failure, "request-fields");
+	expect(body.error.code).toBe("invalid_input");
+	expect(body.error.message).toBe("Check the submitted values");
+	expect(Object.keys(body.error.fieldErrors ?? {})).toEqual(["groupId"]);
+	expect(JSON.stringify(body)).not.toContain("fixture-secret-value");
+});
+
+test("permissions that only apply higher up are left out of lower scopes", async () => {
+	const { permissionAppliesAt, permissionLabels, permissions } = await import("../../packages/contracts/src/permissions.ts");
+	expect(permissionAppliesAt("organizations.create", "project")).toBe(false);
+	expect(permissionAppliesAt("jobs.read", "project")).toBe(false);
+	expect(permissionAppliesAt("projects.create", "workspace")).toBe(true);
+	expect(permissionAppliesAt("payload.read", "project")).toBe(true);
+	expect(permissions.every((permission) => permissionLabels[permission])).toBe(true);
+});
+
+test("audit filters accept a typed scope and UTC windows and reject loose values", async () => {
+	const { auditQuery } = await import("../../packages/contracts/src/audit.ts");
+	const id = "7d0b3f5e-1c2a-4b8e-9f00-000000000001";
+	expect(auditQuery.parse({ scope: "project:" + id, from: "2026-01-01T00:00:00Z", facets: "true" }).limit).toBe(50);
+	expect(auditQuery.safeParse({ scope: "team:" + id }).success).toBe(false);
+	expect(auditQuery.safeParse({ from: "yesterday" }).success).toBe(false);
+	expect(auditQuery.safeParse({ facets: "yes" }).success).toBe(false);
+});
+
+test("a new destination may carry its first target, and an update may not", async () => {
+	const { targetGroupInput, targetGroupUpdateInput } = await import("../../packages/contracts/src/forwarding.ts");
+	expect(targetGroupInput.safeParse({ name: "Billing", target: { kind: "http", name: "Billing", deliveryUrl: "https://example.test/hook" } }).success).toBe(true);
+	expect(targetGroupInput.safeParse({ name: "Local", target: { kind: "crane", name: "Local", deliveryUrl: "http://127.0.0.1:3000/hook" } }).success).toBe(true);
+	expect(targetGroupInput.safeParse({ name: "Billing", target: { name: "Billing", deliveryUrl: "not a url" } }).success).toBe(false);
+	expect(targetGroupUpdateInput.safeParse({ target: { name: "Billing", deliveryUrl: "https://example.test/hook" } }).success).toBe(false);
+});

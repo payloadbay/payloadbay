@@ -164,13 +164,17 @@ export function ErrorState({ title, description, onRetry, retryLabel = "Try agai
 
 export type NoAccessStateProps = {
 	title: ReactNode;
+	/** Who can grant access, e.g. "Ask an owner or admin of Acme for access." Defaults to a generic line. */
 	description?: ReactNode;
 	focusTitle?: boolean;
 	action?: ReactNode;
 };
 
-/** The signed-in user lacks the permission for this page. Not a failure, so no retry. */
-export function NoAccessState({ title, description, action, focusTitle }: NoAccessStateProps) {
+/**
+ * The signed-in user lacks the permission for this page. Not a failure, so no retry.
+ * It always says who can help: pass a description naming the place, otherwise a generic line is shown.
+ */
+export function NoAccessState({ title, description = "Ask an owner or admin for access.", action, focusTitle }: NoAccessStateProps) {
 	return <ResourceEmptyState role='alert' focusTitle={focusTitle} className='border-border rounded-xl border border-dashed py-12' title={title} description={description} icon={<IconLock aria-hidden='true' />} action={action} />;
 }
 

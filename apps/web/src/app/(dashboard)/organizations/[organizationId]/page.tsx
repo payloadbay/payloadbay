@@ -13,6 +13,7 @@ import type { UsageReport } from "@contracts/usage";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { CreateScopeDialog } from "@components/ui/dialog-form";
+import { ScopeActionsMenu } from "@components/scope-actions-menu";
 import { Page } from "@components/ui/page-header";
 import { EmptyState, NotFoundState } from "@components/ui/page-state";
 import { ProblemAlert } from "@components/ui/problem-alert";
@@ -110,7 +111,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 	const ruleWorkspace = inOrganization.find((item) => item.permissions.includes("notifications.rules.manage"));
 	const canInvite = organization.permissions.includes("members.manage");
 
-	// Recent executions and Usage share a row; either one alone takes the full width.
+	// Recent events and Usage share a row; either one alone takes the full width.
 	const showRecent = orgProjects.length > 0 && Boolean(overview || !error);
 	const acceptedThisMonth = monthUsage ? Number(monthUsage.usage.metrics["ingress.accepted"].window) : 0;
 
@@ -144,6 +145,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 							</Button>
 						)
 					)}
+					<ScopeActionsMenu type='organization' id={organizationId} name={organization.name} permissions={organization.permissions} parentHref='/organizations' contents={`its ${pluralize(inOrganization.length, "workspace")} and ${pluralize(orgProjects.length, "project")}`} />
 				</>
 			}
 		>
@@ -195,7 +197,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 					</WidgetCard>
 				</BentoGrid.Item>
 
-				{showRecent && <BentoGrid.Item span={monthUsage ? 7 : 12}>{overview ? <RecentExecutions rows={overview.recent.filter((row) => projectIds.has(row.project_id))} description={`Latest processing runs in ${organization.name}`} /> : <RecentExecutionsSkeleton description={`Latest processing runs in ${organization.name}`} />}</BentoGrid.Item>}
+				{showRecent && <BentoGrid.Item span={monthUsage ? 7 : 12}>{overview ? <RecentExecutions rows={overview.recent.filter((row) => projectIds.has(row.project_id))} description={`Latest events in ${organization.name}`} /> : <RecentExecutionsSkeleton description={`Latest events in ${organization.name}`} />}</BentoGrid.Item>}
 
 				{monthUsage && (
 					<BentoGrid.Item span={showRecent ? 5 : 12}>

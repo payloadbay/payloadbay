@@ -24,6 +24,34 @@ export class BlockedTargetError extends Error {
 
 export const isBlockedTarget = (error: unknown) => error instanceof BlockedTargetError;
 
+const errorCodes: [RegExp, string][] = [
+	[/^ECONNREFUSED$/, "delivery_connection_refused"],
+	[/^(ECONNRESET|EPIPE|UND_ERR_SOCKET)$/, "delivery_connection_reset"],
+	[/^(ENOTFOUND|EAI_AGAIN|EAI_NONAME|EAI_FAIL)$/, "delivery_dns_failed"],
+	[/^(ETIMEDOUT|ESOCKETTIMEDOUT|UND_ERR_CONNECT_TIMEOUT|UND_ERR_HEADERS_TIMEOUT|UND_ERR_BODY_TIMEOUT)$/, "delivery_timeout"],
+	[/^(EHOSTUNREACH|ENETUNREACH|EHOSTDOWN|ENETDOWN)$/, "delivery_host_unreachable"],
+	[/CERT|TLS|SSL|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_SSL/, "delivery_tls_failed"],
+];
+
+/**
+ * A plain error code for a failed delivery: connection refused, reset, DNS, timeout, unreachable or TLS, so the
+ * dashboard can say what happened. Anything else stays the generic `delivery_network_error`.
+ */
+export function deliveryErrorCode(failure: unknown, timedOut = false) {
+	if (timedOut) return "delivery_timeout";
+	const seen = new Set<unknown>();
+	let current: unknown = failure;
+	while (current && typeof current === "object" && !seen.has(current)) {
+		seen.add(current);
+		const { code, name } = current as { code?: unknown; name?: unknown };
+		if (name === "TimeoutError") return "delivery_timeout";
+		if (typeof code === "string") for (const [pattern, label] of errorCodes) if (pattern.test(code)) return label;
+		current = (current as { cause?: unknown }).cause;
+	}
+
+	return "delivery_network_error";
+}
+
 export function logBlockedTarget(url: string | null | undefined) {
 	let host = "unknown";
 	try {

@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Avatar, Button, Drawer } from "@heroui/react";
 import { IconClipboardList, IconRefresh, IconRobot } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
@@ -11,6 +12,7 @@ import { FilterBar, FilterSelect } from "@components/ui/filter-bar";
 import { RelativeTime } from "@components/ui/relative-time";
 import { CopyableValue } from "@components/ui/copyable-value";
 import { ScopeName, useScopeLineage, type SettingsScopeType } from "@components/scoped-settings";
+import { timeRanges } from "@components/events/use-event-filters";
 import { api } from "@lib/api-client";
 import { notify, useFeedbackToast } from "@lib/feedback";
 import { useApiResource } from "@lib/use-api-resource";
@@ -55,8 +57,33 @@ function Actor({ entry }: { entry: Entry }) {
 	);
 }
 
-function scopeKey(entry: Entry) {
-	return entry.scope.type + ":" + entry.scope.id;
+/** Audit filters live in the URL, so a filtered view can be shared and survives Back. */
+const filterKeys = ["q", "actor", "operation", "scope", "range"] as const;
+
+type AuditFilters = Record<(typeof filterKeys)[number], string>;
+
+function useAuditFilters() {
+	const params = useSearchParams();
+	const pathname = usePathname();
+	const router = useRouter();
+
+	const filters = useMemo(() => Object.fromEntries(filterKeys.map((key) => [key, params.get(key) ?? ""])) as AuditFilters, [params]);
+
+	const update = useCallback(
+		(patch: Partial<AuditFilters>) => {
+			const next = new URLSearchParams(params.toString());
+			for (const [key, value] of Object.entries(patch)) {
+				if (value) next.set(key, value);
+				else next.delete(key);
+			}
+
+			const query = next.toString();
+			router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
+		},
+		[params, pathname, router],
+	);
+
+	return { filters, update };
 }
 
 function scopeTypeOf(entry: Entry): SettingsScopeType {
@@ -75,15 +102,40 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 
 	const scopeName = lineage.at(-1)?.name ?? scope.type;
 
-	const firstPage = useApiResource<AuditPage>(authorized ? "/audit?limit=50" + scopeQuery : null);
+	const { filters, update } = useAuditFilters();
+
+	// Search runs on the server; wait for a pause in typing before asking.
+	const [search, setSearch] = useState(filters.q.trim());
+
+	useEffect(() => {
+		const timer = window.setTimeout(() => setSearch(filters.q.trim()), 250);
+
+		return () => window.clearTimeout(timer);
+	}, [filters.q]);
+
+	// Relative ranges start at the minute of choosing or refreshing, so the request stays stable meanwhile.
+	const [now, setNow] = useState(() => Date.now());
+
+	const minutes = timeRanges.find((range) => range.id === filters.range)?.minutes;
+	const from = minutes ? new Date(Math.floor(now / 60_000) * 60_000 - minutes * 60_000).toISOString() : "";
+
+	const filterQuery = useMemo(() => {
+		const params = new URLSearchParams();
+		if (search) params.set("q", search);
+		if (filters.actor) params.set("actor", filters.actor);
+		if (filters.operation) params.set("operation", filters.operation);
+		if (filters.scope) params.set("scope", filters.scope);
+		if (from) params.set("from", from);
+		const query = params.toString();
+
+		return query ? "&" + query : "";
+	}, [search, filters.actor, filters.operation, filters.scope, from]);
+
+	const firstPage = useApiResource<AuditPage>(authorized ? "/audit?limit=50&facets=true" + scopeQuery + filterQuery : null);
 
 	// Older pages ("Load more") belong to the first page they were loaded after; a refresh starts over.
 	const [older, setOlder] = useState<{ after: AuditPage; items: Entry[]; nextCursor: AuditPage["nextCursor"] } | null>(null);
 	const [loadingMore, setLoadingMore] = useState(false);
-	const [search, setSearch] = useState("");
-	const [actor, setActor] = useState("all");
-	const [action, setAction] = useState("all");
-	const [scopeFilter, setScopeFilter] = useState("all");
 	const [open, setOpen] = useState<Entry | null>(null);
 
 	const first = authorized ? firstPage.data : undefined;
@@ -99,6 +151,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 
 	async function refresh() {
 		setOlder(null);
+		if (minutes) setNow(Date.now());
 		await firstPage.refresh();
 	}
 
@@ -106,7 +159,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 		if (!first || !data?.nextCursor) return;
 		setLoadingMore(true);
 		try {
-			const page = await api<AuditPage>("/audit?limit=50" + scopeQuery + "&cursor=" + encodeURIComponent(data.nextCursor));
+			const page = await api<AuditPage>("/audit?limit=50" + scopeQuery + filterQuery + "&cursor=" + encodeURIComponent(data.nextCursor));
 			setOlder({ after: first, items: [...(extra?.items ?? []), ...page.items], nextCursor: page.nextCursor });
 		} catch (cause) {
 			// A failed first page is explained in place; only a failed "Load more" needs a toast.
@@ -118,22 +171,34 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 
 	const items = useMemo(() => data?.items ?? [], [data]);
 
-	const actors = useMemo(() => [...new Map(items.map((item) => [item.actor, actorLabel(item)])).entries()].sort((a, b) => a[1].localeCompare(b[1])), [items]);
+	const facets = first?.facets;
 
-	const actions = useMemo(() => [...new Set(items.map((item) => item.operation))].sort(), [items]);
+	const actors = useMemo(() => (facets?.actors ?? []).map((item) => [item.id, item.name ?? (item.id === "system" ? "System" : "Unknown user")] as const), [facets]);
 
-	const scopes = useMemo(() => [...new Map(items.map((item) => [scopeKey(item), item.scopeName ?? item.scope.type])).entries()].sort((a, b) => a[1].localeCompare(b[1])), [items]);
+	const actions = facets?.operations ?? [];
 
-	const needle = search.trim().toLowerCase();
-	const filtered = items.filter((item) => (actor === "all" || item.actor === actor) && (action === "all" || item.operation === action) && (scopeFilter === "all" || scopeKey(item) === scopeFilter) && (!needle || [item.operation, auditActionLabel(item.operation), actorLabel(item), item.scopeName ?? "", item.resourceName ?? "", item.resourceId ?? ""].some((value) => value.toLowerCase().includes(needle))));
+	const scopes = useMemo(() => (facets?.scopes ?? []).map((item) => [item.type + ":" + item.id, item.name ?? item.type] as const), [facets]);
 
-	const active = [...(actor !== "all" ? [{ id: "actor", label: "Actor: " + (actors.find(([id]) => id === actor)?.[1] ?? actor), onRemove: () => setActor("all") }] : []), ...(action !== "all" ? [{ id: "action", label: "Action: " + auditActionLabel(action), onRemove: () => setAction("all") }] : []), ...(scopeFilter !== "all" ? [{ id: "scope", label: "Scope: " + (scopes.find(([id]) => id === scopeFilter)?.[1] ?? scopeFilter), onRemove: () => setScopeFilter("all") }] : [])];
+	const rangeLabel = timeRanges.find((range) => range.id === filters.range)?.label ?? "";
+
+	const active = [
+		...(filters.actor ? [{ id: "actor", label: "Actor: " + (actors.find(([id]) => id === filters.actor)?.[1] ?? filters.actor), onRemove: () => update({ actor: "" }) }] : []),
+		...(filters.operation ? [{ id: "action", label: "Action: " + auditActionLabel(filters.operation), onRemove: () => update({ operation: "" }) }] : []),
+		...(filters.scope ? [{ id: "scope", label: "Scope: " + (scopes.find(([id]) => id === filters.scope)?.[1] ?? filters.scope), onRemove: () => update({ scope: "" }) }] : []),
+		...(minutes ? [{ id: "range", label: rangeLabel, onRemove: () => update({ range: "" }) }] : []),
+	];
+	const anyFilter = active.length > 0 || Boolean(filters.q);
+	// Facets cover the whole log of the scope, so an empty facet list means nothing was ever recorded.
+	const neverRecorded = Boolean(facets) && actions.length === 0;
 
 	function clearFilters() {
-		setSearch("");
-		setActor("all");
-		setAction("all");
-		setScopeFilter("all");
+		update({
+			q: "",
+			actor: "",
+			operation: "",
+			scope: "",
+			range: "",
+		});
 	}
 
 	const columns: ResourceColumn<Entry>[] = [
@@ -193,24 +258,25 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 				) : (
 					<ResourceTable label='Audit log' rows={[]} getId={(entry: Entry) => entry.id} columns={columns} mobile={() => ({ title: "" })} isLoading />
 				)
-			) : items.length === 0 ? (
+			) : neverRecorded ? (
 				<EmptyState title='No actions yet' description={`Changes in ${scope.type === "instance" ? "Payload Bay" : scopeName} appear here.`} icon={<IconClipboardList aria-hidden='true' />} />
 			) : (
 				<div className='flex min-w-0 flex-col gap-4'>
 					<div className='flex min-w-0 flex-wrap items-start gap-2'>
-						<FilterBar className='min-w-0 flex-1' search={{ value: search, onChange: setSearch, placeholder: "Search actions" }} active={active} onClearAll={active.length > 1 ? clearFilters : undefined}>
-							<FilterSelect label='Actor' value={actor} onChange={setActor} options={[{ id: "all", label: "Anyone" }, ...actors.map(([id, name]) => ({ id, label: name }))]} />
-							<FilterSelect label='Action' value={action} onChange={setAction} options={[{ id: "all", label: "All actions" }, ...actions.map((operation) => ({ id: operation, label: auditActionLabel(operation) }))]} />
-							{scopes.length > 1 && <FilterSelect label='Scope' value={scopeFilter} onChange={setScopeFilter} options={[{ id: "all", label: scope.type === "instance" ? "Everywhere" : `${scopeName} and below` }, ...scopes.map(([id, name]) => ({ id, label: name }))]} />}
+						<FilterBar className='min-w-0 flex-1' search={{ value: filters.q, onChange: (q) => update({ q }), placeholder: "Search actions, people or resources" }} active={active} onClearAll={active.length > 1 ? clearFilters : undefined}>
+							<FilterSelect label='Actor' value={filters.actor || "all"} onChange={(value) => update({ actor: value === "all" ? "" : value })} options={[{ id: "all", label: "Anyone" }, ...actors.map(([id, name]) => ({ id, label: name }))]} />
+							<FilterSelect label='Action' value={filters.operation || "all"} onChange={(value) => update({ operation: value === "all" ? "" : value })} options={[{ id: "all", label: "All actions" }, ...actions.map((operation) => ({ id: operation, label: auditActionLabel(operation) }))]} />
+							{scopes.length > 1 && <FilterSelect label='Scope' value={filters.scope || "all"} onChange={(value) => update({ scope: value === "all" ? "" : value })} options={[{ id: "all", label: scope.type === "instance" ? "Everywhere" : `${scopeName} and below` }, ...scopes.map(([id, name]) => ({ id, label: name }))]} />}
+							<FilterSelect label='Time range' value={filters.range} onChange={(range) => (setNow(Date.now()), update({ range }))} options={timeRanges.map((range) => ({ id: range.id as string, label: range.label }))} />
 						</FilterBar>
 						<span className='text-muted hidden h-10 items-center text-sm whitespace-nowrap tabular-nums md:flex'>
-							{pluralize(filtered.length, "entry", "entries")}
+							{pluralize(items.length, "entry", "entries")}
 							{data.nextCursor ? " loaded" : ""}
 						</span>
 					</div>
 					<ResourceTable
 						label='Audit log'
-						rows={filtered}
+						rows={items}
 						getId={(entry) => entry.id}
 						columns={columns}
 						dense
@@ -229,7 +295,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 						empty={
 							<EmptyState
 								title='No matching actions'
-								description={data.nextCursor ? "Load older entries or clear the filters." : "Clear the filters to see every action."}
+								description={anyFilter ? "Nothing in the whole log matches these filters." : "Nothing recorded yet."}
 								action={
 									<Button variant='secondary' onPress={clearFilters}>
 										Clear all filters
@@ -250,7 +316,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 				entry={open}
 				onClose={() => setOpen(null)}
 				onShowActor={(id) => {
-					setActor(id);
+					update({ actor: id });
 					setOpen(null);
 				}}
 			/>

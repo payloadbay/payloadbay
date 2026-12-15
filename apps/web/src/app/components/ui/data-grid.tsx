@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from "react";
 import { Checkbox, SearchField, Table } from "@heroui/react";
+import { plainFieldProps } from "@components/ui/plain-input";
 import { cn } from "@lib/cn";
 import { IconGripVertical, IconChevronRight } from "@tabler/icons-react";
 import { Button } from "@heroui/react";
@@ -169,7 +170,7 @@ export function DataGrid<T extends { id: string }>({ label, rows, columns, selec
 				<SearchField aria-label={`Search ${label}`} value={query} onChange={setQuery} variant='secondary'>
 					<SearchField.Group>
 						<SearchField.SearchIcon />
-						<SearchField.Input placeholder='Search rows…' />
+						<SearchField.Input {...plainFieldProps} placeholder='Search rows…' />
 						<SearchField.ClearButton aria-label='Clear search' />
 					</SearchField.Group>
 				</SearchField>

@@ -10,6 +10,8 @@ export type MeProfile = {
 	instanceId: string;
 	permissions: Permission[];
 	roles: Record<string, Permission[]>;
+	/** Whether this installation can run scripts; older servers leave it out. */
+	scripts?: "enabled" | "disabled";
 };
 
 export type OrganizationSummary = {
@@ -52,10 +54,12 @@ export type TrafficSnapshot = {
 		delivered?: number;
 		failed?: number;
 	}[];
+	/** The latest events with the status the Events page shows. */
 	recent: {
 		id: string;
-		state: string;
-		attempt_number: number;
+		event_id: string;
+		status: string;
+		delivery_attempts: number;
 		created_at: string;
 		endpoint_name: string;
 		project_id: string;

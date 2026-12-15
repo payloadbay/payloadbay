@@ -158,3 +158,17 @@ export function formatRelative(value: DateInput, now: Date = new Date()) {
 export function pluralize(count: number, singular: string, plural = `${singular}s`) {
 	return `${formatNumber(count)} ${count === 1 ? singular : plural}`;
 }
+
+/** A whole time span in the largest even unit: "30 seconds", "5 minutes", "1 hour", "1 day". */
+export function formatSpan(seconds: number) {
+	if (seconds > 0 && seconds % 86400 === 0) return pluralize(seconds / 86400, "day");
+	if (seconds > 0 && seconds % 3600 === 0) return pluralize(seconds / 3600, "hour");
+	if (seconds > 0 && seconds % 60 === 0) return pluralize(seconds / 60, "minute");
+
+	return pluralize(seconds, "second");
+}
+
+/** A failure rule as one sentence, the same on every page and in screen reader labels: "3 operations fail within 15 minutes". */
+export function ruleSentence(rule: { count: number; windowSeconds: number }) {
+	return `${formatNumber(rule.count)} ${rule.count === 1 ? "operation fails" : "operations fail"} within ${formatSpan(rule.windowSeconds)}`;
+}

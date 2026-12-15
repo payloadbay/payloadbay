@@ -3,7 +3,7 @@ import { transaction } from "./db.ts";
 import type { Pool, PoolClient } from "pg";
 import { previewReviewerEmail } from "./preview.ts";
 import { AppError } from "../../contracts/src/errors.ts";
-import { permissions, type Permission } from "../../contracts/src/permissions.ts";
+import { permissionLabels, permissions, type Permission } from "../../contracts/src/permissions.ts";
 import { readDeploymentMode } from "./config.ts";
 import { effectivePermissions, assertGrantSubset, rolePermissions, type ScopeRef, type Actor } from "./authorization.ts";
 
@@ -59,7 +59,8 @@ export async function actorPermissions(db: Pool | PoolClient, actor: Actor, scop
 	);
 	if (actor.token) {
 		const token = (await db.query("SELECT id,scope_type,scope_id,permissions,workspace_ids,personal FROM payloadbay.api_token WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()", [actor.token.id, actor.userId])).rows[0];
-		if (!token || (!token.personal && !authorizationAncestry.some((s) => s.type === token.scope_type && s.id === token.scope_id))) throw new AppError("unauthenticated", 401, "Authentication required");
+		if (!token) throw new AppError("unauthenticated", 401, "This API key was revoked or has expired", { reason: "token_revoked" });
+		if (!token.personal && !authorizationAncestry.some((s) => s.type === token.scope_type && s.id === token.scope_id)) throw new AppError("forbidden", 403, `This API key only reaches its own ${token.scope_type}`, { reason: "out_of_scope", scope: { type: scope.type, id: scope.id } });
 		if (token.workspace_ids !== null && !ancestry.some((s) => s.type === "workspace" && token.workspace_ids.includes(s.id))) return new Set<Permission>();
 		result = new Set([...result].filter((permission) => token.permissions.includes(permission)));
 	}
@@ -72,7 +73,7 @@ export async function actorPermissions(db: Pool | PoolClient, actor: Actor, scop
 
 export async function requirePermission(db: Pool | PoolClient, actor: Actor, scope: ScopeRef, permission: Permission) {
 	const effective = await actorPermissions(db, actor, scope);
-	if (!effective.has(permission)) throw new AppError("forbidden", 403, "Permission required");
+	if (!effective.has(permission)) throw new AppError("forbidden", 403, `This needs the "${permissionLabels[permission]}" permission`, { reason: "missing_permission", permission, scope: { type: scope.type, id: scope.id } });
 
 	return effective;
 }
@@ -126,9 +127,69 @@ export async function setGrant(
 	});
 }
 
-/** Instance listings never enumerate people holding no instance grant in hosted mode; those are customers. */
+const roleRank: Record<string, number> = {
+	owner: 4,
+	admin: 3,
+	operator: 2,
+	viewer: 1,
+	custom: 0,
+};
+
+/**
+ * Removes a person's direct access to a scope. Members need `members.manage`; anyone may remove their own direct
+ * access ("leave"). Owners can only be removed by someone who may transfer ownership, and never the last owner.
+ * Access inherited from a parent scope stays; at the instance this removes the instance role, not admission.
+ */
+export async function removeMember(pool: Pool, actor: Actor, input: { scope: ScopeRef; userId: string; expectedVersion: number | null }) {
+	return transaction(pool, async (db) => {
+		await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["grant:" + input.scope.type + ":" + input.scope.id]);
+		const leaving = input.userId === actor.userId;
+		if (leaving) {
+			// Leaving needs a signed-in person; an API key cannot take its own user out of a scope.
+			if (actor.token) throw new AppError("forbidden", 403, "Leave a scope from the dashboard");
+			await actorPermissions(db, actor, input.scope);
+		} else await requirePermission(db, actor, input.scope, "members.manage");
+		if (process.env.IS_PREVIEW === "true" && input.scope.type === "instance") {
+			const demo = await db.query('SELECT 1 FROM auth."user" WHERE id=$1 AND email=$2', [input.userId, previewReviewerEmail]);
+			if (demo.rowCount) throw new AppError("preview_identity_protected", 403, "Preview reviewer access cannot be removed");
+		}
+
+		const existing = (await db.query("SELECT id,role_preset,permissions,version FROM payloadbay.grant_record WHERE user_id=$1 AND scope_type=$2 AND scope_id=$3 FOR UPDATE", [input.userId, input.scope.type, input.scope.id])).rows[0];
+		if (!existing) throw new AppError("not_found", 404, "This person has no direct access here");
+		if (input.expectedVersion !== null && existing.version !== input.expectedVersion) throw new AppError("version_conflict", 409, "Membership changed; reload and try again");
+		const ancestry = await scopeAncestry(db, input.scope);
+		const owner = input.scope.type === "instance" ? null : (await db.query(`SELECT owner_user_id FROM payloadbay.${input.scope.type} WHERE id=$1`, [input.scope.id])).rows[0]?.owner_user_id;
+		if (existing.role_preset === "owner" || owner === input.userId) {
+			if (!leaving) await requirePermission(db, actor, input.scope, "ownership.transfer");
+			const owners = (await db.query("SELECT g.user_id FROM payloadbay.grant_record g JOIN payloadbay.admission a ON a.user_id=g.user_id AND a.installation_id=$3 AND a.active WHERE g.scope_type=$1 AND g.scope_id=$2 AND g.role_preset='owner' AND g.user_id<>$4 ORDER BY g.user_id", [input.scope.type, input.scope.id, ancestry[0].id, input.userId])).rows;
+			if (!owners.length) throw new AppError("last_owner", 409, "Make someone else an owner first; a scope must keep an owner");
+			if (owner === input.userId) await db.query(`UPDATE payloadbay.${input.scope.type} SET owner_user_id=$1 WHERE id=$2 AND owner_user_id=$3`, [owners[0].user_id, input.scope.id, input.userId]);
+		}
+
+		await db.query("DELETE FROM payloadbay.grant_record WHERE id=$1", [existing.id]);
+		await db.query("INSERT INTO payloadbay.audit(actor,operation,scope_type,scope_id,redacted_diff) VALUES($1,'membership.removed',$2,$3,$4)", [
+			actor.userId,
+			input.scope.type,
+			input.scope.id,
+			JSON.stringify({
+				userId: input.userId,
+				role: existing.role_preset,
+				permissions: existing.permissions,
+				left: leaving,
+			}),
+		]);
+
+		return { removed: true, role: existing.role_preset as string, permissions: existing.permissions as Permission[] };
+	});
+}
+
+/**
+ * Lists the people with access to a scope. Anyone who can see the scope can see who else works in it; changing
+ * access still needs `members.manage`. Instance listings never enumerate people holding no instance grant in hosted
+ * mode; those are customers.
+ */
 export async function listMembers(pool: Pool, actor: Actor, scope: ScopeRef) {
-	await requirePermission(pool, actor, scope, "members.manage");
+	await requirePermission(pool, actor, scope, "metadata.read");
 	const ancestry = await scopeAncestry(pool, scope);
 	const cascade = instanceCascades();
 	const authorizedAncestry = cascade ? ancestry : await dataAncestry(pool, scope);
@@ -152,14 +213,52 @@ ORDER BY u.name,u.id LIMIT 200`,
 	).rows;
 
 	for (const member of members) {
-		const grants = (await pool.query("SELECT scope_type,scope_id,permissions FROM payloadbay.grant_record WHERE user_id=$1", [member.user_id])).rows;
+		const grants = (await pool.query("SELECT scope_type,scope_id,role_preset,permissions FROM payloadbay.grant_record WHERE user_id=$1", [member.user_id])).rows;
+		const inherited = grants.filter((row) => parents.some((parent) => parent.type === row.scope_type && parent.id === row.scope_id));
 		member.inherited_permissions = [
 			...effectivePermissions(
-				grants.map((row) => ({ scopeType: row.scope_type, scopeId: row.scope_id, permissions: row.permissions })),
+				inherited.map((row) => ({ scopeType: row.scope_type, scopeId: row.scope_id, permissions: row.permissions })),
 				parents,
 			),
 		];
+		// The strongest grant a parent gives, so the list can say "Owner, set in Acme" instead of only "Inherited".
+		const strongest = inherited.sort((a, b) => (roleRank[b.role_preset] ?? 0) - (roleRank[a.role_preset] ?? 0))[0];
+		member.inherited_role = strongest?.role_preset ?? null;
+		member.inherited_from = strongest ? { type: strongest.scope_type, id: strongest.scope_id } : null;
 	}
 
 	return members;
+}
+
+/** The signed-in person's own direct grants with scope names, for the account page. */
+export async function listOwnAccess(pool: Pool, actor: Actor) {
+	if (actor.token) throw new AppError("forbidden", 403, "Read your access from the dashboard");
+	const rows = (
+		await pool.query(
+			`
+SELECT g.scope_type,g.scope_id,g.role_preset,g.version,
+       COALESCE(o.name,w.name,p.name) AS name,
+       COALESCE(w.organization_id,pw.organization_id) AS organization_id,
+       p.workspace_id
+FROM payloadbay.grant_record g
+JOIN payloadbay.admission a ON a.user_id=g.user_id AND a.active
+LEFT JOIN payloadbay.organization o ON g.scope_type='organization' AND o.id=g.scope_id AND o.archived_at IS NULL
+LEFT JOIN payloadbay.workspace w ON g.scope_type='workspace' AND w.id=g.scope_id AND w.archived_at IS NULL
+LEFT JOIN payloadbay.project p ON g.scope_type='project' AND p.id=g.scope_id AND p.archived_at IS NULL
+LEFT JOIN payloadbay.workspace pw ON pw.id=p.workspace_id
+WHERE g.user_id=$1 AND (g.scope_type='instance' OR COALESCE(o.id,w.id,p.id) IS NOT NULL)
+ORDER BY CASE g.scope_type WHEN 'instance' THEN 0 WHEN 'organization' THEN 1 WHEN 'workspace' THEN 2 ELSE 3 END,name
+LIMIT 200`,
+			[actor.userId],
+		)
+	).rows;
+
+	return rows.map((row) => ({
+		scope: { type: row.scope_type as ScopeRef["type"], id: String(row.scope_id) },
+		name: row.scope_type === "instance" ? null : (row.name as string),
+		organizationId: row.organization_id ? String(row.organization_id) : null,
+		workspaceId: row.workspace_id ? String(row.workspace_id) : null,
+		role: row.role_preset as string,
+		version: row.version as number,
+	}));
 }
