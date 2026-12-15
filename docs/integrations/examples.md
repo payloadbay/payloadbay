@@ -5,6 +5,8 @@ These examples run in Payload Bay's bounded workerd ingress stage. Copy the
 secret to ingress, save and publish. Use the route's receiving URL as the provider
 callback. Secrets belong in secret bindings, never in source code.
 
+When a provider issues a new signing secret, choose **Rotate value** on the secret. The chosen routes switch to the new value right away, and for the time you select, 1 hour or 24 hours, requests signed with the old value are accepted too. The templates below need no change for this. [Rotate a secret](../api.md#rotate-a-secret) describes the details and limits.
+
 ## Stripe
 
 [Stripe template](../../packages/script-sdk/src/templates/stripe.ts) uses the

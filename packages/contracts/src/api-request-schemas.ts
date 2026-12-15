@@ -10,7 +10,7 @@ import { notificationChannelInput, notificationChannelUpdate, notificationChanne
 import { notificationRuleInput, notificationRuleUpdateInput, notificationSubscriptionInput } from "./notifications.ts";
 import { organizationSecurityInput, organizationPolicyInput } from "./organization-policy.ts";
 import { savedScriptTestInput, scriptTestInput } from "./script-test.ts";
-import { bootstrapInput, emailPreviewInput, draftInput, publicationInput, activationInput, eventReplayInput, bulkReplayInput, invitationInput, onboardingInput, endpointInput, secretInput, secretImportInput, helperImportInput, invitationAcceptInput, tokenRevokeInput, emptyCommandInput, endpointDeliveryInput } from "./http-inputs.ts";
+import { bootstrapInput, emailPreviewInput, draftInput, publicationInput, activationInput, eventReplayInput, bulkReplayInput, invitationInput, onboardingInput, endpointInput, secretInput, secretImportInput, secretRotateInput, secretSwitchInput, helperImportInput, invitationAcceptInput, tokenRevokeInput, emptyCommandInput, endpointDeliveryInput } from "./http-inputs.ts";
 
 /** The same validators used by HTTP handlers; no copied documentation shapes. */
 export const apiRequestSchemas: Record<string, z.ZodType> = {
@@ -71,6 +71,8 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"post /api/v1/projects": resourceInput,
 	"post /api/v1/secrets": secretInput,
 	"post /api/v1/secrets/import": secretImportInput,
+	"post /api/v1/secrets/{secretId}/rotate": secretRotateInput,
+	"post /api/v1/secrets/{secretId}/switch": secretSwitchInput,
 	"post /api/v1/shared-code": sharedVersionInput,
 	"post /api/v1/shared-code/{revisionId}/copy": sharedCopyInput,
 	"post /api/v1/shared-code/{revisionId}/import": helperImportInput,

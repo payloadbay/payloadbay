@@ -1,18 +1,21 @@
 "use client";
 
-import { useCallback, useEffect, useImperativeHandle, useMemo, useState, type CSSProperties, type FormEvent, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useMemo, useState, type ClipboardEvent, type CSSProperties, type FormEvent, type ReactNode, type Ref } from "react";
 import { Button, Card, Checkbox, Chip, Form, Label, ListBox, Modal, SearchField, Select, TextField } from "@heroui/react";
 import Link from "next/link";
 import { PlainInput, PlainTextArea } from "@components/ui/plain-input";
 import { IconEye, IconEyeOff, IconKey, IconPlus } from "@tabler/icons-react";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
+import { RotateSecretDialog } from "@components/rotate-secret-dialog";
 import { EmptyState } from "@components/ui/page-state";
 import { ResourceTable } from "@components/ui/resource-table";
+import { RelativeTime } from "@components/ui/relative-time";
 import { RowMenu, type RowMenuItem } from "@components/ui/row-menu";
+import { Segment } from "@components/ui/segment";
 import { api } from "@lib/api-client";
 import { notify } from "@lib/feedback";
-import { pluralize } from "@lib/format";
+import { formatRelative, formatUntil, pluralize } from "@lib/format";
 
 type ScopeType = "instance" | "organization" | "workspace" | "project";
 
@@ -23,6 +26,8 @@ type SecretUse = {
 	project_id: string;
 	draft: boolean;
 	current: boolean;
+	/** The route runs a newer version and accepts this one as well until then. */
+	accepts_until?: string | null;
 };
 
 type Version = {
@@ -33,6 +38,13 @@ type Version = {
 	scope_id?: string;
 	revoked_at: string | null;
 	used_by?: SecretUse[];
+	created_at?: string | null;
+	created_by_name?: string | null;
+	note?: string | null;
+	/** Whether the user may rotate and revoke it where it is stored. */
+	can_manage?: boolean;
+	/** Set while routes still accept this version after a rotation. */
+	overlap?: { until: string; last_used_at: string | null } | null;
 };
 
 type Stage = "ingress" | "processing";
@@ -53,13 +65,15 @@ const scopeNames: Record<ScopeType, string> = {
 	project: "this project",
 };
 
+/** `KEY=value` at the start of a line, optionally after `export` or comments. */
+const environmentLine = /^\s*(?:export\s+)?[A-Za-z_][A-Za-z0-9_]*\s*=/m;
+
 const keyPattern = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/;
 
 /** Opens the dialogs from outside, for pages that put New secret and Import .env in their header. */
 export type SecretBindingsHandle = {
 	/** Opens New secret, optionally with the key filled in (a script reads it but it isn't set yet). */
 	openCreate: (name?: string) => void;
-	openImport: () => void;
 };
 
 type SecretBindingsProps = {
@@ -79,6 +93,8 @@ type SecretBindingsProps = {
 	footer?: ReactNode;
 	/** The route this table belongs to, so "Used by" can name the other routes. */
 	currentEndpointId?: string;
+	/** A rotation changed the route on the server: its current version and both drafts. */
+	onRotated?: () => Promise<void> | void;
 	/** Inventory of one scope's stored secrets, without binding them to anything (the Secrets page of a project, workspace or organization). */
 	store?: boolean;
 };
@@ -99,7 +115,7 @@ type Row = {
  * The secrets a script can read, in one table: where each is stored, which stage reads it
  * and which version. Values are write-only: visible while typing, never read back.
  */
-export function SecretBindings({ ref, draftKeys = [], availability, projectId, scope, bindings, onChange, canUse, canManage, disabled, footer, currentEndpointId, store = false }: SecretBindingsProps) {
+export function SecretBindings({ ref, draftKeys = [], availability, projectId, scope, bindings, onChange, canUse, canManage, disabled, footer, currentEndpointId, onRotated, store = false }: SecretBindingsProps) {
 	const scopeType = scope?.type ?? "project";
 	const scopeId = scope?.id ?? projectId;
 
@@ -116,13 +132,19 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 	const [valueError, setValueError] = useState("");
 	const [selectedStages, setSelectedStages] = useState<Record<Stage, boolean>>({ ingress: true, processing: true });
 
-	const [importing, setImporting] = useState(false);
+	const [note, setNote] = useState("");
+	const [mode, setMode] = useState<"one" | "env">("one");
 	const [environmentText, setEnvironmentText] = useState("");
+
+	/** Notification modules bind one secret at a time, so only routes and scopes offer a whole .env file. */
+	const canImport = Boolean(availability || store) && !creating?.rebind;
 
 	const [binding, setBinding] = useState<{ versionId: string; key: string } | null>(null);
 	const [bindingError, setBindingError] = useState("");
 	const [availabilityFor, setAvailabilityFor] = useState<Row | null>(null);
 	const [revoking, setRevoking] = useState<Version | null>(null);
+	const [rotating, setRotating] = useState<{ version: Version; switchOnly: boolean } | null>(null);
+	const [ending, setEnding] = useState<Version | null>(null);
 	const [deletingKey, setDeletingKey] = useState<string | null>(null);
 
 	const fetchVersions = useCallback(() => api<Version[]>("/secrets?scopeType=" + scopeType + "&scopeId=" + scopeId), [scopeType, scopeId]);
@@ -158,6 +180,16 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 			active = false;
 		};
 	}, [fetchVersions, canUse, canManage]);
+
+	// An overlap ends on time without anyone doing something; the list follows at that moment.
+	useEffect(() => {
+		const ends = versions.flatMap((version) => [version.overlap?.until, ...(version.used_by ?? []).map((use) => use.accepts_until)]).filter((until) => until !== null && until !== undefined);
+		if (!ends.length) return;
+		const next = Math.min(...ends.map((until) => new Date(until).getTime()));
+		const timer = window.setTimeout(() => void load(), Math.max(1000, next - Date.now() + 1000));
+
+		return () => window.clearTimeout(timer);
+	}, [versions, load]);
 
 	const stageBindings: StageBindings = useMemo(() => availability?.bindings ?? { ingress: bindings, processing: {} }, [availability, bindings]);
 
@@ -199,11 +231,6 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 
 	useImperativeHandle(ref, () => ({
 		openCreate: (prefillName?: string) => openCreate(prefillName ? { name: prefillName } : undefined),
-		openImport: () => {
-			setSelectedStages({ ingress: true, processing: true });
-			setEnvironmentText("");
-			setImporting(true);
-		},
 	}));
 
 	if (!canUse && !canManage) return null;
@@ -249,6 +276,9 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 		setName(prefill?.name ?? "");
 		setValue("");
 		setShowValue(false);
+		setNote("");
+		setMode("one");
+		setEnvironmentText("");
 		setNameError("");
 		setValueError("");
 		setSelectedStages({ ingress: true, processing: true });
@@ -259,7 +289,26 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 		if (busy) return;
 		setCreating(null);
 		setValue("");
+		setEnvironmentText("");
 		setShowValue(false);
+	}
+
+	/** Lines pasted from a .env file into the key field are meant as an import, not as one long name. */
+	function changeName(next: string) {
+		setNameError("");
+		if (canImport && environmentLine.test(next)) {
+			setEnvironmentText(next);
+			setName("");
+			setMode("env");
+		} else setName(next);
+	}
+
+	/** A single line input drops line breaks on paste, so a .env block is read from the clipboard event instead. */
+	function pasteName(event: ClipboardEvent<HTMLInputElement>) {
+		const text = event.clipboardData.getData("text");
+		if (!canImport || !environmentLine.test(text)) return;
+		event.preventDefault();
+		changeName(text);
 	}
 
 	async function create(event: FormEvent<HTMLFormElement>) {
@@ -273,7 +322,15 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 
 		setBusy(true);
 		try {
-			const secret = await api<Version>("/secrets", { method: "POST", json: { scope: { type: scopeType, id: scopeId }, name: trimmed, value } });
+			const secret = await api<Version>("/secrets", {
+				method: "POST",
+				json: {
+					scope: { type: scopeType, id: scopeId },
+					name: trimmed,
+					value,
+					note: note.trim() || undefined,
+				},
+			});
 			await load();
 			const rebind = creating?.rebind;
 			setValue("");
@@ -302,7 +359,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 			const next: StageBindings = { ingress: { ...stageBindings.ingress }, processing: { ...stageBindings.processing } };
 			for (const secret of imported) for (const stage of chosen) next[stage][secret.name] = secret.id;
 			setEnvironmentText("");
-			setImporting(false);
+			setCreating(null);
 			await load();
 			// On a route the page confirms the draft change; elsewhere nothing else reports the import.
 			if (!store && canUse) setStageBindings(next);
@@ -338,6 +395,18 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 		}
 	}
 
+	/** Ends the overlap on every route at once; from then on only the newer value is accepted. */
+	async function endOverlap(version: Version) {
+		try {
+			await api(`/secrets/${version.id}/overlap`, { method: "DELETE" });
+			await load();
+			notify.done(`${version.name} v${version.version} is no longer accepted`);
+		} catch (cause) {
+			notify.failed(`Couldn't stop accepting ${version.name} v${version.version}`, { description: cause instanceof Error ? cause.message : undefined });
+			throw cause;
+		}
+	}
+
 	/** Deleting a secret revokes every version of its key in this scope; values can't come back. */
 	async function deleteSecret(key: string) {
 		const live = versionsOf(key).filter((version) => !version.revoked_at);
@@ -350,6 +419,21 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 			notify.failed(`Couldn't delete ${key}`, { description: cause instanceof Error ? cause.message : undefined });
 			throw cause;
 		}
+	}
+
+	/** Every version of the secret a row shows, newest first. */
+	const historyOf = (version: Version) => versions.filter((item) => item.name === version.name && item.scope_type === version.scope_type && item.scope_id === version.scope_id).sort((left, right) => right.version - left.version);
+
+	/** Older versions still accepted after a rotation: by this route, or by any route on a scope's Secrets page. */
+	function overlapsOf(row: Row) {
+		if (!row.version) return [];
+
+		return historyOf(row.version).flatMap((version) => {
+			const uses = (version.used_by ?? []).filter((use) => use.accepts_until && (!currentEndpointId || use.endpoint_id === currentEndpointId));
+			const until = currentEndpointId ? uses[0]?.accepts_until : (version.overlap?.until ?? uses[0]?.accepts_until);
+
+			return until ? [{ version, until }] : [];
+		});
 	}
 
 	/** Versions of a key stored in this scope, the ones this page can delete. */
@@ -380,14 +464,33 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 			});
 		// The inventory of one scope changes only what that scope stores; inherited keys are managed where they live.
 		const ownScope = !store || !row.version?.scope_type || (row.version.scope_type === scopeType && (!row.version.scope_id || row.version.scope_id === scopeId));
-		if (canManage && row.version && ownScope)
+		const history = row.version ? historyOf(row.version) : [];
+		if (canManage && row.version?.can_manage && ownScope)
 			items.push({
 				id: "rotate",
 				label: "Rotate value…",
 				description: "Creates a new version",
 				isDisabled: locked,
-				onAction: () => openCreate({ name: row.version!.name, rebind: row }),
+				// A notification module has no routes to switch: its new version is bound here and goes live with the next publish.
+				onAction: () => (availability || store ? setRotating({ version: history[0], switchOnly: false }) : openCreate({ name: row.version!.name, rebind: row })),
 			});
+		if (store && row.version?.can_manage && ownScope && canUse && !history[0].revoked_at && history.slice(1).some((version) => (version.used_by ?? []).some((use) => use.current || use.draft)))
+			items.push({
+				id: "switch",
+				label: `Switch routes to v${history[0].version}…`,
+				description: "Some still use an older version",
+				isDisabled: locked,
+				onAction: () => setRotating({ version: history[0], switchOnly: true }),
+			});
+		for (const { version } of overlapsOf(row))
+			if (version.can_manage)
+				items.push({
+					id: "end-overlap-" + version.version,
+					label: `Stop accepting v${version.version} now…`,
+					description: version.overlap?.last_used_at ? `Last used ${formatRelative(version.overlap.last_used_at)}` : "Not used since the rotation",
+					isDisabled: busy,
+					onAction: () => setEnding(version),
+				});
 		if (row.bound) items.push({ id: "copy", label: "Copy reference", onAction: () => void copyReference(row.key) });
 		if (row.bound && availability && canUse)
 			items.push({
@@ -436,7 +539,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 	const storedIn = (row: Row) => (row.version?.scope_type ? `Stored in ${scopeNames[row.version.scope_type]}` : "Stored in this project");
 
 	/** Routes that read a version, other than this one: "Used by Billing hook, Stripe hook". */
-	const otherUses = (version?: Version) => (version?.used_by ?? []).filter((use) => use.endpoint_id !== currentEndpointId);
+	const otherUses = (version?: Version) => (version?.used_by ?? []).filter((use) => use.endpoint_id !== currentEndpointId && (use.current || use.draft));
 
 	const usedBy = (version?: Version) => {
 		const uses = otherUses(version);
@@ -459,23 +562,51 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 					</Link>
 					<span className='text-muted'>
 						{use.version ? ` · v${use.version}` : ""}
-						{use.current ? " · current version" : " · draft"}
+						{use.current ? " · current version" : use.draft ? " · draft" : use.accepts_until ? ` · accepts it until ${formatUntil(use.accepts_until)}` : ""}
 					</span>
 				</li>
 			))}
 		</ul>
 	);
 
+	const overlapText = (version: Version, until: string) => `v${version.version} accepted until ${formatUntil(until)}`;
+
+	const changedBy = (version?: Version) => (version?.created_by_name ? `by ${version.created_by_name}` : "");
+
+	/** When the value last changed: "Rotated 2 hr ago", or "Added" for a first version. */
+	const changedText = (version: Version) => (version.created_at ? `${version.version > 1 ? "Rotated" : "Added"} ${formatRelative(version.created_at)} ${changedBy(version)}`.trim() : "");
+
+	const changedCell = (row: Row) =>
+		row.version?.created_at ? (
+			<span className='flex min-w-0 flex-col'>
+				<span className='truncate text-[0.8125rem]'>
+					{row.version.version > 1 ? "Rotated" : "Added"} <RelativeTime key={row.version.created_at} value={row.version.created_at} />
+				</span>
+				<span className='text-muted truncate text-xs' title={changedBy(row.version) || undefined}>
+					{changedBy(row.version)}
+				</span>
+			</span>
+		) : (
+			<span className='text-muted text-xs'>Not recorded</span>
+		);
+
 	const versionCell = (row: Row) =>
 		row.version ? (
-			<span className='flex min-w-0 items-center gap-2'>
-				<span className='font-mono text-[0.8125rem]'>v{row.version.version}</span>
-				{row.version.revoked_at && (
-					<Chip size='sm' variant='soft' color='danger'>
-						Revoked
-					</Chip>
-				)}
-				{row.newer && <span className='text-muted truncate text-xs'>v{row.newer.version} available</span>}
+			<span className='flex min-w-0 flex-col'>
+				<span className='flex min-w-0 items-center gap-2'>
+					<span className='font-mono text-[0.8125rem]'>v{row.version.version}</span>
+					{row.version.revoked_at && (
+						<Chip size='sm' variant='soft' color='danger'>
+							Revoked
+						</Chip>
+					)}
+					{row.newer && <span className='text-muted truncate text-xs'>v{row.newer.version} available</span>}
+				</span>
+				{overlapsOf(row).map(({ version, until }) => (
+					<span key={version.id} className='text-warning truncate text-xs' title={overlapText(version, until)}>
+						{overlapText(version, until)}
+					</span>
+				))}
 			</span>
 		) : (
 			<span className='text-muted text-xs'>Not available</span>
@@ -550,6 +681,11 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 											{row.version ? `v${row.version.version} · ` : ""}
 											{storedIn(row)}
 										</span>
+										{row.version?.created_at && (
+											<span className='text-muted truncate text-xs' title={changedText(row.version)}>
+												{changedText(row.version)}
+											</span>
+										)}
 									</span>
 									{canUse && (
 										<Button size='sm' variant='secondary' isDisabled={locked || !row.version} onPress={() => addToRoute(row)} aria-label={`Add ${row.key} to this route`}>
@@ -637,6 +773,11 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 												<span className='text-muted truncate text-xs' title={usedBy(row.version) || undefined}>
 													{[storedIn(row), usedBy(row.version)].filter(Boolean).join(" · ")}
 												</span>
+												{row.version?.note && (
+													<span className='text-muted truncate text-xs' title={row.version.note}>
+														{row.version.note}
+													</span>
+												)}
 											</span>
 										),
 									},
@@ -653,8 +794,14 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 									{
 										id: "version",
 										label: "Version",
-										width: 120,
+										width: 232,
 										render: versionCell,
+									},
+									{
+										id: "changed",
+										label: "Last rotated",
+										width: 168,
+										render: changedCell,
 									},
 								]}
 								renderMenu={(row) => {
@@ -666,9 +813,20 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 									leading: <IconKey size={18} aria-hidden='true' className='text-muted' />,
 									title: <span className='font-mono text-[0.8125rem]'>{row.key}</span>,
 									meta: row.version ? `v${row.version.version}` : undefined,
-									detail: store ? usedBy(row.version) : row.bound ? (availability ? row.stages.map((stage) => stageLabels[stage].title).join(" · ") : storedIn(row)) : "Not on this route",
+									detail: (
+										<span className='flex min-w-0 flex-col'>
+											<span className='truncate'>{store ? usedBy(row.version) : row.bound ? (availability ? row.stages.map((stage) => stageLabels[stage].title).join(" · ") : storedIn(row)) : "Not on this route"}</span>
+											{row.version?.created_at && <span className='truncate'>{changedText(row.version)}</span>}
+											{row.version?.note && <span className='truncate'>{row.version.note}</span>}
+											{overlapsOf(row).map(({ version, until }) => (
+												<span key={version.id} className='text-warning truncate'>
+													{overlapText(version, until)}
+												</span>
+											))}
+										</span>
+									),
 								})}
-								empty={query ? <p className='text-muted py-6 text-center text-sm'>No secrets match “{query}”.</p> : <EmptyState bare title='No secrets yet' description={canManage ? "Create one, or import a .env file." : "Ask a project admin to create one."} icon={<IconKey aria-hidden='true' />} />}
+								empty={query ? <p className='text-muted py-6 text-center text-sm'>No secrets match “{query}”.</p> : <EmptyState bare title='No secrets yet' description={canManage ? "Create one, or paste a whole .env file." : "Ask a project admin to create one."} icon={<IconKey aria-hidden='true' />} />}
 							/>
 							{footer}
 						</Card.Content>
@@ -685,76 +843,80 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 							<Modal.Header>
 								<Modal.Heading>{creating?.rebind ? `Rotate ${creating.rebind.version?.name ?? creating.rebind.key}` : "New secret"}</Modal.Heading>
 							</Modal.Header>
-							<Form id='new-secret-form' onSubmit={create} autoComplete='off' validationBehavior='aria'>
+							<Form id='new-secret-form' onSubmit={mode === "env" ? importEnvironment : create} autoComplete='off' validationBehavior='aria'>
 								<Modal.Body className='flex flex-col gap-4'>
-									<TextField value={name} onChange={(next) => (setName(next), setNameError(""))} isDisabled={busy || Boolean(creating?.rebind)} isInvalid={Boolean(nameError)}>
-										<Label>Secret key</Label>
-										<PlainInput variant='secondary' className='font-mono' spellCheck={false} placeholder='API_KEY' />
-										<p className={nameError ? "text-danger min-h-4 text-xs" : "text-muted min-h-4 truncate text-xs"}>{nameError || (name.trim() ? `Read as ctx.secrets.${name.trim()}` : "")}</p>
-									</TextField>
-									{/* Multi line, so private keys and service account JSON keep their line breaks; masked until shown. */}
-									<TextField value={value} onChange={(next) => (setValue(next), setValueError(""))} isDisabled={busy} isInvalid={Boolean(valueError)}>
-										<span className='flex items-center justify-between gap-2'>
-											<Label>Secret value</Label>
-											<Button size='sm' variant='ghost' aria-label={showValue ? "Hide value" : "Show value"} onPress={() => setShowValue((shown) => !shown)}>
-												{showValue ? <IconEyeOff size={16} aria-hidden='true' /> : <IconEye size={16} aria-hidden='true' />}
-												{showValue ? "Hide" : "Show"}
-											</Button>
-										</span>
-										<PlainTextArea mono rows={3} autoComplete='off' className='font-mono' style={showValue ? undefined : ({ WebkitTextSecurity: "disc" } as CSSProperties)} />
-										<p className={valueError ? "text-danger min-h-4 text-xs" : "text-muted min-h-4 text-xs"}>{valueError || "You can't see the value again after saving."}</p>
-									</TextField>
+									{canImport && (
+										<Segment
+											label='How to add secrets'
+											value={mode}
+											onChange={(next) => setMode(next as "one" | "env")}
+											items={[
+												{ id: "one", label: "One secret", isDisabled: busy },
+												{ id: "env", label: "From .env", isDisabled: busy },
+											]}
+										/>
+									)}
+									{mode === "env" ? (
+										<div className='flex flex-col gap-1.5'>
+											<Label htmlFor='environment-secret-import'>Environment text</Label>
+											<PlainTextArea id='environment-secret-import' aria-label='Environment text' variant='secondary' value={environmentText} onChange={(event) => setEnvironmentText(event.target.value)} autoComplete='off' spellCheck={false} className='min-h-48 font-mono' />
+											<p className='text-muted text-xs'>KEY=value lines, up to 256 KiB in total and 8 KiB per value. Existing keys get a new version.</p>
+										</div>
+									) : (
+										<>
+											<TextField value={name} onChange={changeName} isDisabled={busy || Boolean(creating?.rebind)} isInvalid={Boolean(nameError)}>
+												<Label>Secret key</Label>
+												<PlainInput variant='secondary' className='font-mono' spellCheck={false} placeholder='API_KEY' onPaste={pasteName} />
+												<p className={nameError ? "text-danger min-h-4 text-xs" : "text-muted min-h-4 truncate text-xs"}>{nameError || (name.trim() ? `Read as ctx.secrets.${name.trim()}` : "")}</p>
+											</TextField>
+											{/* Multi line, so private keys and service account JSON keep their line breaks; masked until shown. */}
+											<TextField value={value} onChange={(next) => (setValue(next), setValueError(""))} isDisabled={busy} isInvalid={Boolean(valueError)}>
+												<span className='flex items-center justify-between gap-2'>
+													<Label>Secret value</Label>
+													<Button size='sm' variant='ghost' aria-label={showValue ? "Hide value" : "Show value"} onPress={() => setShowValue((shown) => !shown)}>
+														{showValue ? <IconEyeOff size={16} aria-hidden='true' /> : <IconEye size={16} aria-hidden='true' />}
+														{showValue ? "Hide" : "Show"}
+													</Button>
+												</span>
+												<PlainTextArea mono rows={3} autoComplete='off' className='font-mono' style={showValue ? undefined : ({ WebkitTextSecurity: "disc" } as CSSProperties)} />
+												<p className={valueError ? "text-danger min-h-4 text-xs" : "text-muted min-h-4 text-xs"}>{valueError || "You can't see the value again after saving."}</p>
+											</TextField>
+											<TextField value={note} onChange={setNote} isDisabled={busy} maxLength={200}>
+												<Label>Note (optional)</Label>
+												<PlainInput placeholder='Stripe dashboard, live mode' />
+											</TextField>
+										</>
+									)}
 									{availability && !creating?.rebind && canUse && stageCheckboxes}
 									<p className='text-muted text-xs'>Stored in {scopeNames[scopeType]}.</p>
 								</Modal.Body>
-								<DialogFooter submitLabel={creating?.rebind ? "Create new version" : "Create secret"} form='new-secret-form' busy={busy} onCancel={closeCreate} />
+								<DialogFooter submitLabel={mode === "env" ? "Import secrets" : creating?.rebind ? "Create new version" : "Create secret"} form='new-secret-form' busy={busy} isDisabled={mode === "env" && !environmentText.trim()} onCancel={closeCreate} />
 							</Form>
 						</Modal.Dialog>
 					</Modal.Container>
 				</Modal.Backdrop>
 			</Modal>
 
-			{(availability || store) && (
-				<Modal
-					isOpen={importing}
-					onOpenChange={(open) => {
-						if (!busy && !open) {
-							setImporting(false);
-							setEnvironmentText("");
-						}
+			{rotating && (
+				<RotateSecretDialog
+					secret={historyOf(rotating.version)[0] ?? rotating.version}
+					switchOnly={rotating.switchOnly}
+					currentEndpointId={currentEndpointId}
+					onClose={() => setRotating(null)}
+					onChanged={async () => {
+						await Promise.all([load(), onRotated?.()]);
 					}}
-				>
-					<Modal.Backdrop>
-						<Modal.Container placement='auto' size='lg'>
-							<Modal.Dialog className='max-h-[calc(100dvh-2rem)] overflow-y-auto'>
-								<Modal.CloseTrigger />
-								<Modal.Header>
-									<Modal.Heading>Import environment secrets</Modal.Heading>
-								</Modal.Header>
-								<Form id='import-secrets-form' onSubmit={importEnvironment} autoComplete='off'>
-									<Modal.Body className='flex flex-col gap-4'>
-										<div className='flex flex-col gap-1.5'>
-											<Label htmlFor='environment-secret-import'>Environment text</Label>
-											<PlainTextArea id='environment-secret-import' aria-label='Environment text' variant='secondary' value={environmentText} onChange={(event) => setEnvironmentText(event.target.value)} autoComplete='off' spellCheck={false} className='min-h-48 font-mono' />
-											<p className='text-muted text-xs'>KEY=value lines, up to 256 KiB in total and 8 KiB per value. Existing keys get a new version.</p>
-										</div>
-										{availability && canUse && stageCheckboxes}
-									</Modal.Body>
-									<DialogFooter
-										submitLabel='Import secrets'
-										form='import-secrets-form'
-										busy={busy}
-										isDisabled={!environmentText.trim()}
-										onCancel={() => {
-											setImporting(false);
-											setEnvironmentText("");
-										}}
-									/>
-								</Form>
-							</Modal.Dialog>
-						</Modal.Container>
-					</Modal.Backdrop>
-				</Modal>
+				/>
+			)}
+
+			{ending && (
+				<ConfirmDialog isOpen onClose={() => setEnding(null)} status='warning' title={`Stop accepting ${ending.name} v${ending.version}?`} confirmLabel={`Stop accepting v${ending.version}`} onConfirm={() => endOverlap(ending)}>
+					<div className='flex flex-col gap-2'>
+						<p>Requests still signed with the old value are rejected from now on. Check that the provider already uses the new one.</p>
+						<p>{ending.overlap?.last_used_at ? `The old value was last used ${formatRelative(ending.overlap.last_used_at)}.` : "The old value has not been used since the rotation."}</p>
+						{(ending.used_by ?? []).some((use) => use.accepts_until) && routeLinks((ending.used_by ?? []).filter((use) => use.accepts_until))}
+					</div>
+				</ConfirmDialog>
 			)}
 
 			<Modal isOpen={availabilityFor !== null} onOpenChange={(open) => !open && setAvailabilityFor(null)}>
@@ -840,10 +1002,16 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 					) : (
 						<div className='flex flex-col gap-2'>
 							<p>Scripts that read this version stop working until they use another one. This can&apos;t be undone.</p>
-							{(revoking.used_by ?? []).length > 0 && (
+							{(revoking.used_by ?? []).some((use) => use.draft) && (
 								<>
 									<p>Drafts that use it:</p>
-									{routeLinks(revoking.used_by ?? [])}
+									{routeLinks((revoking.used_by ?? []).filter((use) => use.draft))}
+								</>
+							)}
+							{(revoking.used_by ?? []).some((use) => use.accepts_until) && (
+								<>
+									<p>Routes that still accept it after the rotation and stop at once:</p>
+									{routeLinks((revoking.used_by ?? []).filter((use) => use.accepts_until))}
 								</>
 							)}
 						</div>

@@ -76,6 +76,13 @@ export function formatDateTime(value: DateInput, options: { seconds?: boolean } 
 	return `${formatDate(value)}, ${formatTime(value, options)}`;
 }
 
+/** When something ends: "15:40" today, otherwise "Dec 7, 15:40". */
+export function formatUntil(value: DateInput, now: Date = new Date()) {
+	const date = toDate(value);
+
+	return date.toDateString() === now.toDateString() ? formatTime(date) : `${shortDateFormat.format(date)}, ${formatTime(date)}`;
+}
+
 const rangeFormat = new Intl.DateTimeFormat(APP_LOCALE, {
 	day: "numeric",
 	month: "short",

@@ -2116,8 +2116,9 @@ test("UX62 one secret inventory manages both stages and imports environment text
 	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=secrets");
 	await expect(page.getByRole("tablist", { name: "Lifecycle scripts" })).toHaveCount(0);
 	await expect(page.getByLabel("Receiving URL", { exact: true })).toHaveCount(0);
-	await page.getByRole("button", { name: "Import .env", exact: true }).click();
-	const dialog = page.getByRole("dialog", { name: "Import environment secrets", exact: true });
+	await page.getByRole("button", { name: "New secret", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "New secret", exact: true });
+	await dialog.getByRole("radio", { name: "From .env", exact: true }).click();
 	await expect(dialog).toContainText("256 KiB");
 	await dialog.getByRole("textbox", { name: "Environment text", exact: true }).fill('FIRST_KEY="synthetic first"\nSECOND_KEY=synthetic-second\n' + Array.from({ length: 40 }, (_, index) => `BULK_${index}=synthetic-${index}`).join("\n"));
 	await dialog.getByRole("button", { name: "Import secrets", exact: true }).click();

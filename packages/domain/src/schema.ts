@@ -276,6 +276,11 @@ export const secretVersion = domain.table(
 		encryptedValue: bytes("encrypted_value").notNull(),
 		keyId: text("key_id").notNull(),
 		revokedAt: time("revoked_at"),
+		/** When and by whom this value was stored. Null on versions created before this was recorded; their audit entry has both. */
+		createdAt: time("created_at"),
+		createdBy: text("created_by"),
+		/** What the secret is for, as entered with this version. Never holds the value. */
+		note: text("note"),
 	},
 	(t) => [unique("secret_scope_name_version").on(t.scopeType, t.scopeId, t.name, t.version)],
 );
@@ -499,8 +504,37 @@ export const publication = domain.table(
 		dependencyDigest: text("dependency_digest").notNull(),
 		createdBy: text("created_by").notNull(),
 		createdAt: time("created_at").notNull().defaultNow(),
+		/** What changed, as entered when publishing, or which command created this version. */
+		note: text("note"),
 	},
 	(t) => [unique("publication_id_endpoint").on(t.id, t.endpointId)],
+);
+
+/**
+ * A route that moved from one version of a secret to a newer one by rotation. Until `old_valid_until` the route's ingress
+ * also accepts requests that only pass with the old version. The row stays afterwards, so making an older publication
+ * current never brings the retired value back.
+ */
+export const secretRotation = domain.table(
+	"secret_rotation",
+	{
+		id: id(),
+		endpointId: uuid("endpoint_id")
+			.notNull()
+			.references((): AnyPgColumn => endpoint.id, { onDelete: "cascade" }),
+		oldVersionId: uuid("old_version_id")
+			.notNull()
+			.references((): AnyPgColumn => secretVersion.id),
+		newVersionId: uuid("new_version_id")
+			.notNull()
+			.references((): AnyPgColumn => secretVersion.id),
+		oldValidUntil: time("old_valid_until").notNull(),
+		/** The last request accepted with the old version, to the minute; shows whether the sender has switched. */
+		lastUsedAt: time("last_used_at"),
+		createdBy: text("created_by").notNull(),
+		createdAt: time("created_at").notNull().defaultNow(),
+	},
+	(t) => [index("secret_rotation_endpoint").on(t.endpointId, t.oldValidUntil), index("secret_rotation_old_version").on(t.oldVersionId, t.oldValidUntil)],
 );
 
 // Archive metadata is separate so published code and historical references remain immutable.

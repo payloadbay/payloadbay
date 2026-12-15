@@ -183,12 +183,36 @@ The dashboard calls publications **Versions** (route sidebar, Build group; older
 
 1. Save the draft per stage with `PATCH /api/v1/endpoints/{id}/drafts/{ingress|processing}`, with the draft's version in `If-Match` and a JSON body with `body`, `sharedBindings` (helper name to shared version id) and `secretBindings` (secret name to secret version id). A stale version returns 409.
 2. Try it with `POST /api/v1/endpoints/{id}/test`. Compile errors come back with `diagnostics` (stage, line, message). When the installation can't run scripts the request fails with `executor_disabled` or `executor_isolation_required`; `GET /api/v1/me` reports this up front as `scripts: "enabled" | "disabled"`.
-3. Publish both drafts as one new version with `POST /api/v1/endpoints/{id}/publications`, sending the route's `expectedVersion` and the `draftVersions` you saved. Publishing fails with the same executor errors or with compile `diagnostics`; nothing changes then.
-4. To roll back, make an older version current with `PATCH /api/v1/endpoints/{id}/publications` and `{ publicationId, expectedVersion }`. Rolling back does not change the drafts. The dashboard offers to reset both drafts to the version it makes current (on by default), by reading `GET /api/v1/endpoints/{id}/publications?id=...` and saving its bodies and bindings as the drafts, and shows Undo, which makes the previous version current again and restores the drafts.
+3. Publish both drafts as one new version with `POST /api/v1/endpoints/{id}/publications`, sending the route's `expectedVersion`, the `draftVersions` you saved and optionally a `note` (up to 500 characters). `GET /api/v1/endpoints/{id}/publications` lists the versions with `created_at`, `created_by_name` and `note`. Publishing fails with the same executor errors or with compile `diagnostics`; nothing changes then.
+4. To roll back, make an older version current with `PATCH /api/v1/endpoints/{id}/publications` and `{ publicationId, expectedVersion }`. If a secret was rotated on the route since that version was published, its old value does not come back: the same scripts go live as a new version that reads the newer secret. The response then carries the new version's `id` and the `secrets` it uses, and `GET /api/v1/endpoints/{id}/publications?id=...` lists them beforehand in `replaced_secrets`. Rolling back does not change the drafts. The dashboard offers to reset both drafts to the version it makes current (on by default), by reading `GET /api/v1/endpoints/{id}/publications?id=...` and saving its bodies and bindings as the drafts, and shows Undo, which makes the previous version current again and restores the drafts.
 
 ## Secrets
 
-`GET /api/v1/secrets?scopeType=...&scopeId=...` lists secret versions visible at that scope. Each version carries `used_by`: the routes whose draft (`draft: true`) or current version (`current: true`) binds it, limited to projects the caller can read. `DELETE /api/v1/secrets/{secretId}` revokes one version; the dashboard blocks revoking a version that a current version of a route still uses, and its **Delete secret** action revokes every version owned by that scope. Values are never returned after saving.
+`GET /api/v1/secrets?scopeType=...&scopeId=...` lists secret versions visible at that scope. Each version carries `used_by`: the routes whose draft (`draft: true`) or current version (`current: true`) binds it, limited to projects the caller can read; `accepts_until` is set while a route still accepts the version after a rotation. `created_at`, `created_by_name` and `note` say when, by whom and for what a version was stored, `can_manage` whether the caller may rotate and revoke it, and `overlap` until when any route still accepts it and when it was last used. `POST /api/v1/secrets` takes an optional `note` of up to 200 characters, which is stored in readable form, so never put the value in it. `DELETE /api/v1/secrets/{secretId}` revokes one version; the dashboard blocks revoking a version that a current version of a route still uses, and its **Delete secret** action revokes every version owned by that scope. Values are never returned after saving.
+
+### Rotate a secret
+
+`POST /api/v1/secrets/{secretId}/rotate` stores a new version and switches routes to it in one step, without a publish per route:
+
+```json
+{
+	"value": "the new value",
+	"note": "Stripe dashboard, live mode",
+	"expectedVersion": 1,
+	"endpointIds": ["00000000-0000-4000-8000-000000000000"],
+	"overlapSeconds": 86400
+}
+```
+
+- `secretId` is any version of the secret and `expectedVersion` its newest version number; 409 `version_conflict` means someone else rotated it first. It needs `secrets.manage` where the secret is stored.
+- `endpointIds` (up to 200) are the routes to switch. `GET /api/v1/secrets/{secretId}/routes` lists the routes that read the secret with their `version`, whether their `current` version or only their `draft` reads it, and `can_switch`. Routes the caller can't see are only counted in `hidden`.
+- Each route gets a new current version with the same scripts, middleware and helpers; only the secret differs. Unpublished script changes stay in the draft, whose binding moves along, so the next publish doesn't bring the old value back. A route whose draft alone reads the secret changes only its draft. Events received before the switch keep the version they arrived with.
+- Switching needs `secrets.use` where the secret is stored and `code.publish` on the route's project (`code.edit` if only the draft reads it). Every route switches on its own: `routes` in the response reports `switched`, `draft`, `unchanged` or `failed` with a `code` and `message` for each, and a failed route stays as it was. `POST /api/v1/secrets/{secretId}/switch` with `endpointIds` and `overlapSeconds` moves further routes to a stored version.
+- `overlapSeconds` is how long the old value stays valid on those routes: `0`, `3600` or `86400`.
+
+During the overlap a request runs with the new value first. Only if ingress turns it down (a `reject`, an answer with status 400 or above, or an error) it runs again with the old value, and that outcome counts if it is not turned down too. This works for every ingress script and ingress middleware that reads the secret through `ctx.secrets`, without changing the script. A request is stored, rate limited and answered once, and can take up to twice the ingress time limit. The overlap ends by the server's clock. `DELETE /api/v1/secrets/{secretId}/overlap` (needs `secrets.manage`) ends it early for that version on all routes, and revoking the old version ends it as well. A later rotation never extends it.
+
+Limits: a script that accepts a request despite a wrong signature never asks for the old value. Processing scripts always read only the new value. At most four old values are tried per request, newest first.
 
 Publication history supports activation and reversible archival through the same
 version-checked PATCH command. Supply `archived: true` to archive, `false` to

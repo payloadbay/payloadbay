@@ -542,9 +542,10 @@ test("UX65 secret rotation pins stages independently and cancelled forms discard
 		await expect(create).toHaveCount(0);
 	}
 
-	const environment = page.getByRole("dialog", { name: "Import environment secrets", exact: true });
+	const environment = create;
 	for (const dismiss of ["cancel", "escape"]) {
-		await page.getByRole("button", { name: "Import .env", exact: true }).click();
+		await page.getByRole("button", { name: "New secret", exact: true }).click();
+		await environment.getByRole("radio", { name: "From .env", exact: true }).click();
 		await expect(environment.getByLabel("Environment text", { exact: true })).toHaveValue("");
 		await environment.getByLabel("Environment text", { exact: true }).fill("DISCARDED_KEY=discarded-synthetic-value");
 		await environment.getByRole("checkbox", { name: "Processing" }).press("Space");
@@ -571,12 +572,14 @@ test("UX65 secret rotation pins stages independently and cancelled forms discard
 	await expect(create).toHaveCount(0);
 	await (await rowMenu("SHARED_KEY")).getByRole("menuitem", { name: /^Rotate value…/ }).click();
 	const rotate = page.getByRole("dialog", { name: "Rotate SHARED_KEY", exact: true });
-	await expect(rotate.getByLabel("Secret value", { exact: true })).toHaveValue("");
-	await rotate.getByLabel("Secret value", { exact: true }).fill("synthetic-version-2");
-	await clickPastToasts(page, rotate.getByRole("button", { name: "Create new version", exact: true }));
+	await expect(rotate.getByLabel("New value", { exact: true })).toHaveValue("");
+	await rotate.getByLabel("New value", { exact: true }).fill("synthetic-version-2");
+	// Only the draft reads this secret, so nothing goes live and there is no old value to keep accepting.
+	await expect(rotate.getByText("only its draft uses v1", { exact: false })).toBeVisible();
+	await expect(rotate.getByRole("radiogroup", { name: "Keep accepting the old value" })).toHaveCount(0);
+	await clickPastToasts(page, rotate.getByRole("button", { name: "Rotate and switch 1 route", exact: true }));
 	await expect(rotate).toHaveCount(0);
-	// On a route the new version goes straight into the draft, and the toast says it isn't live yet.
-	await expect(page.getByRole("alertdialog", { name: "Saved to the draft" }).last()).toBeVisible();
+	await expect(page.getByRole("alertdialog", { name: "SHARED_KEY v2 created" }).last()).toContainText("1 draft updated; live after you publish.");
 
 	const versions = await (await page.request.get("/api/v1/secrets?scopeType=project&scopeId=" + project.id)).json();
 	expect(versions).toHaveLength(2);

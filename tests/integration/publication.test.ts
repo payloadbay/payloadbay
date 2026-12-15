@@ -141,7 +141,7 @@ test("U69 rollback activates recorded code without changing history", async () =
 		});
 		assert.notEqual(second.id, first.id);
 		const result = await module.activatePublication(pool, actor, { endpointId: scope.endpoint, publicationId: first.id, expectedVersion: 3 });
-		assert.deepEqual(result, { id: first.id, version: 4 });
+		assert.deepEqual(result, { id: first.id, version: 4, secrets: [] });
 		assert.equal((await db.query("SELECT active_publication_id FROM payloadbay.endpoint")).rows[0].active_publication_id, first.id);
 		assert.deepEqual((await db.query("SELECT row_to_json(p) AS snapshot FROM payloadbay.publication p WHERE id=$1", [first.id])).rows[0].snapshot, before);
 		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.publication")).rows[0].n, 3);

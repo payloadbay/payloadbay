@@ -49,6 +49,7 @@
 		"tests/executor/compiler.test.ts": "executor",
 		"tests/integration/executor-client.test.ts": "node",
 		"tests/integration/ingress.test.ts": "node",
+		"tests/integration/secret-rotation.test.ts": "node",
 		"tests/integration/delivery.test.ts": "node",
 		"tests/integration/forwarding.test.ts": "node",
 		"tests/integration/broadcast.test.ts": "node",

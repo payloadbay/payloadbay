@@ -6,17 +6,24 @@ import { requirePermission, dataAncestry, actorPermissions } from "./membership.
 import type { Actor, ScopeRef } from "./authorization.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 
-type SecretInput = { scope: ScopeRef; name: string; value: string };
+type SecretInput = {
+	scope: ScopeRef;
+	name: string;
+	value: string;
+	note?: string;
+};
 
-function validateSecret(input: SecretInput) {
+export function validateSecret(input: SecretInput) {
 	if (!input.name.trim() || input.name.length > 100 || /[\x00-\x1f]/.test(input.name) || !input.value || Buffer.byteLength(input.value) > 8192) throw new AppError("invalid_input", 400, "Provide a secret name and value within 8 KiB");
 }
 
-async function insertSecret(db: PoolClient, actor: Actor, input: SecretInput, key: string) {
+/** Stores the next version of a secret. With `expectedVersion`, only when that is still the newest one. */
+export async function insertSecret(db: PoolClient, actor: Actor, input: SecretInput, key: string, expectedVersion?: number) {
 	await requirePermission(db, actor, input.scope, "secrets.manage");
 	await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["secret:" + input.scope.type + ":" + input.scope.id + ":" + input.name.trim()]);
 	const next = (await db.query("SELECT COALESCE(max(version),0)+1 AS version FROM payloadbay.secret_version WHERE scope_type=$1 AND scope_id=$2 AND name=$3", [input.scope.type, input.scope.id, input.name.trim()])).rows[0].version;
-	const created = (await db.query("INSERT INTO payloadbay.secret_version(scope_type,scope_id,name,version,encrypted_value,key_id) VALUES($1,$2,$3,$4,$5,'v1') RETURNING id,name,version,key_id,revoked_at", [input.scope.type, input.scope.id, input.name.trim(), next, encryptPrivate({ value: input.value }, key)])).rows[0];
+	if (expectedVersion !== undefined && next !== expectedVersion + 1) throw new AppError("version_conflict", 409, "This secret was rotated in the meantime; reload before rotating it again");
+	const created = (await db.query("INSERT INTO payloadbay.secret_version(scope_type,scope_id,name,version,encrypted_value,key_id,created_at,created_by,note) VALUES($1,$2,$3,$4,$5,'v1',clock_timestamp(),$6,$7) RETURNING id,name,version,key_id,revoked_at,created_at,note", [input.scope.type, input.scope.id, input.name.trim(), next, encryptPrivate({ value: input.value }, key), actor.userId, input.note?.trim() || null])).rows[0];
 	await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,$2,$3,'secret.version_created',$4,$5)", [actor.userId, input.scope.type, input.scope.id, created.id, JSON.stringify({ name: created.name, version: created.version })]);
 
 	return created;
@@ -106,10 +113,12 @@ export async function listSecrets(pool: Pool, actor: Actor, scope: ScopeRef) {
 	if (!held.has("secrets.manage") && !held.has("secrets.use")) throw new AppError("forbidden", 403, "You do not have access to these secrets");
 	const ancestors = await dataAncestry(pool, scope);
 	const allowed: ScopeRef[] = [];
+	const managed = new Set<string>();
 	const first = actor.token && !actor.token.personal ? ancestors.findIndex((s) => s.type === actor.token!.scope.type && s.id === actor.token!.scope.id) : 0;
 	for (const ancestor of ancestors.slice(first)) {
 		const rights = await actorPermissions(pool, actor, ancestor);
 		if (rights.has("secrets.manage") || rights.has("secrets.use")) allowed.push(ancestor);
+		if (rights.has("secrets.manage")) managed.add(ancestor.type + ":" + ancestor.id);
 	}
 
 	const parameters: string[] = [];
@@ -119,10 +128,36 @@ export async function listSecrets(pool: Pool, actor: Actor, scope: ScopeRef) {
 		return `(scope_type=$${parameters.length - 1} AND scope_id=$${parameters.length}::uuid)`;
 	});
 
-	const rows = (await pool.query("SELECT id,scope_type,scope_id,name,version,key_id,revoked_at FROM payloadbay.secret_version WHERE " + clauses.join(" OR ") + " ORDER BY name,version DESC,id LIMIT 200", parameters)).rows;
+	const rows = (await pool.query("SELECT id,scope_type,scope_id,name,version,key_id,revoked_at,created_at,created_by,note FROM payloadbay.secret_version WHERE " + clauses.join(" OR ") + " ORDER BY name,version DESC,id LIMIT 200", parameters)).rows;
 	const usage = await secretUsage(pool, actor, scope);
+	const overlaps = new Map((await pool.query("SELECT old_version_id,max(old_valid_until) AS until,max(last_used_at) AS last_used_at FROM payloadbay.secret_rotation WHERE old_version_id=ANY($1::uuid[]) AND old_valid_until>clock_timestamp() GROUP BY old_version_id", [rows.map((row) => row.id)])).rows.map((row) => [row.old_version_id as string, { until: row.until as Date, last_used_at: row.last_used_at as Date | null }]));
 
-	return rows.map((row) => ({ ...row, used_by: usage.get(row.id) ?? [] }));
+	// Versions from before the author was recorded still have their audit entry.
+	const undated = rows.filter((row) => !row.created_at).map((row) => row.id as string);
+	if (undated.length) {
+		const recorded = new Map((await pool.query("SELECT resource_id,actor,created_at FROM payloadbay.audit WHERE operation='secret.version_created' AND resource_id=ANY($1::text[])", [undated])).rows.map((row) => [row.resource_id as string, row]));
+		for (const row of rows) {
+			const entry = row.created_at ? undefined : recorded.get(row.id);
+			if (entry) {
+				row.created_at = entry.created_at;
+				row.created_by = entry.actor;
+			}
+		}
+	}
+
+	const authors = new Map((await pool.query('SELECT id,name FROM auth."user" WHERE id=ANY($1::text[])', [[...new Set(rows.map((row) => row.created_by).filter(Boolean))]])).rows.map((row) => [row.id as string, row.name as string]));
+
+	return rows.map((row) => {
+		const canManage = managed.has(row.scope_type + ":" + row.scope_id);
+
+		return {
+			...row,
+			created_by_name: authors.get(row.created_by) ?? null,
+			can_manage: canManage,
+			overlap: canManage && !row.revoked_at ? (overlaps.get(row.id) ?? null) : null,
+			used_by: usage.get(row.id) ?? [],
+		};
+	});
 }
 
 /** A route that reads a secret version: in its unpublished draft, in its current publication, or both. */
@@ -132,6 +167,8 @@ export type SecretUse = {
 	project_id: string;
 	draft: boolean;
 	current: boolean;
+	/** Set while the route runs a newer version and, after a rotation, still accepts this one. */
+	accepts_until: Date | null;
 };
 
 /**
@@ -152,18 +189,27 @@ async function secretUsage(pool: Pool, actor: Actor, scope: ScopeRef) {
 	const usage = new Map<string, SecretUse[]>();
 	if (!visible.length) return usage;
 
-	const endpoints = (await pool.query("SELECT e.id,e.name,e.project_id,p.shared_versions,(SELECT jsonb_agg(d.secret_bindings) FROM payloadbay.draft d WHERE d.endpoint_id=e.id) AS drafts FROM payloadbay.endpoint e LEFT JOIN payloadbay.publication p ON p.id=e.active_publication_id WHERE e.project_id=ANY($1::uuid[]) ORDER BY e.name,e.id", [visible])).rows as {
+	const endpoints = (
+		await pool.query(
+			"SELECT e.id,e.name,e.project_id,p.shared_versions,(SELECT jsonb_agg(b->'secretBindings') FROM jsonb_array_elements(p.effective_bindings) AS b) AS middleware,(SELECT jsonb_object_agg(r.old_version_id,r.until) FROM (SELECT old_version_id,max(old_valid_until) AS until FROM payloadbay.secret_rotation JOIN payloadbay.secret_version v ON v.id=old_version_id AND v.revoked_at IS NULL WHERE endpoint_id=e.id AND old_valid_until>clock_timestamp() GROUP BY old_version_id) r) AS overlaps,(SELECT jsonb_agg(d.secret_bindings) FROM payloadbay.draft d WHERE d.endpoint_id=e.id) AS drafts FROM payloadbay.endpoint e LEFT JOIN payloadbay.publication p ON p.id=e.active_publication_id WHERE e.project_id=ANY($1::uuid[]) ORDER BY e.name,e.id",
+			[visible],
+		)
+	).rows as {
 		id: string;
 		name: string;
 		project_id: string;
 		shared_versions: Record<string, { secrets?: Record<string, string> }> | null;
+		middleware: (Record<string, string> | null)[] | null;
+		overlaps: Record<string, string> | null;
 		drafts: Record<string, string>[] | null;
 	}[];
 
 	for (const endpoint of endpoints) {
 		const inDraft = new Set((endpoint.drafts ?? []).flatMap((bindings) => Object.values(bindings ?? {})));
 		const inCurrent = new Set(Object.values(endpoint.shared_versions ?? {}).flatMap((stage) => Object.values(stage?.secrets ?? {})));
-		for (const id of new Set([...inDraft, ...inCurrent])) {
+		for (const id of (endpoint.middleware ?? []).flatMap((bindings) => Object.values(bindings ?? {}))) inCurrent.add(id);
+		for (const id of new Set([...inDraft, ...inCurrent, ...Object.keys(endpoint.overlaps ?? {})])) {
+			const until = endpoint.overlaps?.[id];
 			const list = usage.get(id) ?? [];
 			list.push({
 				endpoint_id: endpoint.id,
@@ -171,6 +217,7 @@ async function secretUsage(pool: Pool, actor: Actor, scope: ScopeRef) {
 				project_id: endpoint.project_id,
 				draft: inDraft.has(id),
 				current: inCurrent.has(id),
+				accepts_until: until ? new Date(until) : null,
 			});
 			usage.set(id, list);
 		}

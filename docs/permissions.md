@@ -63,6 +63,8 @@ that person should administer infrastructure without customer access.
 
 Preset selection supplies initial permissions; saved permissions are authoritative. Owners retain all permissions so a nominal owner cannot accidentally lose the ability to maintain ownership. Reading metadata does not imply reading payloads, code, secrets, or job details. Testing code does not imply permission to enable real effects.
 
+Rotating a secret needs Manage secrets where it is stored. Switching a route to the new version also needs Use secrets there and Publish code in the route's project, or Edit code if only the route's draft reads it. Routes a person may not switch are listed and stay on their version; routes they can't see are only counted.
+
 A member administrator can grant only rights they currently hold at the selected scope. Ownership changes also require `ownership.transfer`. Membership writes serialize per scope and use the current membership version. The last active local owner cannot be demoted. Changing an organization, workspace or project owner updates its owner reference and writes append-only audit history in the same transaction.
 
 Creating an organization, workspace or project establishes full local ownership. The current service therefore requires both the corresponding create permission and ownership-transfer authority on its parent. This is separate from inviting an already admitted user into a project.

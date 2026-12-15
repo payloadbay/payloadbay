@@ -1280,9 +1280,15 @@ test("secrets pages of each scope list, create, import, rotate, revoke and delet
 	await expect(create).toHaveCount(0);
 	await expect(page.getByText("PAYMENT_TOKEN", { exact: true }).filter({ visible: true })).toBeVisible();
 
-	await page.getByRole("button", { name: "Import .env", exact: true }).click();
-	const environment = page.getByRole("dialog", { name: "Import environment secrets", exact: true });
-	await environment.getByLabel("Environment text", { exact: true }).fill("FIRST_IMPORTED=one\nSECOND_IMPORTED=two");
+	// Typing or pasting KEY=value into the key field turns the dialog into the .env import.
+	await page.getByRole("button", { name: "New secret", exact: true }).click();
+	const environment = page.getByRole("dialog", { name: "New secret", exact: true });
+	await environment.getByLabel("Secret key", { exact: true }).evaluate((input) => {
+		const data = new DataTransfer();
+		data.setData("text", "# Provider keys\nFIRST_IMPORTED=one\nSECOND_IMPORTED=two");
+		input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+	});
+	await expect(environment.getByLabel("Environment text", { exact: true })).toHaveValue("# Provider keys\nFIRST_IMPORTED=one\nSECOND_IMPORTED=two");
 	await environment.getByRole("button", { name: "Import secrets", exact: true }).click();
 	await expect(page.getByText("Imported 2 secrets")).toBeVisible();
 	await expect(page.getByText("SECOND_IMPORTED", { exact: true }).filter({ visible: true })).toBeVisible();
@@ -1290,9 +1296,21 @@ test("secrets pages of each scope list, create, import, rotate, revoke and delet
 
 	await rowAction(page, "Actions for PAYMENT_TOKEN", "Rotate value…");
 	const rotate = page.getByRole("dialog", { name: "Rotate PAYMENT_TOKEN", exact: true });
-	await rotate.getByLabel("Secret value", { exact: true }).fill("synthetic-payment-2");
+	await expect(rotate.getByText("No route uses this secret yet.")).toBeVisible();
+	await rotate.getByRole("button", { name: "Create new version", exact: true }).click();
+	await expect(rotate.getByText("Enter the new value.")).toBeVisible();
+	await rotate.getByLabel("New value", { exact: true }).fill("synthetic-payment-2");
+	await rotate.getByLabel("Note (optional)", { exact: true }).fill("Live mode key");
+	await failOnce(page, "**/api/v1/secrets/*/rotate", "POST");
+	await rotate.getByRole("button", { name: "Create new version", exact: true }).click();
+	await expect(page.getByText("Couldn't rotate PAYMENT_TOKEN")).toBeVisible();
+	await closeToasts(page);
 	await rotate.getByRole("button", { name: "Create new version", exact: true }).click();
 	await expect(page.getByText("PAYMENT_TOKEN v2 created")).toBeVisible();
+	await expect(page.getByText("Live mode key", { exact: true }).filter({ visible: true })).toBeVisible();
+	const rotatedRow = page.getByRole("grid", { name: "Secret inventory", exact: true }).getByRole("row", { name: /PAYMENT_TOKEN/ });
+	await expect(rotatedRow).toContainText("Rotated Just now");
+	await expect(rotatedRow).toContainText(/by \S+/);
 	await closeToasts(page);
 
 	await rowAction(page, "Actions for PAYMENT_TOKEN", "Revoke v2…");
@@ -1312,6 +1330,180 @@ test("secrets pages of each scope list, create, import, rotate, revoke and delet
 	const stored = await (await page.request.get("/api/v1/secrets?scopeType=project&scopeId=" + seed.project.id)).json();
 	expect(stored.filter((item: { name: string; revoked_at: string | null }) => item.name === "FIRST_IMPORTED" && !item.revoked_at)).toEqual([]);
 	expect(JSON.stringify(stored)).not.toContain("synthetic-payment");
+});
+
+test("rotating a secret switches the chosen routes at once, shows the overlap and survives a rollback", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Rotation");
+	const headers = commandHeaders();
+	const secret = await (
+		await page.request.post("/api/v1/secrets", {
+			headers,
+			data: {
+				scope: { type: "project", id: seed.project.id },
+				name: "SIGNING",
+				value: "synthetic-old",
+				note: "Provider dashboard",
+			},
+		})
+	).json();
+
+	/** Publishes a version whose ingress script reads the secret. */
+	const publishWith = async (endpoint: string, expectedVersion: number) => {
+		const draft = await (await page.request.get("/api/v1/endpoints/" + endpoint + "/drafts/ingress")).json();
+		const saved = await page.request.patch("/api/v1/endpoints/" + endpoint + "/drafts/ingress", { headers: { ...headers, "if-match": `"${draft.version}"` }, data: { body: "return ctx.accept({ event: { body: ctx.request.body, contentType: ctx.request.contentType }, response: { status: 202, body: ctx.secrets.SIGNING.length > 0 ? 'ok' : '' } });", sharedBindings: {}, secretBindings: { SIGNING: secret.id } } });
+		expect(saved.status()).toBe(200);
+		const published = await page.request.post("/api/v1/endpoints/" + endpoint + "/publications", { headers, data: { expectedVersion, draftVersions: { ingress: (await saved.json()).version, processing: 1 }, note: "Checks the signature" } });
+		expect(published.status()).toBe(200);
+
+		return (await published.json()) as { id: string; version: number };
+	};
+
+	const before = await publishWith(seed.route.id, seed.publication.version);
+	const second = await createRoute(page, seed.project.id, { name: "Second route", slug: "second-route" }, headers);
+	await publishWith(second.id, second.config_version);
+	const third = await createRoute(page, seed.project.id, { name: "Third route", slug: "third-route" }, headers);
+	await publishWith(third.id, third.config_version);
+
+	const current = async (endpoint: string) => (await (await page.request.get("/api/v1/endpoints/" + endpoint)).json()).activePublicationId as string;
+
+	const pinned = async (endpoint: string) => (await (await page.request.get("/api/v1/endpoints/" + endpoint + "/publications?id=" + (await current(endpoint)))).json()).shared_versions.ingress.secrets.SIGNING as string;
+
+	await page.goto("/projects/" + seed.project.id + "/secrets");
+	await failOnce(page, "**/api/v1/secrets/*/routes");
+	await rowAction(page, "Actions for SIGNING", "Rotate value…");
+	const rotate = page.getByRole("dialog", { name: "Rotate SIGNING", exact: true });
+	await expect(rotate.getByText("Couldn't load the routes that use it")).toBeVisible();
+	await expect(rotate.getByRole("button", { name: "Create new version", exact: true })).toBeDisabled();
+	await rotate.getByRole("button", { name: "Try again", exact: true }).click();
+	const routes = rotate.getByRole("list", { name: "Routes that use this secret" });
+	await expect(routes.getByRole("listitem")).toHaveCount(3);
+	for (const box of await routes.getByRole("checkbox").all()) await expect(box).toBeChecked();
+	await routes.getByRole("checkbox", { name: /Third route/ }).press("Space");
+	await expect(rotate.getByLabel("Note (optional)", { exact: true })).toHaveValue("Provider dashboard");
+	await rotate.getByLabel("New value", { exact: true }).fill("synthetic-new");
+	await rotate.getByText("Not at all", { exact: true }).click();
+	await expect(rotate.getByText(/rejected as soon as the route switches/)).toBeVisible();
+	await page.screenshot({ path: test.info().outputPath("rotate-desktop.png"), animations: "disabled" });
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+	await page.screenshot({ path: test.info().outputPath("rotate-mobile.png"), animations: "disabled" });
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await rotate.getByText("1 hour", { exact: true }).click();
+
+	// One route fails: the other one is switched already, and trying again only moves the rest.
+	await page.route("**/api/v1/secrets/*/rotate", async (route) => {
+		const body = route.request().postDataJSON() as { endpointIds: string[] };
+		expect([...body.endpointIds].sort()).toEqual([seed.route.id, second.id].sort());
+		const response = await route.fetch({ postData: JSON.stringify({ ...body, endpointIds: [seed.route.id] }) });
+		const result = await response.json();
+		await route.fulfill({
+			response,
+			json: {
+				...result,
+				routes: [
+					...result.routes,
+					{
+						endpoint_id: second.id,
+						status: "failed",
+						code: "switch_failed",
+						message: "Couldn't switch this route; try again",
+					},
+				],
+			},
+		});
+	});
+	await rotate.getByRole("button", { name: "Rotate and switch 2 routes", exact: true }).click();
+	const stayed = rotate.getByRole("list", { name: "Routes that did not switch" });
+	await expect(stayed).toContainText("Second route");
+	await expect(rotate.getByRole("alert")).toContainText("SIGNING v2 is stored and 1 route switched to it.");
+	expect(await pinned(seed.route.id)).not.toBe(secret.id);
+	expect(await pinned(second.id)).toBe(secret.id);
+	await failOnce(page, "**/api/v1/secrets/*/switch", "POST");
+	await rotate.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByText("Couldn't switch the routes")).toBeVisible();
+	await closeToasts(page);
+	await rotate.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(rotate).toHaveCount(0);
+	await expect(page.getByRole("alertdialog", { name: "SIGNING v2 is live" })).toContainText("On 2 routes.");
+	await closeToasts(page);
+	expect(await pinned(second.id)).toBe(await pinned(seed.route.id));
+	expect(await pinned(third.id)).toBe(secret.id);
+
+	// The route that was left out can follow without entering the value again.
+	await rowAction(page, "Actions for SIGNING", "Switch routes to v2…");
+	const follow = page.getByRole("dialog", { name: "Switch routes to SIGNING v2", exact: true });
+	await expect(follow.getByRole("listitem")).toHaveCount(1);
+	await follow.getByRole("button", { name: "Switch 1 route", exact: true }).click();
+	await expect(follow).toHaveCount(0);
+	await expect.poll(() => pinned(third.id)).toBe(await pinned(seed.route.id));
+	await closeToasts(page);
+
+	// On the route itself the overlap shows too, and ending it needs a confirmation.
+	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=secrets");
+	const overlap = page.getByText(/^v1 accepted until /).filter({ visible: true });
+	await expect(overlap).toBeVisible();
+	await failOnce(page, "**/api/v1/secrets/*/overlap", "DELETE");
+	await rowAction(page, "Actions for SIGNING", "Stop accepting v1 now…");
+	const stop = page.getByRole("alertdialog", { name: "Stop accepting SIGNING v1?" });
+	await expect(stop).toContainText("The old value has not been used since the rotation.");
+	await expect(stop.getByRole("link", { name: "Second route" })).toBeVisible();
+	await stop.getByRole("button", { name: "Stop accepting v1", exact: true }).click();
+	await expect(page.getByText("Couldn't stop accepting SIGNING v1")).toBeVisible();
+	await stop.getByRole("button", { name: "Stop accepting v1", exact: true }).click();
+	await expect(page.getByText("SIGNING v1 is no longer accepted")).toBeVisible();
+	await expect(overlap).toHaveCount(0);
+	await closeToasts(page);
+
+	// Rotating from the route keeps it on this page and in step with its draft.
+	await page.unroute("**/api/v1/secrets/*/rotate");
+	await rowAction(page, "Actions for SIGNING", "Rotate value…");
+	await expect(rotate.getByRole("listitem").first()).toContainText("Rotation route");
+	await rotate.getByLabel("New value", { exact: true }).fill("synthetic-newest");
+	await rotate.getByRole("button", { name: "Rotate and switch 3 routes", exact: true }).click();
+	await expect(page.getByRole("alertdialog", { name: "SIGNING v3 is live" })).toBeVisible();
+	await expect(page.getByText(/^v2 accepted until /).filter({ visible: true })).toBeVisible();
+	await page.screenshot({ path: test.info().outputPath("overlap-desktop.png"), animations: "disabled" });
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(page.getByText(/^v2 accepted until /).filter({ visible: true })).toBeVisible();
+	await page.screenshot({ path: test.info().outputPath("overlap-mobile.png"), animations: "disabled" });
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await expect(page.getByText(/unpublished change/)).toHaveCount(0);
+	await closeToasts(page);
+
+	// Versions name who published and why; an older version comes back with the new secret, not with the old value.
+	await page.getByRole("link", { name: "Versions", exact: true }).click();
+	const versions = page.getByRole("list", { name: "Versions", exact: true });
+	await expect(versions).toContainText("Rotated SIGNING to v3");
+	await expect(versions).toContainText("Checks the signature");
+	await expect(versions.getByRole("listitem").first()).toContainText(/Published Just now by \S+/);
+	await page.screenshot({ path: test.info().outputPath("versions-desktop.png"), animations: "disabled" });
+	const number = (await (await page.request.get("/api/v1/endpoints/" + seed.route.id + "/publications")).json()).find((item: { id: string }) => item.id === before.id).version_number as number;
+	await rowAction(page, `Actions for v${number}`, `Roll back to v${number}…`);
+	const confirm = page.getByRole("alertdialog", { name: `Roll back to v${number}?` });
+	await expect(confirm).toContainText("this creates a new version with SIGNING v3");
+	await confirm.getByRole("button", { name: `Roll back to v${number}`, exact: true }).click();
+	const done = page.getByRole("alertdialog", { name: `The scripts of v${number} are current` });
+	await expect(done).toContainText("In a new version with SIGNING v3.");
+	expect(await current(seed.route.id)).not.toBe(before.id);
+	expect(await pinned(seed.route.id)).toBe(await pinned(second.id));
+	await done.getByRole("button", { name: "Undo", exact: true }).click();
+	await expect(page.getByText("Rollback undone")).toBeVisible();
+});
+
+test("publishing asks for an optional note and shows it on the version", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Noted");
+	const headers = commandHeaders();
+	const draft = await (await page.request.get("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress")).json();
+	expect((await page.request.patch("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress", { headers: { ...headers, "if-match": `"${draft.version}"` }, data: { body: 'return ctx.respondOnly({ status: 200, body: "moved" });', sharedBindings: {}, secretBindings: {} } })).status()).toBe(200);
+	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=versions");
+	await page.getByRole("button", { name: /^Publish as v\d+…$/ }).click();
+	const dialog = page.getByRole("alertdialog", { name: /^Publish v\d+\?$/ });
+	await dialog.getByLabel("Note (optional)", { exact: true }).fill("Answer directly during the move");
+	await dialog.getByRole("button", { name: /^Publish v\d+$/ }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(page.getByRole("list", { name: "Versions", exact: true }).getByRole("listitem").first()).toContainText("Answer directly during the move");
 });
 
 test("project and workspace menus rename and archive with validation, retry and confirmation", async ({ page }) => {
