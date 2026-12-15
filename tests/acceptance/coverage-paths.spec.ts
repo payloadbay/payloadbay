@@ -46,6 +46,9 @@ async function seedRoute(page: Page, label: string) {
 	};
 }
 
+/** The action button of the toast with this title, so an older toast's button is never pressed by mistake. */
+const toastAction = (page: Page, title: string, action = "Try again") => page.getByRole("alertdialog", { name: title }).getByRole("button", { name: action, exact: true });
+
 const outage = { error: { code: "unavailable", message: "Synthetic outage", correlationId: "fixture" } };
 
 /** Fails the first request that matches, then lets later ones through. */
@@ -1364,4 +1367,703 @@ test("project and workspace menus rename and archive with validation, retry and 
 	await page.getByRole("alertdialog", { name: "Archive Menu workspace?" }).getByRole("button", { name: "Archive workspace", exact: true }).click();
 	await expect(page).toHaveURL(new RegExp("/organizations/" + seed.organization + "$"));
 	await expect(page.getByText("Menu workspace archived")).toBeVisible();
+});
+
+test("account settings recover each list, leave a scope, sign out one device and report failed changes", async ({ page }) => {
+	test.setTimeout(90_000);
+	await ensureBrowserOwner(page);
+	// The organization asks for a passkey, so the page leads with adding one.
+	await page.route("**/api/v1/me", async (route) => {
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...(await response.json()), passkeyEnrollmentRequired: true } });
+	});
+	// The key count is optional: without it the row still links to the keys page.
+	await page.route(/\/api\/v1\/tokens\?/, (route) => route.fulfill({ status: 503, json: outage }));
+	const grant = {
+		scope: { type: "workspace", id: "00000000-0000-4000-8000-00000000b001" },
+		name: "Fixture workspace",
+		organizationId: null,
+		workspaceId: null,
+		role: "operator",
+		version: 4,
+	};
+	let grants: (typeof grant)[] = [grant];
+	let accessLoads = 0;
+	await page.route("**/api/v1/me/access", (route) => (++accessLoads === 1 ? route.fulfill({ status: 503, json: outage }) : route.fulfill({ json: grants })));
+	const leaves: unknown[] = [];
+	await page.route("**/api/v1/members", async (route) => {
+		if (route.request().method() !== "DELETE") return route.continue();
+		leaves.push(route.request().postDataJSON());
+		if (leaves.length === 1) return route.fulfill({ status: 503, json: outage });
+		grants = [];
+
+		return route.fulfill({ status: 204 });
+	});
+	const other = {
+		id: "fixture-session",
+		token: "fixture-token",
+		userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0",
+		ipAddress: "192.0.2.7",
+		updatedAt: new Date().toISOString(),
+		createdAt: new Date().toISOString(),
+	};
+	let sessionLoads = 0;
+	let otherSignedIn = true;
+	await page.route("**/api/auth/list-sessions", async (route) => {
+		if (++sessionLoads === 1) return route.fulfill({ status: 500, json: { message: "Synthetic outage" } });
+		const response = await route.fetch();
+		await route.fulfill({ response, json: [...(await response.json()), ...(otherSignedIn ? [other] : [])] });
+	});
+	const revokes: unknown[] = [];
+	await page.route("**/api/auth/revoke-session", (route) => {
+		revokes.push(route.request().postDataJSON());
+		if (revokes.length === 1) return route.fulfill({ status: 500, json: { message: "Synthetic outage" } });
+		otherSignedIn = false;
+
+		return route.fulfill({ json: { status: true } });
+	});
+	let registrations = 0;
+	await page.route("**/api/auth/passkey/generate-register-options*", (route) => {
+		registrations++;
+
+		return route.fulfill({ status: 500, json: { message: "Synthetic outage" } });
+	});
+	await page.route("**/api/auth/passkey/list-user-passkeys", (route) => route.fulfill({ json: [{ id: "fixture-passkey", name: "Work laptop", createdAt: new Date().toISOString() }] }));
+	await page.route("**/api/auth/passkey/delete-passkey", (route) => route.fulfill({ status: 500, json: { message: "Synthetic outage" } }));
+	await page.route("**/api/v1/onboarding", (route) => route.fulfill({ json: { registrationEnabled: false, oauthProviders: ["github"] } }));
+	await page.route("**/api/auth/list-accounts", (route) => route.fulfill({ json: [{ id: "fixture-github", providerId: "github", accountId: "fixture-subject" }] }));
+	await page.route("**/api/auth/unlink-account", (route) => route.fulfill({ status: 500, json: { message: "Synthetic outage" } }));
+	let nameSaves = 0;
+	await page.route("**/api/auth/update-user", (route) => (++nameSaves === 1 ? route.fulfill({ status: 500, json: {} }) : route.fulfill({ json: { status: true } })));
+	await page.goto("/account");
+
+	// Access: a failed load retries, then leaving asks first, reports a failure and keeps the dialog open.
+	await page.getByRole("button", { name: "Retry loading your access", exact: true }).click();
+	await rowAction(page, "Actions for Fixture workspace", "Leave Fixture workspace");
+	const leave = page.getByRole("alertdialog", { name: "Leave Fixture workspace?", exact: true });
+	await expect(leave).toContainText("You lose your Operator access to Fixture workspace.");
+	await leave.getByRole("button", { name: "Leave", exact: true }).click();
+	await expect(page.getByText("Couldn't leave Fixture workspace", { exact: true })).toBeVisible();
+	await expect(leave).toBeVisible();
+	await leave.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(leave).toHaveCount(0);
+	await closeToasts(page);
+	await rowAction(page, "Actions for Fixture workspace", "Leave Fixture workspace");
+	await leave.getByRole("button", { name: "Leave", exact: true }).click();
+	await expect(leave).toHaveCount(0);
+	await expect(page.getByText("No direct access yet", { exact: true })).toBeVisible();
+	expect(leaves[1]).toMatchObject({ scope: grant.scope });
+
+	// Sessions: a failed load retries, then signing out one device reports a failure before it works.
+	await page.getByRole("button", { name: "Retry loading sessions", exact: true }).click();
+	await rowAction(page, "Actions for Firefox on Windows", "Sign out");
+	const signOut = page.getByRole("alertdialog", { name: "Sign out Firefox on Windows?", exact: true });
+	await signOut.getByRole("button", { name: "Sign out", exact: true }).click();
+	await expect(page.getByText("Couldn't sign out that device", { exact: true })).toBeVisible();
+	await signOut.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(signOut).toHaveCount(0);
+	await closeToasts(page);
+	await rowAction(page, "Actions for Firefox on Windows", "Sign out");
+	await signOut.getByRole("button", { name: "Sign out", exact: true }).click();
+	await expect(signOut).toHaveCount(0);
+	await expect(page.getByRole("button", { name: "Actions for Firefox on Windows", exact: true })).toHaveCount(0);
+	expect(revokes).toEqual([{ token: "fixture-token" }, { token: "fixture-token" }]);
+
+	// Display name: an empty name is refused on the field, a failed save offers Try again.
+	const displayName = page.getByRole("textbox", { name: "Display name", exact: true });
+	await displayName.fill("  ");
+	await page.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(page.getByText("Enter a display name.", { exact: true })).toBeVisible();
+	await displayName.fill("Renamed owner");
+	await page.getByRole("button", { name: "Save", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect.poll(() => nameSaves).toBe(2);
+	await closeToasts(page);
+
+	// Passkeys: the required-passkey alert opens the dialog; a failed registration retries from its toast.
+	await page.getByRole("button", { name: "Add passkey", exact: true }).first().click();
+	const addPasskey = page.getByRole("dialog", { name: "Add passkey", exact: true });
+	await addPasskey.getByRole("textbox", { name: "Passkey name", exact: true }).fill("Desk key");
+	await addPasskey.getByRole("button", { name: "Add passkey", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect.poll(() => registrations).toBe(2);
+	await closeToasts(page);
+	// Escape discards the typed name; Cancel just closes.
+	await addPasskey.getByRole("textbox", { name: "Passkey name", exact: true }).press("Escape");
+	await expect(addPasskey).toHaveCount(0);
+	await page.getByRole("button", { name: "Add passkey", exact: true }).first().click();
+	await expect(addPasskey.getByRole("textbox", { name: "Passkey name", exact: true })).toHaveValue("");
+	await addPasskey.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(addPasskey).toHaveCount(0);
+	await rowAction(page, "Actions for Work laptop", "Remove passkey");
+	const removePasskey = page.getByRole("alertdialog", { name: "Remove Work laptop?", exact: true });
+	await removePasskey.getByRole("button", { name: "Remove passkey", exact: true }).click();
+	await expect(page.getByText("Couldn't remove the passkey", { exact: true })).toBeVisible();
+	await removePasskey.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(removePasskey).toHaveCount(0);
+	await closeToasts(page);
+
+	// A provider that can't be disconnected says so.
+	await rowAction(page, "Actions for GitHub", "Disconnect");
+	const disconnect = page.getByRole("alertdialog", { name: "Disconnect GitHub?", exact: true });
+	await disconnect.getByRole("button", { name: "Disconnect", exact: true }).click();
+	await expect(page.getByText("Couldn't disconnect GitHub", { exact: true })).toBeVisible();
+	await disconnect.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(disconnect).toHaveCount(0);
+	await closeToasts(page);
+
+	// Signing out other devices retries from its toast, and Escape closes the question.
+	let otherSignOuts = 0;
+	await page.route("**/api/auth/revoke-other-sessions", (route) => {
+		otherSignOuts++;
+
+		return route.fulfill({ status: 500, json: { message: "Synthetic outage" } });
+	});
+	await page.getByRole("button", { name: "Sign out of all other devices", exact: true }).click();
+	const others = page.getByRole("alertdialog", { name: "Sign out of all other devices?" });
+	await others.getByRole("button", { name: "Sign out other devices", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect.poll(() => otherSignOuts).toBe(2);
+	await closeToasts(page);
+	await others.getByRole("heading").click();
+	await page.keyboard.press("Escape");
+	await expect(others).toHaveCount(0);
+});
+
+/** Replaces the clipboard with one that records what the page copies, so copy buttons can be checked on every platform. */
+async function recordClipboard(page: Page) {
+	await page.addInitScript(() => {
+		const copied: string[] = [];
+		(window as unknown as { copied: string[] }).copied = copied;
+		Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => void copied.push(text), readText: async () => copied.at(-1) ?? "" } });
+	});
+
+	return () => page.evaluate(() => (window as unknown as { copied: string[] }).copied);
+}
+
+test("a new project walks its setup checklist from destination to test event, then alerts on its destination", async ({ page }) => {
+	test.setTimeout(120_000);
+	await ensureBrowserOwner(page);
+	const copied = await recordClipboard(page);
+	const headers = commandHeaders();
+	const organization = await browserOrganization(page);
+	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: organization, name: "Setup workspace", slug: "setup-workspace" } })).json();
+	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Setup project", slug: "setup-project" } })).json();
+	const base = "/projects/" + project.id;
+	await failOnce(page, "**/api/v1/projects/" + project.id);
+	await page.goto(base);
+	await expect(page.getByRole("heading", { name: "Project unavailable", exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+
+	// Step 1: the destination. The dialog offers a Crane for an app that isn't reachable from the internet.
+	await page.getByRole("button", { name: "Add HTTP endpoint", exact: true }).click();
+	const newDestination = page.getByRole("dialog", { name: "New destination", exact: true });
+	await newDestination.getByRole("button", { name: "Connect a Crane", exact: true }).click();
+	await expect(page).toHaveURL(new RegExp(base + "/targets/cranes/new$"));
+	await page.goto(base);
+	await page.getByRole("button", { name: "Add HTTP endpoint", exact: true }).click();
+	// The first health check runs in the background; a failure to start it doesn't stop the setup.
+	await failOnce(page, "**/api/v1/targets/*/check", "POST");
+	await newDestination.getByRole("textbox", { name: "Your app's webhook URL", exact: true }).fill(process.env.PAB_TEST_HTTP_URL + "/delivery");
+	await newDestination.getByRole("textbox", { name: "Name (optional)", exact: true }).fill("First app");
+	await newDestination.getByRole("button", { name: "Create destination", exact: true }).click();
+	// The route is next, so its dialog opens pointed at the new destination.
+	const newRoute = page.getByRole("dialog", { name: "New route", exact: true });
+	await expect(newRoute).toBeVisible();
+	await newRoute.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(newRoute).toHaveCount(0);
+
+	// Step 2: the route, created with a second destination made right in its dialog.
+	await page.getByRole("button", { name: "Create route", exact: true }).click();
+	await newRoute.getByRole("textbox", { name: "Name", exact: true }).fill("Orders");
+	await chooseOption(newRoute.getByRole("button", { name: /Delivers to/ }), { value: "__new__" });
+	await newRoute.getByRole("textbox", { name: "Your app's webhook URL", exact: true }).fill(process.env.PAB_TEST_HTTP_URL + "/orders");
+	await newRoute.getByRole("textbox", { name: "Name (optional)", exact: true }).fill("Orders app");
+	await newRoute.getByRole("button", { name: "Create route", exact: true }).click();
+	await expect(page).toHaveURL(new RegExp(base + "/routes/[0-9a-f-]{36}"));
+	const routeId = page.url().split("/routes/")[1]!.split(/[?#]/)[0]!;
+	const ingressUrl = (await (await page.request.get("/api/v1/endpoints/" + routeId)).json()).ingressUrl as string;
+	await page.goto(base);
+
+	// Step 3: the test event. Each failure offers Try again; the curl command is copied.
+	let tests = 0;
+	await page.route(ingressUrl, (route) => {
+		tests++;
+		if (tests === 1) return route.fulfill({ status: 404, json: { error: "not published" } });
+		if (tests === 2) return route.abort();
+
+		return route.fulfill({ status: 202, json: {} });
+	});
+	let checks = 0;
+	await page.route(new RegExp("/api/v1/projects/" + project.id + "/events\\?limit=1"), (route) => {
+		checks++;
+
+		return route.continue();
+	});
+	await page.getByRole("button", { name: "Send test event", exact: true }).click();
+	await expect(page.getByText("The receiving URL answered HTTP 404", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByText("Couldn't send the test event", { exact: true })).toBeVisible();
+	await closeToasts(page);
+	await page.getByRole("button", { name: "Send test event", exact: true }).click();
+	await expect.poll(() => tests).toBe(3);
+	await page.getByRole("button", { name: "Copy curl", exact: true }).click();
+	await expect(page.getByText("curl command copied", { exact: true })).toBeVisible();
+	expect((await copied()).at(-1)).toContain(ingressUrl);
+	// While it waits for the first event, the checklist looks again every few seconds.
+	const before = checks;
+	await expect.poll(() => checks, { timeout: 15_000 }).toBeGreaterThan(before);
+	await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+	await expect(page.getByRole("button", { name: "Copy curl", exact: true })).toHaveCount(0);
+
+	// A route's destination without an active target, then one with a failing target, each raise one alert.
+	let targetState: "off" | "failing" = "off";
+	await page.route("**/api/v1/projects/" + project.id + "/target-groups", async (route) => {
+		const response = await route.fetch();
+		const groups = (await response.json()) as { name: string; targets: { enabled: boolean; health: object }[] }[];
+		for (const group of groups)
+			if (group.name === "Orders app")
+				for (const target of group.targets) {
+					if (targetState === "off") target.enabled = false;
+					else
+						target.health = {
+							healthy: false,
+							lastCheckedAt: new Date().toISOString(),
+							lastStatus: 503,
+							lastError: null,
+						};
+				}
+
+		await route.fulfill({ response, json: groups });
+	});
+	// Without the route's detail the list still shows; only its receiving URL is missing.
+	await failOnce(page, "**/api/v1/endpoints/" + routeId);
+	await page.reload();
+	await expect(page.getByText("Orders can't deliver: Orders app has no active targets", { exact: true })).toBeVisible();
+	targetState = "failing";
+	await page.reload();
+	await expect(page.getByText("Priority 1 target is failing", { exact: true })).toBeVisible();
+	await page.getByRole("button", { name: "Dismiss", exact: true }).click();
+	await expect(page.getByText("Priority 1 target is failing", { exact: true })).toHaveCount(0);
+	await page.reload();
+	await expect(page.getByRole("heading", { name: "Routes", exact: true })).toBeVisible();
+	await expect(page.getByText("Priority 1 target is failing", { exact: true })).toHaveCount(0);
+
+	// Renaming the project refreshes its header.
+	await rowAction(page, "Actions for Setup project", "Rename");
+	await page.getByRole("dialog").getByRole("textbox", { name: "Name", exact: true }).fill("Renamed setup");
+	await page.getByRole("button", { name: "Save name", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Renamed setup", exact: true })).toBeVisible();
+});
+
+test("a route without a destination gets one, sends a test event, edits its routing and is renamed", async ({ page }) => {
+	test.setTimeout(120_000);
+	await ensureBrowserOwner(page);
+	const copied = await recordClipboard(page);
+	const seed = await seedRoute(page, "Overview");
+	const headers = commandHeaders();
+	const group = await (await page.request.post("/api/v1/projects/" + seed.project.id + "/target-groups", { headers, data: { name: "Production", mode: "single", target: { kind: "http", name: "Production app", deliveryUrl: process.env.PAB_TEST_HTTP_URL + "/delivery" } } })).json();
+	expect(group.id).toBeTruthy();
+	const ingressUrl = (await (await page.request.get("/api/v1/endpoints/" + seed.route.id)).json()).ingressUrl as string;
+	// The route reads as one without a destination until one is chosen below.
+	let withoutDestination = true;
+	await page.route("**/api/v1/endpoints/" + seed.route.id, async (route) => {
+		if (route.request().method() !== "GET" || !withoutDestination) return route.continue();
+		const response = await route.fetch();
+		await route.fulfill({ response, json: { ...(await response.json()), forwardGroupId: null, forwardGroupName: null } });
+	});
+	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id);
+
+	// No destination: the alert and the delivery card both open the delivery settings.
+	await expect(page.getByText("Overview route has no destination", { exact: true })).toBeVisible();
+	const settings = page.getByRole("dialog", { name: "Delivery settings", exact: true });
+	await page.getByRole("button", { name: "Choose destination", exact: true }).first().click();
+	await expect(settings).toBeVisible();
+	await page.keyboard.press("Escape");
+	await expect(settings).toHaveCount(0);
+	await page.getByRole("button", { name: "Choose destination", exact: true }).last().click();
+	await chooseOption(settings.getByRole("button", { name: /Delivers to/ }), { value: group.id });
+	withoutDestination = false;
+	await settings.getByRole("button", { name: "Save", exact: true }).click();
+	await expect(page.getByText("Overview route delivers to Production", { exact: true })).toBeVisible();
+	await closeToasts(page);
+	await page.getByRole("button", { name: "Change destination", exact: true }).click();
+	await settings.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(settings).toHaveCount(0);
+
+	// Routing rules open from the delivery card and save from their dialog.
+	const routing = page.getByRole("dialog", { name: "Routing for Production" });
+	await page.getByRole("button", { name: "Add rule", exact: true }).click();
+	await routing.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(routing).toHaveCount(0);
+	await page.getByRole("button", { name: "Add rule", exact: true }).click();
+	await routing.getByRole("button", { name: "Remove rule 1", exact: true }).click();
+	await routing.getByRole("button", { name: "Save routing", exact: true }).click();
+	await expect(page.getByText("Routing rules saved", { exact: true })).toBeVisible();
+	await closeToasts(page);
+
+	// The waiting card sends a test event; each failure offers Try again.
+	let sends = 0;
+	// The overview counts the delivery once the test event went through, as the worker would.
+	await page.route(new RegExp("/api/v1/overview\\?endpointId=" + seed.route.id), async (route) => {
+		const response = await route.fetch();
+		const traffic = await response.json();
+		if (sends >= 3) traffic.totals = { ...traffic.totals, deliveries: Math.max(1, traffic.totals.deliveries ?? 0), delivered: Math.max(1, traffic.totals.delivered ?? 0) };
+		await route.fulfill({ response, json: traffic });
+	});
+	await page.route(ingressUrl, (route) => {
+		sends++;
+		if (sends === 1) return route.fulfill({ status: 503, json: {} });
+		if (sends === 2) return route.abort();
+
+		return route.continue();
+	});
+	await page.getByRole("button", { name: "Copy as curl", exact: true }).click();
+	await expect(page.getByText("curl command copied", { exact: true })).toBeVisible();
+	expect((await copied()).at(-1)).toContain(ingressUrl);
+	await page.getByRole("button", { name: "Send test event", exact: true }).click();
+	await toastAction(page, "The receiving URL answered HTTP 503").click();
+	await toastAction(page, "Couldn't send the test event").click();
+	await expect.poll(() => sends).toBe(3);
+	// The first delivery while the page is open says so, with a way to the event.
+	await expect(page.getByText("First event delivered", { exact: true })).toBeVisible({ timeout: 30_000 });
+	await page.getByRole("button", { name: "View event", exact: true }).click();
+	await expect(page).toHaveURL(/section=events/);
+	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id);
+
+	// With traffic, a phone shows one direction of the chart at a time.
+	await page.setViewportSize({ width: 390, height: 900 });
+	const direction = page.getByRole("radiogroup", { name: "Traffic direction" }).or(page.getByRole("group", { name: "Traffic direction" }));
+	await direction
+		.getByRole("button", { name: "Outgoing", exact: true })
+		.or(direction.getByRole("radio", { name: "Outgoing", exact: true }))
+		.click();
+	await expect(page.getByRole("region", { name: "Outgoing attempts" })).toBeVisible();
+	await expect(page.getByRole("region", { name: "Incoming requests" })).toBeHidden();
+	await page.setViewportSize({ width: 1440, height: 1000 });
+	await page.getByRole("button", { name: "Add rule", exact: true }).click();
+	await routing.getByRole("button", { name: "Remove rule 1", exact: true }).click();
+	await routing.getByRole("button", { name: "Save routing", exact: true }).click();
+	await expect(page.getByText("Routing rules saved", { exact: true })).toBeVisible();
+	await closeToasts(page);
+
+	// Rename from the actions menu: Escape and Cancel keep the name, Rename route saves it.
+	const more = "More actions for Overview route";
+	const rename = page.getByRole("dialog", { name: "Rename route", exact: true });
+	await rowAction(page, more, "Rename…");
+	await page.keyboard.press("Escape");
+	await expect(rename).toHaveCount(0);
+	await rowAction(page, more, "Rename…");
+	await rename.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(rename).toHaveCount(0);
+	await rowAction(page, more, "Rename…");
+	await rename.getByRole("textbox", { name: "Name", exact: true }).fill("Orders inbound");
+	await rename.getByRole("button", { name: "Rename route", exact: true }).click();
+	await expect(page.getByText("Renamed to Orders inbound", { exact: true })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Orders inbound", exact: true })).toBeVisible();
+	await rowAction(page, "More actions for Orders inbound", "Delivery settings…");
+	await expect(settings).toBeVisible();
+	await page.keyboard.press("Escape");
+
+	// Without access to the destinations, the delivery card still names and links the destination.
+	await failOnce(page, "**/api/v1/projects/" + seed.project.id + "/target-groups");
+	await page.reload();
+	await expect(page.getByRole("link", { name: /Production/ }).first()).toBeVisible();
+});
+
+test("destinations explain failing targets, test and check them with retries and open links to a target or Crane", async ({ page }) => {
+	test.setTimeout(120_000);
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Delivery");
+	const targetsPage = "/projects/" + seed.project.id + "/targets";
+	const headers = commandHeaders();
+	const empty = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: seed.workspace.id, name: "Empty project", slug: "empty-project" } })).json();
+	await page.goto("/projects/" + empty.id + "/targets");
+
+	// An empty project starts from its empty state; the Crane path opens a destination form first.
+	await page.getByRole("button", { name: "Add HTTP endpoint", exact: true }).click();
+	const newDestination = page.getByRole("dialog", { name: "New destination", exact: true });
+	await newDestination.getByRole("button", { name: "Connect a Crane", exact: true }).click();
+	// The Crane path names the destination and picks its strategy before the Crane target is added.
+	await expect(newDestination.getByRole("radiogroup", { name: "Strategy" })).toBeVisible();
+	await expect(newDestination.getByRole("textbox", { name: "Your app's webhook URL", exact: true })).toHaveCount(0);
+	await newDestination.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(page.getByRole("dialog")).toHaveCount(0);
+	// A new destination that no route uses yet offers to create one.
+	await page.getByRole("button", { name: "Add HTTP endpoint", exact: true }).click();
+	await newDestination.getByRole("textbox", { name: "Your app's webhook URL", exact: true }).fill(process.env.PAB_TEST_HTTP_URL + "/spare");
+	await newDestination.getByRole("textbox", { name: "Name (optional)", exact: true }).fill("Spare");
+	await newDestination.getByRole("button", { name: "Create destination", exact: true }).click();
+	await expect(page.getByText("Spare is ready", { exact: true })).toBeVisible();
+	await toastAction(page, "Spare is ready", "Create route").click();
+	await expect(page).toHaveURL(new RegExp("/projects/" + empty.id + "(\\?|$)"));
+
+	// Production fails over from a failing primary to a healthy backup; Laptop has a Crane that dropped.
+	const production = await (await page.request.post("/api/v1/projects/" + seed.project.id + "/target-groups", { headers, data: { name: "Production", mode: "single" } })).json();
+
+	const add = async (group: string, data: object) => {
+		const response = await page.request.post("/api/v1/target-groups/" + group + "/targets", { headers, data });
+		expect(response.status()).toBe(200);
+
+		return (await response.json()) as { id: string };
+	};
+
+	const primary = await add(production.id, { name: "Primary app", deliveryUrl: process.env.PAB_TEST_HTTP_URL + "/delivery", position: 1 });
+	await add(production.id, { name: "Backup app", deliveryUrl: process.env.PAB_TEST_HTTP_URL + "/backup", position: 2 });
+	const laptop = await (await page.request.post("/api/v1/projects/" + seed.project.id + "/target-groups", { headers, data: { name: "Laptop", mode: "broadcast" } })).json();
+	const office = await add(laptop.id, { kind: "crane", name: "Office laptop", position: 1 });
+	const detail = await (await page.request.get("/api/v1/endpoints/" + seed.route.id)).json();
+	expect((await page.request.patch("/api/v1/endpoints/" + seed.route.id, { headers: { ...headers, "if-match": '"' + detail.version + '"' }, data: { groupId: production.id } })).status()).toBe(200);
+	const checkedAt = new Date().toISOString();
+	await page.route("**/api/v1/projects/" + seed.project.id + "/target-groups", async (route) => {
+		const response = await route.fetch();
+		const groups = (await response.json()) as { targets: { name: string; health: object; crane?: object }[] }[];
+		for (const target of groups.flatMap((group) => group.targets)) {
+			if (target.name === "Primary app")
+				target.health = {
+					healthy: false,
+					lastCheckedAt: checkedAt,
+					lastStatus: 503,
+					lastError: null,
+				};
+			if (target.name === "Backup app")
+				target.health = {
+					healthy: true,
+					lastCheckedAt: checkedAt,
+					lastStatus: 200,
+					lastError: null,
+				};
+			if (target.name === "Office laptop") target.crane = { ...target.crane, state: "disconnected", lastSeenAt: checkedAt };
+		}
+
+		await route.fulfill({ response, json: groups });
+	});
+	await page.goto(targetsPage);
+	await expect(page.getByText("Primary app is failing, so events go to Backup app until it recovers.", { exact: true })).toBeVisible();
+	await expect(page.getByText(/^Office laptop is .+\. Its copies are retried for up to/)).toBeVisible();
+
+	// The failing HTTP target's fix opens its editor, where the health check can move to its own URL.
+	await page.getByRole("button", { name: "Edit target", exact: true }).click();
+	const editor = page.getByRole("dialog", { name: "Edit target", exact: true });
+	await expect(editor.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Primary app");
+	await editor.getByRole("button", { name: "Health check and timeouts", exact: true }).click();
+	await chooseOption(editor.getByRole("button", { name: /Health check$/ }), { value: "custom" });
+	await editor.getByRole("textbox", { name: "Health check URL", exact: true }).fill(process.env.PAB_TEST_HTTP_URL + "/health");
+	await editor.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(editor).toHaveCount(0);
+
+	// The dropped Crane offers Reconnect and Connect; a failed connection retries from its toast.
+	let connects = 0;
+	await page.route("**/api/v1/projects/" + seed.project.id + "/crane-credentials", (route) => {
+		if (route.request().method() !== "POST") return route.continue();
+		connects++;
+
+		return route.fulfill({ status: 503, json: outage });
+	});
+	await page.getByRole("button", { name: "Reconnect", exact: true }).click();
+	const connect = page.getByRole("dialog", { name: /Connect Office laptop/ });
+	await connect.getByRole("textbox", { name: /name/i }).fill("");
+	await connect.getByRole("textbox", { name: /name/i }).fill("Desk");
+	await connect.getByRole("button", { name: "Create token", exact: true }).click();
+	await toastAction(page, "Couldn't connect Office laptop").click();
+	await expect.poll(() => connects).toBe(2);
+	await closeToasts(page);
+	await connect.getByRole("button", { name: "Cancel", exact: true }).click();
+	await page.getByRole("button", { name: "Connect", exact: true }).first().click();
+	await connect.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(connect).toHaveCount(0);
+
+	const act = async (subject: string, item: RegExp) => {
+		await page.getByRole("button", { name: "Actions for " + subject, exact: true }).click();
+		await page
+			.getByRole("menu", { name: "Actions for " + subject, exact: true })
+			.getByRole("menuitem", { name: item })
+			.click();
+	};
+
+	// A test event: no answer, a failing answer and an outage each offer Try again, then it arrives.
+	const answers = [
+		{
+			json: {
+				delivered: false,
+				status: null,
+				durationMs: 15000,
+				error: "timeout",
+			},
+		},
+		{ json: { delivered: false, status: 500, durationMs: 20 } },
+		{ status: 503, json: outage },
+		{ json: { delivered: true, status: 200, durationMs: 12 } },
+	];
+	await page.route("**/api/v1/targets/" + primary.id + "/test", (route) => route.fulfill(answers.shift()!));
+	await act("Primary app", /^Send test event/);
+	await toastAction(page, "Primary app didn't answer").click();
+	await toastAction(page, "Primary app answered HTTP 500").click();
+	await toastAction(page, "Couldn't send the test event").click();
+	await expect(page.getByText("Primary app answered HTTP 200", { exact: true })).toBeVisible();
+	await closeToasts(page);
+
+	// A failed health check and a failed switch each retry from their toast.
+	let checks = 0;
+	await page.route("**/api/v1/targets/" + primary.id + "/check", (route) => (++checks === 1 ? route.fulfill({ status: 503, json: outage }) : route.continue()));
+	await act("Primary app", /^Check health now/);
+	await toastAction(page, "Couldn't run the health check").click();
+	await expect.poll(() => checks).toBe(2);
+	await closeToasts(page);
+	let switches = 0;
+	await page.route("**/api/v1/targets/" + primary.id, (route) => (route.request().method() === "PATCH" && ++switches === 1 ? route.fulfill({ status: 503, json: outage }) : route.continue()));
+	await act("Primary app", /^Turn off/);
+	await toastAction(page, "Couldn't change Primary app").click();
+	await toastAction(page, "Primary app turned off", "Undo").click();
+	await closeToasts(page);
+
+	// Removing the only healthy target names the state of the one left.
+	await act("Backup app", /^Remove target/);
+	const removal = page.getByRole("alertdialog", { name: "Remove Backup app?", exact: true });
+	await expect(removal).toContainText("It's the only healthy target. The other one, Primary app, is failing");
+	await removal.getByRole("button", { name: "Cancel", exact: true }).click();
+	// A destination a route started using meanwhile can't be deleted, and the toast says why.
+	await page.route("**/api/v1/target-groups/" + laptop.id, (route) => (route.request().method() === "DELETE" ? route.fulfill({ status: 409, json: { error: { code: "group_in_use", message: "In use", correlationId: "fixture" } } }) : route.continue()));
+	await page.getByRole("button", { name: "Actions for Laptop", exact: true }).click();
+	await page.getByRole("menuitem", { name: /^Delete/ }).click();
+	const deletion = page.getByRole("alertdialog", { name: "Delete Laptop?", exact: true });
+	await deletion.getByRole("button", { name: "Delete destination", exact: true }).click();
+	await expect(page.getByText("A route still sends events to this destination. Point that route at another destination first.", { exact: true })).toBeVisible();
+	await deletion.getByRole("button", { name: "Cancel", exact: true }).click();
+	await closeToasts(page);
+	// Routing rules open for the destination with the routes that use it.
+	await page.getByRole("region", { name: "Routing rules for Production" }).getByRole("button", { name: "Add rule", exact: true }).click();
+	await page.getByRole("dialog", { name: "Routing for Production" }).getByRole("button", { name: "Cancel", exact: true }).click();
+
+	// Links open a target's editor, a Crane's connection, or highlight a destination's card.
+	await page.goto(targetsPage + "?target=" + primary.id);
+	await expect(editor.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Primary app");
+	await page.goto(targetsPage + "?crane=" + office.id);
+	await expect(connect).toBeVisible();
+	await page.goto("/projects/" + seed.project.id);
+	await page.goto(targetsPage + "#destination-" + laptop.id);
+	const card = page.locator("#destination-" + laptop.id);
+	await expect(card).toHaveClass(/ring-2/);
+	await expect(card).not.toHaveClass(/ring-2/, { timeout: 5000 });
+});
+
+test("a held event resumes with retry, then its grouped attempts filter, page and show the delivery request", async ({ page }) => {
+	test.setTimeout(90_000);
+	const demo = await seedDemo(page);
+	const copied = await recordClipboard(page);
+	const events = await (await page.request.get("/api/v1/events?endpointId=" + demo.route.id)).json();
+	const id = events.items[0].id as string;
+	// Live updates would reload the event at random moments; the steps below reload it on purpose.
+	await page.route(/\/api\/v1\/changes/, (route) => route.abort());
+	let held = true;
+	const started = Date.now() - 3600_000;
+
+	const attemptId = (index: number) => "00000000-0000-4000-8000-0000000c000" + index;
+
+	await page.route(new RegExp("/api/v1/events/" + id + "$"), async (route) => {
+		const response = await route.fetch();
+		const detail = await response.json();
+		const execution = detail.executions[0];
+		execution.state = held ? "queued" : "retry_wait";
+		detail.routePaused = held;
+		detail.nextAttemptAt = new Date(Date.now() + 600_000).toISOString();
+		// Five failed attempts in a row, newest first, all to one target: they show as one group.
+		detail.attempts = [0, 1, 2, 3, 4].map((index) => ({
+			id: attemptId(index),
+			execution_id: execution.id,
+			operation_id: "deliver",
+			target_name: "Fixture app",
+			target_kind: "http",
+			role: "primary",
+			status_code: 500,
+			network_error: null,
+			started_at: new Date(started + (5 - index) * 60_000).toISOString(),
+			ended_at: new Date(started + (5 - index) * 60_000 + 40).toISOString(),
+			duration_ms: 40,
+		}));
+		detail.deliveryTargets = [
+			{
+				execution_id: execution.id,
+				target_id: "00000000-0000-4000-8000-0000000d0001",
+				target_name: "Fixture app",
+				target_kind: "http",
+				state: "retry_wait",
+				attempts: 5,
+				last_status: 500,
+				last_error: null,
+				final_reason: null,
+			},
+		];
+		await route.fulfill({ response, json: detail });
+	});
+	let attemptLoads = 0;
+	await page.route("**/api/v1/delivery-attempts/*", (route) => {
+		// The first attempt detail fails to load; the next one opens.
+		if (++attemptLoads === 1) return route.fulfill({ status: 503, json: outage });
+		const attempt = route.request().url().split("/").pop();
+
+		return route.fulfill({
+			json: {
+				id: attempt,
+				operationId: "deliver",
+				status: 500,
+				networkError: null,
+				durationMs: 40,
+				responseBody: Buffer.from("upstream failed").toString("base64"),
+				targetId: "00000000-0000-4000-8000-0000000d0001",
+				url: "https://app.example.test/hooks",
+				request: {
+					method: "POST",
+					contentType: "application/json",
+					headers: { authorization: "Bearer fixture-secret", "content-type": "application/json" },
+					body: Buffer.from('{"order":42}').toString("base64"),
+				},
+			},
+		});
+	});
+	let resumes = 0;
+	await page.route("**/api/v1/endpoints/" + demo.route.id + "/resume", (route) => {
+		if (++resumes === 1) return route.fulfill({ status: 503, json: outage });
+		held = false;
+
+		return route.fulfill({ json: {} });
+	});
+	await page.goto("/events?event=" + id);
+	const inspector = page.getByRole("region", { name: "Event", exact: true });
+	await expect(inspector.getByText(/is paused$/)).toBeVisible();
+	await inspector.getByRole("button", { name: "Resume delivery", exact: true }).click();
+	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByText("Delivery resumed", { exact: true })).toBeVisible();
+	await closeToasts(page);
+	await expect(inspector.getByText(/^Retrying: /)).toBeVisible();
+	await inspector.getByRole("button", { name: "View attempts", exact: true }).click();
+
+	const attempts = inspector.getByRole("list", { name: "Delivery attempts", exact: true });
+	await expect(inspector.getByRole("list", { name: "Targets", exact: true })).toContainText("Fixture app");
+	await attempts.getByRole("button", { name: "Show 2 earlier attempts", exact: true }).click();
+	await expect(attempts.locator("button[aria-pressed]")).toHaveCount(5);
+	const group = attempts.getByRole("button", { expanded: true });
+	await group.click();
+	await expect(attempts.getByRole("button", { expanded: false })).toBeVisible();
+	await attempts.getByRole("button", { expanded: false }).click();
+	await inspector.getByRole("tab", { name: /^Failed/ }).click();
+	await inspector.getByRole("tab", { name: /^All/ }).click();
+
+	const selected = inspector.getByRole("region", { name: "Selected delivery attempt", exact: true });
+	await expect(selected).toContainText("Attempt 5");
+	await selected.getByRole("button", { name: "Previous attempt", exact: true }).click();
+	await expect(selected).toContainText("Attempt 4");
+	await expect(selected.getByLabel("Delivery response body", { exact: true })).toContainText("upstream failed");
+	await selected.getByRole("button", { name: "Next attempt", exact: true }).click();
+	await selected.getByRole("button", { name: "Previous attempt", exact: true }).click();
+	await selected.getByRole("tab", { name: "Request", exact: true }).click();
+	const headersList = selected.getByLabel("Delivery request headers", { exact: true });
+	await expect(headersList).not.toContainText("fixture-secret");
+	await selected.getByRole("button", { name: "Show authorization", exact: true }).click();
+	await expect(headersList).toContainText("Bearer fixture-secret");
+	await selected.getByRole("button", { name: "Copy authorization", exact: true }).click();
+	await expect(page.getByText("authorization copied", { exact: true })).toBeVisible();
+	await selected.getByRole("button", { name: "Copy", exact: true }).click();
+	await expect(page.getByText("Delivery request body copied", { exact: true })).toBeVisible();
+	expect(await copied()).toEqual(["Bearer fixture-secret", '{"order":42}']);
 });
