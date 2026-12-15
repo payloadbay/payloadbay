@@ -1,4 +1,4 @@
-import { chooseOption } from "../helpers/select-option.ts";
+import { addFlowStep, chooseOption } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
 import type { Locator, Page } from "@playwright/test";
 import { createRoute, ensureBrowserOwner, signInBrowser } from "../helpers/browser-auth.ts";
@@ -379,13 +379,14 @@ test("UX53 route keyboard saves and publication rollback preserve already queued
 	await page.getByRole("button", { name: "Copy receiving URL" }).click();
 	const endpoint = await (await page.request.get("/api/v1/endpoints/" + route.id)).json();
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(endpoint.ingressUrl);
-	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=code");
-	await page.getByRole("tab", { name: "Processing", exact: true }).click();
+	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=flow");
+	await addFlowStep(page, "Script file", "processing");
 	const editor = page.getByRole("textbox", { name: "Processing code", exact: true });
 	await editor.focus();
 	await page.keyboard.press("ControlOrMeta+A");
 	await page.keyboard.insertText('export default async function processEvent(ctx: ProcessingContext): Promise<ProcessingDecision> { ctx.log.info("Keyboard draft"); return ctx.complete(); }');
-	const savedResponse = page.waitForResponse((response) => response.url().endsWith("/drafts/processing") && response.request().method() === "PATCH");
+	// Ctrl+S saves the whole flow, which writes the processing draft the script step compiles to.
+	const savedResponse = page.waitForResponse((response) => response.url().endsWith("/flow") && response.request().method() === "PUT");
 	await page.keyboard.press("ControlOrMeta+s");
 	expect((await savedResponse).status()).toBe(200);
 	const draft = await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/processing")).json();

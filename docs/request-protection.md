@@ -59,7 +59,7 @@ configuration parsing costs.
 
 Add filter offers scratch or template creation. Templates open in the regular editor for changes before applying. Ready templates cover blocking browser-like clients, requiring a header, only allowing POST, only allowing JSON bodies and limiting body size. The HTTP method field offers the methods as a list. Source IP is listed but unavailable, see above. Browser templates check navigation metadata
 or browser client hints/names, rather than treating Mozilla alone as proof.
-These are spoofable heuristics, not authentication. Provider signatures need the raw body and a secret, so they are verified in the route's ingress script. **Verify a provider signature** in the Add filter menu of a route opens Scripts with the ingress templates (Stripe, Generic HMAC, Twitch EventSub); on other scopes it explains this instead.
+These are spoofable heuristics, not authentication. Provider signatures need the raw body and a secret, so they are verified in the route's flow while the sender waits. **Verify a provider signature** in the Add filter menu of a route adds a Verify signature step (Stripe, Twitch EventSub or a generic HMAC header) to the route's [flow](flows.md); on other scopes it explains this instead.
 
 Token bucket refills continuously with a separate burst capacity. Rolling window
 counts admitted requests in the preceding interval. Fixed window starts with its

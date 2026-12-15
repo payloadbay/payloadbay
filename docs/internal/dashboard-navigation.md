@@ -17,7 +17,7 @@ notification preferences and sign-out.
 | Organization | Workspaces, organization members and inherited shared code/middleware                                                                                            |
 | Workspace    | Workspace overview/projects, members, shared code/middleware, workspace-wide notification rules                                                                  |
 | Project      | Routes/destinations, events, shared code/middleware, members, project notification rules, workspace link                                                         |
-| Route        | Scripts with native helper imports, middleware, secrets, dry test, published-request playground, route events, publication history; back to project/all projects |
+| Route        | Flow (steps on a canvas, with Code and Script file steps that import helpers), middleware, secrets, flow test, published-request playground, route events, publication history; back to project/all projects |
 | Person       | Display name, passkeys, personal SMTP preferences                                                                                                                |
 
 Do not add placeholder settings links. Workspace/project configuration is exposed
@@ -69,7 +69,7 @@ The document owns main-page scrolling; the preview notice and header remain
 coordinated sticky chrome. The drawer scrolls within the visual viewport and updates
 on viewport resize/scroll so keyboard closure cannot retain a stale reduced height. Creation dialogs preserve the collection behind them.
 
-Scripts import real helper exports using `import { describe } from
+Code and Script file steps of a flow import real helper exports using `import { describe } from
 "@shared/DemoHelpers"` or a default import where the module exports one. Monaco
 loads authorized module sources for types/export completion and suggests module
 paths. Draft saving resolves a newly imported name to the nearest authorized scope,

@@ -1,4 +1,4 @@
-import { applyIngressTemplate } from "../helpers/select-option.ts";
+import { addFlowStep } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
 import { nextFixture } from "../helpers/next-fixture.ts";
 import { ensureBrowserInstallation } from "../helpers/browser-auth.ts";
@@ -291,7 +291,7 @@ test.describe("unavailable and empty states", () => {
 	});
 });
 
-test("route editor has nested navigation, a scripting guide, typed method handlers and formatted saves", async ({ page }, testInfo) => {
+test("route editor has nested navigation, a flow with script steps, typed method handlers and formatted saves", async ({ page }, testInfo) => {
 	test.setTimeout(90000);
 
 	await page.setViewportSize({ width: 390, height: 844 });
@@ -305,10 +305,24 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	};
 	await page.route("**/api/v1/**", (route) => {
 		const path = new URL(route.request().url()).pathname;
+		if (route.request().method() === "PUT" && path.endsWith("/flow")) {
+			// Save flow stores the whole flow; keep the ingress script this test edits.
+			const definition = route.request().postDataJSON().definition as { nodes: { id: string; body?: string }[] };
+			savedBody = definition.nodes.find((node) => node.id === "ingress_script")?.body ?? "";
+
+			return route.fulfill({
+				json: {
+					version: 2,
+					problems: [],
+					compiled: null,
+					drafts: { ingress: { version: 2, sharedBindings: {}, secretBindings: draft.secret_bindings }, processing: { version: 1, sharedBindings: {}, secretBindings: draft.secret_bindings } },
+				},
+			});
+		}
+
 		if (route.request().method() === "PATCH") {
-			// Save draft stores every stage, so keep the ingress body that this test edits.
+			// Secrets save their bindings per stage; the bodies stay with the flow.
 			const body = route.request().postDataJSON().body;
-			if (path.endsWith("/drafts/ingress")) savedBody = body;
 
 			return route.fulfill({ json: { ...draft, body, version: 2 } });
 		}
@@ -360,6 +374,50 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 			},
 			"/api/v1/endpoints/endpoint/drafts/ingress": draft,
 			"/api/v1/endpoints/endpoint/drafts/processing": { ...draft, body: "return ctx.complete();" },
+			"/api/v1/endpoints/endpoint/flow": {
+				definition: {
+					nodes: [
+						{
+							id: "webhook",
+							type: "webhook",
+							lane: "ingress",
+							position: { x: 0, y: 0 },
+							methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"],
+						},
+						{
+							id: "ingress_script",
+							type: "script",
+							lane: "ingress",
+							label: "Ingress script",
+							position: { x: 320, y: 0 },
+							body: draft.body,
+						},
+						{
+							id: "event",
+							type: "event",
+							lane: "processing",
+							position: { x: 0, y: 0 },
+						},
+						{
+							id: "processing_script",
+							type: "script",
+							lane: "processing",
+							label: "Processing script",
+							position: { x: 320, y: 0 },
+							body: "return ctx.complete();",
+						},
+					],
+					edges: [
+						{ from: "webhook", port: "next", to: "ingress_script" },
+						{ from: "event", port: "next", to: "processing_script" },
+					],
+				},
+				version: 1,
+				converted: true,
+				problems: [],
+				compiled: null,
+				drafts: { ingress: { version: 1, sharedBindings: {}, secretBindings: draft.secret_bindings }, processing: { version: 1, sharedBindings: {}, secretBindings: draft.secret_bindings } },
+			},
 		};
 
 		return route.fulfill({ json: responses[path] ?? [] });
@@ -373,9 +431,11 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	await expect(navigation.getByRole("link", { name: "Secrets", exact: true })).toBeVisible();
 	await expect(navigation.getByRole("link", { name: "Members", exact: true })).toHaveCount(0);
 	await expect(navigation.getByRole("link", { name: "Up to Playground", exact: true })).toBeVisible();
-	await navigation.getByRole("link", { name: "Scripts", exact: true }).click();
+	await navigation.getByRole("link", { name: "Flow", exact: true }).click();
 	await expect(navigation).toBeHidden();
-	await expect(page.getByRole("heading", { name: "Scripts", exact: true })).toBeVisible();
+	await expect(page.getByRole("heading", { name: "Flow", exact: true })).toBeVisible();
+	// The route's scripts show as Script file steps; the editor of a step opens under the canvas.
+	await page.getByLabel("Step: Ingress script", { exact: true }).click();
 	const editor = page.getByRole("textbox", { name: "Ingress code", exact: true });
 	await expect(page.locator(".monaco-editor .view-lines").first()).toBeVisible();
 	await expect(page.getByText("Loading code editor…", { exact: true })).toHaveCount(0, { timeout: 20000 });
@@ -395,7 +455,7 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	await expect(page.getByText("Not published", { exact: true })).toBeVisible();
 	await page.keyboard.press("Shift+Alt+f");
 	await expect(page.locator(".monaco-editor .view-lines").first()).toContainText("status: 201");
-	await page.getByRole("button", { name: "Save draft", exact: true }).click();
+	await page.getByRole("button", { name: "Save flow", exact: true }).click();
 	await expect.poll(() => savedBody).toContain('status: 201, body: "formatted"');
 	expect(savedBody.startsWith("export async function POST")).toBe(true);
 	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
@@ -404,7 +464,9 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	await expect(page.getByRole("dialog", { name: "Scripting guide" })).toBeVisible();
 	await expect(page.getByRole("dialog").getByText(/Export a handler per HTTP method/)).toBeVisible();
 	await page.getByRole("button", { name: "Got it" }).click();
-	await applyIngressTemplate(page, "unverified");
+	// An added step leaves the flow unsaved, which the navigation guard below has to notice.
+	await addFlowStep(page, "Condition");
+	await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
 	await navigation.getByRole("link", { name: "Secrets", exact: true }).click();
 	const secrets = page.getByRole("list", { name: "Secret inventory", exact: true });

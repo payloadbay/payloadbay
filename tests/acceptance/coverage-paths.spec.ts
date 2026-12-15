@@ -815,7 +815,7 @@ test("route middleware recovers from a failed load and lists each level", async 
 			await route.fulfill({ status: 503, json: outage });
 		} else await route.continue();
 	});
-	// Middleware has one place, its own page in the route sidebar; the old Scripts tab link redirects there.
+	// Middleware has one place, its own page in the route sidebar; the old Scripts tab link (now Flow) redirects there.
 	await page.goto("/projects/" + demo.project.id + "/routes/" + demo.route.id + "?section=middleware");
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await expect(page).toHaveURL(/\/code\/endpoint\//);

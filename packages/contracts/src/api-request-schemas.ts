@@ -11,7 +11,7 @@ import { alertChannelInput, alertChannelUpdateInput } from "./alert-channels.ts"
 import { notificationRuleInput, notificationRuleTestInput, notificationRuleUpdateInput, notificationSubscriptionInput } from "./notifications.ts";
 import { organizationSecurityInput, organizationPolicyInput } from "./organization-policy.ts";
 import { savedScriptTestInput, scriptTestInput } from "./script-test.ts";
-import { bootstrapInput, emailPreviewInput, draftInput, publicationInput, activationInput, eventReplayInput, bulkReplayInput, invitationInput, onboardingInput, endpointInput, secretInput, secretImportInput, secretRotateInput, secretSwitchInput, helperImportInput, invitationAcceptInput, tokenRevokeInput, emptyCommandInput, endpointDeliveryInput } from "./http-inputs.ts";
+import { bootstrapInput, emailPreviewInput, draftInput, flowInput, publicationInput, activationInput, eventReplayInput, bulkReplayInput, invitationInput, onboardingInput, endpointInput, secretInput, secretImportInput, secretRotateInput, secretSwitchInput, helperImportInput, invitationAcceptInput, tokenRevokeInput, emptyCommandInput, endpointDeliveryInput } from "./http-inputs.ts";
 
 /** The same validators used by HTTP handlers; no copied documentation shapes. */
 export const apiRequestSchemas: Record<string, z.ZodType> = {
@@ -33,6 +33,7 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"post /api/v1/email-settings/preview": emailPreviewInput,
 	"put /api/v1/email-settings": emailSettingsInput,
 	"patch /api/v1/endpoints/{endpointId}/drafts/{stage}": draftInput,
+	"put /api/v1/endpoints/{endpointId}/flow": flowInput,
 	"post /api/v1/endpoints/{endpointId}/publications": publicationInput,
 	"patch /api/v1/endpoints/{endpointId}/publications": activationInput,
 	"patch /api/v1/endpoints/{endpointId}": endpointDeliveryInput,
@@ -88,4 +89,4 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"post /api/v1/workspaces/{workspaceId}/notification-rules": notificationRuleInput,
 };
 
-export const versionedOperations = new Set(["delete /api/v1/endpoints/{endpointId}", "patch /api/v1/endpoints/{endpointId}", "patch /api/v1/endpoints/{endpointId}/drafts/{stage}", "post /api/v1/endpoints/{endpointId}/pause", "post /api/v1/endpoints/{endpointId}/resume", "patch /api/v1/middleware/{bindingId}", "patch /api/v1/notification-rules/{ruleId}"]);
+export const versionedOperations = new Set(["delete /api/v1/endpoints/{endpointId}", "patch /api/v1/endpoints/{endpointId}", "patch /api/v1/endpoints/{endpointId}/drafts/{stage}", "put /api/v1/endpoints/{endpointId}/flow", "post /api/v1/endpoints/{endpointId}/pause", "post /api/v1/endpoints/{endpointId}/resume", "patch /api/v1/middleware/{bindingId}", "patch /api/v1/notification-rules/{ruleId}"]);

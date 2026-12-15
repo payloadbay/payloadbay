@@ -18,16 +18,13 @@ export async function chooseOption(control: Locator, choice: string | { label?: 
 		.click();
 }
 
-/** Apply an ingress template from the Scripts page; confirms the replace dialog when there was code already. */
-export async function applyIngressTemplate(page: Page, id: string) {
-	await page.getByRole("button", { name: "Templates", exact: true }).click();
-	await page
-		.getByRole("menu", { name: "Templates", exact: true })
-		.locator("[data-key=" + JSON.stringify(id) + "]")
-		.click();
-	const confirm = page.getByRole("alertdialog", { name: /^Replace the ingress script/ });
-	const applied = page.getByRole("alertdialog", { name: / template applied$/ });
-	await confirm.or(applied).first().waitFor();
-	if (await confirm.isVisible()) await confirm.getByRole("button", { name: "Replace script", exact: true }).click();
-	await expect(applied.first()).toBeVisible();
+/** Add a step from the Flow page's palette and wait for its settings; confirms the dialog when a Script file replaces the lane's steps. */
+export async function addFlowStep(page: Page, title: string, lane: "ingress" | "processing" = "ingress") {
+	const laneName = lane === "ingress" ? "while the sender waits" : "after acknowledging";
+	await page.getByRole("button", { name: `Add ${title} (${laneName})`, exact: true }).click();
+	const confirm = page.getByRole("alertdialog", { name: /^Replace the steps / });
+	const settings = page.getByRole("region", { name: `Settings of ${title}`, exact: true });
+	await confirm.or(settings).first().waitFor();
+	if (await confirm.isVisible()) await confirm.getByRole("button", { name: "Replace steps", exact: true }).click();
+	await expect(settings).toBeVisible();
 }

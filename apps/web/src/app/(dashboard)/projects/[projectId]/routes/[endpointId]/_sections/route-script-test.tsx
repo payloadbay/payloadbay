@@ -19,11 +19,14 @@ import { notify } from "@lib/feedback";
 import { formatElapsed, formatTime, pluralize } from "@lib/format";
 import { formatJsonResult } from "@lib/format-json-result";
 import { formatScript } from "@lib/script-document";
+import { parseFlow, nodeTitle } from "@contracts/flow";
+import { compileFlow } from "@sdk/flow/compiler";
+import { attributeDiagnostics, diagnosticPlace, isTraceLog, nodeById, traceFromLogs, type FlowTraceStep } from "@components/flow/flow-model";
 import { RestrictedSection } from "./restricted-section";
 import { scriptsOffCodes, scriptsOffDocs, scriptsOffMessage } from "./route-publications";
 import { stageNames, type RouteWorkspace, type Stage } from "./route-types";
 
-/** The sample request shared by Playground and Script test. */
+/** The sample request shared by Playground and Flow test. */
 export type SampleRequest = { body: string; method: string; format: BodyFormat };
 
 export const defaultSampleRequest: SampleRequest = {
@@ -49,7 +52,7 @@ type ScriptTestResult = {
 		actual?: unknown;
 	}[];
 	decision: { kind: string; [key: string]: unknown };
-	logs: { level: string; message: string }[];
+	logs: { level: string; message: string; data?: unknown }[];
 	durationMs: number;
 };
 
@@ -81,10 +84,12 @@ type RouteScriptTestProps = {
 	onDirtyChange: (dirty: boolean) => void;
 	/** Runs `action` now, or after the user agrees to drop unsaved edits. */
 	confirmDiscard: (action: () => void) => void;
+	/** Reports the steps the last run passed, so the Flow canvas can show the path. */
+	onTrace?: (trace: FlowTraceStep[] | undefined) => void;
 };
 
-export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyChange, confirmDiscard }: RouteScriptTestProps) {
-	const { drafts, endpointId, can } = workspace;
+export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyChange, confirmDiscard, onTrace }: RouteScriptTestProps) {
+	const { drafts, endpointId, can, flow } = workspace;
 
 	const [stage, setStage] = useState<Stage>("ingress");
 	const [includeMiddleware, setIncludeMiddleware] = useState(true);
@@ -140,16 +145,20 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 		onDirtyChange(value);
 	}
 
-	const description = "Run this route's scripts against a sample request in a sandbox. Nothing is received, stored or delivered.";
+	const description = "Run this route's flow against a sample request in a sandbox. Nothing is received, stored or delivered.";
 
 	if (!drafts || !canTest)
 		return (
-			<Page title='Script test' description={description}>
-				<RestrictedSection title="You can't test this route's scripts" permission={drafts ? "Test code" : "Read code"} scopeName={workspace.projectName} />
+			<Page title='Flow test' description={description}>
+				<RestrictedSection title="You can't test this route's flow" permission={drafts ? "Test code" : "Read code"} scopeName={workspace.projectName} />
 			</Page>
 		);
 
-	const scripts = drafts;
+	// The flow as the canvas shows it, saved or not, so a test answers "what would this do" before saving.
+	const parsed = flow ? parseFlow(flow.definition) : null;
+	const compiled = parsed?.flow && !parsed.problems.length ? compileFlow(parsed.flow, { allowNative: Boolean(workspace.route.forwardGroupId) }) : null;
+	const scripts = compiled ? { ingress: { ...drafts.ingress, body: compiled.ingress.body }, processing: { ...drafts.processing, body: compiled.processing.body } } : drafts;
+	const flowProblems = parsed?.problems ?? [];
 
 	function expectations() {
 		return {
@@ -282,12 +291,15 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 					fixture: fixture(bodyless ? "" : request.body),
 				},
 			});
-			setResult(unpackWire(response) as ScriptTestResult);
+			const outcome = unpackWire(response) as ScriptTestResult;
+			setResult(outcome);
 			setRanAt(new Date());
+			onTrace?.(traceFromLogs(outcome.logs));
 		} catch (cause) {
 			// The failure stays in the result card, with the lines that didn't compile, instead of a toast that disappears.
 			const code = cause instanceof ApiFailure ? cause.code : "";
 			const diagnostics = cause instanceof ApiFailure ? (cause.diagnostics ?? []) : [];
+			onTrace?.(undefined);
 			setRunError({ message: scriptsOffCodes.includes(code) ? scriptsOffMessage : cause instanceof Error ? cause.message : "The test didn't run.", retry: !scriptsOffCodes.includes(code) && !diagnostics.length && !(cause instanceof ApiFailure && cause.status < 500), diagnostics });
 		} finally {
 			setRunning(false);
@@ -296,7 +308,13 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 		}
 	}
 
-	const runSummary = result && ranAt ? `Ran the ${stageNames[stage].toLowerCase()} draft · ${formatTime(ranAt, { seconds: true })} · ${formatElapsed(result.durationMs)} · ${pluralize(result.middlewareCount, "middleware", "middleware")}` : "";
+	const runSummary = result && ranAt ? `Ran the ${stageNames[stage].toLowerCase()} lane · ${formatTime(ranAt, { seconds: true })} · ${formatElapsed(result.durationMs)} · ${pluralize(result.middlewareCount, "middleware", "middleware")}` : "";
+
+	const path = result ? traceFromLogs(result.logs) : [];
+
+	const stepOf = (id: string) => (flow ? nodeById(flow.definition, id) : undefined);
+
+	const attributedDiagnostics = runError ? attributeDiagnostics(compiled ?? flow?.state.compiled ?? null, runError.diagnostics) : [];
 
 	const sendInPlayground = (
 		<Link href='?section=playground' className='button button--sm button--ghost shrink-0'>
@@ -307,11 +325,12 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 
 	const passed = result ? result.checks.filter((check) => check.passed).length : 0;
 	const allPassed = result ? result.checks.every((check) => check.passed) : false;
-	const visibleLogs = result?.logs.filter((log) => (logLevel === "all" || log.level === logLevel) && log.message.toLowerCase().includes(logSearch.toLowerCase())) ?? [];
+	// The flow's own step trace is shown as the path, not as log lines.
+	const visibleLogs = result?.logs.filter((log) => !isTraceLog(log) && (logLevel === "all" || log.level === logLevel) && log.message.toLowerCase().includes(logSearch.toLowerCase())) ?? [];
 
 	return (
 		<Page
-			title='Script test'
+			title='Flow test'
 			description={description}
 			actions={
 				<>
@@ -339,6 +358,7 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 			}
 		>
 			{!workspace.scriptsEnabled && <ProblemAlert status='warning' title={scriptsOffMessage} cause='Tests need the same script runtime as live requests.' action={{ label: "How to turn scripts on", href: scriptsOffDocs }} />}
+			{flowProblems.length > 0 && <ProblemAlert status='warning' title={`The flow has ${pluralize(flowProblems.length, "problem")}, so the test runs the last saved code`} cause={flowProblems[0].message} action={{ label: "Open the flow", href: "?section=flow" }} />}
 
 			<Card className='min-w-0'>
 				{/* One wrapping row of compact controls; a column container would turn the flex basis into height. */}
@@ -592,15 +612,15 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 										</Button>
 									)}
 								</Alert>
-								{runError.diagnostics.length > 0 && (
+								{attributedDiagnostics.length > 0 && (
 									<ul aria-label='Compile problems' className='flex min-w-0 flex-col gap-1.5 text-sm'>
-										{runError.diagnostics.slice(0, 5).map((diagnostic, index) => (
+										{attributedDiagnostics.slice(0, 5).map((item, index) => (
 											<li key={index} className='flex min-w-0 items-baseline gap-2'>
 												<span className='min-w-0 flex-1 break-words'>
-													{stageNames[diagnostic.sourceId as Stage] ?? diagnostic.sourceId} script, line {diagnostic.line}: {diagnostic.message}
+													{flow ? diagnosticPlace(flow.definition, item) : `${stageNames[item.lane]} code, line ${item.line}`}: {item.diagnostic.message}
 												</span>
-												<Link href={`?section=code&stage=${diagnostic.sourceId}`} className='link shrink-0 text-xs'>
-													Open in Scripts
+												<Link href={item.nodeId ? `?section=flow&step=${encodeURIComponent(item.nodeId)}` : "?section=flow"} className='link shrink-0 text-xs'>
+													Open in Flow
 												</Link>
 											</li>
 										))}
@@ -641,6 +661,26 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 											</li>
 										))}
 									</ul>
+								)}
+								{path.length > 0 && (
+									<div className='flex min-w-0 flex-col gap-2'>
+										<h3 className='text-sm font-medium'>Path</h3>
+										<ol aria-label='Steps taken' className='flex min-w-0 flex-wrap items-center gap-1.5 text-xs'>
+											{path.map((item, index) => {
+												const step = stepOf(item.step);
+
+												return (
+													<li key={index} className='flex min-w-0 items-center gap-1.5'>
+														{index > 0 && <span className='text-muted'>→</span>}
+														<Link href={`?section=flow&step=${encodeURIComponent(item.step)}`} className='border-border bg-surface hover:bg-surface-secondary flex min-w-0 items-center gap-1 rounded-lg border px-2 py-1'>
+															<span className='truncate font-medium'>{step ? nodeTitle(step) : item.step}</span>
+															{item.outcome && <span className='text-muted font-mono'>{item.outcome}</span>}
+														</Link>
+													</li>
+												);
+											})}
+										</ol>
+									</div>
 								)}
 								<div className='flex min-w-0 flex-col gap-2'>
 									<h3 className='flex items-center gap-2 text-sm font-medium'>
@@ -704,7 +744,7 @@ export function RouteScriptTest({ workspace, request, onRequestChange, onDirtyCh
 
 			{selectedTest && (
 				<ConfirmDialog isOpen={deleting} onClose={() => setDeleting(false)} title={`Delete ${selectedTest.name}?`} confirmLabel='Delete test' onConfirm={deleteTest}>
-					Removes the saved sample request and its checks. Your scripts don&apos;t change.
+					Removes the saved sample request and its checks. Your flow doesn&apos;t change.
 				</ConfirmDialog>
 			)}
 

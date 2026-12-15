@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Button, Card, Checkbox, Chip, Label, ListBox, ScrollShadow, Select, Switch, TextField } from "@heroui/react";
-import { IconArrowBackUp, IconBraces, IconCircleCheck, IconCircleDashed, IconRocket, IconTestPipe } from "@tabler/icons-react";
+import { IconArrowBackUp, IconCircleCheck, IconCircleDashed, IconRocket, IconSitemap, IconTestPipe } from "@tabler/icons-react";
 import Link from "next/link";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
 import { PlainInput } from "@components/ui/plain-input";
@@ -17,7 +17,8 @@ import { notify } from "@lib/feedback";
 import { formatNumber, pluralize } from "@lib/format";
 import { diffLines, foldUnchanged, type DiffRow } from "./line-diff";
 import { RestrictedSection } from "./restricted-section";
-import { missingSecrets, publishedDrafts, stageNames, stages, type DraftSource, type Publication, type PublishedSource, type Route, type RouteWorkspace, type Stage } from "./route-types";
+import { attributeDiagnostics, diagnosticPlace } from "@components/flow/flow-model";
+import { missingSecrets, publishedDrafts, stageNames, stages, type DraftReset, type Publication, type PublishedSource, type Route, type RouteWorkspace, type Stage } from "./route-types";
 
 type Side = { label: string; bodies: Record<Stage, string>; secrets: Record<Stage, Record<string, string>> };
 
@@ -162,7 +163,7 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 
 	// A script that reads a secret the draft doesn't set would reject every request once published.
 	const unset = missingSecrets(drafts);
-	const publishBlocked = !scriptsEnabled ? scriptsOffMessage : unset.length ? `Add ${unset[0].name} first: the ${stageNames[unset[0].stage].toLowerCase()} script reads it.` : null;
+	const publishBlocked = !scriptsEnabled ? scriptsOffMessage : unset.length ? `Add ${unset[0].name} first: the flow reads it ${unset[0].stage === "ingress" ? "while the sender waits" : "after acknowledging"}.` : null;
 
 	async function activate(publication: Publication, reset: boolean) {
 		const previousId = route.activePublicationId;
@@ -173,7 +174,7 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 			setSelected(result.id);
 			// With a secret rotated since then, a new version with the old scripts went live instead.
 			const created = result.id !== publication.id;
-			let replaced: DraftSource | null = null;
+			let replaced: DraftReset | null = null;
 			if (reset) {
 				const source = known[result.id] ?? (await api<PublishedSource>("/endpoints/" + endpointId + "/publications?id=" + result.id));
 				replaced = await workspace.writeDrafts(publishedDrafts(source));
@@ -189,7 +190,7 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 	}
 
 	/** Undo a rollback: the previous version goes live again, and the draft gets back what it held. */
-	async function undoActivation(previousId: string, replaced: DraftSource | null) {
+	async function undoActivation(previousId: string, replaced: DraftReset | null) {
 		try {
 			const latest = await api<Route>("/endpoints/" + endpointId);
 			await api("/endpoints/" + endpointId + "/publications", { method: "PATCH", json: { publicationId: previousId, expectedVersion: latest.version } });
@@ -224,16 +225,25 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 			<span className='text-danger'>{scriptsOffCodes.includes(publishError.code) ? scriptsOffMessage : `Couldn't publish: ${publishError.message}`}</span>
 			{publishError.diagnostics.length > 0 && (
 				<ul className='text-muted flex min-w-0 flex-col gap-0.5 text-xs'>
-					{publishError.diagnostics.slice(0, 3).map((diagnostic, index) => (
-						<li key={index} className='min-w-0 truncate' title={diagnostic.message}>
-							{stageNames[diagnostic.sourceId as Stage] ?? diagnostic.sourceId} script, line {diagnostic.line}: {diagnostic.message}
-						</li>
-					))}
+					{attributeDiagnostics(workspace.flow?.state.compiled ?? null, publishError.diagnostics)
+						.slice(0, 3)
+						.map((item, index) => (
+							<li key={index} className='min-w-0 truncate' title={item.diagnostic.message}>
+								{workspace.flow ? diagnosticPlace(workspace.flow.definition, item) : `${stageNames[item.lane]} code, line ${item.line}`}: {item.diagnostic.message}
+							</li>
+						))}
 				</ul>
 			)}
 			{publishError.diagnostics.length > 0 && (
-				<Link href={`?section=code&stage=${publishError.diagnostics[0].sourceId}`} className='link self-start text-xs'>
-					Show in Scripts
+				<Link
+					href={(() => {
+						const [first] = attributeDiagnostics(workspace.flow?.state.compiled ?? null, publishError.diagnostics);
+
+						return first?.nodeId ? `?section=flow&step=${encodeURIComponent(first.nodeId)}` : "?section=flow";
+					})()}
+					className='link self-start text-xs'
+				>
+					Show in Flow
 				</Link>
 			)}
 		</div>
@@ -360,7 +370,7 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 												{route.activePublicationId ? pluralize(changes?.count ?? 0, "change") : "Not published"}
 											</Chip>
 										</span>
-										<span className='text-muted truncate text-xs'>{dirty ? "Unsaved edits in Scripts or Secrets" : changedParts.length ? `Not published · ${changedParts.join(", ")}` : "Not published"}</span>
+										<span className='text-muted truncate text-xs'>{dirty ? "Unsaved edits in Flow or Secrets" : changedParts.length ? `Not published · ${changedParts.join(", ")}` : "Not published"}</span>
 									</button>
 								</li>
 							)}
@@ -435,12 +445,12 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 						<EmptyState
 							bare
 							title={`v${history[0].version_number} is current and the only version`}
-							description='Edit the scripts or secrets to start a draft. It shows up here to compare and publish.'
+							description='Change the flow or the secrets to start a draft. It shows up here to compare and publish.'
 							icon={<IconRocket aria-hidden='true' />}
 							action={
-								<Link href='?section=code' className='button button--secondary'>
-									<IconBraces size={18} aria-hidden='true' />
-									Open Scripts
+								<Link href='?section=flow' className='button button--secondary'>
+									<IconSitemap size={18} aria-hidden='true' />
+									Open Flow
 								</Link>
 							}
 						/>

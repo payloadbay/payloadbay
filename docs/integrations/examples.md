@@ -1,8 +1,10 @@
 # Webhook integration examples
 
-These examples run in Payload Bay's bounded workerd ingress stage. Copy the
-`source` from the linked template into the route's ingress editor, bind the named
-secret to ingress, save and publish. Use the route's receiving URL as the provider
+These examples run in Payload Bay's bounded workerd ingress stage. In the route's
+[flow](../flows.md), add a **Verify signature** step while the sender waits, pick the
+provider, bind the named secret on the Secrets page, save and publish. The linked
+templates are the same checks as scripts; use one as a **Script file** step when you
+want to change the code itself. Use the route's receiving URL as the provider
 callback. Secrets belong in secret bindings, never in source code.
 
 When a provider issues a new signing secret, choose **Rotate value** on the secret. The chosen routes switch to the new value right away, and for the time you select, 1 hour or 24 hours, requests signed with the old value are accepted too. The templates below need no change for this. [Rotate a secret](../api.md#rotate-a-secret) describes the details and limits.
@@ -45,7 +47,7 @@ Use [generic HMAC ingress](../../packages/script-sdk/src/templates/hmac.ts), bin
 `SIGNING_SECRET`, and have the producer send `x-payloadbay-signature` containing
 the hexadecimal HMAC-SHA256 of the raw body. This generic protocol has no timestamp
 or replay protection; choose provider-specific verification where available.
-Choose the target group the route delivers to; no processing script is needed.
+Choose the target group the route delivers to; the flow's Deliver step forwards the event.
 The group forwards the accepted bytes with their content type and retries
 non-success. It does not forward provider authentication headers automatically. Configure
 receiver authentication separately rather than copying arbitrary request headers.

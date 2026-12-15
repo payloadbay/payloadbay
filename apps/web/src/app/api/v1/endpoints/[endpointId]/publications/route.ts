@@ -39,7 +39,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ endp
 			).rows.map((row) => ({ ...row, created_by_name: recordedName(row.created_by, row.created_by_name) }));
 		const rows = (
 			await pool.query(
-				"SELECT p.id,p.endpoint_id,p.shared_versions,p.effective_bindings,CASE WHEN i.sdk_version='native' THEN '' ELSE i.body END AS ingress_body,CASE WHEN i.sdk_version='native' THEN '' ELSE i.bundle END AS ingress_bundle,CASE WHEN s.sdk_version='native' THEN '' ELSE s.body END AS processing_body,CASE WHEN s.sdk_version='native' THEN '' ELSE s.bundle END AS processing_bundle FROM payloadbay.publication p JOIN payloadbay.stage_revision i ON i.id=p.ingress_revision_id JOIN payloadbay.stage_revision s ON s.id=p.processing_revision_id WHERE p.id=$1 AND p.endpoint_id=$2",
+				"SELECT p.id,p.endpoint_id,p.shared_versions,p.effective_bindings,p.flow_definition,CASE WHEN i.sdk_version='native' THEN '' ELSE i.body END AS ingress_body,CASE WHEN i.sdk_version='native' THEN '' ELSE i.bundle END AS ingress_bundle,CASE WHEN s.sdk_version='native' THEN '' ELSE s.body END AS processing_body,CASE WHEN s.sdk_version='native' THEN '' ELSE s.bundle END AS processing_bundle FROM payloadbay.publication p JOIN payloadbay.stage_revision i ON i.id=p.ingress_revision_id JOIN payloadbay.stage_revision s ON s.id=p.processing_revision_id WHERE p.id=$1 AND p.endpoint_id=$2",
 				[uuid(id), endpointId],
 			)
 		).rows;

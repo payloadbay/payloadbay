@@ -2,6 +2,7 @@ import { z } from "zod";
 import { tokenScopeSchema, scopeSchema, grantInput } from "./resources.ts";
 import { codeScope } from "./code.ts";
 import { emailBranding } from "./notification-channels.ts";
+import { flowDefinition } from "./flow.ts";
 
 export const bootstrapInput = z.discriminatedUnion("action", [
 	z
@@ -18,6 +19,9 @@ export const bootstrapInput = z.discriminatedUnion("action", [
 export const emailPreviewInput = z.object({ branding: emailBranding, kind: z.enum(["login", "invitation", "alert"]) }).strict();
 
 export const draftInput = z.object({ body: z.string().max(131072), sharedBindings: z.record(z.string(), z.uuid()).optional(), secretBindings: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,99}$/), z.uuid()).optional() }).strict();
+
+/** Save a route's flow; the saved flow's version goes in `If-Match`. */
+export const flowInput = z.object({ definition: flowDefinition }).strict();
 
 export const publicationInput = z.object({ expectedVersion: z.number().int().positive(), draftVersions: z.object({ ingress: z.number().int().positive(), processing: z.number().int().positive() }).strict(), note: z.string().trim().max(500).optional() }).strict();
 

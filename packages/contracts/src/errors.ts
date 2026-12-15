@@ -14,6 +14,8 @@ export class AppError extends Error {
 			permission?: string;
 			/** The scope a permission was checked in. */
 			scope?: { type: string; id: string };
+			/** What is wrong with a route's flow, each attributed to a step where possible (`invalid_flow`, `flow_invalid`). */
+			problems?: { nodeId?: string; port?: string; message: string }[];
 		},
 	) {
 		super(publicMessage);
@@ -31,6 +33,7 @@ export function publicError(error: unknown, correlationId: string) {
 			...(error instanceof AppError && error.details?.reason ? { reason: error.details.reason } : {}),
 			...(error instanceof AppError && error.details?.permission ? { permission: error.details.permission } : {}),
 			...(error instanceof AppError && error.details?.scope ? { scope: error.details.scope } : {}),
+			...(error instanceof AppError && error.details?.problems ? { problems: error.details.problems } : {}),
 		},
 	};
 }

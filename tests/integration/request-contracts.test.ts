@@ -81,3 +81,23 @@ test("UX89 result inspection renders bytes as JSON, text or lossless base64 with
 	assert.deepEqual(JSON.parse(formatJsonResult({ body: new Uint8Array([0, 255, 128]) })!).body, { encoding: "base64", data: "AP+A" });
 	assert.deepEqual(JSON.parse(formatJsonResult({ body: { 0: 123, 1: 34 } })!).body, { 0: 123, 1: 34 });
 });
+
+test("SC05 If-Match versions start at 1, and at 0 only where a resource may not exist yet", async () => {
+	const { version } = await import("../../apps/web/src/app/lib/api/parameters.ts");
+
+	const request = (value?: string) => new Request("http://localhost/", { headers: value === undefined ? {} : { "if-match": value } });
+
+	assert.equal(version(request('"3"')), 3);
+	assert.equal(version(request('"0"'), 0), 0);
+	assert.equal(version(request('"12"'), 0), 12);
+	for (const [value, minimum] of [
+		[undefined, 1],
+		['"0"', 1],
+		['"01"', 0],
+		['"-1"', 0],
+		["3", 1],
+		['"1.5"', 1],
+		['""', 0],
+	] as const)
+		assert.throws(() => version(request(value), minimum), { code: "version_required" }, String(value));
+});

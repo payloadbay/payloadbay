@@ -21,6 +21,8 @@ export const apiSummaries: Record<string, string> = {
 	"put /api/v1/email-settings": "Update email settings",
 	"get /api/v1/endpoints/{endpointId}/drafts/{stage}": "Get a route draft",
 	"patch /api/v1/endpoints/{endpointId}/drafts/{stage}": "Update a route draft",
+	"get /api/v1/endpoints/{endpointId}/flow": "Get a route's flow",
+	"put /api/v1/endpoints/{endpointId}/flow": "Save a route's flow",
 	"post /api/v1/endpoints/{endpointId}/pause": "Pause a route",
 	"post /api/v1/endpoints/{endpointId}/publications": "Publish the draft as a new version",
 	"patch /api/v1/endpoints/{endpointId}/publications": "Make a version current (roll back) or archive it",

@@ -1,5 +1,7 @@
 import type { Permission } from "@contracts/permissions";
 import type { CompilationDiagnostic } from "@contracts/compilation";
+import type { FlowDefinition, FlowProblem } from "@contracts/flow";
+import type { FlowCompilation } from "@sdk/flow/compiler";
 
 export type Stage = "ingress" | "processing";
 
@@ -18,6 +20,33 @@ export type Drafts = Record<Stage, Draft>;
 
 /** What a draft holds, without its stored version: enough to write it back. */
 export type DraftSource = Record<Stage, Pick<Draft, "body" | "shared_bindings" | "secret_bindings">>;
+
+/** What "Reset draft to vN" restores: the drafts and, when the version was published from a flow, that flow. */
+export type DraftReset = DraftSource & { flow: FlowDefinition | null };
+
+/** A route's saved flow as `GET /endpoints/{id}/flow` returns it. */
+export type FlowState = {
+	definition: FlowDefinition;
+	/** For `If-Match`; 0 until a flow was saved (the definition then comes from the route's scripts). */
+	version: number;
+	converted: boolean;
+	problems: FlowProblem[];
+	compiled: FlowCompilation | null;
+	drafts: Record<Stage, { version: number; sharedBindings: Record<string, string>; secretBindings: Record<string, string> }>;
+};
+
+/** What `PUT /endpoints/{id}/flow` answers. */
+export type FlowSaveResult = Omit<FlowState, "definition" | "converted">;
+
+/** The flow as the page holds it: what is saved, what is being edited, and the commands. */
+export type FlowWorkspace = {
+	state: FlowState;
+	definition: FlowDefinition;
+	dirty: boolean;
+	setDefinition: (update: FlowDefinition | ((previous: FlowDefinition) => FlowDefinition)) => void;
+	/** Saves the edited flow; resolves to the stored result, or null when it wasn't stored. */
+	save: () => Promise<FlowSaveResult | null>;
+};
 
 /** Why the last Publish failed, kept next to the button until the next try. */
 export type PublishFailure = { code: string; message: string; diagnostics: CompilationDiagnostic[] };
@@ -65,13 +94,16 @@ export type PublishedSource = {
 		name: string;
 		version: number;
 	}[];
+	/** The flow this version was published from; null for versions published from scripts alone. */
+	flow_definition?: FlowDefinition | null;
 };
 
-/** The drafts a published version was made from, for resetting the draft to it. */
-export function publishedDrafts(source: PublishedSource): DraftSource {
+/** The drafts (and flow) a published version was made from, for resetting the draft to it. */
+export function publishedDrafts(source: PublishedSource): DraftReset {
 	return {
 		ingress: { body: source.ingress_body, shared_bindings: source.shared_versions.ingress?.modules ?? {}, secret_bindings: source.shared_versions.ingress?.secrets ?? {} },
 		processing: { body: source.processing_body, shared_bindings: source.shared_versions.processing?.modules ?? {}, secret_bindings: source.shared_versions.processing?.secrets ?? {} },
+		flow: source.flow_definition ?? null,
 	};
 }
 
@@ -147,8 +179,10 @@ export type RouteWorkspace = {
 	save: (allStages?: boolean, stage?: Stage) => Promise<boolean>;
 	/** Saves both drafts and publishes them; resolves to whether a new version went live. */
 	publish: (note?: string) => Promise<boolean>;
-	/** Replaces both drafts and resolves to what they held before, for Undo. */
-	writeDrafts: (next: DraftSource) => Promise<DraftSource | null>;
+	/** Replaces both drafts (and the flow) and resolves to what they held before, for Undo. */
+	writeDrafts: (next: DraftReset) => Promise<DraftReset | null>;
+	/** The route's flow; null while it can't be read. */
+	flow: FlowWorkspace | null;
 	reload: () => Promise<void>;
 	/** Like `reload`, but keeps script edits that aren't saved yet. */
 	refresh: () => Promise<void>;

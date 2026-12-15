@@ -21,6 +21,8 @@ export const apiOperations = [
 	["put", "/api/v1/email-settings"],
 	["get", "/api/v1/endpoints/{endpointId}/drafts/{stage}"],
 	["patch", "/api/v1/endpoints/{endpointId}/drafts/{stage}"],
+	["get", "/api/v1/endpoints/{endpointId}/flow"],
+	["put", "/api/v1/endpoints/{endpointId}/flow"],
 	["post", "/api/v1/endpoints/{endpointId}/pause"],
 	["post", "/api/v1/endpoints/{endpointId}/publications"],
 	["patch", "/api/v1/endpoints/{endpointId}/publications"],

@@ -107,10 +107,11 @@ test("a route page lists route sections under the route's name", () => {
 	expect(route.up).toEqual({ label: "Up to Proj", href: "/projects/p1" });
 	expect(groupItems(route)).toEqual([
 		["overview", "events", "playground"],
-		["code", "middleware", "test", "versions"],
+		["flow", "middleware", "test", "versions"],
 		["secrets", "protection"],
 	]);
 	expect(model("/projects/p1/routes/r1", { section: "history" }).routeSection).toBe("versions");
+	expect(model("/projects/p1/routes/r1", { section: "code" }).routeSection).toBe("flow");
 	expect(model("/projects/p1/routes/r1").scopeName).toBe("Route");
 	expect(model("/projects/p1/routes/r1/protection").routeSection).toBe("protection");
 	expect(model("/code/endpoint/r1", { projectId: "p1" })).toMatchObject({ kind: "route", routeSection: "middleware" });
