@@ -191,6 +191,9 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 		return () => window.clearTimeout(timer);
 	}, [versions, load]);
 
+	/** The row as of the latest load, so the confirmation names a use of the old value that happened after the page opened. */
+	const endingNow = ending && (versions.find((version) => version.id === ending.id && version.overlap) ?? ending);
+
 	const stageBindings: StageBindings = useMemo(() => availability?.bindings ?? { ingress: bindings, processing: {} }, [availability, bindings]);
 
 	const rows = useMemo(() => {
@@ -489,7 +492,10 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 					label: `Stop accepting v${version.version} now…`,
 					description: version.overlap?.last_used_at ? `Last used ${formatRelative(version.overlap.last_used_at)}` : "Not used since the rotation",
 					isDisabled: busy,
-					onAction: () => setEnding(version),
+					onAction: () => {
+						setEnding(version);
+						void load();
+					},
 				});
 		if (row.bound) items.push({ id: "copy", label: "Copy reference", onAction: () => void copyReference(row.key) });
 		if (row.bound && availability && canUse)
@@ -909,12 +915,12 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 				/>
 			)}
 
-			{ending && (
-				<ConfirmDialog isOpen onClose={() => setEnding(null)} status='warning' title={`Stop accepting ${ending.name} v${ending.version}?`} confirmLabel={`Stop accepting v${ending.version}`} onConfirm={() => endOverlap(ending)}>
+			{endingNow && (
+				<ConfirmDialog isOpen onClose={() => setEnding(null)} status='warning' title={`Stop accepting ${endingNow.name} v${endingNow.version}?`} confirmLabel={`Stop accepting v${endingNow.version}`} onConfirm={() => endOverlap(endingNow)}>
 					<div className='flex flex-col gap-2'>
 						<p>Requests still signed with the old value are rejected from now on. Check that the provider already uses the new one.</p>
-						<p>{ending.overlap?.last_used_at ? `The old value was last used ${formatRelative(ending.overlap.last_used_at)}.` : "The old value has not been used since the rotation."}</p>
-						{(ending.used_by ?? []).some((use) => use.accepts_until) && routeLinks((ending.used_by ?? []).filter((use) => use.accepts_until))}
+						<p>{endingNow.overlap?.last_used_at ? `The old value was last used ${formatRelative(endingNow.overlap.last_used_at)}.` : "The old value has not been used since the rotation."}</p>
+						{(endingNow.used_by ?? []).some((use) => use.accepts_until) && routeLinks((endingNow.used_by ?? []).filter((use) => use.accepts_until))}
 					</div>
 				</ConfirmDialog>
 			)}

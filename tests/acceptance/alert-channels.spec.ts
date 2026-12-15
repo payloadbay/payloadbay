@@ -169,7 +169,8 @@ for (const width of [1280, 390]) {
 			const results = dialog.getByRole("list", { name: "Test results", exact: true });
 			await expect(results.getByRole("listitem")).toHaveCount(3);
 			await expect(results.getByText("Sent", { exact: true })).toHaveCount(3);
-			await results.scrollIntoViewIfNeeded();
+			// The dialog scrolls the results into view itself, or it looks as if nothing happened.
+			await expect(results).toBeInViewport();
 			await page.screenshot({ path: test.info().outputPath(`rule-dialog-${width}.png`) });
 			expect(service.alerts).toHaveLength(2);
 			await dialog.getByRole("button", { name: "Save rule", exact: true }).click();

@@ -264,7 +264,7 @@ export function RotateSecretDialog({ secret, switchOnly = false, currentEndpoint
 														{showValue ? "Hide" : "Show"}
 													</Button>
 												</span>
-												<PlainTextArea mono rows={3} autoComplete='off' style={showValue ? undefined : ({ WebkitTextSecurity: "disc" } as CSSProperties)} />
+												<PlainTextArea autoFocus mono rows={3} autoComplete='off' style={showValue ? undefined : ({ WebkitTextSecurity: "disc" } as CSSProperties)} />
 												<p className={valueError ? "text-danger min-h-4 text-xs" : "text-muted min-h-4 text-xs"}>{valueError || `Stored as v${nextVersion}. You can't see it again after saving.`}</p>
 											</TextField>
 											<TextField value={note} onChange={setNote} isDisabled={busy} maxLength={200}>

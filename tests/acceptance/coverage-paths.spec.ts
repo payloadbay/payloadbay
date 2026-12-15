@@ -86,6 +86,8 @@ test("security page retries a failed save and undoes a saved change", async ({ p
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await expect(page.getByText("Passkeys are now required", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
+	// A toast goes away once its button is used.
+	await expect(page.getByText("Passkeys are now required", { exact: true })).toHaveCount(0);
 	await expect.poll(() => saves).toBe(3);
 	await expect(page.getByRole("switch", { name: /Require a passkey/ })).not.toBeChecked();
 });
@@ -1378,6 +1380,7 @@ test("rotating a secret switches the chosen routes at once, shows the overlap an
 	await rowAction(page, "Actions for SIGNING", "Rotate value…");
 	const rotate = page.getByRole("dialog", { name: "Rotate SIGNING", exact: true });
 	await expect(rotate.getByText("Couldn't load the routes that use it")).toBeVisible();
+	await expect(rotate.getByLabel("New value", { exact: true })).toBeFocused();
 	await expect(rotate.getByRole("button", { name: "Create new version", exact: true })).toBeDisabled();
 	await rotate.getByRole("button", { name: "Try again", exact: true }).click();
 	const routes = rotate.getByRole("list", { name: "Routes that use this secret" });

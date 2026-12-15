@@ -811,10 +811,7 @@ function RuleDialog({ isNew, draft, onChange, onSubmit, onClose, busy, projectSc
 												</Checkbox.Control>
 												<PresetIcon preset={channel.preset} />
 												<Label className='truncate'>{channel.name}</Label>
-												<span className='text-muted shrink-0 text-xs'>
-													{alertPresetLabels[channel.preset]}
-													{projectScoped && channel.scope.type === "workspace" ? " · Workspace" : ""}
-												</span>
+												<span className='text-muted shrink-0 text-xs'>{[channel.name !== alertPresetLabels[channel.preset] && alertPresetLabels[channel.preset], projectScoped && channel.scope.type === "workspace" && "Workspace"].filter(Boolean).join(" · ")}</span>
 											</Checkbox.Content>
 										</Checkbox>
 									))}

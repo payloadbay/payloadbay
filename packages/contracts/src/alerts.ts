@@ -28,7 +28,7 @@ export function alertSpan(seconds: number) {
 	return plural(seconds, "second");
 }
 
-/** "5 deliveries failed in 15 minutes", naming script runs only when they are what failed. */
+/** "5 deliveries failed in 15 minutes", or both kinds when deliveries and script runs failed. */
 export function alertHeadline(details: Pick<AlertDetails, "observedCount" | "deliveries" | "scriptRuns" | "windowSeconds">) {
 	const count = details.observedCount;
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Button, Description, FieldError, Form, Label, Modal, Spinner, TextField } from "@heroui/react";
 import { IconBrandDiscord, IconBrandSlack, IconBrandTeams, IconPlus, IconWebhook } from "@tabler/icons-react";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
@@ -196,8 +196,15 @@ type TestOutcomeProps = { results: AlertTestResult[] | null; error: string };
 
 /** The latest results and, when the sample could not go out at all, why. */
 export function TestOutcome({ results, error }: TestOutcomeProps) {
+	const outcome = useRef<HTMLDivElement>(null);
+
+	// The results can land below the visible part of a scrolling dialog, which looks as if nothing happened.
+	useEffect(() => {
+		if (results || error) outcome.current?.scrollIntoView({ block: "nearest" });
+	}, [results, error]);
+
 	return (
-		<div aria-live='polite' className='flex min-w-0 flex-col gap-2'>
+		<div ref={outcome} aria-live='polite' className='flex min-w-0 flex-col gap-2'>
 			{error && <p className='text-danger text-sm'>{error}</p>}
 			{results && <TestResults results={results} />}
 		</div>
