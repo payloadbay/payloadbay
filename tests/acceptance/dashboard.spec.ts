@@ -1446,7 +1446,7 @@ test("instance notification modules remain forkable while enterprise customizati
 	await page.getByRole("button", { name: "Publish v1", exact: true }).click();
 	await expect(page).toHaveURL(/\/admin\/notification-channels\/[0-9a-f-]{36}$/);
 	await page.getByRole("tab", { name: "Settings", exact: true }).click();
-	await expect(page.getByRole("button", { name: /Module version/ })).toContainText("v1 · Active · Latest");
+	await expect(page.getByRole("button", { name: /Channel version/ })).toContainText("v1 · Active · Latest");
 	await page.goto("/admin/installation");
 	await expect(page.getByRole("link", { name: "Email settings", exact: true })).toHaveCount(0);
 	await expect(page.getByRole("link", { name: "Instance customization", exact: true })).toHaveCount(0);

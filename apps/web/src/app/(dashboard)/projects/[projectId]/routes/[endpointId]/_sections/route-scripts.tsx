@@ -142,7 +142,7 @@ export function RouteScripts({ workspace }: { workspace: RouteWorkspace }) {
 
 	const unsaved = stages.some((stage) => JSON.stringify(drafts[stage]) !== JSON.stringify(savedDrafts[stage]));
 	const currentVersion = history.find((publication) => publication.id === route.activePublicationId);
-	const pending = !route.activePublicationId || (changes?.count ?? 0) > 0;
+	const pending = unsaved || !route.activePublicationId || (changes?.count ?? 0) > 0;
 	const problemCount = problems.ingress + problems.processing;
 	const unset = missingSecrets(drafts);
 

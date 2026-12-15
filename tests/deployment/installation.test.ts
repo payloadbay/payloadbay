@@ -165,7 +165,8 @@ test("A2 real API denies anonymous and inactive access", async () => {
 				[project.id],
 			);
 			const blocked = await fetch(f.url + "/api/v1/projects", { method: "POST", headers: { authorization: "Bearer " + token.secret, "content-type": "application/json" }, body: JSON.stringify({ parentId: workspace.id, name: "Nope", slug: "nope" }) });
-			assert.equal(blocked.status, 401);
+			assert.equal(blocked.status, 403);
+			assert.equal((await blocked.json()).error.reason, "out_of_scope");
 			await f.db.query("UPDATE payloadbay.admission SET active=false");
 			for (const path of ["/api/v1/me", "/api/v1/workspaces", "/api/v1/projects"]) {
 				const denied = await fetch(f.url + path, { headers });
@@ -440,7 +441,7 @@ test("U290 real API manages scoped shared code and versioned middleware", async 
 		assert.equal(edited.status, 200);
 		assert.equal((await edited.json()).version, 2);
 		assert.equal((await fetch(f.url + "/api/v1/middleware/" + binding.id, { method: "PATCH", headers: { ...headers, "if-match": '"1"' }, body: JSON.stringify({ enabled: false }) })).status, 409);
-		assert.equal((await fetch(f.url + "/api/v1/shared-code", { method: "POST", headers, body: JSON.stringify({ scope: { type: "workspace", id: scope.workspace }, name: "Denied", source: "export const value=1;" }) })).status, 401);
+		assert.equal((await fetch(f.url + "/api/v1/shared-code", { method: "POST", headers, body: JSON.stringify({ scope: { type: "workspace", id: scope.workspace }, name: "Denied", source: "export const value=1;" }) })).status, 403);
 	});
 });
 
