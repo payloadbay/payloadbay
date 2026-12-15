@@ -258,6 +258,10 @@ export const apiToken = domain.table(
 		workspaceIds: uuid("workspace_ids").array(),
 		personal: boolean("personal").notNull().default(false),
 		hash: text("hash").notNull(),
+		/** The readable ends of the key, never more; null for keys created before they were stored. */
+		keyPrefix: text("key_prefix"),
+		keyLastFour: text("key_last_four"),
+		lastUsedAt: time("last_used_at"),
 		expiresAt: time("expires_at").notNull(),
 		revokedAt: time("revoked_at"),
 		createdAt: time("created_at").notNull().defaultNow(),

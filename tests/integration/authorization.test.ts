@@ -144,6 +144,75 @@ test("U233 token creation stores only hash and revocation is immediate", async (
 	});
 });
 
+test("a key stores only its readable ends and records its last use at most once per interval", async () => {
+	const tokens = await import("../../packages/domain/src/tokens.ts");
+	await authFixture(async ({ pool, db }) => {
+		const scope = await seedScope(db);
+		await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','project',$1,'custom',ARRAY['tokens.manage','metadata.read'])", [scope.project]);
+		const target = { type: "project" as const, id: scope.project };
+		const actor = { userId: "fixture-owner" };
+		const input = { name: "key", permissions: ["metadata.read"] as const, expiresAt: new Date(Date.now() + 60000) };
+		const key = await tokens.createToken(pool, actor, { ...input, scope: target });
+		const personal = await tokens.createPersonalToken(pool, actor, input);
+		for (const created of [key, personal]) {
+			assert.equal(created.key_prefix, "pb_");
+			assert.equal(created.key_last_four, created.secret.slice(-4));
+			const stored = (await db.query("SELECT * FROM payloadbay.api_token WHERE id=$1", [created.id])).rows[0];
+			assert.equal(JSON.stringify(stored).includes(created.secret.slice(3, -4)), false);
+			assert.equal(stored.last_used_at, null);
+		}
+
+		assert.equal((await tokens.listPersonalTokens(pool, actor))[0].key_last_four, personal.key_last_four);
+
+		const listed = async () => (await tokens.listTokens(pool, actor, target))[0];
+
+		const recorded = async (previous: Date | null) => {
+			for (let attempt = 0; attempt < 100; attempt++) {
+				const value = (await listed()).last_used_at as Date | null;
+				if (value && value.getTime() !== previous?.getTime()) return value;
+				await new Promise((resolve) => setTimeout(resolve, 20));
+			}
+
+			throw Error("The last use was not recorded");
+		};
+
+		// A row another transaction holds neither delays nor fails the request; the next request records the use.
+		await db.query("BEGIN");
+		await db.query("SELECT 1 FROM payloadbay.api_token WHERE id=$1 FOR UPDATE", [key.id]);
+		const started = Date.now();
+		assert.ok(await tokens.authenticateToken(pool, key.secret));
+		assert.ok(Date.now() - started < 2000);
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		await db.query("ROLLBACK");
+		assert.equal((await listed()).last_used_at, null);
+
+		await Promise.all(Array.from({ length: 5 }, () => tokens.authenticateToken(pool, key.secret)));
+		const first = await recorded(null);
+		assert.ok(await tokens.authenticateToken(pool, key.secret));
+		await new Promise((resolve) => setTimeout(resolve, 200));
+		assert.equal(((await listed()).last_used_at as Date).getTime(), first.getTime());
+
+		await db.query("UPDATE payloadbay.api_token SET last_used_at=clock_timestamp()-interval '6 minutes' WHERE id=$1", [key.id]);
+		const aged = (await listed()).last_used_at as Date;
+		assert.ok(await tokens.authenticateToken(pool, key.secret));
+		assert.ok((await recorded(aged)).getTime() > aged.getTime());
+
+		// A key from before the ends were stored still works and says that nothing is known.
+		await db.query("UPDATE payloadbay.api_token SET key_prefix=NULL,key_last_four=NULL,last_used_at=NULL WHERE id=$1", [personal.id]);
+		const legacy = (await tokens.listPersonalTokens(pool, actor))[0];
+		assert.deepEqual([legacy.key_prefix, legacy.key_last_four, legacy.last_used_at], [null, null, null]);
+		assert.ok(await tokens.authenticateToken(pool, personal.secret));
+
+		// A revoked key is refused and records nothing.
+		await db.query("UPDATE payloadbay.api_token SET last_used_at=NULL WHERE id=$1", [key.id]);
+		await tokens.revokeToken(pool, actor, target, key.id);
+		assert.equal(await tokens.authenticateToken(pool, key.secret), null);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		assert.equal((await listed()).last_used_at, null);
+	});
+});
+
 test("U236 resource creation scopes owner and preserves unique slugs", async () => {
 	const resource = await import("../../packages/domain/src/resources.ts");
 	await authFixture(async ({ pool, db }) => {

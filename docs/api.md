@@ -54,7 +54,7 @@ Every rejected request returns `{ "error": { "code", "message", "correlationId",
 
 `POST /api/v1/invitations` returns the invitation `url` to the inviter. `POST /api/v1/invitations/{id}/resend` sends a pending or expired invitation again with a new link and a 7 day expiry; the earlier link stops working.
 
-`GET /api/v1/tokens` for an organization, workspace or project lists every key of that scope with `created_by`; `DELETE /api/v1/tokens` revokes any of them for holders of `tokens.manage`.
+`GET /api/v1/tokens` for an organization, workspace or project lists every key of that scope with `created_by`; `DELETE /api/v1/tokens` revokes any of them for holders of `tokens.manage`. Each key carries `key_prefix` and `key_last_four`, the only readable parts that are stored, and `last_used_at`, which is updated at most every 5 minutes. Keys created before these fields existed return `null` for the first two, and a `last_used_at` of `null` then means that no use has been recorded since.
 
 `PATCH /api/v1/{organizations|workspaces|projects}/{id}` with `{ "name" }` renames; `DELETE` on the same path archives.
 

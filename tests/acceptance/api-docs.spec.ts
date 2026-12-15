@@ -144,6 +144,11 @@ test("K01 personal settings creates a show-once API key and revokes it", async (
 	await confirmKeySaved(page);
 	const row = page.getByRole("row").filter({ hasText: "Review automation" });
 	await expect(row).toBeVisible();
+	await expect(row).toContainText("pb_…" + secret.slice(-4));
+	await page.reload();
+	await expect(row).toContainText("pb_…" + secret.slice(-4));
+	await expect(row).not.toContainText("Never");
+	await expect(page.getByRole("columnheader", { name: "Last used", exact: true })).toBeVisible();
 	const keys = await (await page.request.get("/api/v1/tokens?scopeType=personal")).json();
 	const saved = keys.find((key: { name: string }) => key.name === "Review automation");
 	const remaining = new Date(saved.expires_at).getTime() - Date.now();
@@ -171,6 +176,69 @@ test("K01 personal settings creates a show-once API key and revokes it", async (
 	expect((await request.get("/api/v1/projects", { headers: { authorization: "Bearer " + secret } })).status()).toBe(401);
 	await page.setViewportSize({ width: 390, height: 844 });
 	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+});
+
+test("K01b keys without a stored identifier or use say so, also on phones", async ({ page }) => {
+	const { ensureBrowserOwner } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	const key = {
+		permissions: ["metadata.read"],
+		workspace_ids: null,
+		expires_at: new Date(Date.now() + 30 * 86400000).toISOString(),
+		revoked_at: null,
+		created_at: new Date().toISOString(),
+	};
+	await page.route(/\/api\/v1\/tokens\?/, (route) =>
+		route.fulfill({
+			json: [
+				{
+					...key,
+					id: "a",
+					name: "Older key",
+					key_prefix: null,
+					key_last_four: null,
+					last_used_at: null,
+				},
+				{
+					...key,
+					id: "b",
+					name: "Unused key",
+					key_prefix: "pb_",
+					key_last_four: "a1b2",
+					last_used_at: null,
+				},
+				{
+					...key,
+					id: "c",
+					name: "Busy key",
+					key_prefix: "pb_",
+					key_last_four: "c3d4",
+					last_used_at: new Date(Date.now() - 2 * 3600000).toISOString(),
+				},
+			],
+		}),
+	);
+	await page.goto("/account/api-keys");
+
+	const row = (name: string) => page.getByRole("row").filter({ hasText: name });
+
+	await expect(row("Older key").getByText("Not recorded", { exact: true })).toHaveCount(2);
+	await expect(row("Unused key")).toContainText("pb_…a1b2");
+	await expect(row("Unused key")).toContainText("Never");
+	await expect(row("Busy key")).toContainText("pb_…c3d4");
+	await expect(row("Busy key")).toContainText("2 hr");
+
+	await page.setViewportSize({ width: 390, height: 844 });
+
+	const card = (name: string) => page.getByRole("listitem").filter({ hasText: name });
+
+	await expect(card("Older key")).toContainText("Key end not recorded");
+	await expect(card("Older key")).toContainText("Last use not recorded");
+	await expect(card("Unused key")).toContainText("Never used");
+	await expect(card("Busy key")).toContainText("pb_…c3d4");
+	await expect(card("Busy key")).toContainText("Used 2 hr");
+	expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+	await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("K02 organization settings automatically scopes a key to that organization", async ({ page, request }) => {

@@ -8,6 +8,33 @@ import { AppError } from "../../contracts/src/errors.ts";
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 
+const keyPrefix = "pb_";
+
+/** A new key with the only parts of it that are stored readable: the fixed prefix and the last four characters. */
+function mintKey() {
+	const secret = keyPrefix + randomBytes(32).toString("base64url");
+
+	return { secret, lastFour: secret.slice(-4) };
+}
+
+/** How far "last used" may lag behind, so a busy key writes once per interval instead of once per request. */
+const lastUsedIntervalMs = 5 * 60_000;
+
+const lastUsedWrites = new Set<string>();
+
+/**
+ * Records that a key was used without making its request wait: the write runs on its own connection, at most one at a
+ * time per key and process, and skips a row someone else holds. A lost write only leaves an older time.
+ */
+function recordUse(pool: Pool, id: string, lastUsedAt: Date | null) {
+	if (lastUsedWrites.has(id) || (lastUsedAt && Date.now() - lastUsedAt.getTime() < lastUsedIntervalMs)) return;
+	lastUsedWrites.add(id);
+	void pool
+		.query("UPDATE payloadbay.api_token SET last_used_at=clock_timestamp() WHERE id IN (SELECT id FROM payloadbay.api_token WHERE id=$1 AND (last_used_at IS NULL OR last_used_at<=clock_timestamp()-$2*interval '1 millisecond') FOR UPDATE SKIP LOCKED)", [id, lastUsedIntervalMs])
+		.catch(() => undefined)
+		.finally(() => lastUsedWrites.delete(id));
+}
+
 export async function createToken(
 	pool: Pool,
 	actor: Actor,
@@ -31,8 +58,8 @@ export async function createToken(
 			if (allowed.rowCount !== workspaceIds.length) throw new AppError("invalid_input", 400, "Choose workspaces within the organization");
 		}
 
-		const secret = "pb_" + randomBytes(32).toString("base64url");
-		const result = await db.query("INSERT INTO payloadbay.api_token(user_id,scope_type,scope_id,name,permissions,hash,expires_at,workspace_ids) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,name,permissions,expires_at,workspace_ids", [actor.userId, input.scope.type, input.scope.id, input.name.trim(), input.permissions, hash(secret), input.expiresAt, workspaceIds]);
+		const { secret, lastFour } = mintKey();
+		const result = await db.query("INSERT INTO payloadbay.api_token(user_id,scope_type,scope_id,name,permissions,hash,expires_at,workspace_ids,key_prefix,key_last_four) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id,name,permissions,expires_at,workspace_ids,key_prefix,key_last_four", [actor.userId, input.scope.type, input.scope.id, input.name.trim(), input.permissions, hash(secret), input.expiresAt, workspaceIds, keyPrefix, lastFour]);
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,$2,$3,'token.created',$4)", [actor.userId, input.scope.type, input.scope.id, result.rows[0].id]);
 
 		return { ...result.rows[0], secret };
@@ -41,7 +68,7 @@ export async function createToken(
 
 export async function authenticateToken(pool: Pool, secret: string): Promise<Actor | null> {
 	if (!/^pb_[A-Za-z0-9_-]{43}$/.test(secret)) return null;
-	const row = (await pool.query("SELECT id,user_id,scope_type,scope_id,permissions,personal FROM payloadbay.api_token WHERE hash=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()", [hash(secret)])).rows[0];
+	const row = (await pool.query("SELECT id,user_id,scope_type,scope_id,permissions,personal,last_used_at FROM payloadbay.api_token WHERE hash=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()", [hash(secret)])).rows[0];
 	if (!row) return null;
 	const scope: ScopeRef = { type: row.scope_type, id: row.scope_id };
 	try {
@@ -51,6 +78,8 @@ export async function authenticateToken(pool: Pool, secret: string): Promise<Act
 		if (error instanceof AppError && error.code === "not_found") return null;
 		throw error;
 	}
+
+	recordUse(pool, row.id, row.last_used_at);
 
 	return {
 		userId: row.user_id,
@@ -80,7 +109,7 @@ export async function listTokens(pool: Pool, actor: Actor, scope: ScopeRef) {
 	await requirePermission(pool, actor, scope, "tokens.manage");
 
 	// Everyone who manages keys here sees every key of the scope with its creator, so a colleague's or a former member's key can be found and revoked.
-	return (await pool.query("SELECT t.id,t.name,t.permissions,t.workspace_ids,t.expires_at,t.revoked_at,t.created_at,t.user_id AS created_by_id,COALESCE(NULLIF(u.name,''),u.email) AS created_by FROM payloadbay.api_token t LEFT JOIN auth.\"user\" u ON u.id=t.user_id WHERE t.scope_type=$1 AND t.scope_id=$2 AND NOT t.personal ORDER BY t.created_at DESC LIMIT 200", [scope.type, scope.id])).rows;
+	return (await pool.query("SELECT t.id,t.name,t.permissions,t.workspace_ids,t.expires_at,t.revoked_at,t.created_at,t.key_prefix,t.key_last_four,t.last_used_at,t.user_id AS created_by_id,COALESCE(NULLIF(u.name,''),u.email) AS created_by FROM payloadbay.api_token t LEFT JOIN auth.\"user\" u ON u.id=t.user_id WHERE t.scope_type=$1 AND t.scope_id=$2 AND NOT t.personal ORDER BY t.created_at DESC LIMIT 200", [scope.type, scope.id])).rows;
 }
 
 export async function revokeToken(pool: Pool, actor: Actor, scope: ScopeRef, id: string) {
@@ -103,8 +132,8 @@ async function personalAdmission(pool: Pool, actor: Actor) {
 export async function createPersonalToken(pool: Pool, actor: Actor, input: { name: string; permissions: readonly Permission[]; expiresAt: Date }) {
 	const installationId = await personalAdmission(pool, actor);
 	if (!input.name.trim() || input.name.length > 100 || !Number.isFinite(input.expiresAt.getTime()) || input.expiresAt.getTime() <= Date.now() || input.expiresAt.getTime() > Date.now() + 366 * 86400000 || input.permissions.some((permission) => !allPermissions.includes(permission))) throw new AppError("invalid_input", 400, "Provide a valid name, permissions and expiry within one year");
-	const secret = "pb_" + randomBytes(32).toString("base64url");
-	const result = await pool.query("INSERT INTO payloadbay.api_token(user_id,scope_type,scope_id,personal,name,permissions,hash,expires_at) VALUES($1,'instance',$2,true,$3,$4,$5,$6) RETURNING id,name,permissions,expires_at,workspace_ids", [actor.userId, installationId, input.name.trim(), input.permissions, hash(secret), input.expiresAt]);
+	const { secret, lastFour } = mintKey();
+	const result = await pool.query("INSERT INTO payloadbay.api_token(user_id,scope_type,scope_id,personal,name,permissions,hash,expires_at,key_prefix,key_last_four) VALUES($1,'instance',$2,true,$3,$4,$5,$6,$7,$8) RETURNING id,name,permissions,expires_at,workspace_ids,key_prefix,key_last_four", [actor.userId, installationId, input.name.trim(), input.permissions, hash(secret), input.expiresAt, keyPrefix, lastFour]);
 
 	return { ...result.rows[0], secret };
 }
@@ -112,7 +141,7 @@ export async function createPersonalToken(pool: Pool, actor: Actor, input: { nam
 export async function listPersonalTokens(pool: Pool, actor: Actor) {
 	await personalAdmission(pool, actor);
 
-	return (await pool.query("SELECT id,name,permissions,workspace_ids,expires_at,revoked_at,created_at FROM payloadbay.api_token WHERE user_id=$1 AND personal ORDER BY created_at DESC LIMIT 200", [actor.userId])).rows;
+	return (await pool.query("SELECT id,name,permissions,workspace_ids,expires_at,revoked_at,created_at,key_prefix,key_last_four,last_used_at FROM payloadbay.api_token WHERE user_id=$1 AND personal ORDER BY created_at DESC LIMIT 200", [actor.userId])).rows;
 }
 
 export async function revokePersonalToken(pool: Pool, actor: Actor, id: string) {
