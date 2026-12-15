@@ -1148,3 +1148,79 @@ test("usage refreshes by itself when new traffic arrives", async ({ page }) => {
 	expect((await page.request.post(route.ingressUrl, { data: "fixture" })).status()).toBeLessThan(500);
 	await refreshed;
 });
+
+test("scope, Crane credential, invitation and target commands answer through the API with their errors", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const headers = commandHeaders();
+	const missing = "00000000-0000-4000-8000-0000000000f1";
+	const me = await (await page.request.get("/api/v1/me")).json();
+
+	// Audit filters: a bad page size and a bad filter are told apart.
+	const badLimit = await page.request.get("/api/v1/audit?limit=0");
+	expect(badLimit.status()).toBe(400);
+	expect((await badLimit.json()).error.code).toBe("invalid_pagination");
+	const badFilter = await page.request.get("/api/v1/audit?from=yesterday");
+	expect(badFilter.status()).toBe(400);
+	const filterError = (await badFilter.json()).error;
+	expect(filterError.code).toBe("invalid_input");
+	expect(filterError.message).toBe("Check the audit filters");
+
+	// Organizations, workspaces and projects are renamed and archived by their owner.
+	const organization = await (await page.request.post("/api/v1/organizations", { headers, data: { parentId: me.instanceId, name: "Scope commands", slug: "scope-commands" } })).json();
+	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: organization.id, name: "Scope workspace", slug: "scope-workspace" } })).json();
+	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Scope project", slug: "scope-project" } })).json();
+	for (const [path, id] of [
+		["organizations", organization.id],
+		["workspaces", workspace.id],
+		["projects", project.id],
+	] as const) {
+		const renamed = await page.request.patch(`/api/v1/${path}/${id}`, { headers, data: { name: "Renamed " + path } });
+		expect(renamed.status()).toBe(200);
+		expect((await renamed.json()).name).toBe("Renamed " + path);
+		const empty = await page.request.patch(`/api/v1/${path}/${id}`, { headers, data: { name: " " } });
+		expect(empty.status()).toBe(400);
+		expect((await page.request.patch(`/api/v1/${path}/${missing}`, { headers, data: { name: "Nobody" } })).status()).toBeGreaterThanOrEqual(400);
+	}
+
+	// Crane credentials keep their new name; an empty name is refused.
+	const group = await (await page.request.post("/api/v1/projects/" + project.id + "/target-groups", { headers, data: { name: "Scope receivers" } })).json();
+	const crane = await (await page.request.post("/api/v1/target-groups/" + group.id + "/targets", { headers, data: { kind: "crane", name: "Office laptop" } })).json();
+	const credential = await page.request.post("/api/v1/projects/" + project.id + "/crane-credentials", { headers, data: { targetIds: [crane.id], name: "Laptop" } });
+	expect(credential.status()).toBe(200);
+	const credentialId = (await credential.json()).id;
+	const renamedCredential = await page.request.patch("/api/v1/crane-credentials/" + credentialId, { headers, data: { name: "Desk laptop" } });
+	expect(renamedCredential.status()).toBe(200);
+	expect((await renamedCredential.json()).name).toBe("Desk laptop");
+	expect((await page.request.patch("/api/v1/crane-credentials/" + credentialId, { headers, data: { name: "" } })).status()).toBe(400);
+
+	// A test event reaches an HTTP target; a Crane target cannot be tested from here.
+	const http = await (await page.request.post("/api/v1/target-groups/" + group.id + "/targets", { headers, data: { name: "Scope app", deliveryUrl: process.env.PAB_TEST_HTTP_URL + "/delivery", healthUrl: process.env.PAB_TEST_HTTP_URL + "/health" } })).json();
+	const tested = await page.request.post("/api/v1/targets/" + http.id + "/test", { headers });
+	expect(tested.status()).toBe(200);
+	const answer = await tested.json();
+	expect(answer.delivered).toBe(true);
+	expect(answer.status).toBe(200);
+	const craneTest = await page.request.post("/api/v1/targets/" + crane.id + "/test", { headers });
+	expect(craneTest.status()).toBe(409);
+	expect((await craneTest.json()).error.code).toBe("unsupported_target");
+
+	// A pending invitation can be sent again; an unknown one cannot.
+	const scope = { type: "workspace", id: workspace.id };
+	const invited = await page.request.post("/api/v1/invitations", { headers, data: { scope, email: "resend@example.test", grants: [{ scope, role: "viewer", permissions: ["metadata.read"] }] } });
+	expect(invited.status()).toBe(200);
+	const resent = await page.request.post("/api/v1/invitations/" + (await invited.json()).id + "/resend", { headers });
+	expect(resent.status()).toBe(200);
+	expect((await page.request.post("/api/v1/invitations/" + missing + "/resend", { headers })).status()).toBe(404);
+
+	// Archiving leaves the scope gone, so a second archive finds nothing.
+	for (const [path, id] of [
+		["projects", project.id],
+		["workspaces", workspace.id],
+		["organizations", organization.id],
+	] as const) {
+		const archived = await page.request.delete(`/api/v1/${path}/${id}`, { headers });
+		expect(archived.status()).toBe(200);
+		expect(await archived.json()).toEqual({ archived: true });
+		expect((await page.request.delete(`/api/v1/${path}/${id}`, { headers })).status()).toBeGreaterThanOrEqual(400);
+	}
+});
