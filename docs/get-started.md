@@ -62,7 +62,7 @@ For all settings, upgrades and backups, see [Single-container deployment](deploy
 
 1. Sign in and create a project.
 2. In the project, follow the checklist "Get your first event through":
-   - **Add a destination**: paste your app's webhook URL. A destination is where events go; it holds one or more targets (your app's URLs or a [Crane](crane/README.md) for an app on a private network).
+   - **Add a destination**: paste your app's webhook URL. A destination is where events go; it holds one or more targets (your app's URLs or a [Crane](crane/README.md) for an app on a private network). No app yet? Choose **Use a test receiver**: it fills in an address of your own instance that answers every event with `200` and keeps nothing. You see what was sent in the event's delivery details. Targets that use it are marked **Test only**; change the URL to your app's before you go live.
    - **Create a route**: name it and pick the destination under "Delivers to". The route shows its receiving URL.
    - **Send a test event**: press **Send test event**, or copy the curl command and run it:
 

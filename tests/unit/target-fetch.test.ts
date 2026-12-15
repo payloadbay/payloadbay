@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { alwaysBlockedAddress, mappedIPv4, notificationUnsafeAddress, publicAddress, targetAddressAllowed, targetHostAllowed } from "../../packages/contracts/src/address-policy.ts";
-import { allowPrivateTargets, assertTargetUrl, deliveryErrorCode, targetFetch } from "../../packages/domain/src/target-fetch.ts";
+import { allowPrivateTargets, assertTargetUrl, deliveryErrorCode, isTestReceiver, targetFetch } from "../../packages/domain/src/target-fetch.ts";
 
 const privateV4 = ["10.0.0.1", "10.255.255.255", "172.16.0.1", "172.31.255.254", "192.168.1.1", "100.64.0.1", "127.0.0.1", "127.1.2.3", "198.18.0.1"];
 const specialPublic = ["192.88.99.1", "192.31.196.1", "192.52.193.1", "192.175.48.1"];
@@ -225,4 +225,44 @@ test("delivery failures get a plain error code from the socket error or its caus
 	expect(deliveryErrorCode(Object.assign(new Error("timed out"), { name: "TimeoutError" }))).toBe("delivery_timeout");
 	expect(deliveryErrorCode(new Error("aborted"), true)).toBe("delivery_timeout");
 	expect(deliveryErrorCode(new Error("something else"))).toBe("delivery_network_error");
+});
+
+test("only the instance's exact test receiver address is exempt from the private address rules", async () => {
+	const env = { PUBLIC_URL: "http://localhost:8080/" };
+	expect(isTestReceiver(new URL("http://localhost:8080/api/test-receiver"), env)).toBe(true);
+	expect(isTestReceiver(new URL("HTTP://LOCALHOST:8080/x/../api/test-receiver"), env)).toBe(true);
+	for (const value of [
+		"https://localhost:8080/api/test-receiver",
+		"http://localhost/api/test-receiver",
+		"http://localhost:8081/api/test-receiver",
+		"http://127.0.0.1:8080/api/test-receiver",
+		"http://localhost.:8080/api/test-receiver",
+		"http://localhost:8080/api/test-receiver/",
+		"http://localhost:8080/api/test-receiver/../v1/me",
+		"http://localhost:8080/api/Test-Receiver",
+		"http://localhost:8080/api/test-receiver?to=http://10.0.0.1",
+		"http://localhost:8080/api/test-receiver#x",
+		"http://user:pw@localhost:8080/api/test-receiver",
+		"http://localhost:8080/api%2Ftest-receiver",
+	])
+		expect(isTestReceiver(new URL(value), env), value).toBe(false);
+	expect(isTestReceiver(new URL("http://localhost:8080/api/test-receiver"), { PUBLIC_URL: "http://" })).toBe(false);
+
+	const previous = process.env.PUBLIC_URL;
+	process.env.PUBLIC_URL = "http://localhost:9";
+	try {
+		// Nothing listens there and no name is resolved: the answer comes without a connection.
+		const dns = async () => Promise.reject(Error("resolved"));
+
+		const url = "http://localhost:9/api/test-receiver";
+		expect(() => assertTargetUrl(new URL(url), "delivery", false)).not.toThrow();
+		const response = await targetFetch(url, { method: "POST", body: Buffer.from("private") }, { policy: false, resolve: dns });
+		expect(response.status).toBe(200);
+		expect(await response.text()).not.toContain("private");
+		await expect(targetFetch(url, { method: "POST", signal: AbortSignal.abort() }, { policy: false, resolve: dns })).rejects.toThrow();
+		await expect(targetFetch(url + "?x", { method: "POST" }, { policy: false, resolve: dns })).rejects.toThrow("target_blocked");
+	} finally {
+		if (previous === undefined) delete process.env.PUBLIC_URL;
+		else process.env.PUBLIC_URL = previous;
+	}
 });

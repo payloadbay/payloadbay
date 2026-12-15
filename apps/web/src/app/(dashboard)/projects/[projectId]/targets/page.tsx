@@ -28,6 +28,7 @@ import type { ProjectSummary } from "@types";
 import { craneDisplayName, craneServesNote, type CraneCredential } from "@lib/crane";
 import { applyOrder, DestinationDialog, failureMessage, RoutingDialog, RoutingOverview, CraneDialog, TargetDialog, type CraneConnected } from "./destination-dialogs";
 import { CraneNames, CraneTable, CraneTokenDialog } from "@components/crane/crane-parts";
+import { TestReceiverChip } from "@components/test-receiver";
 import { NewDestinationDialog } from "./new-destination";
 
 type RouteSummary = {
@@ -859,8 +860,9 @@ function TargetIdentity({ target, receiving }: { target: Target; receiving: bool
 
 	return (
 		<span className='flex min-w-0 flex-col gap-0.5'>
-			<span className='flex min-w-0 items-center gap-2'>
-				<span className='min-w-0 truncate font-medium'>{target.name}</span>
+			<span className='flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1'>
+				<span className='max-w-full min-w-0 truncate font-medium'>{target.name}</span>
+				<TestReceiverChip target={target} />
 				{receiving && (
 					<Chip size='sm' variant='soft' color='accent' className='shrink-0'>
 						Receiving events

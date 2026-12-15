@@ -10,9 +10,9 @@ import { seedScope } from "../helpers/domain-fixtures.ts";
 import { permissions } from "../../packages/contracts/src/permissions.ts";
 import { receiveIngress } from "../../packages/domain/src/ingress.ts";
 import { processEventTask } from "../../apps/worker/src/tasks/process-event.ts";
-import { addTarget, createForwardEndpoint, createTargetGroup, deleteTargetGroup, getTargetGroup, listTargetGroups, probeDueTargets, removeTarget, updateTarget, updateTargetGroup } from "../../packages/domain/src/forwarding.ts";
+import { addTarget, checkTargetNow, createForwardEndpoint, createTargetGroup, deleteTargetGroup, getTargetGroup, listTargetGroups, probeDueTargets, removeTarget, sendTestEvent, updateTarget, updateTargetGroup } from "../../packages/domain/src/forwarding.ts";
 import { replayEvent, replayEvents } from "../../packages/domain/src/replay.ts";
-import { eventDetails } from "../../packages/domain/src/events.ts";
+import { deliveryAttemptDetails, eventDetails } from "../../packages/domain/src/events.ts";
 import { withTargetEnv } from "../helpers/target-env.ts";
 
 const owner = { userId: "fixture-owner" };
@@ -501,6 +501,33 @@ test("F12 an allowlisted loopback receiver gets the event while other private ta
 	} finally {
 		await app.close();
 	}
+});
+
+test("F14 the built-in test receiver takes deliveries while every other private address stays blocked", async () => {
+	await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+		await withTargetEnv(
+			{
+				PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "",
+				PAYLOADBAY_ALLOWED_TARGET_HOSTS: "",
+				PUBLIC_URL: "http://localhost:9",
+				COOLIFY_URL: "",
+			},
+			async () => {
+				for (const deliveryUrl of ["http://localhost:9/api/test-receiver?x=1", "http://localhost:9/api/test-receiver/", "http://localhost:9/api/v1/health", "http://localhost:10/api/test-receiver", "http://127.0.0.1:9/api/test-receiver"]) await assert.rejects(addTarget(pool, owner, key, groupId, { name: "other", deliveryUrl }), { code: "invalid_target" }, deliveryUrl);
+
+				const target = await addTarget(pool, owner, key, groupId, { name: "Test receiver", deliveryUrl: "http://localhost:9/api/test-receiver" });
+				assert.equal((await checkTargetNow(pool, owner, key, target.id)).health.healthy, true);
+				assert.equal((await sendTestEvent(pool, owner, key, target.id)).status, 200);
+				await receive(pool, endpoint.ingressKey, Buffer.from("secret payload"));
+				assert.equal((await process(pool, config)).state, "succeeded");
+				const attempt = (await db.query("SELECT id,status_code,response_body FROM payloadbay.delivery_attempt")).rows[0];
+				assert.equal(attempt.status_code, 200);
+				assert.equal(attempt.response_body.toString(), "Received by the Payload Bay test receiver. Nothing was kept.");
+				const detail = await deliveryAttemptDetails(pool, owner, attempt.id);
+				assert.equal(Buffer.from(detail.request!.body, "base64").toString(), "secret payload", "the sent request shows in the delivery details");
+			},
+		);
+	});
 });
 
 test("F10 group and target management validates input, hides header values and protects groups in use", async () => {

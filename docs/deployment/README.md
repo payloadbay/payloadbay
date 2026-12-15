@@ -98,6 +98,8 @@ request is sent, every resolved address must pass, the connection uses the addre
 was checked, and proxy environment variables are not used for these requests. A public address on your own infrastructure is still a
 valid target, so keep internal services off public addresses or behind authentication.
 
+The only exception is the instance's built-in test receiver: the exact address `<PUBLIC_URL>/api/test-receiver`. It is accepted on every installation, also when `PUBLIC_URL` is `localhost` or a private address, because no connection is made for it: the instance answers its own deliveries and health checks to that address with `200` itself. Any other path, port, host or a query string follows the rules above. Opened from outside, the address answers every `GET`, `POST`, `PUT`, `PATCH` and `DELETE` with `200`, without reading or storing the request. If you change `PUBLIC_URL`, update targets that still use the old address.
+
 ### Reaching private receivers
 
 [Crane](../crane/README.md) is the preferred way to deliver to a private receiver: it

@@ -2278,3 +2278,66 @@ test("a held event resumes with retry, then its grouped attempts filter, page an
 	await expect(page.getByText("Delivery request body copied", { exact: true })).toBeVisible();
 	expect(await copied()).toEqual(["Bearer fixture-secret", '{"order":42}']);
 });
+
+test("a project without an app gets its first event through with the built-in test receiver", async ({ page }) => {
+	test.setTimeout(120_000);
+	await ensureBrowserOwner(page);
+	const headers = commandHeaders();
+	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Receiver workspace", slug: "receiver-workspace" } })).json();
+	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Receiver project", slug: "receiver-project" } })).json();
+	await page.goto("/projects/" + project.id);
+	const receiver = new URL(page.url()).origin + "/api/test-receiver";
+
+	// The address answers everything with 200 and reflects nothing.
+	for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+		const answer = await page.request.fetch(receiver, { method, ...(method === "GET" ? {} : { data: "synthetic-marker" }) });
+		expect(answer.status()).toBe(200);
+		expect(await answer.text()).toBe("Received by the Payload Bay test receiver. Nothing was kept.");
+	}
+
+	// First setup offers it as its own choice; the name leaves with the address and a typed one stays.
+	await page.getByRole("button", { name: "Use a test receiver", exact: true }).click();
+	const destination = page.getByRole("dialog", { name: "New destination", exact: true });
+	const url = destination.getByRole("textbox", { name: "Your app's webhook URL", exact: true });
+	const name = destination.getByRole("textbox", { name: "Name (optional)", exact: true });
+	await expect(url).toHaveValue(receiver);
+	await expect(name).toHaveValue("Test receiver");
+	await expect(destination).toContainText("For testing only");
+	await url.fill("https://app.example.test/hook");
+	await expect(name).toHaveValue("");
+	await name.fill("Production");
+	await destination.getByRole("button", { name: "Use a test receiver", exact: true }).click();
+	await expect(url).toHaveValue(receiver);
+	await expect(name).toHaveValue("Production");
+	await destination.getByRole("button", { name: "Create destination", exact: true }).click();
+	const newRoute = page.getByRole("dialog", { name: "New route", exact: true });
+	await newRoute.getByRole("textbox", { name: "Name", exact: true }).fill("Orders");
+	await newRoute.getByRole("button", { name: "Create route", exact: true }).click();
+	await expect(page).toHaveURL(/\/routes\/[0-9a-f-]{36}/);
+	await expect(page.getByText("Test only", { exact: true })).toBeVisible();
+
+	// Sending to it goes the same way as to any target. The worker's deliveries are covered in the forwarding suite.
+	const destinations = await (await page.request.get("/api/v1/projects/" + project.id + "/target-groups")).json();
+	const [receiverTarget] = destinations[0].targets as { id: string; deliveryUrl: string }[];
+	expect(receiverTarget!.deliveryUrl).toBe(receiver);
+	const sent = await page.request.post("/api/v1/targets/" + receiverTarget!.id + "/test", { headers });
+	expect(await sent.json()).toMatchObject({ status: 200 });
+
+	// The label stays on the destination, on phones too, whatever the target is called. Adding a target offers it as well.
+	for (const width of [1440, 390]) {
+		await page.setViewportSize({ width, height: 900 });
+		await page.goto("/projects/" + project.id + "/targets");
+		await expect(page.getByText("Test only", { exact: true }).locator("visible=true")).toHaveCount(1);
+		// The labels wrap under the name on a phone instead of cutting it off.
+		const label = page.getByText("Production", { exact: true }).locator("visible=true").last();
+		expect(await label.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+		await page.screenshot({ path: test.info().outputPath("test-receiver-" + width + ".png"), animations: "disabled" });
+		await page.getByRole("button", { name: "Add target", exact: true }).first().click();
+		const target = page.getByRole("dialog", { name: "Add target", exact: true });
+		await target.getByRole("button", { name: "Use a test receiver", exact: true }).click();
+		await expect(target.getByRole("textbox", { name: "Delivery URL", exact: true })).toHaveValue(receiver);
+		await expect(target.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Test receiver");
+		await page.screenshot({ path: test.info().outputPath("test-receiver-target-" + width + ".png"), animations: "disabled" });
+		await target.getByRole("button", { name: "Cancel", exact: true }).click();
+	}
+});

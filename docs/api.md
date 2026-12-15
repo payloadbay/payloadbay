@@ -284,6 +284,8 @@ group's time limit; it is never sent to another target. On a route without a tar
 group, `ctx.setTarget` makes the request fail, and in a processing script the
 execution fails with reason `set_target_needs_target_group`.
 
+To try a route without an application, use the instance's own test receiver as the `deliveryUrl`: `<PUBLIC_URL>/api/test-receiver` answers every request with `200` and keeps nothing. It works on every installation, see [target addresses](deployment/README.md). The request that was sent shows in the event's delivery attempt, as for any target.
+
 Configuration uses the `destinations.configure` permission; reading uses
 `metadata.read`.
 

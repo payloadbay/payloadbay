@@ -19,6 +19,7 @@ import { RelativeTime } from "@components/ui/relative-time";
 import { ResourceTable } from "@components/ui/resource-table";
 import { Segment } from "@components/ui/segment";
 import { RowMenu } from "@components/ui/row-menu";
+import { TestReceiverChip } from "@components/test-receiver";
 import { StatusChip } from "@components/ui/status-chip";
 import { HistogramLegend, outcomeColors, TimeHistogram, type HistogramSeries } from "@components/ui/time-histogram";
 import { api } from "@lib/api-client";
@@ -646,6 +647,7 @@ function DeliveryCard({ workspace, group, onEdit, onGroupChanged }: DeliveryCard
 													<span className='min-w-0 flex-1 truncate text-sm font-medium' title={target.name}>
 														{target.name}
 													</span>
+													<TestReceiverChip target={target} />
 													<StatusChip domain={state.domain} status={state.status} />
 												</div>
 												<span className='text-muted flex min-w-0 items-center gap-1 text-xs'>

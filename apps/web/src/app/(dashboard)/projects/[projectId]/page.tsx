@@ -3,7 +3,7 @@
 import { use, useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Button, Chip } from "@heroui/react";
-import { IconPlugConnected, IconPlus, IconRoute, IconSend, IconTerminal2, IconWorld } from "@tabler/icons-react";
+import { IconPlugConnected, IconPlus, IconRoute, IconSend, IconTerminal2, IconTestPipe, IconWorld } from "@tabler/icons-react";
 import Link from "next/link";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { CopyableValue } from "@components/ui/copyable-value";
@@ -128,7 +128,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 	const [ingressUrls, setIngressUrls] = useState<Map<string, string>>(new Map());
 
 	const [creatingRoute, setCreatingRoute] = useState<{ destinationId?: string | null; fromLink?: boolean } | null>(null);
-	const [creatingDestination, setCreatingDestination] = useState(false);
+	const [creatingDestination, setCreatingDestination] = useState<{ testReceiver?: boolean } | null>(null);
 	const [sendingTest, setSendingTest] = useState(false);
 	const [dismissedAt, setDismissedAt] = useState<number | null>(null);
 	const [setupPutAway, setSetupPutAway] = useState(false);
@@ -232,7 +232,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 	if (handledLink !== linked && (!linked || linkReady)) {
 		setHandledLink(linked);
 		if (query.get("new") === "route" && project?.permissions.includes("endpoints.configure")) setCreatingRoute({ destinationId: linkedDestination, fromLink: Boolean(linkedDestination) });
-		if (query.get("new") === "destination" && project?.permissions.includes("destinations.configure")) setCreatingDestination(true);
+		if (query.get("new") === "destination" && project?.permissions.includes("destinations.configure")) setCreatingDestination({});
 	}
 
 	useEffect(() => {
@@ -324,8 +324,9 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 				done: hasDeliverable,
 				lockedReason: canEditDestinations ? undefined : "Ask a project admin to add a destination.",
 				actions: [
-					{ label: "Add HTTP endpoint", onPress: () => setCreatingDestination(true), icon: <IconWorld size={16} aria-hidden='true' /> },
+					{ label: "Add HTTP endpoint", onPress: () => setCreatingDestination({}), icon: <IconWorld size={16} aria-hidden='true' /> },
 					{ label: "Connect a Crane", href: destinationsHref + "/cranes/new", icon: <IconPlugConnected size={16} aria-hidden='true' /> },
+					{ label: "Use a test receiver", onPress: () => setCreatingDestination({ testReceiver: true }), icon: <IconTestPipe size={16} aria-hidden='true' /> },
 				],
 			};
 
@@ -453,10 +454,11 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 			{creatingDestination && (
 				<NewDestinationDialog
 					projectId={projectId}
-					onClose={() => setCreatingDestination(false)}
+					testReceiver={creatingDestination.testReceiver}
+					onClose={() => setCreatingDestination(null)}
 					onCrane={() => router.push(destinationsHref + "/cranes/new")}
 					onCreated={(created) => {
-						setCreatingDestination(false);
+						setCreatingDestination(null);
 						destinationsResource.mutate((current = []) => [...current, created]);
 						void destinationsResource.refresh();
 						const first = created.targets[0];
