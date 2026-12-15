@@ -85,7 +85,8 @@ type SecretBindingsProps = {
 	projectId?: string;
 	scope?: { type: ScopeType; id: string };
 	bindings: Record<string, string>;
-	onChange: (bindings: Record<string, string>) => void;
+	/** The new bindings. Not needed with `store`, which binds nothing. */
+	onChange?: (bindings: Record<string, string>) => void;
 	canUse: boolean;
 	canManage: boolean;
 	disabled: boolean;
@@ -240,7 +241,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 
 	function setStageBindings(next: StageBindings) {
 		if (availability) availability.onChange(next);
-		else onChange(next.ingress);
+		else onChange?.(next.ingress);
 	}
 
 	function bindKey(key: string, versionId: string, stagesToBind: Stage[]) {

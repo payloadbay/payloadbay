@@ -45,7 +45,7 @@ export function ScopeSecrets({ scope }: { scope: SecretScope }) {
 				)
 			}
 		>
-			<SecretBindings ref={secrets} store scope={scope} bindings={{}} onChange={() => undefined} canUse={canUse} canManage={canManage} disabled={false} />
+			<SecretBindings ref={secrets} store scope={scope} bindings={{}} canUse={canUse} canManage={canManage} disabled={false} />
 		</Page>
 	);
 }
