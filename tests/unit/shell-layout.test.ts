@@ -157,3 +157,127 @@ test("notification channel crumbs name the built-in email channel and a new one"
 	expect(administrationLabel("/admin/notification-channels/new")).toBe("New channel");
 	expect(administrationLabel("/admin/notification-channels/c1")).toBe("Notification channel");
 });
+
+const other = { ...data.organizations[0], id: "o2", name: "Busy" };
+
+const twoOrganizations: DashboardData = {
+	...data,
+	organizations: [{ ...data.organizations[0], name: "Aardvark" }, other],
+	workspaces: [
+		...data.workspaces,
+		{
+			...data.workspaces[0],
+			id: "w2",
+			organization_id: "o2",
+			name: "Other space",
+		},
+	],
+	projects: [
+		...data.projects,
+		{
+			...data.projects[0],
+			id: "p2",
+			organization_id: "o2",
+			workspace_id: "w2",
+		},
+		{
+			...data.projects[0],
+			id: "p3",
+			organization_id: "o2",
+			workspace_id: "w2",
+		},
+	],
+};
+
+function scoped(input: DashboardData, pathname: string, query = "", preferredOrganizationId?: string) {
+	return buildNavigationModel({
+		data: input,
+		pathname,
+		search: new URLSearchParams(query),
+		preferredOrganizationId,
+	});
+}
+
+test("collection pages show the linked, then the last visited, then the busiest organization", () => {
+	expect(scoped(twoOrganizations, "/projects").organizationScope).toMatchObject({ id: "o2", projects: [{ id: "p2" }, { id: "p3" }], workspaces: [{ id: "w2" }] });
+	expect(scoped(twoOrganizations, "/projects", "", "o1").organizationScope?.id).toBe("o1");
+	expect(scoped(twoOrganizations, "/projects", "", "left").organizationScope?.id).toBe("o2");
+	expect(scoped(twoOrganizations, "/", "organization=o2", "o1").organizationScope?.id).toBe("o2");
+	expect(scoped(twoOrganizations, "/projects", "workspace=w2", "o1").organizationScope?.id).toBe("o2");
+	expect(scoped(twoOrganizations, "/projects/p1", "", "o2").organizationScope?.id).toBe("o1");
+	expect(scoped(twoOrganizations, "/events", "workspace=w2", "o1").organizationScope?.id).toBe("o2");
+	expect(scoped(twoOrganizations, "/events", "project=p1", "o2").organizationScope?.id).toBe("o1");
+	expect(scoped(twoOrganizations, "/events", "", "o1").organizationHref(scoped(twoOrganizations, "/events", "organization=o2").organizationScope!)).toBe("/events?organization=o2");
+	expect(scoped(twoOrganizations, "/account", "", "o2").up).toEqual({ label: "Back to Busy", href: "/" });
+	// Equal project counts: the organization with more workspaces, then the API's order.
+	expect(scoped({ ...twoOrganizations, projects: [] }, "/").organizationScope?.id).toBe("o1");
+	expect(scoped({ ...twoOrganizations, projects: [], workspaces: [twoOrganizations.workspaces[1]] }, "/").organizationScope?.id).toBe("o2");
+});
+
+test("a link to an unknown organization is reported instead of showing another one", () => {
+	const unknown = scoped(twoOrganizations, "/workspaces", "organization=gone", "o1");
+	expect(unknown.organizationUnavailable).toBe(true);
+	expect(unknown.organizationScope).toBeUndefined();
+	expect(scoped(twoOrganizations, "/workspaces").organizationUnavailable).toBe(false);
+	expect(scoped(twoOrganizations, "/organizations/gone").organizationScope).toBeUndefined();
+});
+
+test("switching stays on pages every organization has and opens the organization elsewhere", () => {
+	const projects = scoped(twoOrganizations, "/projects");
+	expect(projects.organizationHref(projects.scopes[0])).toBe("/projects?organization=o1");
+	const project = scoped(twoOrganizations, "/projects/p1");
+	expect(project.organizationHref(project.scopes[1])).toBe("/organizations/o2");
+});
+
+test("places in an organization the person can't open form their own scope", () => {
+	const me = { ...data.me, permissions: [] };
+	const guest: DashboardData = {
+		...twoOrganizations,
+		me,
+		organizations: [twoOrganizations.organizations[0]],
+		workspaces: [data.workspaces[0]],
+	};
+	const shared = scoped(guest, "/", "", "o2");
+	expect(shared.kind).toBe("shared");
+	expect(shared.scopeName).toBe("Shared with you");
+	expect(shared.organizationScope?.projects.map((item) => item.id)).toEqual(["p2", "p3"]);
+	expect(shared.trail).toEqual([
+		{
+			kind: "shared",
+			id: "o2",
+			label: "Shared with you",
+			href: "/?organization=o2",
+		},
+	]);
+	expect(groupItems(shared)).toEqual([["personal-overview", "projects", "events"]]);
+	expect(scoped(guest, "/account").organizationHref(shared.organizationScope!)).toBe("/?organization=o2");
+
+	// With nothing but shared places there is no organization to name or switch, unless they are in several.
+	const single = scoped(
+		{
+			...guest,
+			organizations: [],
+			workspaces: [],
+			projects: [twoOrganizations.projects[1]],
+		},
+		"/",
+	);
+	expect(single.kind).toBe("instance");
+	expect(single.scopeName).toBe("Payload Bay");
+	expect(single.organizationScope?.projects).toHaveLength(1);
+	const several = scoped({ ...guest, organizations: [], workspaces: [twoOrganizations.workspaces[1]] }, "/");
+	expect(several.scopes.map((item) => item.name)).toEqual(["Shared with you: Other space", "Shared with you: Proj"]);
+	expect(groupItems(several)).toEqual([["personal-overview", "projects", "organization", "events"]]);
+
+	expect(
+		scoped(
+			{
+				...guest,
+				organizations: [],
+				workspaces: [],
+				projects: [],
+			},
+			"/",
+		).organizationScope,
+	).toBeUndefined();
+});

@@ -258,6 +258,10 @@ export const apiToken = domain.table(
 		workspaceIds: uuid("workspace_ids").array(),
 		personal: boolean("personal").notNull().default(false),
 		hash: text("hash").notNull(),
+		/** The readable ends of the key, never more; null for keys created before they were stored. */
+		keyPrefix: text("key_prefix"),
+		keyLastFour: text("key_last_four"),
+		lastUsedAt: time("last_used_at"),
 		expiresAt: time("expires_at").notNull(),
 		revokedAt: time("revoked_at"),
 		createdAt: time("created_at").notNull().defaultNow(),
@@ -276,6 +280,11 @@ export const secretVersion = domain.table(
 		encryptedValue: bytes("encrypted_value").notNull(),
 		keyId: text("key_id").notNull(),
 		revokedAt: time("revoked_at"),
+		/** When and by whom this value was stored. Null on versions created before this was recorded; their audit entry has both. */
+		createdAt: time("created_at"),
+		createdBy: text("created_by"),
+		/** What the secret is for, as entered with this version. Never holds the value. */
+		note: text("note"),
 	},
 	(t) => [unique("secret_scope_name_version").on(t.scopeType, t.scopeId, t.name, t.version)],
 );
@@ -296,7 +305,7 @@ export const endpoint = domain.table(
 		configVersion: integer("config_version").notNull().default(1),
 		deploymentMode: text("deployment_mode").notNull().default("self_hosted"),
 		forwardGroupId: uuid("forward_group_id").references((): AnyPgColumn => targetGroup.id),
-		/** Time to live of this route's events: older than this (from when they were received), they are never delivered. Null means no expiry. */
+		/** Time to live of this route's events: older than this (from when they were received, or replayed), they are never delivered. Null means no expiry. */
 		deliveryTtlSeconds: integer("delivery_ttl_seconds"),
 	},
 	(t) => [check("endpoint_delivery_ttl", sql`${t.deliveryTtlSeconds} BETWEEN 1 AND 2592000`), unique("endpoint_ingress_key").on(t.ingressKey), unique("endpoint_project_slug").on(t.projectId, t.slug), unique("endpoint_id_project").on(t.id, t.projectId), foreignKey({ name: "endpoint_active_publication", columns: [t.activePublicationId, t.id], foreignColumns: [publication.id as AnyPgColumn, publication.endpointId as AnyPgColumn] })],
@@ -499,8 +508,37 @@ export const publication = domain.table(
 		dependencyDigest: text("dependency_digest").notNull(),
 		createdBy: text("created_by").notNull(),
 		createdAt: time("created_at").notNull().defaultNow(),
+		/** What changed, as entered when publishing, or which command created this version. */
+		note: text("note"),
 	},
 	(t) => [unique("publication_id_endpoint").on(t.id, t.endpointId)],
+);
+
+/**
+ * A route that moved from one version of a secret to a newer one by rotation. Until `old_valid_until` the route's ingress
+ * also accepts requests that only pass with the old version. The row stays afterwards, so making an older publication
+ * current never brings the retired value back.
+ */
+export const secretRotation = domain.table(
+	"secret_rotation",
+	{
+		id: id(),
+		endpointId: uuid("endpoint_id")
+			.notNull()
+			.references((): AnyPgColumn => endpoint.id, { onDelete: "cascade" }),
+		oldVersionId: uuid("old_version_id")
+			.notNull()
+			.references((): AnyPgColumn => secretVersion.id),
+		newVersionId: uuid("new_version_id")
+			.notNull()
+			.references((): AnyPgColumn => secretVersion.id),
+		oldValidUntil: time("old_valid_until").notNull(),
+		/** The last request accepted with the old version, to the minute; shows whether the sender has switched. */
+		lastUsedAt: time("last_used_at"),
+		createdBy: text("created_by").notNull(),
+		createdAt: time("created_at").notNull().defaultNow(),
+	},
+	(t) => [index("secret_rotation_endpoint").on(t.endpointId, t.oldValidUntil), index("secret_rotation_old_version").on(t.oldVersionId, t.oldValidUntil)],
 );
 
 // Archive metadata is separate so published code and historical references remain immutable.
@@ -611,7 +649,15 @@ export const processingAttempt = domain.table(
 		endedAt: time("ended_at"),
 		result: jsonb("result"),
 	},
-	(t) => [primaryKey({ columns: [t.executionId, t.attemptNumber] }), foreignKey({ columns: [t.executionId], foreignColumns: [execution.id] }).onDelete("cascade"), check("processing_attempt_state", sql`${t.state} IN ('running','succeeded','retry_wait','failed_terminal','interrupted')`)],
+	(t) => [
+		primaryKey({ columns: [t.executionId, t.attemptNumber] }),
+		foreignKey({ columns: [t.executionId], foreignColumns: [execution.id] }).onDelete("cascade"),
+		check("processing_attempt_state", sql`${t.state} IN ('running','succeeded','retry_wait','failed_terminal','interrupted')`),
+		// The failure alert scan reads recent failed script runs on every tick.
+		index("processing_attempt_failed_recent")
+			.on(t.endedAt)
+			.where(sql`${t.endedAt} IS NOT NULL AND ${t.state} IN ('retry_wait','failed_terminal','interrupted')`),
+	],
 );
 
 export const dispatch = domain.table(
@@ -706,6 +752,10 @@ export const deliveryAttempt = domain.table(
 		index("delivery_live_capacity")
 			.on(t.capacityKey)
 			.where(sql`${t.endedAt} IS NULL`),
+		// The failure alert scan reads recent failed attempts on every tick.
+		index("delivery_attempt_failed_recent")
+			.on(t.endedAt)
+			.where(sql`${t.endedAt} IS NOT NULL AND (${t.networkError} IS NOT NULL OR ${t.statusCode}<200 OR ${t.statusCode}>=300)`),
 	],
 );
 
@@ -792,6 +842,13 @@ export const notificationRule = domain.table(
 		recoveryPolicy: text("recovery_policy").notNull().default("manual"),
 		cooldownSeconds: integer("cooldown_seconds").notNull().default(0),
 		version: integer("version").notNull().default(1),
+		/** Shared alert channels this rule posts to, once per incident. Email and modules stay personal subscriptions. */
+		alertChannelIds: uuid("alert_channel_ids")
+			.array()
+			.notNull()
+			.default(sql`'{}'::uuid[]`),
+		/** Removed rules keep their incidents; the runtime role cannot delete rows. */
+		removedAt: time("removed_at"),
 	},
 	(t) => [
 		foreignKey({ name: "notification_rule_endpoint", columns: [t.endpointId, t.projectId], foreignColumns: [endpoint.id as AnyPgColumn, endpoint.projectId as AnyPgColumn] }),
@@ -802,6 +859,25 @@ export const notificationRule = domain.table(
 		check("notification_rule_severity", sql`${t.severity} IN ('info','warning','critical')`),
 		check("notification_rule_cooldown", sql`${t.cooldownSeconds}>=0`),
 	],
+);
+
+/** A Slack, Discord, Teams or webhook URL that rules of one project, or of one workspace and its projects, can post alerts to. */
+export const alertChannel = domain.table(
+	"alert_channel",
+	{
+		id: id(),
+		projectId: uuid("project_id").references((): AnyPgColumn => project.id),
+		workspaceId: uuid("workspace_id").references((): AnyPgColumn => workspace.id),
+		name: text("name").notNull(),
+		preset: text("preset").notNull(),
+		/** The whole URL is a credential. Cleared when the channel is removed. */
+		encryptedUrl: bytes("encrypted_url"),
+		urlHost: text("url_host").notNull(),
+		createdBy: text("created_by").notNull(),
+		createdAt: time("created_at").notNull().defaultNow(),
+		removedAt: time("removed_at"),
+	},
+	(t) => [check("alert_channel_scope", sql`num_nonnulls(${t.projectId},${t.workspaceId})=1`), check("alert_channel_preset", sql`${t.preset} IN ('slack','discord','teams','webhook')`), check("alert_channel_url", sql`${t.removedAt} IS NOT NULL OR ${t.encryptedUrl} IS NOT NULL`), index("alert_channel_project").on(t.projectId), index("alert_channel_workspace").on(t.workspaceId)],
 );
 
 export const notificationIncident = domain.table(

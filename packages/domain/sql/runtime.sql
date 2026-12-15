@@ -327,3 +327,5 @@ INSERT INTO payloadbay.runner_credential_target(credential_id,target_id,project_
  ON CONFLICT DO NOTHING;
 UPDATE payloadbay.runner_credential SET target_id=NULL WHERE target_id IS NOT NULL AND project_id IS NOT NULL;
 GRANT DELETE ON payloadbay.runner_credential_target TO payloadbay_app;
+-- Leaving a place and deleting an account remove the person's own rows; the history they wrote stays.
+GRANT DELETE ON payloadbay.grant_record,payloadbay.notification_recipient_state,payloadbay.customer_onboarding TO payloadbay_app;

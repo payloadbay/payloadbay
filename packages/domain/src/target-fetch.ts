@@ -5,6 +5,8 @@ import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { AppError } from "../../contracts/src/errors.ts";
 import { targetAddressAllowed, targetHostAllowed, targetNameListed, type TargetPolicy } from "../../contracts/src/address-policy.ts";
+import { testReceiverAnswer, testReceiverPath } from "../../contracts/src/test-receiver.ts";
+import { resolveBaseUrl } from "./base-url.ts";
 import { readAllowedTargetHosts } from "./config.ts";
 
 export const blockedTargetError = "target_blocked";
@@ -79,8 +81,22 @@ export function targetPolicy(env: Record<string, string | undefined> = process.e
 
 const effectivePort = (url: URL) => (url.port ? Number(url.port) : url.protocol === "https:" ? 443 : 80);
 
+/**
+ * Whether a target URL is this instance's own test receiver. The whole normalized URL must equal the one address built from the
+ * deployment's public URL: another host, port, scheme, path, a query string, a fragment or credentials never match. Nothing a user
+ * saves can change it.
+ */
+export function isTestReceiver(url: URL, env: Record<string, string | undefined> = process.env) {
+	try {
+		return url.href === new URL(testReceiverPath, resolveBaseUrl(env)).href;
+	} catch {
+		return false;
+	}
+}
+
 /** Create/update-time validation of a stored target URL (already parsed, so numeric host forms are normalized). No DNS here. */
 export function assertTargetUrl(url: URL, label: string, policy: boolean | TargetPolicy = targetPolicy()) {
+	if (isTestReceiver(url)) return;
 	if (!targetHostAllowed(url.hostname, policy, effectivePort(url))) throw new AppError("invalid_target", 400, `The ${label} address is not allowed`);
 }
 
@@ -106,13 +122,17 @@ export type TargetFetchOptions = {
  * `fetch` for stored delivery and health URLs. The host is resolved once, every resolved address must pass the policy, and the
  * connection is made to those exact addresses (the socket never resolves the name again), so DNS rebinding between check and
  * connect cannot swap in an internal address. Redirects are never followed: a 3xx response is returned as is.
+ *
+ * The instance's own test receiver is answered right here, without a connection: that works behind any port mapping, proxy or
+ * private address, and the address policy stays closed because no internal address is ever opened for it.
  */
 export async function targetFetch(rawUrl: string | URL, init: TargetFetchInit, options: TargetFetchOptions = {}): Promise<Response> {
 	const url = new URL(rawUrl);
 	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) throw new BlockedTargetError();
+	init.signal?.throwIfAborted();
+	if (isTestReceiver(url)) return new Response(testReceiverAnswer, { status: 200, headers: { "content-type": "text/plain; charset=utf-8" } });
 	const policy = options.policy ?? targetPolicy();
 	const port = effectivePort(url);
-	init.signal?.throwIfAborted();
 	const hostname = url.hostname.replace(/^\[|\]$/g, "");
 	if (!targetHostAllowed(hostname, policy, port)) throw new BlockedTargetError();
 	const listed = targetNameListed(hostname, policy, port);

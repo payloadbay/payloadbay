@@ -4,6 +4,7 @@ import { errorEnvelope } from "./api.ts";
 import { apiOperations, deprecatedOperations, internalOperations } from "./api-operations.ts";
 import { apiSummaries } from "./api-summaries.ts";
 import { configuredInstallationSettingsSchema, installationHealthSchema } from "./installation.ts";
+import { accountDeletionCheckSchema } from "./account.ts";
 import { auditPageSchema } from "./audit.ts";
 import { jobAdministrationSchema } from "./jobs.ts";
 import { usageReportSchema } from "./usage.ts";
@@ -31,6 +32,7 @@ type Operation = {
 const names: Record<string, string> = {
 	crane: "Private delivery Crane",
 	"crane-credentials": "Private delivery Crane",
+	"alert-channels": "Alert channels",
 	bootstrap: "Installation setup",
 	changes: "Live updates",
 	"delivery-attempts": "Delivery attempts",
@@ -144,6 +146,12 @@ export function openApiDocument({ includeInternal = false }: { includeInternal?:
 		if (method === "get" && path === "/api/v1/audit") operation.responses["200"] = { description: "audit.read required on the requested scope. Instance audit contains only platform actions; customer scope audit includes its descendants. Stored diffs are excluded.", content: { "application/json": { schema: z.toJSONSchema(auditPageSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/jobs") operation.responses["200"] = { description: "Instance jobs.read required. Bounded platform-job metadata and currently due, unpaused processing backlog by priority. Queue ages are not provider acknowledgement latency.", content: { "application/json": { schema: z.toJSONSchema(jobAdministrationSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/changes") operation.responses["200"] = { description: "Authorized durable change references and heartbeat comments. Reconnect with Last-Event-ID; an expired cursor requests an HTTP resync. Private payload bytes are never broadcast.", content: { "text/event-stream": { schema: { type: "string" } } } };
+		if (method === "get" && path === "/api/v1/me/deletion") operation.responses["200"] = { description: "Browser session required. Names what blocks deleting your own account and which keys and Cranes end with it.", content: { "application/json": { schema: z.toJSONSchema(accountDeletionCheckSchema, { target: "draft-2020-12" }) } } };
+		if (method === "delete" && path === "/api/v1/me") {
+			delete operation.responses["200"];
+			operation.responses["204"] = { description: "Account deleted. Browser session from the last 10 minutes required. No response body." };
+		}
+
 		if (method === "delete" && ["/api/v1/secrets/{secretId}", "/api/v1/tokens"].includes(path)) {
 			delete operation.responses["200"];
 			operation.responses["204"] = { description: "Revoked successfully. No response body." };

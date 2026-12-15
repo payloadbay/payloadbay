@@ -106,7 +106,8 @@ export async function setGrant(
 
 		if (input.permissions.some((p) => !permissions.includes(p))) throw new AppError("invalid_permissions", 400, "Unknown permission");
 		const ancestry = await scopeAncestry(db, input.scope);
-		const admitted = await db.query("SELECT 1 FROM payloadbay.admission WHERE installation_id=$1 AND user_id=$2 AND active", [ancestry[0].id, input.userId]);
+		// The lock keeps the person from deleting their account between this check and the new grant.
+		const admitted = await db.query("SELECT 1 FROM payloadbay.admission WHERE installation_id=$1 AND user_id=$2 AND active FOR SHARE", [ancestry[0].id, input.userId]);
 		if (!admitted.rowCount) throw new AppError("member_not_admitted", 400, "Member must first be admitted to the instance");
 		const existing = (await db.query("SELECT id,role_preset,version FROM payloadbay.grant_record WHERE user_id=$1 AND scope_type=$2 AND scope_id=$3 FOR UPDATE", [input.userId, input.scope.type, input.scope.id])).rows[0];
 		if ((existing?.version ?? null) !== input.expectedVersion) throw new AppError("version_conflict", 409, "Membership changed; reload and try again");

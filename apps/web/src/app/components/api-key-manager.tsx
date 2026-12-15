@@ -5,6 +5,7 @@ import { Button, Checkbox, CheckboxGroup, Chip, FieldError, Form, Label, ListBox
 import { PlainInput } from "@components/ui/plain-input";
 import { IconBook, IconKey } from "@tabler/icons-react";
 import Link from "next/link";
+import { Focusable } from "react-aria-components";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
 import { EmptyState, ErrorState, NoAccessState } from "@components/ui/page-state";
@@ -35,6 +36,10 @@ type KeyMetadata = {
 	created_at?: string;
 	/** Who created the key; scoped key lists show every key of the scope. */
 	created_by?: string | null;
+	/** The readable ends of the key; null for keys created before they were stored. */
+	key_prefix?: string | null;
+	key_last_four?: string | null;
+	last_used_at?: string | null;
 };
 
 type KeyRow = KeyMetadata & { status: "active" | "expired" | "revoked" };
@@ -83,6 +88,35 @@ function accessLabel(permissions: readonly Permission[], available: readonly Per
 	if (preset === "read") return "Read only";
 
 	return `Custom · ${pluralize(permissions.length, "permission")}`;
+}
+
+/** "pb_…a1b2", enough to match a key found in a log or a config file; nothing for keys created before the ends were stored. */
+function maskedKey(key: KeyMetadata) {
+	return key.key_last_four ? `${key.key_prefix ?? ""}…${key.key_last_four}` : undefined;
+}
+
+function KeyIdentifier({ apiKey }: { apiKey: KeyMetadata }) {
+	const masked = maskedKey(apiKey);
+
+	if (masked) return <CopyableValue value={masked} label='Key' copy={false} />;
+
+	return (
+		<Tooltip delay={300}>
+			<Focusable>
+				<span tabIndex={0} className='text-muted truncate'>
+					Not recorded
+				</span>
+			</Focusable>
+			<Tooltip.Content className='max-w-xs'>Created before Payload Bay kept the end of each key. The key itself still works.</Tooltip.Content>
+		</Tooltip>
+	);
+}
+
+/** An older key without a recorded use may have been used before uses were recorded, so it doesn't claim "Never". */
+function LastUsed({ apiKey }: { apiKey: KeyMetadata }) {
+	if (apiKey.last_used_at) return <RelativeTime value={apiKey.last_used_at} />;
+
+	return <span className='text-muted truncate'>{maskedKey(apiKey) ? "Never" : "Not recorded"}</span>;
 }
 
 /** The same credential workflow serves personal and organization, workspace and project settings. */
@@ -173,16 +207,29 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 			),
 		},
 		{
+			id: "key",
+			label: "Key",
+			width: 130,
+			render: (key) => <KeyIdentifier apiKey={key} />,
+		},
+		{
 			id: "access",
 			label: "Access",
-			width: 200,
+			width: 170,
 			render: (key) => <AccessChip permissions={key.permissions} available={available} workspaces={key.workspace_ids?.length} />,
 		},
 		{
 			id: "expires",
 			label: "Expires",
-			width: 180,
+			width: 170,
 			render: (key) => <ExpiresAt value={key.expires_at} status={key.status} />,
+		},
+		{
+			id: "last-used",
+			label: "Last used",
+			width: 130,
+			optional: true,
+			render: (key) => <LastUsed apiKey={key} />,
 		},
 		{
 			id: "status",
@@ -263,19 +310,36 @@ export function ApiKeyManager({ organizationId, workspaceId, projectId }: { orga
 							title: key.name,
 							meta: <StatusChip domain='access' status={key.status} />,
 							detail: (
-								<>
-									<span className='truncate'>{accessLabel(key.permissions, available)}</span>
-									<span>·</span>
-									<span className='shrink-0'>
-										{key.status === "revoked" && key.revoked_at ? (
-											<>
-												Revoked <RelativeTime value={key.revoked_at} />
-											</>
-										) : (
-											(key.status === "expired" ? "Expired " : "Expires ") + formatDate(key.expires_at)
-										)}
+								<span className='flex min-w-0 flex-col gap-1'>
+									<span className='flex min-w-0 items-center gap-2'>
+										<span className='truncate'>{accessLabel(key.permissions, available)}</span>
+										<span>·</span>
+										<span className='shrink-0'>
+											{key.status === "revoked" && key.revoked_at ? (
+												<>
+													Revoked <RelativeTime value={key.revoked_at} />
+												</>
+											) : (
+												(key.status === "expired" ? "Expired " : "Expires ") + formatDate(key.expires_at)
+											)}
+										</span>
 									</span>
-								</>
+									<span className='flex min-w-0 items-center gap-2'>
+										<span className='shrink-0 font-mono'>{maskedKey(key) ?? "Key end not recorded"}</span>
+										<span>·</span>
+										<span className='truncate'>
+											{key.last_used_at ? (
+												<>
+													Used <RelativeTime value={key.last_used_at} />
+												</>
+											) : maskedKey(key) ? (
+												"Never used"
+											) : (
+												"Last use not recorded"
+											)}
+										</span>
+									</span>
+								</span>
 							),
 						})}
 						empty={<EmptyState title='No active API keys' description='All keys here are revoked or expired.' action={newKey} />}

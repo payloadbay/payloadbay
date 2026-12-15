@@ -6,6 +6,7 @@ import { PlainInput, PlainTextArea } from "@components/ui/plain-input";
 import { IconArrowDown, IconArrowUp, IconCode, IconPlugConnected, IconPlus, IconWorld, IconX } from "@tabler/icons-react";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { OptionCards } from "@components/ui/option-cards";
+import { isTestReceiverUrl, nameForUrl, TestReceiverOffer, testReceiverHint } from "@components/test-receiver";
 import { DurationField, durationError } from "@components/duration-field";
 import { GiveUpField, isHttpUrl, StrategyCards } from "./new-destination";
 import { strategyLabels, type Destination, type Strategy, type Target } from "@components/destinations-shared";
@@ -224,6 +225,12 @@ export function TargetDialog({ projectId, destination, target, initialKind, defa
 		return parseHeaderLines(customHeaders).headers;
 	}
 
+	function changeHttpUrl(next: string) {
+		setDeliveryUrl(next);
+		if (!target) setName(nameForUrl(name, next));
+		setErrors((current) => ({ ...current, deliveryUrl: undefined }));
+	}
+
 	function validate() {
 		const next: typeof errors = {};
 		if (!name.trim()) next.name = "Enter a name.";
@@ -351,18 +358,12 @@ export function TargetDialog({ projectId, destination, target, initialKind, defa
 					)}
 					{http && (
 						<>
-							<TextField
-								value={deliveryUrl}
-								isInvalid={Boolean(errors.deliveryUrl)}
-								onChange={(next) => {
-									setDeliveryUrl(next);
-									setErrors((current) => ({ ...current, deliveryUrl: undefined }));
-								}}
-							>
+							<TextField value={deliveryUrl} isInvalid={Boolean(errors.deliveryUrl)} onChange={changeHttpUrl}>
 								<Label>Delivery URL</Label>
 								<PlainInput mono variant='secondary' inputMode='url' placeholder='https://your-app.example/webhooks' />
-								{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>Events are sent here as POST requests, with the sender&apos;s original headers.</Description>}
+								{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>{isTestReceiverUrl(deliveryUrl) ? testReceiverHint : "Events are sent here as POST requests, with the sender's original headers."}</Description>}
 							</TextField>
+							{!target && <TestReceiverOffer onUse={changeHttpUrl} />}
 							<Choice
 								label='Authentication'
 								value={authentication}

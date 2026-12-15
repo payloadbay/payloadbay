@@ -100,7 +100,7 @@ export function useEventFilters() {
 		};
 	}, [params]);
 
-	/** The URL for a set of changes, keeping unrelated parameters (such as the route page's `section`). */
+	/** The URL for a set of changes, keeping unrelated parameters (such as the route page's `section` or the selected `organization`). */
 	const hrefFor = useCallback(
 		(patch: FilterPatch) => {
 			const next = new URLSearchParams(params.toString());

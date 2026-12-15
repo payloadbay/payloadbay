@@ -45,6 +45,8 @@ export type Publication = {
 	id: string;
 	created_at: string;
 	created_by?: string;
+	created_by_name?: string | null;
+	note?: string | null;
 	version_number: number;
 	active: boolean;
 	archived: boolean;
@@ -56,6 +58,13 @@ export type PublishedSource = {
 	ingress_body: string;
 	processing_body: string;
 	shared_versions: Partial<Record<Stage, { secrets?: Record<string, string>; modules?: Record<string, string> }>>;
+	/** Secrets rotated since this version was published; making it current uses these newer versions. */
+	replaced_secrets?: {
+		from: string;
+		id: string;
+		name: string;
+		version: number;
+	}[];
 };
 
 /** The drafts a published version was made from, for resetting the draft to it. */
@@ -63,6 +72,28 @@ export function publishedDrafts(source: PublishedSource): DraftSource {
 	return {
 		ingress: { body: source.ingress_body, shared_bindings: source.shared_versions.ingress?.modules ?? {}, secret_bindings: source.shared_versions.ingress?.secrets ?? {} },
 		processing: { body: source.processing_body, shared_bindings: source.shared_versions.processing?.modules ?? {}, secret_bindings: source.shared_versions.processing?.secrets ?? {} },
+	};
+}
+
+/** Pins after the stored draft changed elsewhere: the stored ones, except where the user edited a pin here. */
+export function mergePins(local: Record<string, string>, saved: Record<string, string>, stored: Record<string, string>) {
+	const next = { ...stored };
+	for (const name of new Set([...Object.keys(local), ...Object.keys(saved)])) {
+		if (local[name] === saved[name]) continue;
+		if (name in local) next[name] = local[name];
+		else delete next[name];
+	}
+
+	return next;
+}
+
+/** The stored draft with the edits the user hasn't saved yet. */
+export function mergeDraft(local: Draft, saved: Draft, stored: Draft): Draft {
+	return {
+		...stored,
+		body: local.body === saved.body ? stored.body : local.body,
+		shared_bindings: JSON.stringify(local.shared_bindings) === JSON.stringify(saved.shared_bindings) ? stored.shared_bindings : local.shared_bindings,
+		secret_bindings: mergePins(local.secret_bindings, saved.secret_bindings, stored.secret_bindings),
 	};
 }
 
@@ -115,10 +146,12 @@ export type RouteWorkspace = {
 	/** Saves the draft; resolves to whether it was stored. */
 	save: (allStages?: boolean, stage?: Stage) => Promise<boolean>;
 	/** Saves both drafts and publishes them; resolves to whether a new version went live. */
-	publish: () => Promise<boolean>;
+	publish: (note?: string) => Promise<boolean>;
 	/** Replaces both drafts and resolves to what they held before, for Undo. */
 	writeDrafts: (next: DraftSource) => Promise<DraftSource | null>;
 	reload: () => Promise<void>;
+	/** Like `reload`, but keeps script edits that aren't saved yet. */
+	refresh: () => Promise<void>;
 	setRoute: (update: (previous: Route) => Route) => void;
 	setHistory: (history: Publication[]) => void;
 };

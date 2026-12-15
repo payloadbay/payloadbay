@@ -5,6 +5,7 @@ import { transaction } from "./db.ts";
 import { requirePermission } from "./membership.ts";
 import type { Actor } from "./authorization.ts";
 import { secretForUse } from "./secrets.ts";
+import { activatable, withoutRetiredSecrets } from "./secret-rotation.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 
 type Stage = "ingress" | "processing";
@@ -78,6 +79,7 @@ export async function publish(
 		endpointId: string;
 		expectedVersion: number;
 		draftVersions: { ingress: number; processing: number };
+		note?: string;
 		compile: Compiler;
 	},
 ) {
@@ -91,7 +93,7 @@ export async function publish(
 		const drafts = (await db.query("SELECT * FROM payloadbay.draft WHERE endpoint_id=$1 ORDER BY stage FOR UPDATE", [endpoint.id])).rows;
 		if (drafts.length !== 2 || drafts.some((d) => d.version !== input.draftVersions[d.stage as Stage])) throw new AppError("version_conflict", 409, "Draft changed; reload before publishing");
 		const ancestry = await dataAncestry(db, { type: "project", id: endpoint.project_id });
-		const middleware = await middlewareSnapshot(db, endpoint.id);
+		const middleware = await withoutRetiredSecrets(db, endpoint.id, await middlewareSnapshot(db, endpoint.id));
 		const compiled = [];
 		const native: Stage[] = [];
 		const secretBindings: Record<string, Record<string, string>> = {};
@@ -153,7 +155,7 @@ export async function publish(
 				}),
 			)
 			.digest("hex");
-		const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,shared_versions,dependency_digest,created_by,effective_bindings) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id", [endpoint.id, revisions.ingress, revisions.processing, JSON.stringify(sharedVersions), digest, actor.userId, JSON.stringify(middleware)])).rows[0];
+		const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,shared_versions,dependency_digest,created_by,effective_bindings,note) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id", [endpoint.id, revisions.ingress, revisions.processing, JSON.stringify(sharedVersions), digest, actor.userId, JSON.stringify(middleware), input.note?.trim() || null])).rows[0];
 		await db.query("UPDATE payloadbay.endpoint SET active_publication_id=$1,config_version=config_version+1 WHERE id=$2", [publication.id, endpoint.id]);
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'code.published',$3)", [actor.userId, endpoint.project_id, publication.id]);
 
@@ -176,10 +178,12 @@ export async function activatePublication(pool: Pool, actor: Actor, input: { end
 		if (!recorded) throw new AppError("not_found", 404, "Publication unavailable");
 		if ((await db.query("SELECT publication_id FROM payloadbay.publication_archive WHERE publication_id=$1", [recorded.id])).rowCount) throw new AppError("publication_archived", 409, "Restore this publication before activating it");
 		for (const stage of ["ingress", "processing"]) if (!supportedStage(recorded.shared_versions[stage]?.sdkVersion, Boolean(locked.forward_group_id))) throw new AppError("unsupported_publication", 409, "Publication requires an unsupported script SDK");
-		await db.query("UPDATE payloadbay.endpoint SET active_publication_id=$1,config_version=config_version+1 WHERE id=$2", [recorded.id, endpoint.id]);
-		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'project',$2,'code.rolled_back',$3,$4)", [actor.userId, endpoint.project_id, recorded.id, JSON.stringify({ from: locked.active_publication_id, to: recorded.id })]);
+		const number = (await db.query("SELECT count(*)::int AS n FROM payloadbay.publication WHERE endpoint_id=$1 AND (created_at,id)<=((SELECT created_at FROM payloadbay.publication WHERE id=$2),$2::uuid)", [endpoint.id, recorded.id])).rows[0].n;
+		const target = await activatable(db, actor, recorded, `Scripts of v${number}`);
+		await db.query("UPDATE payloadbay.endpoint SET active_publication_id=$1,config_version=config_version+1 WHERE id=$2", [target.id, endpoint.id]);
+		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'project',$2,'code.rolled_back',$3,$4)", [actor.userId, endpoint.project_id, target.id, JSON.stringify({ from: locked.active_publication_id, to: target.id, ...(target.id === recorded.id ? {} : { scriptsOf: recorded.id }) })]);
 
-		return { id: recorded.id, version: locked.config_version + 1 };
+		return { id: target.id, version: locked.config_version + 1, secrets: target.secrets };
 	});
 }
 

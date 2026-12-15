@@ -11,6 +11,7 @@ import { createHash } from "node:crypto";
 import { transaction } from "./db.ts";
 import { createExecutions, decideRouting, scriptDecision } from "./routing.ts";
 import { resolvePinnedSecrets } from "./secrets.ts";
+import { decideWithOverlap, swapPins } from "./secret-rotation.ts";
 import { ingressDecision } from "../../contracts/src/lifecycle.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import type { ExecuteOptions, ExecutionResult } from "../../../apps/executor/src/supervisor.ts";
@@ -80,37 +81,55 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 			});
 		} else {
 			await assertExecutionDependencies(pool, route.project_id, "ingress", route.shared_versions.ingress ?? {}, route.effective_bindings ?? []);
-			const secrets = await resolvePinnedSecrets(pool, route.project_id, route.shared_versions.ingress?.secrets ?? {}, options.encryptionKey);
-			const execution = await executePipeline({
-				bindings: route.effective_bindings ?? [],
-				run: options.run,
-				resolveSecrets: (refs) => resolvePinnedSecrets(pool, route.project_id, refs, options.encryptionKey),
-				stage: "ingress",
-				bundle: route.bundle,
-				deadlineMs: options.deadlineMs ?? 2000,
-				input: {
-					endpointId: route.id,
-					receivedAt: new Date().toISOString(),
-					secrets,
-					request: {
-						body: input.body,
-						headers,
-						contentType: headers["content-type"] ?? "application/octet-stream",
-						method: input.method,
-						url: input.url,
+			const receivedAt = new Date().toISOString();
+
+			const decide = async (swap: ReadonlyMap<string, string>, deadlineMs: number) => {
+				const resolveSecrets = (refs: Record<string, string>) => resolvePinnedSecrets(pool, route.project_id, swapPins(refs, swap), options.encryptionKey);
+
+				const execution = await executePipeline({
+					bindings: route.effective_bindings ?? [],
+					run: options.run,
+					resolveSecrets,
+					stage: "ingress",
+					bundle: route.bundle,
+					deadlineMs,
+					input: {
+						endpointId: route.id,
+						receivedAt,
+						secrets: await resolveSecrets(route.shared_versions.ingress?.secrets ?? {}),
+						request: {
+							body: input.body,
+							headers,
+							contentType: headers["content-type"] ?? "application/octet-stream",
+							method: input.method,
+							url: input.url,
+						},
 					},
+				});
+				const parsed = ingressDecision.safeParse(execution.decision);
+				if (!parsed.success) throw new AppError("invalid_ingress_outcome", 502, "Ingress handler returned an invalid outcome");
+				const outcome = parsed.data;
+				if (outcome.kind === "accept" && outcome.targets && !route.forward_group_id) throw new AppError("invalid_ingress_outcome", 502, "setTarget needs a route that delivers to a target group");
+				if (outcome.kind === "accept" && Buffer.from(outcome.event.body).byteLength > (options.bodyLimit ?? 1048576)) throw new AppError("body_too_large", 413, "Accepted event exceeds the configured limit");
+				try {
+					validateProviderResponse(outcome.response, { bodyBytes: options.bodyLimit ?? 1048576, headerBytes: options.headerLimit ?? 16384 });
+				} catch {
+					throw new AppError("invalid_ingress_outcome", 502, "Ingress handler returned an invalid HTTP response");
+				}
+
+				return outcome;
+			};
+
+			decision = await decideWithOverlap(
+				pool,
+				{
+					endpointId: route.id,
+					deadlineMs: options.deadlineMs ?? 2000,
+					shared_versions: route.shared_versions,
+					effective_bindings: route.effective_bindings,
 				},
-			});
-			const parsed = ingressDecision.safeParse(execution.decision);
-			if (!parsed.success) throw new AppError("invalid_ingress_outcome", 502, "Ingress handler returned an invalid outcome");
-			decision = parsed.data;
-			if (decision.kind === "accept" && decision.targets && !route.forward_group_id) throw new AppError("invalid_ingress_outcome", 502, "setTarget needs a route that delivers to a target group");
-			if (decision.kind === "accept" && Buffer.from(decision.event.body).byteLength > (options.bodyLimit ?? 1048576)) throw new AppError("body_too_large", 413, "Accepted event exceeds the configured limit");
-			try {
-				validateProviderResponse(decision.response, { bodyBytes: options.bodyLimit ?? 1048576, headerBytes: options.headerLimit ?? 16384 });
-			} catch {
-				throw new AppError("invalid_ingress_outcome", 502, "Ingress handler returned an invalid HTTP response");
-			}
+				decide,
+			);
 		}
 	} catch (cause) {
 		await transaction(pool, async (db) => {

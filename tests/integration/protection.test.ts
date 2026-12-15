@@ -4,7 +4,7 @@ import { authFixture } from "../helpers/auth-fixtures.ts";
 import { seedScope } from "../helpers/domain-fixtures.ts";
 import { getIngressPolicy, saveIngressPolicy, checkIngressPolicy, testIngressPolicy } from "../../packages/domain/src/ingress-policy.ts";
 import { ingressPolicy, ingressRateRule, requestCondition, newCondition, newConditionGroup, conditionNodes, matchesCondition, formatCondition, evaluateFilters, filterTemplates, operatorsFor, protectionTestInput, type RequestCondition, type ProtectionRequest } from "../../packages/contracts/src/ingress-policy.ts";
-import { ingressRateState, reserveIngressRate } from "../../packages/contracts/src/ingress-rate.ts";
+import { ingressRateState, previewIngressRate, reserveIngressRate } from "../../packages/contracts/src/ingress-rate.ts";
 
 const request: ProtectionRequest = {
 	method: "POST",
@@ -168,6 +168,15 @@ test("condition validation rejects unsafe patterns, invalid shapes and excessive
 			"browser-clients": { ...request, headers: { "user-agent": "Chrome/123" } },
 		};
 		assert.equal(evaluateFilters(ingressPolicy.parse({ enabled: true, rules: [rule] }), blocked[template.id]).action, "block", template.id);
+	}
+});
+
+test("the editor preview says how many simultaneous requests each algorithm accepts", () => {
+	assert.deepEqual(previewIngressRate(rate("token_bucket", { requests: 60, burst: 2 })), { accepted: 2, retryAfter: 1 });
+	for (const algorithm of ["rolling", "fixed"] as const) {
+		const preview = previewIngressRate(rate(algorithm));
+		assert.equal(preview.accepted, rate(algorithm).requests);
+		assert.ok(preview.retryAfter > 0);
 	}
 });
 

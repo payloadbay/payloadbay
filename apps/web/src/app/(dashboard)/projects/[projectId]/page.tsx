@@ -1,9 +1,9 @@
 "use client";
 
 import { use, useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Button, Chip } from "@heroui/react";
-import { IconPlugConnected, IconPlus, IconRoute, IconSend, IconTerminal2, IconWorld } from "@tabler/icons-react";
+import { IconPlugConnected, IconPlus, IconRoute, IconSend, IconTerminal2, IconTestPipe, IconWorld } from "@tabler/icons-react";
 import Link from "next/link";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { CopyableValue } from "@components/ui/copyable-value";
@@ -128,7 +128,7 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 	const [ingressUrls, setIngressUrls] = useState<Map<string, string>>(new Map());
 
 	const [creatingRoute, setCreatingRoute] = useState<{ destinationId?: string | null; fromLink?: boolean } | null>(null);
-	const [creatingDestination, setCreatingDestination] = useState(false);
+	const [creatingDestination, setCreatingDestination] = useState<{ testReceiver?: boolean } | null>(null);
 	const [sendingTest, setSendingTest] = useState(false);
 	const [dismissedAt, setDismissedAt] = useState<number | null>(null);
 	const [setupPutAway, setSetupPutAway] = useState(false);
@@ -216,19 +216,28 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 		setSetupPutAway(window.localStorage.getItem(setupDoneKey(projectId)) === "1");
 	}, [projectId]);
 
-	// Links open the New route dialog directly: ?new=route[&destination=<id>], for example from a destination's card.
-	const [handledQuery, setHandledQuery] = useState(false);
+	// Links open a create dialog directly: ?new=route[&destination=<id>], for example from a destination's card, or
+	// ?new=destination. The query comes from the router: with this page's data already cached, it renders before the
+	// browser's address changes. Each link is handled once and then removed from the address, so the same one works again.
+	const query = useSearchParams();
 
-	if (!handledQuery && project && destinationsResource.data && typeof window !== "undefined") {
-		setHandledQuery(true);
-		const query = new URLSearchParams(window.location.search);
-		if (query.get("new") === "route" && project.permissions.includes("endpoints.configure")) setCreatingRoute({ destinationId: query.get("destination"), fromLink: Boolean(query.get("destination")) });
-		if (query.get("new") === "destination" && project.permissions.includes("destinations.configure")) setCreatingDestination(true);
+	const linked = query.get("new") ? query.toString() : "";
+	const linkedDestination = query.get("destination");
+
+	const [handledLink, setHandledLink] = useState("");
+
+	// A destination missing from the cached list may be in the fresh one.
+	const linkReady = project && destinationsResource.data && (!linkedDestination || !destinationsResource.isRefreshing || destinations.some((destination) => destination.id === linkedDestination));
+
+	if (handledLink !== linked && (!linked || linkReady)) {
+		setHandledLink(linked);
+		if (query.get("new") === "route" && project?.permissions.includes("endpoints.configure")) setCreatingRoute({ destinationId: linkedDestination, fromLink: Boolean(linkedDestination) });
+		if (query.get("new") === "destination" && project?.permissions.includes("destinations.configure")) setCreatingDestination({});
 	}
 
 	useEffect(() => {
-		if (handledQuery && window.location.search) window.history.replaceState(null, "", window.location.pathname);
-	}, [handledQuery]);
+		if (handledLink) window.history.replaceState(null, "", window.location.pathname);
+	}, [handledLink]);
 
 	if (loading)
 		return (
@@ -315,8 +324,9 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 				done: hasDeliverable,
 				lockedReason: canEditDestinations ? undefined : "Ask a project admin to add a destination.",
 				actions: [
-					{ label: "Add HTTP endpoint", onPress: () => setCreatingDestination(true), icon: <IconWorld size={16} aria-hidden='true' /> },
+					{ label: "Add HTTP endpoint", onPress: () => setCreatingDestination({}), icon: <IconWorld size={16} aria-hidden='true' /> },
 					{ label: "Connect a Crane", href: destinationsHref + "/cranes/new", icon: <IconPlugConnected size={16} aria-hidden='true' /> },
+					{ label: "Use a test receiver", onPress: () => setCreatingDestination({ testReceiver: true }), icon: <IconTestPipe size={16} aria-hidden='true' /> },
 				],
 			};
 
@@ -444,10 +454,11 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 			{creatingDestination && (
 				<NewDestinationDialog
 					projectId={projectId}
-					onClose={() => setCreatingDestination(false)}
+					testReceiver={creatingDestination.testReceiver}
+					onClose={() => setCreatingDestination(null)}
 					onCrane={() => router.push(destinationsHref + "/cranes/new")}
 					onCreated={(created) => {
-						setCreatingDestination(false);
+						setCreatingDestination(null);
 						destinationsResource.mutate((current = []) => [...current, created]);
 						void destinationsResource.refresh();
 						const first = created.targets[0];

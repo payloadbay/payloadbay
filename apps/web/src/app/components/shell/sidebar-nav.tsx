@@ -13,8 +13,8 @@ import { scopeNames, type DashboardData, type NavigationModel, type ScopeKind, t
 import { ScopeSwitcher, ScopeTile } from "./scope-switcher";
 
 /** The switcher level behind a scope segment, or null when there is nothing to switch to. */
-export function switchLevel(segment: ScopeSegment, model: NavigationModel, data: DashboardData) {
-	if (segment.kind === "organization") return data.organizations.length > 1 || model.instanceAccess ? "organization" : null;
+export function switchLevel(segment: ScopeSegment, model: NavigationModel) {
+	if (segment.kind === "organization" || segment.kind === "shared") return model.scopes.length > 1 || model.instanceAccess ? "organization" : null;
 	if (segment.kind === "workspace" || segment.kind === "project" || segment.kind === "route") return segment.kind;
 
 	return null;
@@ -66,17 +66,11 @@ function ScopeCard({ kind, name, collapsed, drawer, switchable }: ScopeCardProps
 export function ShellNavigation({ model, data, collapsed, placement, recentProjectIds, onNavigate }: ShellNavigationProps) {
 	const drawer = placement === "drawer";
 	const current = model.trail.at(-1);
-	const level = current ? switchLevel(current, model, data) : null;
+	const level = current ? switchLevel(current, model) : null;
 	const ancestors = model.trail.slice(0, -1);
 
-	// The child lists of an organization show how many entries they hold, as in the approved scope sidebar.
-	const organizationId = model.kind === "organization" ? model.currentOrganization?.id : undefined;
-	const childCounts: Record<string, number> = organizationId
-		? {
-				projects: data.projects.filter((project) => project.organization_id === organizationId).length,
-				organization: data.workspaces.filter((workspace) => workspace.organization_id === organizationId).length,
-			}
-		: {};
+	// Projects and Workspaces show how many entries their pages list; both read the same scope.
+	const childCounts: Record<string, number> = model.organizationScope ? { projects: model.organizationScope.projects.length, organization: model.organizationScope.workspaces.length } : {};
 
 	const cardClass = cn("bg-surface flex h-auto min-h-12 w-full min-w-0 items-center justify-start gap-2.5 rounded-xl px-2.5 py-2 font-normal", collapsed && "min-h-9 justify-center p-1.5");
 
@@ -94,7 +88,7 @@ export function ShellNavigation({ model, data, collapsed, placement, recentProje
 
 			<div className='mb-2.5 shrink-0'>
 				{level && current ? (
-					<ScopeSwitcher level={level} data={data} model={model} recentProjectIds={recentProjectIds} label={"Switch " + scopeNames[current.kind].toLowerCase()} triggerClassName={cardClass}>
+					<ScopeSwitcher level={level} data={data} model={model} recentProjectIds={recentProjectIds} label={"Switch " + level} triggerClassName={cardClass}>
 						<ScopeCard kind={model.kind} name={model.scopeName} collapsed={collapsed} drawer={drawer} switchable />
 					</ScopeSwitcher>
 				) : (

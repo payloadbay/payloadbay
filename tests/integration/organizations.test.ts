@@ -526,6 +526,51 @@ test("FT03g event detail, aggregates and live backfill expose only authorized cu
 		await assert.rejects(eventDetails(pool, actor, events[1]), { code: "forbidden" });
 		await assert.rejects(eventPayload(pool, actor, events[1]), { code: "forbidden" });
 		assert.equal((await dashboardOverview(pool, actor)).totals.ingress, 1);
+
+		// The organization and workspace filters narrow the numbers and answer only for places the person can see.
+		const { setGrant } = await import("../../packages/domain/src/membership.ts");
+		const { rolePermissions } = await import("../../packages/domain/src/authorization.ts");
+		const { createResource } = await import("../../packages/domain/src/resources.ts");
+		for (const filter of [{ organizationId: b.organizationId }, { workspaceId: b.workspaceId }]) await assert.rejects(dashboardOverview(pool, actor, filter), { code: "forbidden", status: 403 });
+		await setGrant(
+			pool,
+			{ userId: "customer-b" },
+			{
+				scope: { type: "project", id: projectB.id },
+				userId: "customer-a",
+				role: "viewer",
+				permissions: rolePermissions.viewer,
+				expectedVersion: null,
+			},
+		);
+		assert.equal((await dashboardOverview(pool, actor)).totals.ingress, 2);
+		for (const [filter, event] of [
+			[{ organizationId: a.organizationId }, events[0]],
+			[{ workspaceId: a.workspaceId }, events[0]],
+			// Access to a single project is enough for the numbers of that project.
+			[{ organizationId: b.organizationId }, events[1]],
+			[{ workspaceId: b.workspaceId }, events[1]],
+		] as const) {
+			const overview = await dashboardOverview(pool, actor, filter);
+			assert.equal(overview.totals.ingress, 1);
+			assert.deepEqual(
+				overview.recent.map((row) => row.event_id),
+				[event],
+			);
+		}
+
+		assert.deepEqual(
+			(await listEvents(pool, actor, { organizationId: b.organizationId })).items.map((item) => item.id),
+			[events[1]],
+		);
+		const empty = await createResource(pool, actor, {
+			type: "workspace",
+			parentId: a.organizationId,
+			name: "Empty",
+			slug: "empty",
+		});
+		assert.equal((await dashboardOverview(pool, actor, { workspaceId: empty.id })).totals.ingress, 0);
+		await db.query("DELETE FROM payloadbay.grant_record WHERE user_id='customer-a' AND scope_id=$1", [projectB.id]);
 		const changes = await readChanges(pool, actor, { scope: { type: "organization", id: a.organizationId }, after: "0" });
 		assert.deepEqual(
 			changes.items.filter((item) => item.kind === "event.recorded").map((item) => item.resourceId),

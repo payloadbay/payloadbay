@@ -19,7 +19,7 @@ export const emailPreviewInput = z.object({ branding: emailBranding, kind: z.enu
 
 export const draftInput = z.object({ body: z.string().max(131072), sharedBindings: z.record(z.string(), z.uuid()).optional(), secretBindings: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,99}$/), z.uuid()).optional() }).strict();
 
-export const publicationInput = z.object({ expectedVersion: z.number().int().positive(), draftVersions: z.object({ ingress: z.number().int().positive(), processing: z.number().int().positive() }).strict() }).strict();
+export const publicationInput = z.object({ expectedVersion: z.number().int().positive(), draftVersions: z.object({ ingress: z.number().int().positive(), processing: z.number().int().positive() }).strict(), note: z.string().trim().max(500).optional() }).strict();
 
 export const activationInput = z.object({ publicationId: z.uuid(), expectedVersion: z.number().int().positive(), archived: z.boolean().optional() }).strict();
 
@@ -63,7 +63,34 @@ export const endpointInput = z
 	})
 	.strict();
 
-export const secretInput = z.object({ scope: scopeSchema, name: z.string().min(1).max(100), value: z.string().min(1).max(8192) }).strict();
+const secretNote = z.string().trim().max(200).optional();
+
+export const secretInput = z
+	.object({
+		scope: scopeSchema,
+		name: z.string().min(1).max(100),
+		value: z.string().min(1).max(8192),
+		note: secretNote,
+	})
+	.strict();
+
+/** How long a route also accepts the old value after a rotation: not at all, one hour or 24 hours. */
+export const secretOverlapSeconds = z.union([z.literal(0), z.literal(3600), z.literal(86400)]);
+
+const rotatedRoutes = z.array(z.uuid()).max(200);
+
+/** `expectedVersion` is the newest version the caller knows, so two people rotating at once don't overwrite each other. */
+export const secretRotateInput = z
+	.object({
+		value: z.string().min(1).max(8192),
+		note: secretNote,
+		expectedVersion: z.number().int().positive(),
+		endpointIds: rotatedRoutes,
+		overlapSeconds: secretOverlapSeconds,
+	})
+	.strict();
+
+export const secretSwitchInput = z.object({ endpointIds: rotatedRoutes.min(1), overlapSeconds: secretOverlapSeconds }).strict();
 
 export const secretImportInput = z.object({ scope: scopeSchema, source: z.string().min(1).max(262144) }).strict();
 

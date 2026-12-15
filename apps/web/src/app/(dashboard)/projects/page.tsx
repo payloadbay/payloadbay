@@ -9,9 +9,9 @@ import { IconChevronRight, IconFolder, IconFolderPlus, IconPlus, IconStack2 } fr
 import { api } from "@lib/api-client";
 import { pluralize } from "@lib/format";
 import type { ProjectSummary } from "@types";
-import { useDashboard } from "@components/shell/dashboard-context";
+import { useDashboard, useOrganizationScope } from "@components/shell/dashboard-context";
 import { CreateScopeDialog } from "@components/ui/dialog-form";
-import { rememberedOrganizationId, rememberedWorkspaceId } from "@components/shell/dashboard-shell";
+import { rememberedWorkspaceId } from "@components/shell/dashboard-shell";
 import { FilterBar, FilterSelect } from "@components/ui/filter-bar";
 import { Page } from "@components/ui/page-header";
 import { EmptyState } from "@components/ui/page-state";
@@ -34,7 +34,12 @@ function ProjectTile({ size = "table" }: ProjectTileProps) {
 }
 
 export default function ProjectsPage() {
-	const { organizations, workspaces, projects, reload } = useDashboard();
+	const { organizations, reload } = useDashboard();
+	const scope = useOrganizationScope();
+
+	const projects = scope?.projects ?? [];
+	const workspaces = scope?.workspaces ?? [];
+
 	const router = useRouter();
 	const pathname = usePathname();
 	const search = useSearchParams();
@@ -54,7 +59,7 @@ export default function ProjectsPage() {
 	const creatable = workspaces.filter((item) => item.permissions.includes("projects.create") && item.permissions.includes("ownership.transfer"));
 	const ownedOrganizations = organizations.filter((item) => item.permissions.includes("workspaces.create") && item.permissions.includes("ownership.transfer"));
 	const canProject = creatable.length > 0;
-	const canWorkspace = ownedOrganizations.length > 0;
+	const canWorkspace = ownedOrganizations.some((item) => item.id === scope?.id);
 
 	const workspaceIds = new Set(projects.map((project) => project.workspace_id));
 	const showFilters = projects.length > filterThreshold || workspaceIds.size > 1 || Boolean(query || filter);
@@ -66,7 +71,8 @@ export default function ProjectsPage() {
 	const groups = !filter && workspaceIds.size > 1 ? workspaces.filter((item) => visible.some((project) => project.workspace_id === item.id)).map((item) => ({ workspace: item, rows: visible.filter((project) => project.workspace_id === item.id) })) : [{ workspace: undefined, rows: visible }];
 	const ungrouped = !filter && workspaceIds.size > 1 ? visible.filter((project) => !workspaces.some((item) => item.id === project.workspace_id)) : [];
 
-	const clearFilters = () => router.replace(pathname, { scroll: false });
+	// The filters go, the organization a link asked for stays.
+	const clearFilters = () => router.replace(search.get("organization") ? `${pathname}?organization=${search.get("organization")}` : pathname, { scroll: false });
 
 	const table = (rows: ProjectSummary[], label: string) => (
 		<ResourceTable<ProjectSummary>
@@ -141,8 +147,8 @@ export default function ProjectsPage() {
 
 			{!projects.length ? (
 				<EmptyState
-					title={canProject ? "Create your first project" : "No projects shared with you"}
-					description={canProject ? "A project holds the routes that receive webhooks and the destinations they relay to." : "Ask an organization admin for access."}
+					title={canProject ? "Create the first project" : canWorkspace ? "Create the first workspace" : "No projects shared with you"}
+					description={canProject ? "A project holds the routes that receive webhooks and the destinations they relay to." : canWorkspace ? "Projects live in workspaces, and this organization has none yet." : "Ask an organization admin for access."}
 					icon={<IconFolderPlus aria-hidden='true' />}
 					action={
 						canProject && (
@@ -207,7 +213,7 @@ export default function ProjectsPage() {
 				isOpen={dialog === "workspace"}
 				onClose={() => setDialog(null)}
 				parents={ownedOrganizations}
-				defaultParentId={ownedOrganizations.find((item) => item.id === rememberedOrganizationId())?.id}
+				defaultParentId={scope?.id}
 				parentLabel='Organization'
 				onCreate={async ({ parentId, name, slug }) => {
 					const workspace = await api<{ id: string }>("/workspaces", { method: "POST", json: { parentId, name, slug } });

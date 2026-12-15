@@ -8,7 +8,7 @@ import { requirePermission, scopeAncestry } from "./membership.ts";
 /** Preferences belong to the authenticated recipient, never an input-supplied user. */
 export async function setNotificationSubscription(pool: Pool, actor: Actor, ruleId: string, input: unknown) {
 	return transaction(pool, async (db) => {
-		const rule = (await db.query("SELECT id,project_id,workspace_id FROM payloadbay.notification_rule WHERE id=$1 FOR SHARE", [ruleId])).rows[0];
+		const rule = (await db.query("SELECT id,project_id,workspace_id FROM payloadbay.notification_rule WHERE id=$1 AND removed_at IS NULL FOR SHARE", [ruleId])).rows[0];
 		if (!rule) throw new AppError("not_found", 404, "Notification rule unavailable");
 		const scope = rule.workspace_id ? { type: "workspace" as const, id: rule.workspace_id } : { type: "project" as const, id: rule.project_id };
 		await requirePermission(db, actor, scope, "notifications.read");
@@ -42,14 +42,14 @@ export async function listNotificationPreferences(pool: Pool, actor: Actor, proj
  SELECT rule.id,rule.project_id AS "projectId",rule.workspace_id AS "workspaceId",rule.endpoint_id AS "endpointId",
         rule.enabled,rule.signal,rule.count,
         rule.window_seconds AS "windowSeconds",rule.severity,rule.recovery_policy AS "recoveryPolicy",
-        rule.cooldown_seconds AS "cooldownSeconds",rule.version,
+        rule.cooldown_seconds AS "cooldownSeconds",rule.alert_channel_ids AS "alertChannelIds",rule.version,
         COALESCE(subscription.enabled,false) AS "smtpEnabled",
         COALESCE((SELECT jsonb_agg(s.channel ORDER BY s.channel) FROM payloadbay.notification_subscription s WHERE s.rule_id=rule.id AND s.user_id=$2 AND s.enabled AND (s.channel='smtp' OR s.channel_revision_id IS NOT NULL)),'[]'::jsonb) AS channels,
         COALESCE((SELECT jsonb_object_agg(s.channel,r.version) FROM payloadbay.notification_subscription s JOIN payloadbay.notification_channel_revision r ON r.id=s.channel_revision_id WHERE s.rule_id=rule.id AND s.user_id=$2 AND s.enabled),'{}'::jsonb) AS "channelVersions"
  FROM payloadbay.notification_rule rule
  LEFT JOIN payloadbay.notification_subscription subscription
    ON subscription.rule_id=rule.id AND subscription.user_id=$2 AND subscription.channel='smtp'
- WHERE rule.${scope.type === "workspace" ? "workspace_id" : "project_id"}=$1
+ WHERE rule.${scope.type === "workspace" ? "workspace_id" : "project_id"}=$1 AND rule.removed_at IS NULL
  ORDER BY rule.id LIMIT 32
  `,
 			[scope.id, actor.userId],

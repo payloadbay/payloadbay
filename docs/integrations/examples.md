@@ -5,6 +5,8 @@ These examples run in Payload Bay's bounded workerd ingress stage. Copy the
 secret to ingress, save and publish. Use the route's receiving URL as the provider
 callback. Secrets belong in secret bindings, never in source code.
 
+When a provider issues a new signing secret, choose **Rotate value** on the secret. The chosen routes switch to the new value right away, and for the time you select, 1 hour or 24 hours, requests signed with the old value are accepted too. The templates below need no change for this. [Rotate a secret](../api.md#rotate-a-secret) describes the details and limits.
+
 ## Stripe
 
 [Stripe template](../../packages/script-sdk/src/templates/stripe.ts) uses the
@@ -58,6 +60,8 @@ These use synthetic credentials and local receivers. They do not certify a live
 provider account, public TLS callback, or an unreleased image installation.
 
 ## Notification channels
+
+To post alerts to Slack, Discord, Microsoft Teams or a webhook URL you need no code: add a channel next to the notification rules of a project or workspace, see [Failure alerts](alerts.md). The code modules below are for anything those channels cannot do.
 
 Notification channels customize how failure alerts are delivered. Administrators manage them under Administration, Notification channels. Each channel is backed by a small code module (its Source tab); the channel type is Email or Webhook.
 

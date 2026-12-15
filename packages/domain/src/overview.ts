@@ -6,10 +6,18 @@ import { requirePermission } from "./membership.ts";
 import { transaction } from "./db.ts";
 import { eventTabs, requestRowsSql } from "./events.ts";
 
-/** Exact 24-hour aggregates over projects the actor can inspect, not a sampled event page. */
-export async function dashboardOverview(pool: Pool, actor: Actor, endpointId?: string) {
+export type OverviewFilter = { endpointId?: string; organizationId?: string; workspaceId?: string };
+
+/**
+ * Exact 24-hour aggregates over projects the actor can inspect, not a sampled event page. An organization or workspace
+ * narrows them to the projects the actor can see there, so people with access to a part get the numbers of that part.
+ */
+export async function dashboardOverview(pool: Pool, actor: Actor, { endpointId, organizationId, workspaceId }: OverviewFilter = {}) {
 	if (endpointId) await endpointFor(pool, actor, endpointId);
-	const projects = await listResources(pool, actor, "project");
+	const projects = await listResources(pool, actor, "project", { organizationId, workspaceId });
+	// Nothing visible is either an empty place or one the actor may not know; only the first gets an answer.
+	if (!projects.length && organizationId) await requirePermission(pool, actor, { type: "organization", id: organizationId }, "metadata.read");
+	if (!projects.length && workspaceId) await requirePermission(pool, actor, { type: "workspace", id: workspaceId }, "metadata.read");
 	const ids = projects.filter((project) => project.permissions.includes("metadata.read")).map((project) => project.id);
 	const result = await pool.query(
 		`WITH hours AS (

@@ -54,7 +54,7 @@ export const permissionLabels: Record<Permission, string> = {
 	"workspaces.create": "Create workspaces",
 	"projects.create": "Create projects",
 	"notifications.read": "Read notifications",
-	"notifications.rules.manage": "Manage notification rules",
+	"notifications.rules.manage": "Manage notification rules and channels",
 	"jobs.read": "Read platform jobs",
 	"jobs.manage": "Manage platform jobs",
 };

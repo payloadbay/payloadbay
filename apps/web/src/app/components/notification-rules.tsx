@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent, type ReactNode } from "react";
 import { Button, Card, Checkbox, Chip, Label, ListBox, Modal, NumberField, Select, Switch } from "@heroui/react";
 import Link from "next/link";
 import { Segment } from "@components/ui/segment";
@@ -13,7 +13,10 @@ import { DialogFooter } from "@components/ui/dialog-form";
 import { ResourceTable, type ResourceColumn } from "@components/ui/resource-table";
 import { RowMenu } from "@components/ui/row-menu";
 import { StatusChip } from "@components/ui/status-chip";
+import { ConfirmDialog } from "@components/ui/confirm-dialog";
+import { AlertChannelDialog, AlertChannels, PresetIcon, RuleTestDialog, TestOutcome, useRuleTest, type RuleTest } from "@components/alert-channels";
 import { InheritedHeading, ScopeName } from "@components/scoped-settings";
+import { alertPresetLabels, type AlertChannel } from "@contracts/alert-channels";
 import { api } from "@lib/api-client";
 import { useApiResource } from "@lib/use-api-resource";
 import { RefreshHint } from "@components/ui/refresh-hint";
@@ -30,6 +33,8 @@ type Rule = {
 	severity: "info" | "warning" | "critical";
 	recoveryPolicy: "manual" | "window";
 	cooldownSeconds: number;
+	/** Shared channels the rule posts to, whoever follows it. */
+	alertChannelIds: string[];
 	version: number;
 };
 
@@ -56,6 +61,7 @@ type Draft = {
 	recoveryPolicy: Rule["recoveryPolicy"];
 	cooldownSeconds: number;
 	channels: string[];
+	alertChannelIds: string[];
 };
 
 /** "Alert when any operation fails, at most once every 30 minutes", plus email to the person who adds it. */
@@ -101,10 +107,9 @@ export async function addRecommendedRule(scope: RuleScope) {
 	return rule;
 }
 
-/** Turns a rule off and stops the user's email again; the Undo for `addRecommendedRule`. */
+/** Removes the rule again, with the user's email for it; the Undo for `addRecommendedRule`. */
 export async function removeRecommendedRule(rule: Rule) {
-	await api("/notification-rules/" + rule.id, { method: "PATCH", version: rule.version, json: { ...pick(rule), enabled: false } });
-	await api("/notification-rules/" + rule.id + "/subscription", { method: "PUT", json: { enabled: false, channel: "smtp" } });
+	await api("/notification-rules/" + rule.id, { method: "DELETE" });
 }
 
 function pick(rule: Rule) {
@@ -139,7 +144,7 @@ type NotificationRulesProps = {
 };
 
 export function NotificationRules({ projectId, workspaceId }: NotificationRulesProps) {
-	const { me, projects, workspaces } = useDashboard();
+	const { me, projects, workspaces, reload: reloadDashboard } = useDashboard();
 
 	const project = projectId ? projects.find((item) => item.id === projectId) : undefined;
 	const workspace = workspaces.find((item) => item.id === (projectId ? project?.workspace_id : workspaceId));
@@ -150,6 +155,9 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 
 	const [editing, setEditing] = useState<{ rule: Rule | null; draft: Draft } | null>(null);
 	const [busy, setBusy] = useState(false);
+	const [addingChannel, setAddingChannel] = useState(false);
+	const [testing, setTesting] = useState<Rule | null>(null);
+	const [removing, setRemoving] = useState<Rule | null>(null);
 
 	const canInheritFromWorkspace = Boolean(projectId && workspace?.permissions.includes("notifications.read"));
 
@@ -162,11 +170,12 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 	const parentList = useApiResource<Preference[]>(canInheritFromWorkspace && workspace ? "/workspaces/" + workspace.id + "/notification-subscriptions" : null);
 	const routeList = useApiResource<Target[]>(projectId ? address + "/endpoints" : null);
 	const channelList = useApiResource<Channel[]>("/notification-channels");
+	const sharedList = useApiResource<AlertChannel[]>(canRead || canManage ? address + "/alert-channels" : null);
 
 	// Rules (or, read only, the subscription list) and routes are required; the rest are optional extras.
 	const primary = canManage ? ruleList : preferenceList;
 	const required = projectId ? [primary, routeList] : [primary];
-	const optional = [...(canManage ? [preferenceList] : []), ...(canInheritFromWorkspace ? [parentList] : []), channelList];
+	const optional = [...(canManage ? [preferenceList] : []), ...(canInheritFromWorkspace ? [parentList] : []), channelList, sharedList];
 	const loading = [...required, ...optional].some((item) => item.isLoading);
 	const failure = required.find((item) => item.data === undefined && item.error)?.error;
 	const loadError = failure ? message(failure, "") || "Notification rules are unavailable." : "";
@@ -179,15 +188,18 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 	const routes = routeList.data ?? [];
 	const channels = (channelList.data ?? []).filter((channel) => channel.enabled && channel.id !== "smtp" && channel.activeRevisionId);
 
+	const sharedChannels = sharedList.data ?? [];
+
 	const refreshRules = ruleList.refresh;
 	const refreshPreferences = preferenceList.refresh;
 	const refreshParent = parentList.refresh;
 	const refreshRoutes = routeList.refresh;
 	const refreshChannels = channelList.refresh;
+	const refreshShared = sharedList.refresh;
 
 	const reload = useCallback(async () => {
-		await Promise.all([refreshRules(), refreshPreferences(), refreshParent(), refreshRoutes(), refreshChannels()]);
-	}, [refreshRules, refreshPreferences, refreshParent, refreshRoutes, refreshChannels]);
+		await Promise.all([refreshRules(), refreshPreferences(), refreshParent(), refreshRoutes(), refreshChannels(), refreshShared()]);
+	}, [refreshRules, refreshPreferences, refreshParent, refreshRoutes, refreshChannels, refreshShared]);
 
 	function delivery(ruleId: string) {
 		const preference = mine[ruleId];
@@ -197,7 +209,12 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 	}
 
 	function channelName(id: string) {
-		return id === "smtp" ? "Email" : (channels.find((channel) => channel.id === id)?.name ?? "Webhook");
+		return id === "smtp" ? "Email" : (sharedChannels.find((channel) => channel.id === id)?.name ?? channels.find((channel) => channel.id === id)?.name ?? "Webhook");
+	}
+
+	/** Everything a rule reaches: the user's own channels, then the shared ones. */
+	function reaches(rule: Rule) {
+		return [...delivery(rule.id), ...rule.alertChannelIds];
 	}
 
 	function target(rule: Pick<Rule, "endpointId">) {
@@ -218,6 +235,7 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 				recoveryPolicy: rule?.recoveryPolicy ?? "window",
 				cooldownSeconds: rule?.cooldownSeconds ?? 1800,
 				channels: rule ? delivery(rule.id) : ["smtp"],
+				alertChannelIds: rule?.alertChannelIds ?? [],
 				...preset,
 			},
 		});
@@ -244,6 +262,7 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 			severity: draft.severity,
 			recoveryPolicy: draft.recoveryPolicy,
 			cooldownSeconds: draft.cooldownSeconds,
+			alertChannelIds: draft.alertChannelIds,
 		};
 		setBusy(true);
 		try {
@@ -255,6 +274,16 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 			notify.failed("Couldn't save the rule", { description: message(cause, "Try again.") });
 		} finally {
 			setBusy(false);
+		}
+	}
+
+	async function removeRule(rule: Rule) {
+		try {
+			await api("/notification-rules/" + rule.id, { method: "DELETE" });
+			await Promise.all([reload(), reloadDashboard()]);
+		} catch (cause) {
+			notify.failed("Couldn't remove the rule", { description: message(cause, "Try again.") });
+			throw cause;
 		}
 	}
 
@@ -350,15 +379,15 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 		},
 		{
 			id: "delivery",
-			label: "Notifies you via",
+			label: "Sends to",
 			width: 200,
 			optional: true,
-			render: (rule) => deliveryChips(delivery(rule.id)),
+			render: (rule) => deliveryChips(reaches(rule)),
 		},
 		{
 			id: "status",
 			label: "Status",
-			width: 120,
+			width: 140,
 			render: (rule) =>
 				!canManage ? (
 					<StatusChip domain='toggle' status={rule.enabled ? "active" : "paused"} />
@@ -385,18 +414,21 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 		},
 		{
 			id: "delivery",
-			label: "Notifies you via",
+			label: "Sends to",
 			width: 200,
 			optional: true,
-			render: (rule) => deliveryChips([...(rule.smtpEnabled ? ["smtp"] : []), ...rule.channels.filter((channel) => channel !== "smtp")]),
+			render: (rule) => deliveryChips([...(rule.smtpEnabled ? ["smtp"] : []), ...rule.channels.filter((channel) => channel !== "smtp"), ...rule.alertChannelIds]),
 		},
 		{
 			id: "status",
 			label: "Status",
-			width: 120,
+			width: 140,
 			render: (rule) => <StatusChip domain='toggle' status={rule.enabled ? "active" : "paused"} />,
 		},
 	];
+
+	// Projects start with a rule of their own, so a workspace whose projects all have one needs no nudge.
+	const covered = !projectId && projects.some((item) => item.workspace_id === workspaceId) && projects.every((item) => item.workspace_id !== workspaceId || item.has_alert_rule);
 
 	const newRule = (
 		<Button onPress={() => open(null)}>
@@ -425,7 +457,8 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 			) : (
 				<div className='flex min-w-0 flex-col gap-6'>
 					{rules.length === 0 && !canManage && inherited.length === 0 && <EmptyState title='No notification rules yet' description={`Owners and admins of ${scopeName} can add one.`} />}
-					{rules.length === 0 && canManage && (
+					{rules.length === 0 && canManage && covered && <EmptyState title='No workspace rules yet' description='Each project here has a rule of its own. Add one here to count failures across all of them.' />}
+					{rules.length === 0 && canManage && !covered && (
 						<Card className='gap-4 p-5'>
 							<div className='flex min-w-0 items-start gap-3'>
 								<span className='bg-accent-soft text-accent flex size-9 shrink-0 items-center justify-center rounded-xl'>
@@ -486,6 +519,19 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 												? [
 														{ id: "edit", label: "Edit rule", onAction: () => open(rule) },
 														{ id: "toggle", label: rule.enabled ? "Pause rule" : "Resume rule", onAction: () => void setEnabled(rule, !rule.enabled) },
+														{
+															id: "test",
+															label: "Send test alert",
+															isDisabled: reaches(rule).length === 0,
+															description: reaches(rule).length === 0 ? "Only alerts the inbox" : undefined,
+															onAction: () => setTesting(rule),
+														},
+														{
+															id: "remove",
+															label: "Remove rule",
+															danger: true,
+															onAction: () => setRemoving(rule),
+														},
 													]
 												: []),
 											{ id: "email", label: delivery(rule.id).includes("smtp") ? "Stop emailing me" : "Email me these alerts", onAction: () => void toggleEmail(rule, !delivery(rule.id).includes("smtp")) },
@@ -506,10 +552,51 @@ export function NotificationRules({ projectId, workspaceId }: NotificationRulesP
 							/>
 						</div>
 					)}
+
+					<AlertChannels address={address} scopeType={projectId ? "project" : "workspace"} scopeName={scopeName} workspace={workspace} canManage={canManage} list={sharedList} onChanged={() => void reload()} />
 				</div>
 			)}
 
-			{editing && <RuleDialog isNew={!editing.rule} draft={editing.draft} onChange={(draft) => setEditing({ ...editing, draft })} onSubmit={(event) => void save(event)} onClose={() => !busy && setEditing(null)} busy={busy} projectScoped={Boolean(projectId)} routes={routes} channels={channels} email={me.user.email} />}
+			{testing && (
+				<RuleTestDialog
+					address={address}
+					test={{
+						ruleId: testing.id,
+						endpointId: testing.endpointId,
+						count: testing.count,
+						windowSeconds: testing.windowSeconds,
+						severity: testing.severity,
+						channels: delivery(testing.id),
+						alertChannelIds: testing.alertChannelIds,
+					}}
+					names={reaches(testing).map(channelName)}
+					onClose={() => setTesting(null)}
+				/>
+			)}
+
+			{removing && (
+				<ConfirmDialog isOpen onClose={() => setRemoving(null)} title='Remove this rule?' confirmLabel='Remove rule' onConfirm={() => removeRule(removing)}>
+					<p>
+						Nobody is alerted any more when {ruleSentence(removing)} ({target(removing).replace(/^Any/, "any")}). Its open alert is resolved. Pause the rule instead to keep its settings.
+					</p>
+				</ConfirmDialog>
+			)}
+
+			{editing && (
+				<RuleDialog isNew={!editing.rule} draft={editing.draft} onChange={(draft) => setEditing({ ...editing, draft })} onSubmit={(event) => void save(event)} onClose={() => !busy && setEditing(null)} busy={busy} projectScoped={Boolean(projectId)} routes={routes} channels={channels} email={me.user.email} sharedChannels={sharedChannels} address={address} ruleId={editing.rule?.id} onAddChannel={() => setAddingChannel(true)}>
+					{addingChannel && (
+						<AlertChannelDialog
+							address={address}
+							onClose={() => setAddingChannel(false)}
+							onSaved={(channel) => {
+								setAddingChannel(false);
+								sharedList.mutate((current = []) => [...current, channel]);
+								setEditing((current) => current && { ...current, draft: { ...current.draft, alertChannelIds: [...current.draft.alertChannelIds, channel.id] } });
+							}}
+						/>
+					)}
+				</RuleDialog>
+			)}
 		</Page>
 	);
 }
@@ -525,6 +612,12 @@ type RuleDialogProps = {
 	routes: Target[];
 	channels: Channel[];
 	email: string;
+	sharedChannels: AlertChannel[];
+	address: string;
+	ruleId: string | undefined;
+	onAddChannel: () => void;
+	/** The "Add channel" dialog, inside this one so closing it returns here. */
+	children: ReactNode;
 };
 
 type DurationSelectProps = {
@@ -596,8 +689,24 @@ function TargetSelect({ label, value, items, any, onChange }: TargetSelectProps)
 }
 
 /** The rule as a sentence with inline fields, then how it alerts and how it reaches you. */
-function RuleDialog({ isNew, draft, onChange, onSubmit, onClose, busy, projectScoped, routes, channels, email }: RuleDialogProps) {
-	const set = (patch: Partial<Draft>) => onChange({ ...draft, ...patch });
+function RuleDialog({ isNew, draft, onChange, onSubmit, onClose, busy, projectScoped, routes, channels, email, sharedChannels, address, ruleId, onAddChannel, children }: RuleDialogProps) {
+	const { testing, results, error, send, clear } = useRuleTest(address);
+
+	const set = (patch: Partial<Draft>) => {
+		clear();
+		onChange({ ...draft, ...patch });
+	};
+
+	const test: RuleTest = {
+		ruleId,
+		endpointId: draft.endpointId || null,
+		count: draft.count,
+		windowSeconds: draft.windowSeconds,
+		severity: draft.severity,
+		channels: draft.channels,
+		alertChannelIds: draft.alertChannelIds,
+	};
+	const canTest = draft.channels.length + draft.alertChannelIds.length > 0;
 
 	return (
 		<Modal
@@ -692,6 +801,35 @@ function RuleDialog({ isNew, draft, onChange, onSubmit, onClose, busy, projectSc
 									<p className='text-muted text-xs'>Alerts always appear in your inbox.</p>
 								</fieldset>
 
+								<fieldset className='flex min-w-0 flex-col gap-2'>
+									<legend className='mb-1 text-sm font-medium'>Post to channels</legend>
+									{sharedChannels.map((channel) => (
+										<Checkbox key={channel.id} variant='secondary' isSelected={draft.alertChannelIds.includes(channel.id)} onChange={(checked) => set({ alertChannelIds: checked ? [...draft.alertChannelIds, channel.id] : draft.alertChannelIds.filter((item) => item !== channel.id) })}>
+											<Checkbox.Content className='min-w-0'>
+												<Checkbox.Control>
+													<Checkbox.Indicator />
+												</Checkbox.Control>
+												<PresetIcon preset={channel.preset} />
+												<Label className='truncate'>{channel.name}</Label>
+												<span className='text-muted shrink-0 text-xs'>{[channel.name !== alertPresetLabels[channel.preset] && alertPresetLabels[channel.preset], projectScoped && channel.scope.type === "workspace" && "Workspace"].filter(Boolean).join(" · ")}</span>
+											</Checkbox.Content>
+										</Checkbox>
+									))}
+									<p className='text-muted text-xs'>Everyone in a channel sees the alert, once per alert.</p>
+									<Button size='sm' variant='secondary' className='self-start' onPress={onAddChannel}>
+										<IconPlus size={16} aria-hidden='true' />
+										Add channel
+									</Button>
+								</fieldset>
+
+								<div className='flex min-w-0 flex-col gap-2'>
+									<Button size='sm' variant='secondary' className='self-start' isPending={testing} isDisabled={testing || busy || !canTest} onPress={() => void send(test)}>
+										Send test alert
+									</Button>
+									<p className='text-muted text-xs'>{canTest ? "Sends a marked sample to the channels chosen above." : "Choose email or a channel to test."}</p>
+									<TestOutcome results={results} error={error} />
+								</div>
+
 								<Switch isSelected={draft.enabled} onChange={(enabled) => set({ enabled })}>
 									<Switch.Content>
 										<Switch.Control>
@@ -703,6 +841,7 @@ function RuleDialog({ isNew, draft, onChange, onSubmit, onClose, busy, projectSc
 							</form>
 						</Modal.Body>
 						<DialogFooter form='notification-rule' busy={busy} submitLabel={isNew ? "Create rule" : "Save rule"} onCancel={onClose} />
+						{children}
 					</Modal.Dialog>
 				</Modal.Container>
 			</Modal.Backdrop>

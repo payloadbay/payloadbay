@@ -7,6 +7,7 @@ import { LiveSubscription } from "@components/live-subscription";
 import { useFeedbackToast } from "@lib/feedback";
 import { api, ApiFailure } from "@lib/api-client";
 import { bindApiCacheToUser } from "@lib/use-api-resource";
+import type { OrganizationScope } from "./navigation-model";
 import type { MeProfile, OrganizationSummary, WorkspaceSummary, ProjectSummary } from "@types";
 
 export type DashboardState = {
@@ -22,6 +23,13 @@ export type DashboardState = {
 /** Exported so component tests can provide a dashboard without the shell. */
 export const DashboardContext = createContext<DashboardState | null>(null);
 const Context = DashboardContext;
+
+/** The organization selected at the top, for the pages that show one organization at a time. The shell provides it. */
+export const OrganizationScopeContext = createContext<OrganizationScope | null>(null);
+
+export function useOrganizationScope() {
+	return useContext(OrganizationScopeContext);
+}
 
 export function useDashboard() {
 	const state = useContext(Context);
@@ -49,8 +57,11 @@ type Loaded = Omit<DashboardState, "reload" | "fail">;
 /**
  * Loads the signed-in user and the resources they can see once per layout, refreshes on
  * navigation and live reconnects, and keeps one credentialed live stream for every page below.
+ *
+ * `signedOut` is for a page that also works without signing in: it shows until the data is there and stays when there
+ * is none, instead of the loading screen and the way to sign-in.
  */
-export function DashboardProvider({ children }: { children: ReactNode }) {
+export function DashboardProvider({ children, signedOut }: { children: ReactNode; signedOut?: ReactNode }) {
 	const router = useRouter();
 
 	const pathname = usePathname();
@@ -61,16 +72,19 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
 	// A failed reload keeps the page; only a failed first load replaces it with ErrorState.
 	useFeedbackToast(data ? error : "", "", { error: "Dashboard error" });
 
+	const staysSignedOut = signedOut !== undefined;
+
 	const failed = useCallback(
 		(cause: unknown) => {
 			if (cause instanceof ApiFailure && cause.status === 401) {
 				setData(null);
+				if (staysSignedOut) return;
 				void api<{ needsOrganization: boolean }>("/onboarding")
 					.then((status) => router.replace(status.needsOrganization ? "/onboarding" : "/login"))
 					.catch(() => router.replace("/login"));
 			} else setError(cause instanceof Error ? cause.message : "Dashboard unavailable");
 		},
-		[router],
+		[router, staysSignedOut],
 	);
 
 	const receive = useCallback((next: Loaded) => {
@@ -103,6 +117,8 @@ export function DashboardProvider({ children }: { children: ReactNode }) {
 	}, [receive, failed, pathname]);
 
 	const value = useMemo(() => (data ? { ...data, reload: load, fail: failed } : null), [data, load, failed]);
+
+	if (!value && staysSignedOut) return signedOut;
 
 	if (!value) return <main className='flex min-h-dvh flex-col items-center justify-center'>{error ? <ErrorState size='screen' title='Could not load your dashboard.' description={error} onRetry={() => void load()} /> : <LoadingState label='Loading your dashboard…' size='screen' />}</main>;
 

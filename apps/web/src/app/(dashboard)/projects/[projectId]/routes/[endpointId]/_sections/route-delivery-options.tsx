@@ -50,7 +50,7 @@ type RouteDeliveryOptionsDialogProps = {
 };
 
 /**
- * Edit where the route delivers and its time to live: events older than it (from when they were received) are never
+ * Edit where the route delivers and its time to live: events older than it (from when they were received or replayed) are never
  * delivered. A destination can be created right here, so a project without one is not a dead end.
  */
 export function RouteDeliveryOptionsDialog({ route, focus = "destination", onClose, onSaved }: RouteDeliveryOptionsDialogProps) {
@@ -199,7 +199,7 @@ export function RouteDeliveryOptionsDialog({ route, focus = "destination", onClo
 										<Label>Expire undelivered events</Label>
 									</Checkbox.Content>
 								</Checkbox>
-								{limited && <DurationField label='Time to live' value={ttl} onChange={setTtl} units={[durationUnits.seconds, durationUnits.minutes, durationUnits.hours, durationUnits.days]} min={1} max={maxTtl} showError={submitted} description={limit ? `Counted from when the event was received. ${limit}.` : "Counted from when the event was received. An older event is not sent, also not on a retry or when a Crane reconnects."} />}
+								{limited && <DurationField label='Time to live' value={ttl} onChange={setTtl} units={[durationUnits.seconds, durationUnits.minutes, durationUnits.hours, durationUnits.days]} min={1} max={maxTtl} showError={submitted} description={limit ? `Counted from when the event was received or replayed. ${limit}.` : "Counted from when the event was received or replayed. An older event is not sent, also not on a retry or when a Crane reconnects."} />}
 							</Form>
 						</Modal.Body>
 						<DialogFooter form='route-delivery-form' busy={busy} submitLabel='Save' onCancel={onClose} />

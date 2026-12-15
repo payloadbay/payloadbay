@@ -1055,7 +1055,9 @@ test("U305 project dashboard configures explicit route failure notifications", a
 	await expect(page.getByRole("dialog", { name: "Inbox", exact: true }).getByText("No active notifications.", { exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");
 	await page.getByRole("link", { name: "Notification rules", exact: true }).click();
-	await expect(page.getByRole("heading", { name: "Recommended rule", exact: true })).toBeVisible();
+	const table = page.getByRole("grid", { name: "Notification rules", exact: true });
+	await expect(table.getByText("5 operations fail within 15 minutes", { exact: true }), "A new project starts with one rule").toBeVisible();
+	await expect(page.getByRole("heading", { name: "Recommended rule", exact: true })).toHaveCount(0);
 	await page.getByRole("button", { name: "New rule", exact: true }).click();
 	const ruleDialog = page.getByRole("dialog", { name: "New notification rule", exact: true });
 	const enabled = ruleDialog.getByRole("switch", { name: "Active", exact: true });
@@ -1068,21 +1070,24 @@ test("U305 project dashboard configures explicit route failure notifications", a
 	await chooseOption(ruleDialog.getByRole("button", { name: /Resolve/ }), "manual");
 	await ruleDialog.getByRole("button", { name: "Create rule", exact: true }).click();
 	await expect(ruleDialog).toHaveCount(0);
-	let rules = await (await page.request.get("/api/v1/projects/" + project.id + "/notification-rules")).json();
-	expect(rules).toHaveLength(1);
-	expect(rules[0].count).toBe(3);
-	expect(rules[0].windowSeconds).toBe(600);
-	expect(rules[0].cooldownSeconds).toBe(900);
-	expect(rules[0].severity).toBe("critical");
-	expect(rules[0].recoveryPolicy).toBe("manual");
-	expect(rules[0].enabled).toBe(true);
-	expect(rules[0].endpointId).toBe(route.id);
+
+	const createdRule = async () => {
+		const rules = await (await page.request.get("/api/v1/projects/" + project.id + "/notification-rules")).json();
+		expect(rules).toHaveLength(2);
+
+		return rules.find((item: { endpointId: string | null }) => item.endpointId === route.id);
+	};
+
+	let rule = await createdRule();
+	expect(rule.count).toBe(3);
+	expect(rule.windowSeconds).toBe(600);
+	expect(rule.cooldownSeconds).toBe(900);
+	expect(rule.severity).toBe("critical");
+	expect(rule.recoveryPolicy).toBe("manual");
+	expect(rule.enabled).toBe(true);
 
 	const editRule = async () => {
-		await page
-			.getByRole("grid", { name: "Notification rules", exact: true })
-			.getByRole("button", { name: /^Actions for / })
-			.click();
+		await table.getByRole("button", { name: /^Actions for 3 operations/ }).click();
 		await page.getByRole("menuitem", { name: "Edit rule", exact: true }).click();
 	};
 
@@ -1100,9 +1105,9 @@ test("U305 project dashboard configures explicit route failure notifications", a
 	await expect(editDialog.getByRole("switch", { name: "Active", exact: true })).not.toBeChecked();
 	await editDialog.getByRole("button", { name: "Save rule", exact: true }).click();
 	await expect(editDialog).toHaveCount(0);
-	rules = await (await page.request.get("/api/v1/projects/" + project.id + "/notification-rules")).json();
-	expect(rules[0].enabled).toBe(false);
-	expect(rules[0].version).toBe(2);
+	rule = await createdRule();
+	expect(rule.enabled).toBe(false);
+	expect(rule.version).toBe(2);
 });
 
 test("U307 route editor pauses and resumes delivery with versioned commands", async ({ page }) => {
@@ -1245,6 +1250,7 @@ test("workspace notification rules and personal email preferences use separate c
 	const project = await (await page.request.post("/api/v1/projects", { headers: commandHeaders(), data: { parentId: workspace.id, name: "Alert project", slug: "alert-project" } })).json();
 	const projectRule = await page.request.post("/api/v1/projects/" + project.id + "/notification-rules", { headers: commandHeaders(), data: { count: 2, windowSeconds: 120, enabled: true } });
 	expect(projectRule.status()).toBe(200);
+	const { id: projectRuleId } = await projectRule.json();
 	const channelResponse = await page.request.post("/api/v1/notification-channels", { headers: commandHeaders(), data: { name: "Custom email alerts", kind: "email", source: "export default async function notify(ctx: NotificationContext) { return ctx.email(ctx.message); }" } });
 	expect(channelResponse.status()).toBe(200);
 	const channel = await channelResponse.json();
@@ -1259,14 +1265,21 @@ test("workspace notification rules and personal email preferences use separate c
 	await expect(custom).not.toBeChecked();
 	await page.locator("label").filter({ has: custom }).click();
 	await expect(custom).toBeChecked();
-	const projectPreferences = await (await page.request.get("/api/v1/projects/" + project.id + "/notification-subscriptions")).json();
-	expect(projectPreferences[0].channels).toContain(channel.id);
-	expect(projectPreferences[0].channelVersions[channel.id]).toBe(1);
+
+	const projectPreference = async () => {
+		const preferences = await (await page.request.get("/api/v1/projects/" + project.id + "/notification-subscriptions")).json();
+
+		return preferences.find((item: { id: string }) => item.id === projectRuleId);
+	};
+
+	const subscribed = await projectPreference();
+	expect(subscribed.channels).toContain(channel.id);
+	expect(subscribed.channelVersions[channel.id]).toBe(1);
 	await page.reload();
 	await expect(custom).toBeChecked();
 	await page.locator("label").filter({ has: custom }).click();
 	await expect(custom).not.toBeChecked();
-	expect((await (await page.request.get("/api/v1/projects/" + project.id + "/notification-subscriptions")).json())[0].channels).not.toContain(channel.id);
+	expect((await projectPreference()).channels).not.toContain(channel.id);
 });
 
 test("overview and mobile hierarchy preserve context while search opens resources", async ({ page }) => {
@@ -2116,8 +2129,9 @@ test("UX62 one secret inventory manages both stages and imports environment text
 	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=secrets");
 	await expect(page.getByRole("tablist", { name: "Lifecycle scripts" })).toHaveCount(0);
 	await expect(page.getByLabel("Receiving URL", { exact: true })).toHaveCount(0);
-	await page.getByRole("button", { name: "Import .env", exact: true }).click();
-	const dialog = page.getByRole("dialog", { name: "Import environment secrets", exact: true });
+	await page.getByRole("button", { name: "New secret", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: "New secret", exact: true });
+	await dialog.getByRole("radio", { name: "From .env", exact: true }).click();
 	await expect(dialog).toContainText("256 KiB");
 	await dialog.getByRole("textbox", { name: "Environment text", exact: true }).fill('FIRST_KEY="synthetic first"\nSECOND_KEY=synthetic-second\n' + Array.from({ length: 40 }, (_, index) => `BULK_${index}=synthetic-${index}`).join("\n"));
 	await dialog.getByRole("button", { name: "Import secrets", exact: true }).click();
@@ -2398,7 +2412,7 @@ test.describe("browser-local chart dates", () => {
 		// The traffic chart only shows once a project exists; an empty instance gets the first-run guide.
 		const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
 		expect((await page.request.post("/api/v1/projects", { headers: commandHeaders(), data: { parentId: workspace.id, name: "Chart dates", slug: "chart-dates" } })).status()).toBe(200);
-		await page.route("**/api/v1/overview", async (route) => {
+		await page.route(/\/api\/v1\/overview(\?|$)/, async (route) => {
 			const response = await route.fetch();
 			const data = await response.json();
 			data.series = [
@@ -2657,6 +2671,54 @@ test.describe("mobile request protection", () => {
 
 		await page.getByRole("link", { name: "Open request protection for Protected workspace", exact: true }).click();
 		await expect(page).toHaveURL(new RegExp("workspaces/" + workspace.id + "/protection$"));
+	});
+	test("a filter and a rate limit can be tested in their editor before they are saved", async ({ page }) => {
+		const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
+		await ensureBrowserOwner(page);
+		const organization = await browserOrganization(page);
+		await page.goto("/organizations/" + organization + "/protection");
+		await page.getByRole("button", { name: "Add filter", exact: true }).click();
+		let dialog = page.getByRole("dialog", { name: "New filter", exact: true });
+		await dialog.getByRole("button", { name: "Test this filter", exact: true }).click();
+		await expect(dialog.getByText("Complete the rule above to test it.")).toBeVisible();
+		await chooseOption(dialog.getByRole("button", { name: /Request field$/ }), "path");
+		await dialog.getByLabel("Comparison value", { exact: true }).fill("/admin");
+		const result = dialog.getByRole("region", { name: "Test result", exact: true });
+		await expect(result).toContainText("This filter doesn't match the request.");
+		await expect(result).toContainText("Allowed");
+		const tried = dialog.getByRole("region", { name: "Test this filter", exact: true });
+		await tried.getByLabel("Path", { exact: true }).fill("/admin");
+		await expect(result).toContainText("This filter matches and blocks the request.");
+		await expect(result).toContainText("Blocked · 403");
+		// Headers and body size are part of the example request too.
+		await tried.getByRole("button", { name: "Add header", exact: true }).click();
+		await tried.getByRole("textbox", { name: "Header 2 name", exact: true }).fill("x-extra");
+		await tried.getByRole("textbox", { name: "Header 2 value", exact: true }).fill("1");
+		await tried.getByRole("button", { name: "Remove header x-extra", exact: true }).click();
+		await expect(tried.getByRole("textbox", { name: "Header 2 name", exact: true })).toHaveCount(0);
+		await tried.getByLabel("Body size (bytes)", { exact: true }).fill("512");
+		await tried.getByLabel("Body size (bytes)", { exact: true }).blur();
+		await expect(result).toContainText("This filter matches and blocks the request.");
+		await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+		await dialog.screenshot({ path: test.info().outputPath("filter-test-mobile.png"), animations: "disabled" });
+		const stored = await (await page.request.get("/api/v1/organizations/" + organization + "/protection", { headers: commandHeaders() })).json();
+		expect(stored.policy.rules, "testing stores nothing").toEqual([]);
+
+		// A failed check says so, and the next change of the request checks again.
+		await page.route("**/protection/test", (route) => route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Synthetic test outage", correlationId: "fixture" } } }));
+		await tried.getByLabel("Path", { exact: true }).fill("/other");
+		await expect(result).toContainText("Synthetic test outage");
+		await page.unroute("**/protection/test");
+		await tried.getByLabel("Path", { exact: true }).fill("/admin");
+		await expect(result).toContainText("This filter matches");
+		await tried.getByRole("button", { name: "Test this filter", exact: true }).click();
+		await expect(result).toHaveCount(0);
+		await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+
+		await page.getByRole("button", { name: "Add rate limit", exact: true }).click();
+		dialog = page.getByRole("dialog", { name: "New rate limit", exact: true });
+		await dialog.getByRole("button", { name: "Test this rate limit", exact: true }).click();
+		await expect(dialog.getByRole("region", { name: "Test result", exact: true })).toContainText("the first 20 are accepted; the next gets a 429 and can retry after 1 second.");
 	});
 	test("request protection editors validate field-specific conditions and conditional token buckets", async ({ page }) => {
 		// Long flow on a phone viewport: it takes about 30 s, the default limit.

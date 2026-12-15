@@ -622,6 +622,34 @@ test("RT11 a forwarded event is not handed to a Crane after its time to live, in
 	}
 });
 
+test("RT13 a replay of an old event reaches a Crane within a new time to live, in single and broadcast mode", async () => {
+	for (const mode of ["single", "broadcast"] as const) {
+		await fixture(async ({ pool, db, config, groupId, endpoint }) => {
+			const app = await application();
+			const server = await core(pool);
+			try {
+				const target = await craneTarget(pool, groupId);
+				await db.query("UPDATE payloadbay.target_group SET mode=$1", [mode]);
+				await db.query("UPDATE payloadbay.endpoint SET delivery_ttl_seconds=30");
+				connectCrane(server.url, target.token, app.base);
+				await new Promise((resolve) => setTimeout(resolve, 200));
+				await receive(pool, endpoint.ingressKey, Buffer.from("old"));
+				// Events are immutable by trigger; age this one in the disposable test database only.
+				await db.query("ALTER TABLE payloadbay.event DISABLE TRIGGER USER");
+				await db.query("UPDATE payloadbay.event SET received_at=clock_timestamp()-interval '1 hour'");
+				await db.query("ALTER TABLE payloadbay.event ENABLE TRIGGER USER");
+				assert.equal((await process(pool, config)).final_result.reason, "expired");
+				const replay = await replayEvent(pool, owner, { eventId: (await db.query("SELECT id FROM payloadbay.event")).rows[0].id, key: "again" });
+				assert.equal((await process(pool, config, replay.id)).state, "succeeded");
+				assert.equal(app.state.received.length, 1);
+			} finally {
+				await server.close();
+				await app.close();
+			}
+		});
+	}
+});
+
 test("RT12 a Crane that took an event before its time to live ended may still answer afterwards", async () => {
 	await fixture(async ({ pool, db, config, groupId, endpoint }) => {
 		const server = createServer((_request, response) => {

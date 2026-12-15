@@ -38,3 +38,15 @@ export function reserveIngressRate(rule: IngressRateRule, prior: IngressRateStat
 
 	return { allowed, state, retryAfter: allowed ? 0 : Math.max(1, Math.ceil((state.startedAt + period - now) / 1000)) };
 }
+
+/** How many requests arriving at the same moment an unused limit accepts, and how long the next one then waits. */
+export function previewIngressRate(rule: IngressRateRule): { accepted: number; retryAfter: number } {
+	const accepted = rule.algorithm === "token_bucket" ? rule.burst : rule.requests;
+	const exhausted: Record<IngressRateRule["algorithm"], () => IngressRateState> = {
+		token_bucket: () => ({ kind: "token_bucket", updatedAt: 0, tokens: 0 }),
+		rolling: () => ({ kind: "rolling", timestamps: Array.from({ length: rule.requests }, () => 0) }),
+		fixed: () => ({ kind: "fixed", startedAt: 0, count: rule.requests }),
+	};
+
+	return { accepted, retryAfter: reserveIngressRate(rule, exhausted[rule.algorithm](), 0).retryAfter };
+}

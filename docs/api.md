@@ -54,9 +54,17 @@ Every rejected request returns `{ "error": { "code", "message", "correlationId",
 
 `POST /api/v1/invitations` returns the invitation `url` to the inviter. `POST /api/v1/invitations/{id}/resend` sends a pending or expired invitation again with a new link and a 7 day expiry; the earlier link stops working.
 
-`GET /api/v1/tokens` for an organization, workspace or project lists every key of that scope with `created_by`; `DELETE /api/v1/tokens` revokes any of them for holders of `tokens.manage`.
+`GET /api/v1/tokens` for an organization, workspace or project lists every key of that scope with `created_by`; `DELETE /api/v1/tokens` revokes any of them for holders of `tokens.manage`. Each key carries `key_prefix` and `key_last_four`, the only readable parts that are stored, and `last_used_at`, which is updated at most every 5 minutes. Keys created before these fields existed return `null` for the first two, and a `last_used_at` of `null` then means that no use has been recorded since.
 
 `PATCH /api/v1/{organizations|workspaces|projects}/{id}` with `{ "name" }` renames; `DELETE` on the same path archives.
+
+### Failure alerts
+
+A new project starts with one notification rule: 5 failed deliveries within 15 minutes, by email to the person who created it. With an API key that is the key's owner. `GET /api/v1/projects/{projectId}/notification-rules` lists it, `PATCH /api/v1/notification-rules/{ruleId}` changes or pauses it and `DELETE` on the same path removes it. Projects in `GET /api/v1/projects` carry `has_alert_rule`, true when an active rule of the project or its workspace covers them.
+
+`GET` and `POST /api/v1/projects/{projectId}/alert-channels` (and the same under `/workspaces/{workspaceId}`) list and add channels. Adding takes `{ "preset", "name", "url" }` with `preset` one of `slack`, `discord`, `teams` or `webhook`. `PATCH /api/v1/alert-channels/{alertChannelId}` takes a new `name`, a new `url` or both. `DELETE` removes the channel, takes it off every rule and returns those `rules`; the rules stay on. Responses never contain the URL, only its `host` for people who manage the channel. A rule posts to the channels in its `alertChannelIds`.
+
+`POST /api/v1/alert-channels/{alertChannelId}/test` sends a sample to one channel. `POST /api/v1/projects/{projectId}/notification-rules/test` (or `/workspaces/{workspaceId}`) sends one through every channel in `channels` (`smtp` for your own email, or a module ID) and `alertChannelIds`, for the thresholds in the body, so it also works before a rule is saved. Both answer with `status` `sent` or `failed` and a `message` per channel. Tests create no incident. They are limited to 5 a minute per person and 15 a minute per project or workspace (`429 test_limit`). Changes and tests need `notifications.rules.manage`.
 
 `POST /api/v1/notifications/{incidentId}/snooze` accepts `minutes` of 15, 60 or 1440. Snoozing hides that incident from your account inbox until expiry. It does
 not resolve the incident, change another recipient's inbox, suppress email
@@ -183,12 +191,36 @@ The dashboard calls publications **Versions** (route sidebar, Build group; older
 
 1. Save the draft per stage with `PATCH /api/v1/endpoints/{id}/drafts/{ingress|processing}`, with the draft's version in `If-Match` and a JSON body with `body`, `sharedBindings` (helper name to shared version id) and `secretBindings` (secret name to secret version id). A stale version returns 409.
 2. Try it with `POST /api/v1/endpoints/{id}/test`. Compile errors come back with `diagnostics` (stage, line, message). When the installation can't run scripts the request fails with `executor_disabled` or `executor_isolation_required`; `GET /api/v1/me` reports this up front as `scripts: "enabled" | "disabled"`.
-3. Publish both drafts as one new version with `POST /api/v1/endpoints/{id}/publications`, sending the route's `expectedVersion` and the `draftVersions` you saved. Publishing fails with the same executor errors or with compile `diagnostics`; nothing changes then.
-4. To roll back, make an older version current with `PATCH /api/v1/endpoints/{id}/publications` and `{ publicationId, expectedVersion }`. Rolling back does not change the drafts. The dashboard offers to reset both drafts to the version it makes current (on by default), by reading `GET /api/v1/endpoints/{id}/publications?id=...` and saving its bodies and bindings as the drafts, and shows Undo, which makes the previous version current again and restores the drafts.
+3. Publish both drafts as one new version with `POST /api/v1/endpoints/{id}/publications`, sending the route's `expectedVersion`, the `draftVersions` you saved and optionally a `note` (up to 500 characters). `GET /api/v1/endpoints/{id}/publications` lists the versions with `created_at`, `created_by_name` and `note`. Publishing fails with the same executor errors or with compile `diagnostics`; nothing changes then.
+4. To roll back, make an older version current with `PATCH /api/v1/endpoints/{id}/publications` and `{ publicationId, expectedVersion }`. If a secret was rotated on the route since that version was published, its old value does not come back: the same scripts go live as a new version that reads the newer secret. The response then carries the new version's `id` and the `secrets` it uses, and `GET /api/v1/endpoints/{id}/publications?id=...` lists them beforehand in `replaced_secrets`. Rolling back does not change the drafts. The dashboard offers to reset both drafts to the version it makes current (on by default), by reading `GET /api/v1/endpoints/{id}/publications?id=...` and saving its bodies and bindings as the drafts, and shows Undo, which makes the previous version current again and restores the drafts.
 
 ## Secrets
 
-`GET /api/v1/secrets?scopeType=...&scopeId=...` lists secret versions visible at that scope. Each version carries `used_by`: the routes whose draft (`draft: true`) or current version (`current: true`) binds it, limited to projects the caller can read. `DELETE /api/v1/secrets/{secretId}` revokes one version; the dashboard blocks revoking a version that a current version of a route still uses, and its **Delete secret** action revokes every version owned by that scope. Values are never returned after saving.
+`GET /api/v1/secrets?scopeType=...&scopeId=...` lists secret versions visible at that scope. Each version carries `used_by`: the routes whose draft (`draft: true`) or current version (`current: true`) binds it, limited to projects the caller can read; `accepts_until` is set while a route still accepts the version after a rotation. `created_at`, `created_by_name` and `note` say when, by whom and for what a version was stored, `can_manage` whether the caller may rotate and revoke it, and `overlap` until when any route still accepts it and when it was last used. `POST /api/v1/secrets` takes an optional `note` of up to 200 characters, which is stored in readable form, so never put the value in it. `DELETE /api/v1/secrets/{secretId}` revokes one version; the dashboard blocks revoking a version that a current version of a route still uses, and its **Delete secret** action revokes every version owned by that scope. Values are never returned after saving.
+
+### Rotate a secret
+
+`POST /api/v1/secrets/{secretId}/rotate` stores a new version and switches routes to it in one step, without a publish per route:
+
+```json
+{
+	"value": "the new value",
+	"note": "Stripe dashboard, live mode",
+	"expectedVersion": 1,
+	"endpointIds": ["00000000-0000-4000-8000-000000000000"],
+	"overlapSeconds": 86400
+}
+```
+
+- `secretId` is any version of the secret and `expectedVersion` its newest version number; 409 `version_conflict` means someone else rotated it first. It needs `secrets.manage` where the secret is stored.
+- `endpointIds` (up to 200) are the routes to switch. `GET /api/v1/secrets/{secretId}/routes` lists the routes that read the secret with their `version`, whether their `current` version or only their `draft` reads it, and `can_switch`. Routes the caller can't see are only counted in `hidden`.
+- Each route gets a new current version with the same scripts, middleware and helpers; only the secret differs. Unpublished script changes stay in the draft, whose binding moves along, so the next publish doesn't bring the old value back. A route whose draft alone reads the secret changes only its draft. Events received before the switch keep the version they arrived with.
+- Switching needs `secrets.use` where the secret is stored and `code.publish` on the route's project (`code.edit` if only the draft reads it). Every route switches on its own: `routes` in the response reports `switched`, `draft`, `unchanged` or `failed` with a `code` and `message` for each, and a failed route stays as it was. `POST /api/v1/secrets/{secretId}/switch` with `endpointIds` and `overlapSeconds` moves further routes to a stored version.
+- `overlapSeconds` is how long the old value stays valid on those routes: `0`, `3600` or `86400`.
+
+During the overlap a request runs with the new value first. Only if ingress turns it down (a `reject`, an answer with status 400 or above, or an error) it runs again with the old value, and that outcome counts if it is not turned down too. This works for every ingress script and ingress middleware that reads the secret through `ctx.secrets`, without changing the script. A request is stored, rate limited and answered once, and can take up to twice the ingress time limit. The overlap ends by the server's clock. `DELETE /api/v1/secrets/{secretId}/overlap` (needs `secrets.manage`) ends it early for that version on all routes, and revoking the old version ends it as well. A later rotation never extends it.
+
+Limits: a script that accepts a request despite a wrong signature never asks for the old value. Processing scripts always read only the new value. At most four old values are tried per request, newest first.
 
 Publication history supports activation and reversible archival through the same
 version-checked PATCH command. Supply `archived: true` to archive, `false` to
@@ -215,12 +247,14 @@ The create response keeps its snake case keys (`id`, `slug`, `forward_group_id`,
 
 Changes: the earlier script-based destinations (the `/destinations` API and `ctx.destinations`) were removed. They are unrelated to the dashboard's **Destinations**, which are target groups.
 
-`PATCH /api/v1/endpoints/{endpointId}` with `If-Match` renames the route and sets its delivery options: `name` (1 to 100 characters; the slug and receiving URL stay the same), `deliveryTtlSeconds` (1 to 2,592,000, or `null` for no time to live) and `groupId`, the target group the route delivers to. Send any of them. It needs `endpoints.configure`, returns `{ id, name, deliveryTtlSeconds, groupId, version }` and is audited as `endpoint.renamed` and `endpoint.delivery_options`. `GET /api/v1/endpoints/{endpointId}` returns `deliveryTtlSeconds`. An event older than the time to live is never delivered: it fails with reason `expired`.
+`PATCH /api/v1/endpoints/{endpointId}` with `If-Match` renames the route and sets its delivery options: `name` (1 to 100 characters; the slug and receiving URL stay the same), `deliveryTtlSeconds` (1 to 2,592,000, or `null` for no time to live) and `groupId`, the target group the route delivers to. Send any of them. It needs `endpoints.configure`, returns `{ id, name, deliveryTtlSeconds, groupId, version }` and is audited as `endpoint.renamed` and `endpoint.delivery_options`. `GET /api/v1/endpoints/{endpointId}` returns `deliveryTtlSeconds`. An event older than the time to live is never delivered: it fails with reason `expired`. A replay counts from the moment of the replay.
 
 `GET /api/v1/overview?endpointId=<uuid>` applies the same current metadata and token
 checks as endpoint access before returning exact route-filtered traffic buckets
-and recent executions. Omitting endpointId retains the authorized all-project
-view. The filter never broadens access through an instance role.
+and recent executions. `organizationId` or `workspaceId` narrows the numbers to the projects you can read in that organization or workspace; someone with access to a single project there gets the numbers of that project, and a place you have no access to answers `403`. Send at most one of the three filters, otherwise the answer is `400`. Without a filter the
+overview covers every project you can read. The filter never broadens access through an instance role.
+
+`GET /api/v1/events` and `GET /api/v1/events/replay-selection` accept `organizationId` next to `workspaceId` and `projectId`. The narrowest of them applies.
 
 ## Forwarding to healthy targets
 
@@ -259,6 +293,8 @@ that is unhealthy or does not exist yet makes the event wait and retry until the
 group's time limit; it is never sent to another target. On a route without a target
 group, `ctx.setTarget` makes the request fail, and in a processing script the
 execution fails with reason `set_target_needs_target_group`.
+
+To try a route without an application, use the instance's own test receiver as the `deliveryUrl`: `<PUBLIC_URL>/api/test-receiver` answers every request with `200` and keeps nothing. It works on every installation, see [target addresses](deployment/README.md). The request that was sent shows in the event's delivery attempt, as for any target.
 
 Configuration uses the `destinations.configure` permission; reading uses
 `metadata.read`.
@@ -327,12 +363,12 @@ provider's event id.
 two to fifteen seconds without spending the execution attempt limit. It is
 delivered as soon as a health check passes. When `maxWaitSeconds` has passed since
 it was received, the execution fails with reason `delivery_time_limit`; the event
-itself is always kept. A route's time to live (`deliveryTtlSeconds`) also applies: once it has passed the execution fails with reason `expired` instead, even if `maxWaitSeconds` is longer.
+itself is always kept. A route's time to live (`deliveryTtlSeconds`) also applies: once it has passed the execution fails with reason `expired` instead, even if `maxWaitSeconds` is longer. A replay gets both limits in full again, counted from the moment of the replay, however old the event is; the event's `receivedAt` does not change.
 
 **Inspection and replay.** `GET /api/v1/events/{eventId}` lists every delivery
 attempt with its target (name, id and `target_kind`), status and time, and
 `POST /api/v1/events/{eventId}/replay` replays the event through the same group, to the targets chosen when it arrived unless `reevaluate` is set (see [Routing rules](#routing-rules)).
-The event also returns `routePaused`, `destination` (`{ id, name }` of the group the route delivers to), `nextAttemptAt` and `givesUpAt`, the time after which an open run stops retrying (the shorter of the group's `maxWaitSeconds` and the route's time to live, counted from `receivedAt`), and `processingScripted`, false when the run's processing stage has no script.
+The event also returns `routePaused`, `destination` (`{ id, name }` of the group the route delivers to), `nextAttemptAt` and `givesUpAt`, the time after which an open run stops retrying (the shorter of the group's `maxWaitSeconds` and the route's time to live, counted from `receivedAt`, or from the replay when the latest run is one), and `processingScripted`, false when the run's processing stage has no script.
 
 `GET /api/v1/delivery-attempts/{attemptId}` returns the attempt with `targetId` and `url`, the target's current delivery URL (HTTP targets). With `payload.read` it also returns `responseBody` and `request`: `{ method, contentType, headers, body }`, the request as sent with the forwarding headers Payload Bay adds; `body` is base64. Headers configured on the target itself, such as credentials, are never returned.
 

@@ -11,6 +11,7 @@ import { formatNumber, pluralize } from "@lib/format";
 import type { OrganizationPolicy } from "@contracts/organization-policy";
 import type { UsageReport } from "@contracts/usage";
 import { useDashboard } from "@components/shell/dashboard-context";
+import { rememberedWorkspaceId } from "@components/shell/dashboard-shell";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { CreateScopeDialog } from "@components/ui/dialog-form";
 import { ScopeActionsMenu } from "@components/scope-actions-menu";
@@ -19,7 +20,7 @@ import { EmptyState, NotFoundState } from "@components/ui/page-state";
 import { ProblemAlert } from "@components/ui/problem-alert";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { StatusChip } from "@components/ui/status-chip";
-import { DeliveryAlert, KpiSkeletons, LinkList, ProjectList, RecentExecutions, RecentExecutionsSkeleton, StaleAlert, TrafficKpis, WidgetCard, WorkspaceTile, coversAllProjects, useOverviewSnapshot } from "@components/overview-widgets";
+import { DeliveryAlert, failureAlertsHref, KpiSkeletons, LinkList, ProjectList, RecentExecutions, RecentExecutionsSkeleton, StaleAlert, TrafficKpis, WidgetCard, WorkspaceTile, eventsHref, useOverviewSnapshot } from "@components/overview-widgets";
 
 type MonthUsage = {
 	usage: UsageReport;
@@ -89,10 +90,11 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 	const { organizations, workspaces, projects, reload } = useDashboard();
 	const router = useRouter();
 
-	// `/overview` totals cover every visible project; they describe this organization only when nothing else is visible.
-	const scoped = coversAllProjects(projects, (project) => project.organization_id === organizationId);
+	// An empty organization has no traffic to show.
+	const scoped = projects.some((project) => project.organization_id === organizationId);
+	const place = scoped ? { organizationId } : null;
 
-	const { overview, error, updatedAt, load, isRefreshing, liveStatus } = useOverviewSnapshot();
+	const { overview, error, updatedAt, load, isRefreshing, liveStatus } = useOverviewSnapshot(place);
 
 	const [dialog, setDialog] = useState<"workspace" | "project" | null>(null);
 
@@ -104,11 +106,9 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 
 	const inOrganization = workspaces.filter((item) => item.organization_id === organizationId);
 	const orgProjects = projects.filter((project) => project.organization_id === organizationId);
-	const projectIds = new Set(orgProjects.map((project) => project.id));
 	const creatable = inOrganization.filter((item) => item.permissions.includes("projects.create") && item.permissions.includes("ownership.transfer"));
 	const canWorkspace = organization.permissions.includes("workspaces.create") && organization.permissions.includes("ownership.transfer");
 	const canProject = creatable.length > 0;
-	const ruleWorkspace = inOrganization.find((item) => item.permissions.includes("notifications.rules.manage"));
 	const canInvite = organization.permissions.includes("members.manage");
 
 	// Recent events and Usage share a row; either one alone takes the full width.
@@ -121,7 +121,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 		<Page
 			eyebrow='Organization'
 			title={organization.name}
-			description={`${pluralize(inOrganization.length, "workspace")} · ${pluralize(orgProjects.length, "project")}`}
+			description={`${pluralize(inOrganization.length, "workspace")} · ${pluralize(orgProjects.length, "project")}${scoped ? " · last 24 hours" : ""}`}
 			actions={
 				<>
 					{scoped && <RefreshHint isRefreshing={isRefreshing} />}
@@ -151,7 +151,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 		>
 			<BentoGrid>
 				{scoped && overview && error && <StaleAlert updatedAt={updatedAt} liveStatus={liveStatus} onReconnect={() => void load()} />}
-				{scoped && overview && <DeliveryAlert overview={overview} rulesHref={ruleWorkspace ? `/workspaces/${ruleWorkspace.id}/notifications` : undefined} />}
+				{scoped && overview && <DeliveryAlert overview={overview} place={place} rulesHref={failureAlertsHref(orgProjects, inOrganization)} />}
 				{scoped && !overview && error && (
 					<BentoGrid.Item>
 						<ProblemAlert status='warning' title='Traffic summary unavailable' cause={error} action={{ label: "Try again", onPress: () => void load() }} />
@@ -197,7 +197,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 					</WidgetCard>
 				</BentoGrid.Item>
 
-				{showRecent && <BentoGrid.Item span={monthUsage ? 7 : 12}>{overview ? <RecentExecutions rows={overview.recent.filter((row) => projectIds.has(row.project_id))} description={`Latest events in ${organization.name}`} /> : <RecentExecutionsSkeleton description={`Latest events in ${organization.name}`} />}</BentoGrid.Item>}
+				{showRecent && <BentoGrid.Item span={monthUsage ? 7 : 12}>{overview ? <RecentExecutions rows={overview.recent} href={eventsHref(place)} description={`Latest events in ${organization.name}`} /> : <RecentExecutionsSkeleton description={`Latest events in ${organization.name}`} />}</BentoGrid.Item>}
 
 				{monthUsage && (
 					<BentoGrid.Item span={showRecent ? 5 : 12}>
@@ -228,6 +228,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 				isOpen={dialog === "project"}
 				onClose={() => setDialog(null)}
 				parents={creatable}
+				defaultParentId={creatable.find((item) => item.id === rememberedWorkspaceId(orgProjects))?.id}
 				parentLabel='Workspace'
 				parentAriaLabel='Project workspace'
 				onCreate={async ({ parentId, name, slug }) => {

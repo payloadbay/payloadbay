@@ -18,6 +18,7 @@ import { notify, useFeedbackToast } from "@lib/feedback";
 import { useApiResource } from "@lib/use-api-resource";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { formatDateTime, pluralize } from "@lib/format";
+import { deletedUserName } from "@contracts/account";
 import type { AuditPage } from "@contracts/audit";
 import type { ScopeRef } from "@domain/authorization";
 
@@ -30,8 +31,20 @@ export function auditActionLabel(operation: string) {
 	return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** `system` and its named parts such as `system:retention`. */
+function isSystem(actor: string) {
+	return actor === "system" || actor.startsWith("system:");
+}
+
+/** Deleted people share one name, so filter options tell them apart by the end of their ID. */
+function actorOption(actor: { id: string; name: string | null }) {
+	if (actor.name === deletedUserName) return `${deletedUserName} (…${actor.id.slice(-4)})`;
+
+	return actor.name ?? (isSystem(actor.id) ? "System" : "Unknown user");
+}
+
 function actorLabel(entry: Entry) {
-	return entry.actorName ?? (entry.actor === "system" ? "System" : "Unknown user");
+	return entry.actorName ?? (isSystem(entry.actor) ? "System" : "Unknown user");
 }
 
 function initials(name: string) {
@@ -45,7 +58,7 @@ function Actor({ entry }: { entry: Entry }) {
 
 	return (
 		<span className='flex min-w-0 items-center gap-2'>
-			{entry.actor === "system" ? (
+			{isSystem(entry.actor) ? (
 				<IconRobot size={18} aria-hidden='true' className='text-muted shrink-0' />
 			) : (
 				<Avatar size='sm' className='size-6 shrink-0 text-[0.625rem]'>
@@ -173,7 +186,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 
 	const facets = first?.facets;
 
-	const actors = useMemo(() => (facets?.actors ?? []).map((item) => [item.id, item.name ?? (item.id === "system" ? "System" : "Unknown user")] as const), [facets]);
+	const actors = useMemo(() => (facets?.actors ?? []).map((item) => [item.id, actorOption(item)] as const), [facets]);
 
 	const actions = facets?.operations ?? [];
 
@@ -355,7 +368,7 @@ function AuditEntryDrawer({ entry, onClose, onShowActor }: { entry: Entry | null
 								</Detail>
 								<Detail label='Actor'>
 									<Actor entry={entry} />
-									{entry.actor !== "system" && <CopyableValue value={entry.actor} label='Actor ID' tail={6} />}
+									{!isSystem(entry.actor) && <CopyableValue value={entry.actor} label='Actor ID' tail={6} />}
 								</Detail>
 								<Detail label='Scope'>
 									<ScopeName type={scopeTypeOf(entry)} name={entry.scopeName ?? entry.scope.type} />

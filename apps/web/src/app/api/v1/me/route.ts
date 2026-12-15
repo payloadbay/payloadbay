@@ -3,6 +3,8 @@ import { protectedRoute } from "@api/protected";
 import { actorPermissions } from "@domain/membership";
 import { rolePermissions } from "@domain/authorization";
 import { scriptsAvailable } from "@domain/executor-client";
+import { deleteAccount } from "@domain/account-deletion";
+import { currentSignIn } from "@api/session";
 
 export const runtime = "nodejs";
 
@@ -23,5 +25,13 @@ export async function GET(request: Request) {
 			// Lets every member see before writing a script whether this installation can run it.
 			scripts: scriptsAvailable(config),
 		};
+	});
+}
+
+export async function DELETE(request: Request) {
+	return protectedRoute(request, async ({ pool, identity, config }, actor) => {
+		await deleteAccount(pool, actor, { signedInAt: await currentSignIn(identity, request), encryptionKey: config.encryptionKey });
+
+		return new Response(null, { status: 204 });
 	});
 }

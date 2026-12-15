@@ -38,33 +38,44 @@ export const notify = {
 	done(title: string, options: { description?: string; undo?: () => void; action?: ToastAction } = {}) {
 		const action = options.undo ? { label: "Undo", onPress: options.undo } : options.action;
 
-		return toast.success(title, {
+		const id = toast.success(title, {
 			description: options.description,
 			timeout: action ? 8000 : 4000,
 			actionProps: action
 				? {
 						children: action.label,
-						onPress: action.onPress,
+						onPress: () => {
+							toast.close(id);
+							action.onPress();
+						},
 						size: "sm",
 						variant: "secondary",
 					}
 				: undefined,
 		});
+
+		return id;
 	},
 
 	/** A failed action: what failed, and Try again when retrying can help. */
 	failed(title: string, options: { description?: string; retry?: () => void } = {}) {
-		return toast.danger(title, {
+		const { retry } = options;
+		const id = toast.danger(title, {
 			description: options.description,
 			timeout: 10000,
-			actionProps: options.retry
+			actionProps: retry
 				? {
 						children: "Try again",
-						onPress: options.retry,
+						onPress: () => {
+							toast.close(id);
+							retry();
+						},
 						size: "sm",
 						variant: "secondary",
 					}
 				: undefined,
 		});
+
+		return id;
 	},
 };

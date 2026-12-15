@@ -2,7 +2,7 @@
 
 import { use, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Chip } from "@heroui/react";
-import { IconDeviceFloppy, IconFileImport, IconPlus, IconRocket } from "@tabler/icons-react";
+import { IconDeviceFloppy, IconPlus, IconRocket } from "@tabler/icons-react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { CompilationDiagnostic } from "@contracts/compilation";
@@ -24,7 +24,7 @@ import { RoutePlayground } from "./_sections/route-playground";
 import { RoutePublications } from "./_sections/route-publications";
 import { RouteScripts } from "./_sections/route-scripts";
 import { RouteScriptTest, defaultSampleRequest, type SampleRequest } from "./_sections/route-script-test";
-import { draftChanges, stages, type Draft, type Drafts, type DraftSource, type Publication, type PublishFailure, type PublishedSource, type Route, type RouteWorkspace, type Stage } from "./_sections/route-types";
+import { draftChanges, mergeDraft, mergePins, stages, type Draft, type Drafts, type DraftSource, type Publication, type PublishFailure, type PublishedSource, type Route, type RouteWorkspace, type Stage } from "./_sections/route-types";
 
 const sections = ["overview", "events", "playground", "code", "test", "secrets", "versions"] as const;
 
@@ -218,16 +218,34 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		try {
 			const latest = await Promise.all(stages.map((slot) => api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot)));
 			stages.forEach((slot, index) => {
-				const version = latest[index].version;
+				const { version, secret_bindings } = latest[index];
+				const saved = savedDrafts?.[slot].secret_bindings ?? {};
 
-				const move = (previous: Drafts | null) => (previous ? { ...previous, [slot]: { ...previous[slot], version } } : previous);
+				// Pins the user didn't touch follow the stored ones; a rotation may have moved them, and saving must not move them back.
+				setDraftsState((previous) => (previous ? { ...previous, [slot]: { ...previous[slot], version, secret_bindings: mergePins(previous[slot].secret_bindings, saved, secret_bindings) } } : previous));
 
-				setDraftsState(move);
+				const move = (previous: Drafts | null) => (previous ? { ...previous, [slot]: { ...previous[slot], version, secret_bindings } } : previous);
+
 				setSavedDrafts(move);
 				setSavedSource(move);
 			});
 		} catch {
 			// The failure toast already tells the user to reload.
+		}
+	}
+
+	/** Loads what a secret rotation changed on the server, without dropping script edits that aren't saved yet. */
+	async function refresh() {
+		const local = draftsRef.current;
+		const saved = savedDrafts;
+		try {
+			const data = await fetchData();
+			receive(data);
+			const next = data.code?.display;
+			if (!local || !saved || !next) return;
+			setDraftsState({ ingress: mergeDraft(local.ingress, saved.ingress, next.ingress), processing: mergeDraft(local.processing, saved.processing, next.processing) });
+		} catch (cause) {
+			notify.failed("Couldn't refresh the route", { description: message(cause, "Reload the page."), retry: () => void refresh() });
 		}
 	}
 
@@ -251,7 +269,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		}
 	}
 
-	async function publish() {
+	async function publish(note?: string) {
 		if (!drafts || !route) return false;
 		setBusy(true);
 		setDiagnostics([]);
@@ -259,7 +277,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		try {
 			const saved = await saveStages(stages);
 			if (!saved) return false;
-			const result = await api<{ id: string; version: number }>("/endpoints/" + endpointId + "/publications", { method: "POST", json: { expectedVersion: route.version, draftVersions: { ingress: saved.ingress.version, processing: saved.processing.version } } });
+			const result = await api<{ id: string; version: number }>("/endpoints/" + endpointId + "/publications", { method: "POST", json: { expectedVersion: route.version, draftVersions: { ingress: saved.ingress.version, processing: saved.processing.version }, note: note?.trim() || undefined } });
 			setRouteState((previous) => (previous ? { ...previous, version: result.version, activePublicationId: result.id } : previous));
 			let published: Publication | undefined;
 			try {
@@ -360,6 +378,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		publish,
 		writeDrafts,
 		reload,
+		refresh,
 		setRoute,
 		setHistory,
 	};
@@ -453,16 +472,10 @@ function RouteSecrets({ workspace }: { workspace: RouteWorkspace }) {
 			}
 			actions={
 				can("secrets.manage") && (
-					<>
-						<Button variant='secondary' isDisabled={locked} onPress={() => secrets.current?.openImport()}>
-							<IconFileImport size={18} aria-hidden='true' />
-							Import .env
-						</Button>
-						<Button isDisabled={locked} onPress={() => secrets.current?.openCreate()}>
-							<IconPlus size={18} aria-hidden='true' />
-							New secret
-						</Button>
-					</>
+					<Button isDisabled={locked} onPress={() => secrets.current?.openCreate()}>
+						<IconPlus size={18} aria-hidden='true' />
+						New secret
+					</Button>
 				)
 			}
 		>
@@ -477,6 +490,7 @@ function RouteSecrets({ workspace }: { workspace: RouteWorkspace }) {
 					onChange: (bindings) => void changeBindings((previous) => ({ ingress: { ...previous.ingress, secret_bindings: bindings.ingress }, processing: { ...previous.processing, secret_bindings: bindings.processing } })),
 				}}
 				currentEndpointId={workspace.endpointId}
+				onRotated={workspace.refresh}
 				canUse={can("secrets.use")}
 				canManage={can("secrets.manage")}
 				disabled={!editable || busy}

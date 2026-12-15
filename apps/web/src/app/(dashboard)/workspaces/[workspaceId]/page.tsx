@@ -18,7 +18,7 @@ import { EmptyState, NotFoundState } from "@components/ui/page-state";
 import { ProblemAlert } from "@components/ui/problem-alert";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { StatusChip } from "@components/ui/status-chip";
-import { DeliveryAlert, KpiSkeletons, ProjectList, StaleAlert, TrafficKpis, WidgetCard, coversAllProjects, useOverviewSnapshot } from "@components/overview-widgets";
+import { DeliveryAlert, KpiSkeletons, ProjectList, StaleAlert, TrafficKpis, WidgetCard, useOverviewSnapshot } from "@components/overview-widgets";
 
 type SetupRow = {
 	id: string;
@@ -34,10 +34,11 @@ export default function WorkspacePage({ params }: { params: Promise<{ workspaceI
 
 	const { workspaces, projects, reload } = useDashboard();
 
-	// `/overview` covers every project the viewer can see; its totals equal this workspace's only when nothing else is visible.
-	const scoped = coversAllProjects(projects, (project) => project.workspace_id === workspaceId);
+	// An empty workspace has no traffic to show.
+	const scoped = projects.some((project) => project.workspace_id === workspaceId);
+	const place = scoped ? { workspaceId } : null;
 
-	const { overview, error, updatedAt, load, isRefreshing, liveStatus } = useOverviewSnapshot(scoped);
+	const { overview, error, updatedAt, load, isRefreshing, liveStatus } = useOverviewSnapshot(place);
 	const router = useRouter();
 
 	const [open, setOpen] = useState(false);
@@ -57,6 +58,8 @@ export default function WorkspacePage({ params }: { params: Promise<{ workspaceI
 
 	const visible = projects.filter((project) => project.workspace_id === workspaceId);
 	const canCreate = permissions.includes("projects.create") && permissions.includes("ownership.transfer");
+	// New projects bring their own rule, so a workspace rule is only suggested while a project has none.
+	const uncovered = visible.some((project) => !project.has_alert_rule);
 
 	const setup: SetupRow[] = [
 		...(canMembers
@@ -78,7 +81,7 @@ export default function WorkspacePage({ params }: { params: Promise<{ workspaceI
 						href: `/workspaces/${workspaceId}/notifications`,
 						icon: IconBellBolt,
 						state: counts.rules === undefined ? undefined : counts.rules ? pluralize(counts.rules, "rule") : "None",
-						recommended: counts.rules === 0,
+						recommended: counts.rules === 0 && uncovered,
 					},
 				]
 			: []),
@@ -128,7 +131,7 @@ export default function WorkspacePage({ params }: { params: Promise<{ workspaceI
 		<Page
 			eyebrow='Workspace'
 			title={workspace.name}
-			description={`${pluralize(visible.length, "project")} · last 24 hours`}
+			description={`${pluralize(visible.length, "project")}${scoped ? " · last 24 hours" : ""}`}
 			actions={
 				<>
 					{scoped && <RefreshHint isRefreshing={isRefreshing} />}
@@ -145,7 +148,7 @@ export default function WorkspacePage({ params }: { params: Promise<{ workspaceI
 		>
 			<BentoGrid>
 				{scoped && overview && error && <StaleAlert updatedAt={updatedAt} liveStatus={liveStatus} onReconnect={() => void load()} />}
-				{scoped && overview && <DeliveryAlert overview={overview} rulesHref={canRules ? `/workspaces/${workspaceId}/notifications` : undefined} rulesLabel='Add notification rule' />}
+				{scoped && overview && <DeliveryAlert overview={overview} place={place} rulesHref={canRules && uncovered ? `/workspaces/${workspaceId}/notifications` : undefined} rulesLabel='Add notification rule' />}
 				{scoped &&
 					(overview ? (
 						<TrafficKpis overview={overview} show={["incoming", "accepted", "executions", "outgoing"]} span={3} />

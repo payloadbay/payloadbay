@@ -18,6 +18,7 @@ export async function GET(request: Request) {
 			...parsed.data,
 			view: query.get("view") === "attempts" ? "attempts" : "requests",
 			...(query.get("projectId") ? { projectId: uuid(query.get("projectId")!) } : {}),
+			...(query.get("organizationId") ? { organizationId: uuid(query.get("organizationId")!) } : {}),
 			...(query.get("workspaceId") ? { workspaceId: uuid(query.get("workspaceId")!) } : {}),
 			...(query.get("publicationId") ? { publicationId: uuid(query.get("publicationId")!) } : {}),
 			...(query.get("endpointId") ? { endpointId: uuid(query.get("endpointId")!) } : {}),

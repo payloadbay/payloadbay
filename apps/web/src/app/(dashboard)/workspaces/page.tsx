@@ -8,9 +8,8 @@ import { IconPlus, IconStack2 } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
 import { pluralize } from "@lib/format";
 import type { WorkspaceSummary } from "@types";
-import { useDashboard } from "@components/shell/dashboard-context";
+import { useDashboard, useOrganizationScope } from "@components/shell/dashboard-context";
 import { CreateScopeDialog } from "@components/ui/dialog-form";
-import { rememberedOrganizationId } from "@components/shell/dashboard-shell";
 import { FilterBar } from "@components/ui/filter-bar";
 import { Page } from "@components/ui/page-header";
 import { EmptyState } from "@components/ui/page-state";
@@ -21,26 +20,29 @@ import { WorkspaceTile } from "@components/overview-widgets";
 const filterThreshold = 6;
 
 export default function WorkspacesPage() {
-	const { organizations, workspaces, projects, reload } = useDashboard();
+	const { organizations, reload } = useDashboard();
+	const scope = useOrganizationScope();
+
+	const workspaces = scope?.workspaces ?? [];
+	const projects = scope?.projects ?? [];
+
 	const router = useRouter();
 
 	const [query, setQuery] = useState("");
 	const [open, setOpen] = useState(false);
 
 	const owned = organizations.filter((item) => item.permissions.includes("workspaces.create") && item.permissions.includes("ownership.transfer"));
-	const multipleOrganizations = new Set(workspaces.map((item) => item.organization_id)).size > 1;
+	const canCreate = owned.some((item) => item.id === scope?.id);
 	const visible = workspaces.filter((item) => item.name.toLowerCase().includes(query.trim().toLowerCase()));
 
 	const projectCount = (id: string) => projects.filter((project) => project.workspace_id === id).length;
-
-	const organizationName = (id: string) => organizations.find((item) => item.id === id)?.name ?? "Workspace access only";
 
 	return (
 		<Page
 			title='Workspaces'
 			description={pluralize(workspaces.length, "workspace")}
 			actions={
-				owned.length > 0 && (
+				canCreate && (
 					<Button onPress={() => setOpen(true)}>
 						<IconPlus size={18} aria-hidden='true' />
 						New workspace
@@ -66,17 +68,6 @@ export default function WorkspacesPage() {
 							</>
 						),
 					},
-					...(multipleOrganizations
-						? [
-								{
-									id: "organization",
-									label: "Organization",
-									width: 220,
-									optional: true,
-									render: (item: WorkspaceSummary) => <span className='text-muted truncate'>{organizationName(item.organization_id)}</span>,
-								},
-							]
-						: []),
 					{
 						id: "projects",
 						label: "Projects",
@@ -88,7 +79,7 @@ export default function WorkspacesPage() {
 				mobile={(item) => ({
 					leading: <WorkspaceTile />,
 					title: item.name,
-					detail: [multipleOrganizations ? organizationName(item.organization_id) : "", pluralize(projectCount(item.id), "project")].filter(Boolean).join(" · "),
+					detail: pluralize(projectCount(item.id), "project"),
 				})}
 				empty={
 					query ? (
@@ -102,7 +93,7 @@ export default function WorkspacesPage() {
 							}
 						/>
 					) : (
-						<EmptyState title='No workspaces shared with you' icon={<IconStack2 aria-hidden='true' />} />
+						<EmptyState title={canCreate ? "Create the first workspace" : "No workspaces shared with you"} description={canCreate ? "A workspace groups projects and carries their members." : undefined} icon={<IconStack2 aria-hidden='true' />} />
 					)
 				}
 			/>
@@ -112,7 +103,7 @@ export default function WorkspacesPage() {
 				isOpen={open}
 				onClose={() => setOpen(false)}
 				parents={owned}
-				defaultParentId={owned.find((item) => item.id === rememberedOrganizationId())?.id}
+				defaultParentId={scope?.id}
 				parentLabel='Organization'
 				onCreate={async ({ parentId, name, slug }) => {
 					const workspace = await api<{ id: string }>("/workspaces", { method: "POST", json: { parentId, name, slug } });

@@ -8,6 +8,7 @@ export async function GET(request: Request) {
 
 		return selectReplayEvents(pool, actor, {
 			...(query.get("projectId") ? { projectId: uuid(query.get("projectId")!) } : {}),
+			...(query.get("organizationId") ? { organizationId: uuid(query.get("organizationId")!) } : {}),
 			...(query.get("workspaceId") ? { workspaceId: uuid(query.get("workspaceId")!) } : {}),
 			...(query.get("endpointId") ? { endpointId: uuid(query.get("endpointId")!) } : {}),
 			...(query.get("publicationId") ? { publicationId: uuid(query.get("publicationId")!) } : {}),

@@ -18,7 +18,7 @@ export async function GET(request: Request) {
 			.safeParse(raw ?? undefined);
 		if (!parsed.success) throw new AppError("invalid_input", 400, "Invalid workspace");
 
-		return listResources(pool, actor, "project", parsed.data);
+		return listResources(pool, actor, "project", { workspaceId: parsed.data });
 	});
 }
 

@@ -2,7 +2,7 @@
 
 import { useRef } from "react";
 import { Button } from "@heroui/react";
-import { IconFileImport, IconPlus } from "@tabler/icons-react";
+import { IconPlus } from "@tabler/icons-react";
 import { SecretBindings, type SecretBindingsHandle } from "@components/secret-bindings";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
@@ -38,20 +38,14 @@ export function ScopeSecrets({ scope }: { scope: SecretScope }) {
 			description={description}
 			actions={
 				canManage && (
-					<>
-						<Button variant='secondary' onPress={() => secrets.current?.openImport()}>
-							<IconFileImport size={18} aria-hidden='true' />
-							Import .env
-						</Button>
-						<Button onPress={() => secrets.current?.openCreate()}>
-							<IconPlus size={18} aria-hidden='true' />
-							New secret
-						</Button>
-					</>
+					<Button onPress={() => secrets.current?.openCreate()}>
+						<IconPlus size={18} aria-hidden='true' />
+						New secret
+					</Button>
 				)
 			}
 		>
-			<SecretBindings ref={secrets} store scope={scope} bindings={{}} onChange={() => undefined} canUse={canUse} canManage={canManage} disabled={false} />
+			<SecretBindings ref={secrets} store scope={scope} bindings={{}} canUse={canUse} canManage={canManage} disabled={false} />
 		</Page>
 	);
 }

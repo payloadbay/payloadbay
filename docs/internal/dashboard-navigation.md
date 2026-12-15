@@ -13,7 +13,7 @@ notification preferences and sign-out.
 
 | Context      | Working destinations                                                                                                                                             |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Instance     | Traffic overview, projects, workspaces, all accessible events, instance members, instance shared code/middleware                                                 |
+| Instance     | Organizations, instance members, instance shared code/middleware                                                                                                 |
 | Organization | Workspaces, organization members and inherited shared code/middleware                                                                                            |
 | Workspace    | Workspace overview/projects, members, shared code/middleware, workspace-wide notification rules                                                                  |
 | Project      | Routes/destinations, events, shared code/middleware, members, project notification rules, workspace link                                                         |
@@ -24,6 +24,21 @@ Do not add placeholder settings links. Workspace/project configuration is expose
 through working operational pages rather than an empty general settings screen.
 Method dispatch belongs to the editable ingress file; the project can contain
 multiple ingress routes with independent published handlers.
+
+## Organization scope
+
+Overview, Projects, Workspaces and Events show one organization: the one selected at the top. The sidebar counts read the same scope as the pages. Switching on one of these pages stays there; elsewhere it opens the organization. New workspace and New project start in the selected organization, and New project offers only its workspaces.
+
+The selected organization is, in this order:
+
+1. The organization of the page (`/organizations/<id>`, or the one a workspace, project or route belongs to).
+2. The one a link asks for: `/`, `/projects`, `/workspaces` and `/events` accept `?organization=<id>`. `/projects?workspace=<id>`, `/events?workspace=<id>` and `/events?project=<id>` select the organization of that workspace or project. A link to an organization the person can't open says so instead of showing another one.
+3. The last visited one, remembered in the browser. One the person has left meanwhile is ignored.
+4. The one with most projects.
+
+People invited only to single workspaces or projects don't see the organization above them, so its name isn't shown. Those places form an entry **Shared with you** in the switcher. Someone who has nothing else sees them without a switcher.
+
+On Events, the workspace and project filters offer only what is in the selected organization. Links from an overview open it with that organization or a removable **Workspace** filter, so the list matches the numbers. A link to a single event opens that event whatever organization is selected.
 
 ## Access
 

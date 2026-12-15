@@ -10,8 +10,9 @@ import { seedScope } from "../helpers/domain-fixtures.ts";
 import { permissions } from "../../packages/contracts/src/permissions.ts";
 import { receiveIngress } from "../../packages/domain/src/ingress.ts";
 import { processEventTask } from "../../apps/worker/src/tasks/process-event.ts";
-import { addTarget, createForwardEndpoint, createTargetGroup, deleteTargetGroup, getTargetGroup, listTargetGroups, probeDueTargets, removeTarget, updateTarget, updateTargetGroup } from "../../packages/domain/src/forwarding.ts";
-import { replayEvent } from "../../packages/domain/src/replay.ts";
+import { addTarget, checkTargetNow, createForwardEndpoint, createTargetGroup, deleteTargetGroup, getTargetGroup, listTargetGroups, probeDueTargets, removeTarget, sendTestEvent, updateTarget, updateTargetGroup } from "../../packages/domain/src/forwarding.ts";
+import { replayEvent, replayEvents } from "../../packages/domain/src/replay.ts";
+import { deliveryAttemptDetails, eventDetails } from "../../packages/domain/src/events.ts";
 import { withTargetEnv } from "../helpers/target-env.ts";
 
 const owner = { userId: "fixture-owner" };
@@ -246,7 +247,7 @@ test("F05 an undelivered event fails visibly after the time limit", async () => 
 		assert.equal(execution.final_result.reason, "delivery_time_limit");
 		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.event")).rows[0].n, 1, "the event is kept, not dropped");
 		// The list and the detail report it as given up in delivery, with the reason, not as a failed script.
-		const { eventDetails, listEvents } = await import("../../packages/domain/src/events.ts");
+		const { listEvents } = await import("../../packages/domain/src/events.ts");
 		const listed = (await listEvents(pool, owner, { projectId: scope.project, withCounts: true })) as { items: { id: string; status: string; deliveryFailure: string | null }[]; counts?: { attention: number } };
 		assert.equal(listed.items[0]!.status, "delivery_failed");
 		assert.equal(listed.items[0]!.deliveryFailure, "delivery_time_limit");
@@ -270,6 +271,88 @@ test("F05b an event past its route's time to live is not forwarded and fails as 
 		assert.equal(execution.final_result.reason, "expired", "the route's time to live is shorter than the group's wait limit");
 		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt")).rows[0].n, 0, "nothing was sent");
 	});
+});
+
+/** Events are immutable by trigger; age them in the disposable test database only. */
+async function ageEvents(db: PoolClient, interval: string) {
+	await db.query("ALTER TABLE payloadbay.event DISABLE TRIGGER USER");
+	await db.query("UPDATE payloadbay.event SET received_at=clock_timestamp()-$1::interval", [interval]);
+	await db.query("ALTER TABLE payloadbay.event ENABLE TRIGGER USER");
+}
+
+test("F05d a replay gets the full delivery window again, through its retries, and the event keeps its date", async () => {
+	for (const limit of ["ttl", "group"] as const) {
+		const app = await application({ delivery: 503 });
+		try {
+			await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+				await addTarget(pool, owner, key, groupId, { name: "app", deliveryUrl: app.base + "/hook", healthUrl: app.base + "/health" });
+				await healthyNow(pool);
+				if (limit === "ttl") await db.query("UPDATE payloadbay.endpoint SET delivery_ttl_seconds=60");
+				else await updateTargetGroup(pool, owner, { id: groupId, maxWaitSeconds: 60 });
+				await receive(pool, endpoint.ingressKey, Buffer.from("old"));
+				await ageEvents(db, "2 hours");
+				const reason = limit === "ttl" ? "expired" : "delivery_time_limit";
+				assert.equal((await process(pool, config)).final_result.reason, reason, "the first delivery still counts from when the event was received");
+				const event = (await db.query("SELECT id,received_at FROM payloadbay.event")).rows[0];
+				assert.equal((await eventDetails(pool, owner, event.id)).givesUpAt, new Date(event.received_at.getTime() + 60000).toISOString());
+
+				// The target fails, so the replay waits for its next try inside its own window.
+				const replay = await replayEvent(pool, owner, { eventId: event.id, key: "again" });
+				const created = (await db.query("SELECT created_at FROM payloadbay.execution WHERE id=$1", [replay.id])).rows[0].created_at as Date;
+				assert.equal((await process(pool, config, replay.id)).state, "retry_wait");
+				assert.equal(app.state.received.length, 1);
+				const detail = await eventDetails(pool, owner, event.id);
+				assert.equal(detail.givesUpAt, new Date(created.getTime() + 60000).toISOString(), "the shown deadline counts from the replay");
+				assert.equal(detail.receivedAt, event.received_at.toISOString());
+
+				app.state.delivery = 200;
+				await healthyNow(pool);
+				await db.query("UPDATE payloadbay.execution SET due_at=clock_timestamp() WHERE id=$1", [replay.id]);
+				assert.equal((await process(pool, config, replay.id)).state, "succeeded", "a retry of the replay keeps the replay's window");
+
+				// The window of a replay ends too, and a replay of that replay starts another one.
+				const late = await replayEvent(pool, owner, { eventId: event.id, key: "late", sourceExecutionId: replay.id });
+				await db.query("UPDATE payloadbay.execution SET created_at=created_at-interval '61 seconds' WHERE id=$1", [late.id]);
+				assert.equal((await process(pool, config, late.id)).final_result.reason, reason);
+				const next = await replayEvent(pool, owner, { eventId: event.id, key: "next", sourceExecutionId: late.id });
+				assert.equal((await process(pool, config, next.id)).state, "succeeded");
+				assert.equal(app.state.received.length, 3);
+			});
+		} finally {
+			await app.close();
+		}
+	}
+});
+
+test("F05e a bulk replay of old events, its copies included, gets the full delivery window again", async () => {
+	const app = await application();
+	const mirror = await application();
+	try {
+		await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+			const primary = await addTarget(pool, owner, key, groupId, { name: "app", deliveryUrl: app.base + "/hook", healthUrl: app.base + "/health" });
+			const copy = await addTarget(pool, owner, key, groupId, { name: "mirror", deliveryUrl: mirror.base + "/hook", healthUrl: mirror.base + "/health" });
+			await healthyNow(pool);
+			await updateTargetGroup(pool, owner, { id: groupId, defaultAction: { type: "primary_copy", primary: primary.id, copies: [copy.id] } });
+			await db.query("UPDATE payloadbay.endpoint SET delivery_ttl_seconds=60");
+			await receive(pool, endpoint.ingressKey, Buffer.from("one"));
+			await receive(pool, endpoint.ingressKey, Buffer.from("two"));
+			await ageEvents(db, "2 hours");
+			const originals = (await db.query("SELECT id,role FROM payloadbay.execution")).rows;
+			assert.equal(originals.length, 4);
+			for (const { id } of originals) assert.equal((await process(pool, config, id)).final_result.reason, "expired", "copies of the first delivery expire with it");
+
+			const events = (await db.query("SELECT id FROM payloadbay.event")).rows.map((row) => row.id as string);
+			await replayEvents(pool, owner, { eventIds: events, key: "bulk", publicationPolicy: "original" });
+			const replays = (await db.query("SELECT id FROM payloadbay.execution WHERE NOT (id=ANY($1::uuid[]))", [originals.map((row) => row.id)])).rows;
+			assert.equal(replays.length, 4);
+			for (const { id } of replays) assert.equal((await process(pool, config, id)).state, "succeeded");
+			assert.equal(app.state.received.length, 2);
+			assert.equal(mirror.state.received.length, 2);
+		});
+	} finally {
+		await app.close();
+		await mirror.close();
+	}
 });
 
 test("F05c an event whose time to live ends while one target fails is not sent to the next target", async () => {
@@ -418,6 +501,33 @@ test("F12 an allowlisted loopback receiver gets the event while other private ta
 	} finally {
 		await app.close();
 	}
+});
+
+test("F14 the built-in test receiver takes deliveries while every other private address stays blocked", async () => {
+	await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+		await withTargetEnv(
+			{
+				PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "",
+				PAYLOADBAY_ALLOWED_TARGET_HOSTS: "",
+				PUBLIC_URL: "http://localhost:9",
+				COOLIFY_URL: "",
+			},
+			async () => {
+				for (const deliveryUrl of ["http://localhost:9/api/test-receiver?x=1", "http://localhost:9/api/test-receiver/", "http://localhost:9/api/v1/health", "http://localhost:10/api/test-receiver", "http://127.0.0.1:9/api/test-receiver"]) await assert.rejects(addTarget(pool, owner, key, groupId, { name: "other", deliveryUrl }), { code: "invalid_target" }, deliveryUrl);
+
+				const target = await addTarget(pool, owner, key, groupId, { name: "Test receiver", deliveryUrl: "http://localhost:9/api/test-receiver" });
+				assert.equal((await checkTargetNow(pool, owner, key, target.id)).health.healthy, true);
+				assert.equal((await sendTestEvent(pool, owner, key, target.id)).status, 200);
+				await receive(pool, endpoint.ingressKey, Buffer.from("secret payload"));
+				assert.equal((await process(pool, config)).state, "succeeded");
+				const attempt = (await db.query("SELECT id,status_code,response_body FROM payloadbay.delivery_attempt")).rows[0];
+				assert.equal(attempt.status_code, 200);
+				assert.equal(attempt.response_body.toString(), "Received by the Payload Bay test receiver. Nothing was kept.");
+				const detail = await deliveryAttemptDetails(pool, owner, attempt.id);
+				assert.equal(Buffer.from(detail.request!.body, "base64").toString(), "secret payload", "the sent request shows in the delivery details");
+			},
+		);
+	});
 });
 
 test("F10 group and target management validates input, hides header values and protects groups in use", async () => {

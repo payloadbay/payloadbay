@@ -25,6 +25,7 @@ This directory is the single source of truth for Payload Bay documentation. The 
 
 - [API](api.md)
 - [Integration examples](integrations/examples.md)
+- [Failure alerts](integrations/alerts.md): rules, Slack, Discord, Microsoft Teams and webhook channels, test alerts
 - [Permissions](permissions.md)
 - [Your account and sessions](account.md)
 - [Organization usage](organization-usage.md)

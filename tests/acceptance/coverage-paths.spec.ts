@@ -86,6 +86,8 @@ test("security page retries a failed save and undoes a saved change", async ({ p
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await expect(page.getByText("Passkeys are now required", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
+	// A toast goes away once its button is used.
+	await expect(page.getByText("Passkeys are now required", { exact: true })).toHaveCount(0);
 	await expect.poll(() => saves).toBe(3);
 	await expect(page.getByRole("switch", { name: /Require a passkey/ })).not.toBeChecked();
 });
@@ -591,12 +593,17 @@ async function ruleMenu(page: Page, item: string | RegExp) {
 test("notification rules recommend, pause, email and edit with retry and undo", async ({ page }) => {
 	const demo = await seedDemo(page);
 	const workspace = (await (await page.request.get("/api/v1/workspaces")).json()).find((item: { slug: string }) => item.slug === "preview-demo");
+	// A project's own rule makes the recommendation unnecessary, so the demo project loses its rule first.
+	for (const rule of await (await page.request.get("/api/v1/projects/" + demo.project.id + "/notification-rules")).json()) expect((await page.request.delete("/api/v1/notification-rules/" + rule.id, { headers: commandHeaders() })).status()).toBe(200);
 	await page.goto("/workspaces/" + workspace.id + "/notifications");
 	await failOnce(page, "**/api/v1/workspaces/" + workspace.id + "/notification-rules", "POST");
 	await page.getByRole("button", { name: "Add recommended rule", exact: true }).click();
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
 	await expect(page.getByText(/^Failure alerts on for/)).toBeVisible();
+	// Undo removes the rule again, so the recommendation comes back.
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
+	await closeToasts(page);
+	await page.getByRole("button", { name: "Add recommended rule", exact: true }).click();
 	await expect(
 		page
 			.getByRole("table")
@@ -604,14 +611,13 @@ test("notification rules recommend, pause, email and edit with retry and undo", 
 			.first(),
 	).toBeVisible();
 	await closeToasts(page);
-	await expect(page.getByRole("gridcell", { name: /on Paused$/ })).toBeVisible();
 	await failOnce(page, "**/api/v1/notification-rules/*", "PATCH");
 	await page
 		.getByRole("switch", { name: /^Rule .* on$/ })
 		.locator('xpath=ancestor::*[@data-slot="switch"][1]')
 		.click();
 	await page.getByRole("button", { name: "Try again", exact: true }).click();
-	await expect(page.getByText(/^Rule is active/)).toBeVisible();
+	await expect(page.getByText(/^Rule paused/)).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
 	await closeToasts(page);
 	await ruleMenu(page, /Pause rule|Resume rule/);
@@ -1245,6 +1251,10 @@ test("secrets pages of each scope list, create, import, rotate, revoke and delet
 		await expect(page.getByRole("heading", { name: "Secrets", level: 1 })).toBeVisible();
 		if (owner !== "this organization") await expect(page.getByText("stored in " + owner, { exact: false }).first()).toBeVisible();
 		await expect(page.getByText("No secrets yet")).toBeVisible();
+		await page.getByRole("button", { name: "New secret", exact: true }).first().click();
+		const create = page.getByRole("dialog", { name: "New secret", exact: true });
+		await create.getByRole("button", { name: "Cancel", exact: true }).click();
+		await expect(create).toHaveCount(0);
 	}
 
 	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=secrets");
@@ -1280,9 +1290,15 @@ test("secrets pages of each scope list, create, import, rotate, revoke and delet
 	await expect(create).toHaveCount(0);
 	await expect(page.getByText("PAYMENT_TOKEN", { exact: true }).filter({ visible: true })).toBeVisible();
 
-	await page.getByRole("button", { name: "Import .env", exact: true }).click();
-	const environment = page.getByRole("dialog", { name: "Import environment secrets", exact: true });
-	await environment.getByLabel("Environment text", { exact: true }).fill("FIRST_IMPORTED=one\nSECOND_IMPORTED=two");
+	// Typing or pasting KEY=value into the key field turns the dialog into the .env import.
+	await page.getByRole("button", { name: "New secret", exact: true }).click();
+	const environment = page.getByRole("dialog", { name: "New secret", exact: true });
+	await environment.getByLabel("Secret key", { exact: true }).evaluate((input) => {
+		const data = new DataTransfer();
+		data.setData("text", "# Provider keys\nFIRST_IMPORTED=one\nSECOND_IMPORTED=two");
+		input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+	});
+	await expect(environment.getByLabel("Environment text", { exact: true })).toHaveValue("# Provider keys\nFIRST_IMPORTED=one\nSECOND_IMPORTED=two");
 	await environment.getByRole("button", { name: "Import secrets", exact: true }).click();
 	await expect(page.getByText("Imported 2 secrets")).toBeVisible();
 	await expect(page.getByText("SECOND_IMPORTED", { exact: true }).filter({ visible: true })).toBeVisible();
@@ -1290,9 +1306,21 @@ test("secrets pages of each scope list, create, import, rotate, revoke and delet
 
 	await rowAction(page, "Actions for PAYMENT_TOKEN", "Rotate value…");
 	const rotate = page.getByRole("dialog", { name: "Rotate PAYMENT_TOKEN", exact: true });
-	await rotate.getByLabel("Secret value", { exact: true }).fill("synthetic-payment-2");
+	await expect(rotate.getByText("No route uses this secret yet.")).toBeVisible();
+	await rotate.getByRole("button", { name: "Create new version", exact: true }).click();
+	await expect(rotate.getByText("Enter the new value.")).toBeVisible();
+	await rotate.getByLabel("New value", { exact: true }).fill("synthetic-payment-2");
+	await rotate.getByLabel("Note (optional)", { exact: true }).fill("Live mode key");
+	await failOnce(page, "**/api/v1/secrets/*/rotate", "POST");
+	await rotate.getByRole("button", { name: "Create new version", exact: true }).click();
+	await expect(page.getByText("Couldn't rotate PAYMENT_TOKEN")).toBeVisible();
+	await closeToasts(page);
 	await rotate.getByRole("button", { name: "Create new version", exact: true }).click();
 	await expect(page.getByText("PAYMENT_TOKEN v2 created")).toBeVisible();
+	await expect(page.getByText("Live mode key", { exact: true }).filter({ visible: true })).toBeVisible();
+	const rotatedRow = page.getByRole("grid", { name: "Secret inventory", exact: true }).getByRole("row", { name: /PAYMENT_TOKEN/ });
+	await expect(rotatedRow).toContainText("Rotated Just now");
+	await expect(rotatedRow).toContainText(/by \S+/);
 	await closeToasts(page);
 
 	await rowAction(page, "Actions for PAYMENT_TOKEN", "Revoke v2…");
@@ -1312,6 +1340,181 @@ test("secrets pages of each scope list, create, import, rotate, revoke and delet
 	const stored = await (await page.request.get("/api/v1/secrets?scopeType=project&scopeId=" + seed.project.id)).json();
 	expect(stored.filter((item: { name: string; revoked_at: string | null }) => item.name === "FIRST_IMPORTED" && !item.revoked_at)).toEqual([]);
 	expect(JSON.stringify(stored)).not.toContain("synthetic-payment");
+});
+
+test("rotating a secret switches the chosen routes at once, shows the overlap and survives a rollback", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Rotation");
+	const headers = commandHeaders();
+	const secret = await (
+		await page.request.post("/api/v1/secrets", {
+			headers,
+			data: {
+				scope: { type: "project", id: seed.project.id },
+				name: "SIGNING",
+				value: "synthetic-old",
+				note: "Provider dashboard",
+			},
+		})
+	).json();
+
+	/** Publishes a version whose ingress script reads the secret. */
+	const publishWith = async (endpoint: string, expectedVersion: number) => {
+		const draft = await (await page.request.get("/api/v1/endpoints/" + endpoint + "/drafts/ingress")).json();
+		const saved = await page.request.patch("/api/v1/endpoints/" + endpoint + "/drafts/ingress", { headers: { ...headers, "if-match": `"${draft.version}"` }, data: { body: "return ctx.accept({ event: { body: ctx.request.body, contentType: ctx.request.contentType }, response: { status: 202, body: ctx.secrets.SIGNING.length > 0 ? 'ok' : '' } });", sharedBindings: {}, secretBindings: { SIGNING: secret.id } } });
+		expect(saved.status()).toBe(200);
+		const published = await page.request.post("/api/v1/endpoints/" + endpoint + "/publications", { headers, data: { expectedVersion, draftVersions: { ingress: (await saved.json()).version, processing: 1 }, note: "Checks the signature" } });
+		expect(published.status()).toBe(200);
+
+		return (await published.json()) as { id: string; version: number };
+	};
+
+	const before = await publishWith(seed.route.id, seed.publication.version);
+	const second = await createRoute(page, seed.project.id, { name: "Second route", slug: "second-route" }, headers);
+	await publishWith(second.id, second.config_version);
+	const third = await createRoute(page, seed.project.id, { name: "Third route", slug: "third-route" }, headers);
+	await publishWith(third.id, third.config_version);
+
+	const current = async (endpoint: string) => (await (await page.request.get("/api/v1/endpoints/" + endpoint)).json()).activePublicationId as string;
+
+	const pinned = async (endpoint: string) => (await (await page.request.get("/api/v1/endpoints/" + endpoint + "/publications?id=" + (await current(endpoint)))).json()).shared_versions.ingress.secrets.SIGNING as string;
+
+	await page.goto("/projects/" + seed.project.id + "/secrets");
+	await failOnce(page, "**/api/v1/secrets/*/routes");
+	await rowAction(page, "Actions for SIGNING", "Rotate value…");
+	const rotate = page.getByRole("dialog", { name: "Rotate SIGNING", exact: true });
+	await expect(rotate.getByText("Couldn't load the routes that use it")).toBeVisible();
+	await expect(rotate.getByLabel("New value", { exact: true })).toBeFocused();
+	await expect(rotate.getByRole("button", { name: "Create new version", exact: true })).toBeDisabled();
+	await rotate.getByRole("button", { name: "Try again", exact: true }).click();
+	const routes = rotate.getByRole("list", { name: "Routes that use this secret" });
+	await expect(routes.getByRole("listitem")).toHaveCount(3);
+	for (const box of await routes.getByRole("checkbox").all()) await expect(box).toBeChecked();
+	await routes.getByRole("checkbox", { name: /Third route/ }).press("Space");
+	await expect(rotate.getByLabel("Note (optional)", { exact: true })).toHaveValue("Provider dashboard");
+	await rotate.getByLabel("New value", { exact: true }).fill("synthetic-new");
+	await rotate.getByText("Not at all", { exact: true }).click();
+	await expect(rotate.getByText(/rejected as soon as the route switches/)).toBeVisible();
+	await page.screenshot({ path: test.info().outputPath("rotate-desktop.png"), animations: "disabled" });
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+	await page.screenshot({ path: test.info().outputPath("rotate-mobile.png"), animations: "disabled" });
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await rotate.getByText("1 hour", { exact: true }).click();
+
+	// One route fails: the other one is switched already, and trying again only moves the rest.
+	await page.route("**/api/v1/secrets/*/rotate", async (route) => {
+		const body = route.request().postDataJSON() as { endpointIds: string[] };
+		expect([...body.endpointIds].sort()).toEqual([seed.route.id, second.id].sort());
+		const response = await route.fetch({ postData: JSON.stringify({ ...body, endpointIds: [seed.route.id] }) });
+		const result = await response.json();
+		await route.fulfill({
+			response,
+			json: {
+				...result,
+				routes: [
+					...result.routes,
+					{
+						endpoint_id: second.id,
+						status: "failed",
+						code: "switch_failed",
+						message: "Couldn't switch this route; try again",
+					},
+				],
+			},
+		});
+	});
+	await rotate.getByRole("button", { name: "Rotate and switch 2 routes", exact: true }).click();
+	const stayed = rotate.getByRole("list", { name: "Routes that did not switch" });
+	await expect(stayed).toContainText("Second route");
+	await expect(rotate.getByRole("alert")).toContainText("SIGNING v2 is stored and 1 route switched to it.");
+	expect(await pinned(seed.route.id)).not.toBe(secret.id);
+	expect(await pinned(second.id)).toBe(secret.id);
+	await failOnce(page, "**/api/v1/secrets/*/switch", "POST");
+	await rotate.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(page.getByText("Couldn't switch the routes")).toBeVisible();
+	await closeToasts(page);
+	await rotate.getByRole("button", { name: "Try again", exact: true }).click();
+	await expect(rotate).toHaveCount(0);
+	await expect(page.getByRole("alertdialog", { name: "SIGNING v2 is live" })).toContainText("On 2 routes.");
+	await closeToasts(page);
+	expect(await pinned(second.id)).toBe(await pinned(seed.route.id));
+	expect(await pinned(third.id)).toBe(secret.id);
+
+	// The route that was left out can follow without entering the value again.
+	await rowAction(page, "Actions for SIGNING", "Switch routes to v2…");
+	const follow = page.getByRole("dialog", { name: "Switch routes to SIGNING v2", exact: true });
+	await expect(follow.getByRole("listitem")).toHaveCount(1);
+	await follow.getByRole("button", { name: "Switch 1 route", exact: true }).click();
+	await expect(follow).toHaveCount(0);
+	await expect.poll(() => pinned(third.id)).toBe(await pinned(seed.route.id));
+	await closeToasts(page);
+
+	// On the route itself the overlap shows too, and ending it needs a confirmation.
+	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=secrets");
+	const overlap = page.getByText(/^v1 accepted until /).filter({ visible: true });
+	await expect(overlap).toBeVisible();
+	await failOnce(page, "**/api/v1/secrets/*/overlap", "DELETE");
+	await rowAction(page, "Actions for SIGNING", "Stop accepting v1 now…");
+	const stop = page.getByRole("alertdialog", { name: "Stop accepting SIGNING v1?" });
+	await expect(stop).toContainText("The old value has not been used since the rotation.");
+	await expect(stop.getByRole("link", { name: "Second route" })).toBeVisible();
+	await stop.getByRole("button", { name: "Stop accepting v1", exact: true }).click();
+	await expect(page.getByText("Couldn't stop accepting SIGNING v1")).toBeVisible();
+	await stop.getByRole("button", { name: "Stop accepting v1", exact: true }).click();
+	await expect(page.getByText("SIGNING v1 is no longer accepted")).toBeVisible();
+	await expect(overlap).toHaveCount(0);
+	await closeToasts(page);
+
+	// Rotating from the route keeps it on this page and in step with its draft.
+	await page.unroute("**/api/v1/secrets/*/rotate");
+	await rowAction(page, "Actions for SIGNING", "Rotate value…");
+	await expect(rotate.getByRole("listitem").first()).toContainText("Rotation route");
+	await rotate.getByLabel("New value", { exact: true }).fill("synthetic-newest");
+	await rotate.getByRole("button", { name: "Rotate and switch 3 routes", exact: true }).click();
+	await expect(page.getByRole("alertdialog", { name: "SIGNING v3 is live" })).toBeVisible();
+	await expect(page.getByText(/^v2 accepted until /).filter({ visible: true })).toBeVisible();
+	await page.screenshot({ path: test.info().outputPath("overlap-desktop.png"), animations: "disabled" });
+	await page.setViewportSize({ width: 390, height: 844 });
+	await expect(page.getByText(/^v2 accepted until /).filter({ visible: true })).toBeVisible();
+	await page.screenshot({ path: test.info().outputPath("overlap-mobile.png"), animations: "disabled" });
+	await page.setViewportSize({ width: 1280, height: 720 });
+	await expect(page.getByText(/unpublished change/)).toHaveCount(0);
+	await closeToasts(page);
+
+	// Versions name who published and why; an older version comes back with the new secret, not with the old value.
+	await page.getByRole("link", { name: "Versions", exact: true }).click();
+	const versions = page.getByRole("list", { name: "Versions", exact: true });
+	await expect(versions).toContainText("Rotated SIGNING to v3");
+	await expect(versions).toContainText("Checks the signature");
+	await expect(versions.getByRole("listitem").first()).toContainText(/Published Just now by \S+/);
+	await page.screenshot({ path: test.info().outputPath("versions-desktop.png"), animations: "disabled" });
+	const number = (await (await page.request.get("/api/v1/endpoints/" + seed.route.id + "/publications")).json()).find((item: { id: string }) => item.id === before.id).version_number as number;
+	await rowAction(page, `Actions for v${number}`, `Roll back to v${number}…`);
+	const confirm = page.getByRole("alertdialog", { name: `Roll back to v${number}?` });
+	await expect(confirm).toContainText("this creates a new version with SIGNING v3");
+	await confirm.getByRole("button", { name: `Roll back to v${number}`, exact: true }).click();
+	const done = page.getByRole("alertdialog", { name: `The scripts of v${number} are current` });
+	await expect(done).toContainText("In a new version with SIGNING v3.");
+	expect(await current(seed.route.id)).not.toBe(before.id);
+	expect(await pinned(seed.route.id)).toBe(await pinned(second.id));
+	await done.getByRole("button", { name: "Undo", exact: true }).click();
+	await expect(page.getByText("Rollback undone")).toBeVisible();
+});
+
+test("publishing asks for an optional note and shows it on the version", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Noted");
+	const headers = commandHeaders();
+	const draft = await (await page.request.get("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress")).json();
+	expect((await page.request.patch("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress", { headers: { ...headers, "if-match": `"${draft.version}"` }, data: { body: 'return ctx.respondOnly({ status: 200, body: "moved" });', sharedBindings: {}, secretBindings: {} } })).status()).toBe(200);
+	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=versions");
+	await page.getByRole("button", { name: /^Publish as v\d+…$/ }).click();
+	const dialog = page.getByRole("alertdialog", { name: /^Publish v\d+\?$/ });
+	await dialog.getByLabel("Note (optional)", { exact: true }).fill("Answer directly during the move");
+	await dialog.getByRole("button", { name: /^Publish v\d+$/ }).click();
+	await expect(dialog).toHaveCount(0);
+	await expect(page.getByRole("list", { name: "Versions", exact: true }).getByRole("listitem").first()).toContainText("Answer directly during the move");
 });
 
 test("project and workspace menus rename and archive with validation, retry and confirmation", async ({ page }) => {
@@ -1798,7 +2001,24 @@ test("destinations explain failing targets, test and check them with retries and
 	await newDestination.getByRole("button", { name: "Create destination", exact: true }).click();
 	await expect(page.getByText("Spare is ready", { exact: true })).toBeVisible();
 	await toastAction(page, "Spare is ready", "Create route").click();
-	await expect(page).toHaveURL(new RegExp("/projects/" + empty.id + "(\\?|$)"));
+	// The project opens with the New route dialog, pointed at that destination and named after it.
+	const newRoute = page.getByRole("dialog", { name: "New route", exact: true });
+	await expect(newRoute.getByRole("button", { name: /Delivers to/ })).toContainText("Spare");
+	await expect(newRoute.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Spare");
+	await expect(page).toHaveURL(new RegExp("/projects/" + empty.id + "$"));
+	await newRoute.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(newRoute).toHaveCount(0);
+
+	// With the project already open, the command menu opens the same dialogs, every time.
+	for (const name of ["New route", "New route", "New destination"]) {
+		await page.keyboard.press("ControlOrMeta+k");
+		const command = page.getByRole("dialog", { name: "Search pages and resources", exact: true });
+		await command.getByRole("searchbox", { name: "Search pages and resources", exact: true }).fill(name);
+		await command.getByRole("menuitem").filter({ hasText: name }).first().click();
+		const dialog = page.getByRole("dialog", { name, exact: true });
+		await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+	}
 
 	// Production fails over from a failing primary to a healthy backup; Laptop has a Crane that dropped.
 	const production = await (await page.request.post("/api/v1/projects/" + seed.project.id + "/target-groups", { headers, data: { name: "Production", mode: "single" } })).json();
@@ -2068,4 +2288,115 @@ test("a held event resumes with retry, then its grouped attempts filter, page an
 	await selected.getByRole("button", { name: "Copy", exact: true }).click();
 	await expect(page.getByText("Delivery request body copied", { exact: true })).toBeVisible();
 	expect(await copied()).toEqual(["Bearer fixture-secret", '{"order":42}']);
+});
+
+test("a project without an app gets its first event through with the built-in test receiver", async ({ page }) => {
+	test.setTimeout(120_000);
+	await ensureBrowserOwner(page);
+	const headers = commandHeaders();
+	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Receiver workspace", slug: "receiver-workspace" } })).json();
+	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Receiver project", slug: "receiver-project" } })).json();
+	await page.goto("/projects/" + project.id);
+	const receiver = new URL(page.url()).origin + "/api/test-receiver";
+
+	// The address answers everything with 200 and reflects nothing.
+	for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+		const answer = await page.request.fetch(receiver, { method, ...(method === "GET" ? {} : { data: "synthetic-marker" }) });
+		expect(answer.status()).toBe(200);
+		expect(await answer.text()).toBe("Received by the Payload Bay test receiver. Nothing was kept.");
+	}
+
+	// First setup offers it as its own choice; the name leaves with the address and a typed one stays.
+	await page.getByRole("button", { name: "Use a test receiver", exact: true }).click();
+	const destination = page.getByRole("dialog", { name: "New destination", exact: true });
+	const url = destination.getByRole("textbox", { name: "Your app's webhook URL", exact: true });
+	const name = destination.getByRole("textbox", { name: "Name (optional)", exact: true });
+	await expect(url).toHaveValue(receiver);
+	await expect(name).toHaveValue("Test receiver");
+	await expect(destination).toContainText("For testing only");
+	await url.fill("https://app.example.test/hook");
+	await expect(name).toHaveValue("");
+	await name.fill("Production");
+	await destination.getByRole("button", { name: "Use a test receiver", exact: true }).click();
+	await expect(url).toHaveValue(receiver);
+	await expect(name).toHaveValue("Production");
+	await destination.getByRole("button", { name: "Create destination", exact: true }).click();
+	const newRoute = page.getByRole("dialog", { name: "New route", exact: true });
+	await newRoute.getByRole("textbox", { name: "Name", exact: true }).fill("Orders");
+	await newRoute.getByRole("button", { name: "Create route", exact: true }).click();
+	await expect(page).toHaveURL(/\/routes\/[0-9a-f-]{36}/);
+	await expect(page.getByText("Test only", { exact: true })).toBeVisible();
+
+	// Sending to it goes the same way as to any target. The worker's deliveries are covered in the forwarding suite.
+	const destinations = await (await page.request.get("/api/v1/projects/" + project.id + "/target-groups")).json();
+	const [receiverTarget] = destinations[0].targets as { id: string; deliveryUrl: string }[];
+	expect(receiverTarget!.deliveryUrl).toBe(receiver);
+	const sent = await page.request.post("/api/v1/targets/" + receiverTarget!.id + "/test", { headers });
+	expect(await sent.json()).toMatchObject({ status: 200 });
+
+	// The label stays on the destination, on phones too, whatever the target is called. Adding a target offers it as well.
+	for (const width of [1440, 390]) {
+		await page.setViewportSize({ width, height: 900 });
+		await page.goto("/projects/" + project.id + "/targets");
+		await expect(page.getByText("Test only", { exact: true }).locator("visible=true")).toHaveCount(1);
+		// The labels wrap under the name on a phone instead of cutting it off.
+		const label = page.getByText("Production", { exact: true }).locator("visible=true").last();
+		expect(await label.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+		await page.screenshot({ path: test.info().outputPath("test-receiver-" + width + ".png"), animations: "disabled" });
+		await page.getByRole("button", { name: "Add target", exact: true }).first().click();
+		const target = page.getByRole("dialog", { name: "Add target", exact: true });
+		await target.getByRole("button", { name: "Use a test receiver", exact: true }).click();
+		await expect(target.getByRole("textbox", { name: "Delivery URL", exact: true })).toHaveValue(receiver);
+		await expect(target.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Test receiver");
+		await page.screenshot({ path: test.info().outputPath("test-receiver-target-" + width + ".png"), animations: "disabled" });
+		await target.getByRole("button", { name: "Cancel", exact: true }).click();
+	}
+});
+
+test("unknown addresses show the not found page in the dashboard, while API and ingress addresses stay as they are", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const seed = await seedRoute(page, "Unknown");
+
+	for (const width of [1440, 390]) {
+		await page.setViewportSize({ width, height: 900 });
+		const response = await page.goto("/projects/" + seed.project.id + "/nowhere");
+		expect(response?.status()).toBe(404);
+		// The dashboard frame arrives around the message, with the project's own navigation.
+		await expect(page.getByRole("link", { name: "Back to overview", exact: true })).toBeVisible();
+		await expect(page.getByRole("heading", { name: "Page not found", exact: true })).toBeVisible();
+		await expect(page.getByRole("navigation", { name: "Breadcrumbs", exact: true })).toContainText("Unknown project");
+		if (width === 1440) await expect(page.getByRole("link", { name: "Destinations", exact: true })).toBeVisible();
+		await page.screenshot({ path: test.info().outputPath("not-found-" + width + ".png"), animations: "disabled" });
+	}
+
+	await page.getByRole("link", { name: "Back to overview", exact: true }).click();
+	await expect(page.getByRole("heading", { name: "Overview", exact: true })).toBeVisible();
+
+	// Programs keep their answers: no dashboard, no redirect, the same status for every method.
+	for (const address of ["/api/nowhere", "/api/v1/nowhere", "/ingress", "/ingress/a/b"]) {
+		for (const method of ["GET", "POST", "DELETE"]) expect((await page.request.fetch(address, { method, maxRedirects: 0 })).status(), method + " " + address).toBe(404);
+		// Leave the page before, so none of its own requests count.
+		await page.goto("about:blank");
+		const loaded: string[] = [];
+
+		const record = (request: { url(): string }) => void loaded.push(new URL(request.url()).pathname);
+
+		page.on("request", record);
+		await page.goto(address);
+		await expect(page.getByRole("link", { name: "Go to Payload Bay", exact: true })).toBeVisible();
+		await page.waitForLoadState("networkidle");
+		page.off("request", record);
+		expect(loaded.filter((path) => path.startsWith("/api/v1/") && path !== address)).toEqual([]);
+	}
+
+	expect((await page.request.post("/ingress/unknown-key", { data: "{}" })).status()).toBe(404);
+
+	// Signed out, the plain page stays: no frame and no detour to sign-in.
+	await page.context().clearCookies();
+	const signedOut = await page.goto("/projects/" + seed.project.id + "/nowhere");
+	expect(signedOut?.status()).toBe(404);
+	await page.waitForLoadState("networkidle");
+	await expect(page.getByRole("link", { name: "Go to Payload Bay", exact: true })).toBeVisible();
+	await expect(page.getByRole("navigation")).toHaveCount(0);
+	await expect(page).toHaveURL(/\/nowhere$/);
 });

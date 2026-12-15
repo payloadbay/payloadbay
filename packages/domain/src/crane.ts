@@ -112,6 +112,15 @@ async function revokeCredentialRow(db: PoolClient, credentialId: string) {
 	await db.query("DELETE FROM payloadbay.runner_credential_target WHERE credential_id=$1", [credentialId]);
 }
 
+/** Revoke every credential a person created. It acts with that person's access, so it ends with the account. */
+export async function revokeCreatorCredentials(db: PoolClient, actor: Actor) {
+	const rows = (await db.query("SELECT id,project_id FROM payloadbay.runner_credential WHERE created_by=$1 AND revoked_at IS NULL ORDER BY id FOR UPDATE", [actor.userId])).rows;
+	for (const row of rows) {
+		await revokeCredentialRow(db, row.id);
+		if (row.project_id) await audit(db, actor, row.project_id, "crane.credential.revoked", row.id);
+	}
+}
+
 async function audit(db: PoolClient, actor: Actor, projectId: string, operation: string, resourceId: string) {
 	await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,$3,$4)", [actor.userId, projectId, operation, resourceId]);
 }

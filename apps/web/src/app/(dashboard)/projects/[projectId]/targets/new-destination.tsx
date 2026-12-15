@@ -6,6 +6,7 @@ import { IconPlugConnected } from "@tabler/icons-react";
 import { PlainInput } from "@components/ui/plain-input";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { OptionCards } from "@components/ui/option-cards";
+import { isTestReceiverUrl, nameForUrl, TestReceiverOffer, testReceiverHint, testReceiverName, testReceiverUrl } from "@components/test-receiver";
 import { DurationField, durationError } from "@components/duration-field";
 import { strategyLabels, type Destination, type Strategy } from "@components/destinations-shared";
 import { api, ApiFailure } from "@lib/api-client";
@@ -84,15 +85,21 @@ type HttpEndpointFieldsProps = {
 	autoFocus?: boolean;
 };
 
-/** Delivery URL first (the one thing the user knows), then an optional name that defaults to the URL's host. */
+/**
+ * Delivery URL first (the one thing the user knows), then an optional name that defaults to the URL's host. Someone
+ * without an app yet fills in the instance's test receiver instead.
+ */
 export function HttpEndpointFields({ draft, errors, onChange, autoFocus = false }: HttpEndpointFieldsProps) {
+	const setUrl = (deliveryUrl: string) => onChange({ deliveryUrl, name: nameForUrl(draft.name, deliveryUrl) });
+
 	return (
 		<>
-			<TextField autoFocus={autoFocus} value={draft.deliveryUrl} isInvalid={Boolean(errors.deliveryUrl)} onChange={(deliveryUrl) => onChange({ ...draft, deliveryUrl })} maxLength={2048}>
+			<TextField autoFocus={autoFocus} value={draft.deliveryUrl} isInvalid={Boolean(errors.deliveryUrl)} onChange={setUrl} maxLength={2048}>
 				<Label>Your app&apos;s webhook URL</Label>
 				<PlainInput mono inputMode='url' placeholder='https://your-app.example/webhooks' />
-				{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>Payload Bay sends each event here as a POST request.</Description>}
+				{errors.deliveryUrl ? <FieldError>{errors.deliveryUrl}</FieldError> : <Description>{isTestReceiverUrl(draft.deliveryUrl) ? testReceiverHint : "Payload Bay sends each event here as a POST request."}</Description>}
 			</TextField>
+			<TestReceiverOffer onUse={setUrl} />
 			<TextField value={draft.name} isInvalid={Boolean(errors.name)} onChange={(name) => onChange({ ...draft, name })} maxLength={100}>
 				<Label>Name (optional)</Label>
 				<PlainInput placeholder={draft.deliveryUrl && isHttpUrl(draft.deliveryUrl.trim()) ? hostName(draft.deliveryUrl.trim()) : "My app"} />
@@ -108,14 +115,16 @@ type NewDestinationDialogProps = {
 	onCreated: (destination: Destination) => void;
 	/** Offers the Crane path for an app that isn't reachable from the internet. */
 	onCrane?: () => void;
+	/** Start with the instance's test receiver filled in. */
+	testReceiver?: boolean;
 };
 
 /**
  * New destination in one dialog: the app's URL and an optional name create the destination and its first HTTP target.
  * Strategy and the retry window wait under "More options", because they only matter once there are several targets.
  */
-export function NewDestinationDialog({ projectId, onClose, onCreated, onCrane }: NewDestinationDialogProps) {
-	const [draft, setDraft] = useState<HttpEndpointDraft>({ deliveryUrl: "", name: "" });
+export function NewDestinationDialog({ projectId, onClose, onCreated, onCrane, testReceiver = false }: NewDestinationDialogProps) {
+	const [draft, setDraft] = useState<HttpEndpointDraft>(() => (testReceiver ? { deliveryUrl: testReceiverUrl(), name: testReceiverName } : { deliveryUrl: "", name: "" }));
 	const [errors, setErrors] = useState<HttpEndpointErrors>({});
 	const [strategy, setStrategy] = useState<Strategy>("single");
 	const [maxWait, setMaxWait] = useState(defaultMaxWaitSeconds);

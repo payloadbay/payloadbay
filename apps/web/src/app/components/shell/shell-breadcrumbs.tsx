@@ -47,7 +47,7 @@ export function ScopeBar({ model, data, recentProjectIds, onNavigate }: ScopeBar
 		<nav aria-label='Breadcrumbs' className='min-w-0 flex-1'>
 			<ol className='m-0 flex min-w-0 list-none items-center gap-0.5 p-0'>
 				{model.trail.map((segment, index) => {
-					const level = switchLevel(segment, model, data);
+					const level = switchLevel(segment, model);
 					const current = index === last;
 					const page = current && !model.pageLabel;
 
@@ -65,7 +65,7 @@ export function ScopeBar({ model, data, recentProjectIds, onNavigate }: ScopeBar
 									</Tooltip.Content>
 								</Tooltip>
 								{level && (
-									<ScopeSwitcher level={level} data={data} model={model} recentProjectIds={recentProjectIds} label={"Switch " + scopeNames[segment.kind].toLowerCase()} triggerClassName='text-muted -ml-1 size-7 min-w-7 shrink-0 rounded-lg p-0'>
+									<ScopeSwitcher level={level} data={data} model={model} recentProjectIds={recentProjectIds} label={"Switch " + level} triggerClassName='text-muted -ml-1 size-7 min-w-7 shrink-0 rounded-lg p-0'>
 										<IconSelector size={15} aria-hidden='true' />
 									</ScopeSwitcher>
 								)}

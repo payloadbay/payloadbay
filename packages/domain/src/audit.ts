@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Actor, ScopeRef } from "./authorization.ts";
 import { instanceCascades, requirePermission } from "./membership.ts";
 import { transaction } from "./db.ts";
+import { recordedName } from "../../contracts/src/account.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import { auditPageSchema, auditQuery } from "../../contracts/src/audit.ts";
 
@@ -100,7 +101,7 @@ export async function listAudit(pool: Pool, actor: Actor, target: string | Scope
 		const items = rows.slice(0, page.limit).map((row) => ({
 			id: row.id,
 			actor: row.actor,
-			actorName: userNames.get(row.actor) ?? null,
+			actorName: recordedName(row.actor, userNames.get(row.actor)),
 			operation: row.operation,
 			scope: { type: row.scope_type, id: row.scope_id },
 			resourceId: row.resource_id,
@@ -135,5 +136,5 @@ async function auditFacets(db: Pick<Pool, "query">, scope: ScopeRef) {
 		)
 	).rows.map((row) => ({ type: row.type, id: String(row.id), name: row.name ?? null }));
 
-	return { actors: actors.map((row) => ({ id: row.id as string, name: (row.name as string | null) ?? null })), operations, scopes };
+	return { actors: actors.map((row) => ({ id: row.id as string, name: recordedName(row.id, row.name) })), operations, scopes };
 }

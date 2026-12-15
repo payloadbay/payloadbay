@@ -125,7 +125,7 @@ export async function setEndpointPaused(pool: Pool, actor: Actor, input: { id: s
 export const maxDeliveryTtlSeconds = 2592000;
 
 /**
- * Change a route's delivery options. The time to live counts from when Payload Bay received an event; once it has passed,
+ * Change a route's delivery options. The time to live counts from when Payload Bay received an event, or from the replay for a replayed one; once it has passed,
  * the event is never delivered, not on retry and not when a Crane reconnects. Null removes the limit.
  */
 /**

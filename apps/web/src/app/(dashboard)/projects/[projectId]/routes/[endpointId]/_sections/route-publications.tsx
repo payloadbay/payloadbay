@@ -1,10 +1,11 @@
 "use client";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
-import { Button, Card, Checkbox, Chip, Label, ListBox, ScrollShadow, Select, Switch } from "@heroui/react";
+import { Button, Card, Checkbox, Chip, Label, ListBox, ScrollShadow, Select, Switch, TextField } from "@heroui/react";
 import { IconArrowBackUp, IconBraces, IconCircleCheck, IconCircleDashed, IconRocket, IconTestPipe } from "@tabler/icons-react";
 import Link from "next/link";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
+import { PlainInput } from "@components/ui/plain-input";
 import { EmptyState, ListSkeleton } from "@components/ui/page-state";
 import { Page } from "@components/ui/page-header";
 import { RelativeTime } from "@components/ui/relative-time";
@@ -54,6 +55,11 @@ function secretChanges(before: Side, after: Side) {
 	return changes;
 }
 
+/** "SIGNING v3, TOKEN v2" */
+function secretList(secrets: { name: string; version: number }[]) {
+	return [...new Set(secrets.map((secret) => `${secret.name} v${secret.version}`))].join(", ");
+}
+
 type RoutePublicationsProps = { workspace: RouteWorkspace };
 
 const narrowQuery = "(max-width: 1023px)";
@@ -83,6 +89,7 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 	const [activating, setActivating] = useState<Publication | null>(null);
 	const [resetDraft, setResetDraft] = useState(true);
 	const [confirmingPublish, setConfirmingPublish] = useState(false);
+	const [note, setNote] = useState("");
 
 	const pickedExists = picked === "draft" ? hasDraft : history.some((publication) => publication.id === picked);
 	const selected = picked && pickedExists ? picked : hasDraft ? "draft" : (route.activePublicationId ?? "");
@@ -160,17 +167,19 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 	async function activate(publication: Publication, reset: boolean) {
 		const previousId = route.activePublicationId;
 		try {
-			const result = await api<{ id: string; version: number }>("/endpoints/" + endpointId + "/publications", { method: "PATCH", json: { publicationId: publication.id, expectedVersion: route.version } });
+			const result = await api<{ id: string; version: number; secrets?: { name: string; version: number }[] }>("/endpoints/" + endpointId + "/publications", { method: "PATCH", json: { publicationId: publication.id, expectedVersion: route.version } });
 			workspace.setRoute((previous) => ({ ...previous, version: result.version, activePublicationId: result.id }));
 			setComparePick(null);
-			setSelected(publication.id);
+			setSelected(result.id);
+			// With a secret rotated since then, a new version with the old scripts went live instead.
+			const created = result.id !== publication.id;
 			let replaced: DraftSource | null = null;
 			if (reset) {
-				const source = known[publication.id] ?? (await api<PublishedSource>("/endpoints/" + endpointId + "/publications?id=" + publication.id));
+				const source = known[result.id] ?? (await api<PublishedSource>("/endpoints/" + endpointId + "/publications?id=" + result.id));
 				replaced = await workspace.writeDrafts(publishedDrafts(source));
 			} else await workspace.reload();
-			notify.done(`v${publication.version_number} is current`, {
-				description: replaced ? `The draft now matches v${publication.version_number}.` : undefined,
+			notify.done(created ? `The scripts of v${publication.version_number} are current` : `v${publication.version_number} is current`, {
+				description: [created ? `In a new version with ${secretList(result.secrets ?? [])}.` : "", replaced ? (created ? "The draft now matches it." : `The draft now matches v${publication.version_number}.`) : ""].filter(Boolean).join(" ") || undefined,
 				undo: previousId ? () => void undoActivation(previousId, replaced) : undefined,
 			});
 		} catch (cause) {
@@ -257,13 +266,17 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 			confirmLabel={`Publish v${nextVersion}`}
 			onConfirm={async () => {
 				// A failure stays next to the Publish button; the dialog closes either way.
-				await workspace.publish();
+				if (await workspace.publish(note)) setNote("");
 			}}
 		>
 			<div className='flex flex-col gap-2'>
 				<p>{route.activePublicationId ? `New events use v${nextVersion}. Events already received keep the version they arrived with.` : "The route starts accepting requests with v1."}</p>
 				{changedParts.length > 0 && route.activePublicationId && <p>Changes: {changedParts.join(", ")}.</p>}
 				{dirty && <p>Unsaved edits are saved first and included.</p>}
+				<TextField value={note} onChange={setNote} maxLength={500} className='text-foreground pt-1'>
+					<Label>Note (optional)</Label>
+					<PlainInput placeholder='What changed, for the version list' />
+				</TextField>
 			</div>
 		</ConfirmDialog>
 	);
@@ -364,8 +377,16 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 												{publication.archived && <StatusChip domain='publication' status='archived' />}
 											</span>
 											<span className='text-muted flex min-w-0 items-center gap-1 truncate text-xs'>
-												Published <RelativeTime value={publication.created_at} />
+												<span className='min-w-0 truncate' title={publication.created_by_name ? `Published by ${publication.created_by_name}` : undefined}>
+													Published <RelativeTime value={publication.created_at} />
+													{publication.created_by_name && ` by ${publication.created_by_name}`}
+												</span>
 											</span>
+											{publication.note && (
+												<span className='line-clamp-2 text-xs break-words' title={publication.note}>
+													{publication.note}
+												</span>
+											)}
 										</button>
 										<RowMenu
 											label={`Actions for v${publication.version_number}`}
@@ -431,6 +452,8 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 									{selectedPublication ? (
 										<Card.Description>
 											Published <RelativeTime value={selectedPublication.created_at} />
+											{selectedPublication.created_by_name && ` by ${selectedPublication.created_by_name}`}
+											{selectedPublication.note && <span className='text-foreground block break-words'>{selectedPublication.note}</span>}
 										</Card.Description>
 									) : (
 										selected === "draft" && route.activePublicationId && <Card.Description>{dirty ? "Includes unsaved edits" : pluralize(changes?.count ?? 0, "change")}</Card.Description>
@@ -480,7 +503,13 @@ export function RoutePublications({ workspace }: RoutePublicationsProps) {
 			{activating && (
 				<ConfirmDialog isOpen onClose={() => setActivating(null)} status='accent' title={`${activationLabel(activating)}?`} confirmLabel={activationLabel(activating)} onConfirm={() => activate(activating, resetDraft)}>
 					<div className='flex flex-col gap-3'>
-						<p>New events use v{activating.version_number}. Events already received keep the version they arrived with. No new version is created.</p>
+						{known[activating.id]?.replaced_secrets?.length ? (
+							<p>
+								New events use the scripts of v{activating.version_number}. Events already received keep the version they arrived with. A secret was rotated since then, so this creates a new version with {secretList(known[activating.id].replaced_secrets ?? [])}; the old value doesn&apos;t come back.
+							</p>
+						) : (
+							<p>New events use v{activating.version_number}. Events already received keep the version they arrived with. No new version is created.</p>
+						)}
 						<Checkbox variant='secondary' isSelected={resetDraft} onChange={setResetDraft}>
 							<Checkbox.Control>
 								<Checkbox.Indicator />

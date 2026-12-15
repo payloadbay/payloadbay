@@ -2,8 +2,8 @@
 
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { Button, Card, Chip, CloseButton, Drawer, Dropdown, FieldError, Label, ListBox, Modal, NumberField, Switch, Table, TextField, Tooltip } from "@heroui/react";
-import { PlainInput, plainFieldProps } from "@components/ui/plain-input";
+import { Button, Card, Chip, Drawer, Dropdown, FieldError, Label, ListBox, Modal, Switch, Table, TextField, Tooltip } from "@heroui/react";
+import { PlainInput } from "@components/ui/plain-input";
 import { IconChevronRight, IconFilter, IconFlask, IconGauge, IconGripVertical, IconLock, IconPlus, IconSignature, IconTemplate } from "@tabler/icons-react";
 import { useRouter } from "next/navigation";
 import { Page } from "@components/ui/page-header";
@@ -16,6 +16,7 @@ import { OptionCards } from "@components/ui/option-cards";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { useTableReorder } from "@components/ui/use-table-reorder";
 import { ConditionBuilder, RuleNumber, RuleSelect } from "@components/request-condition-builder";
+import { RuleTest, TestRequestFields, TestRequestResult, useProtectionTest } from "@components/protection-test";
 import { InheritedHeading, ScopeIcon, ScopeName, scopeNouns, useScopeLineage, type SettingsScopeType } from "@components/scoped-settings";
 import { api, ApiFailure } from "@lib/api-client";
 import { revertPolicyChange } from "@lib/revert-policy";
@@ -24,7 +25,7 @@ import { RefreshHint } from "@components/ui/refresh-hint";
 import { notify } from "@lib/feedback";
 import { cn } from "@lib/cn";
 import { formatNumber, pluralize } from "@lib/format";
-import { ingressRule, ingressRateRule, filterTemplates, formatCondition, newConditionGroup, protectionTestInput, type IngressPolicy, type IngressRule, type IngressRateRule, type ProtectionScope } from "@contracts/ingress-policy";
+import { ingressRule, ingressRateRule, filterTemplates, formatCondition, newConditionGroup, type IngressPolicy, type IngressRule, type IngressRateRule, type ProtectionScope } from "@contracts/ingress-policy";
 
 type Inherited = {
 	scope: ProtectionScope;
@@ -45,16 +46,6 @@ type Snapshot = {
 	inherited: Inherited[];
 };
 
-type TestResult = {
-	blocked: boolean;
-	results: {
-		scope: ProtectionScope;
-		action: "block" | "skip" | "continue";
-		rule: { id: string; name: string } | null;
-		rateRules: { id: string; name: string }[];
-	}[];
-};
-
 type Editor = { kind: "filter"; value: IngressRule; isNew: boolean } | { kind: "rate"; value: IngressRateRule; isNew: boolean } | { kind: "templates" };
 
 const plural = {
@@ -69,8 +60,6 @@ const algorithms = [
 	{ key: "rolling", label: "Rolling window" },
 	{ key: "fixed", label: "Fixed window" },
 ];
-
-const methods = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
 function protectionHref(scope: ProtectionScope, projectId?: string) {
 	if (scope.type === "endpoint") return projectId ? `/projects/${projectId}/routes/${scope.id}/protection` : undefined;
@@ -439,7 +428,7 @@ export function RequestProtection({ scope, projectId }: RequestProtectionProps) 
 				</PageSection>
 			</div>
 
-			<RuleEditor editor={editor} scopeNoun={noun} scopeName={saved.name} busy={busy} onClose={() => setEditor(null)} onPickTemplate={(rule) => setEditor({ kind: "filter", value: rule, isNew: true })} onSaveFilter={(rule, isNew) => void saveFilter(rule, isNew)} onSaveRate={(rule, isNew) => void saveRate(rule, isNew)} />
+			<RuleEditor address={address} policy={policy} levels={saved} editor={editor} scopeNoun={noun} scopeName={saved.name} busy={busy} onClose={() => setEditor(null)} onPickTemplate={(rule) => setEditor({ kind: "filter", value: rule, isNew: true })} onSaveFilter={(rule, isNew) => void saveFilter(rule, isNew)} onSaveRate={(rule, isNew) => void saveRate(rule, isNew)} />
 
 			<ConfirmDialog
 				isOpen={deleting !== null}
@@ -684,6 +673,9 @@ function RuleList<T extends IngressRule | IngressRateRule>({ kind, label, items,
 }
 
 type RuleEditorProps = {
+	address: string;
+	policy: IngressPolicy;
+	levels: Snapshot;
 	editor: Editor | null;
 	scopeNoun: string;
 	scopeName: string;
@@ -695,7 +687,7 @@ type RuleEditorProps = {
 };
 
 /** One dialog for templates, filters and rate limits. Only dialogs have a submit button on this page. */
-function RuleEditor({ editor, scopeNoun, scopeName, busy, onClose, onPickTemplate, onSaveFilter, onSaveRate }: RuleEditorProps) {
+function RuleEditor({ address, policy, levels, editor, scopeNoun, scopeName, busy, onClose, onPickTemplate, onSaveFilter, onSaveRate }: RuleEditorProps) {
 	const [draft, setDraft] = useState<Editor | null>(editor);
 	const [nameError, setNameError] = useState("");
 	const [shown, setShown] = useState<Editor | null>(editor);
@@ -709,6 +701,11 @@ function RuleEditor({ editor, scopeNoun, scopeName, busy, onClose, onPickTemplat
 	const filter = draft?.kind === "filter" ? draft.value : null;
 	const rate = draft?.kind === "rate" ? draft.value : null;
 	const valid = filter ? ingressRule.safeParse(filter).success : rate ? ingressRateRule.safeParse(rate).success : false;
+
+	// A rule can be tried before it has a name.
+	const named = (value: { name: string }) => ({ ...value, name: value.name.trim() || "Test" });
+
+	const testable = filter ? ingressRule.safeParse(named(filter)).success : rate ? ingressRateRule.safeParse(named(rate)).success : false;
 
 	function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -794,6 +791,7 @@ function RuleEditor({ editor, scopeNoun, scopeName, busy, onClose, onPickTemplat
 									{rate && <RateFields rate={rate} scopeNoun={scopeNoun} onChange={(value) => setDraft({ ...(draft as Extract<Editor, { kind: "rate" }>), value })} />}
 								</form>
 							)}
+							{draft && draft.kind !== "templates" && <RuleTest key={draft.value.id} rule={draft} isComplete={testable} address={address} policy={policy} levels={levels} />}
 						</Modal.Body>
 						{draft && draft.kind !== "templates" ? (
 							<DialogFooter form='protection-rule' busy={busy} isDisabled={!valid && Boolean((filter ?? rate)?.name.trim())} submitLabel={draft.isNew ? (draft.kind === "filter" ? "Add filter" : "Add rate limit") : "Save changes"} onCancel={onClose} />
@@ -859,16 +857,6 @@ function RateFields({ rate, scopeNoun, onChange }: RateFieldsProps) {
 	);
 }
 
-type HeaderRow = { id: string; name: string; value: string };
-
-/** One level of the test trace: "Require signature matched → Block", "No filter matched", "No rules". */
-function traceLabel(item: TestResult["results"][number], rules: number) {
-	if (item.action === "block") return item.rule ? `${item.rule.name} matched → Block` : "No filter matched → Block";
-	if (item.action === "skip") return `${item.rule?.name ?? "A filter"} matched → Skip the rest`;
-
-	return rules === 0 ? "No rules" : "No filter matched";
-}
-
 /**
  * Walks the same chain as a real request, level by level, and names the filter
  * that decided. Runs as the request changes; nothing is sent and no quota is used.
@@ -882,60 +870,7 @@ type TestRequestSheetProps = {
 };
 
 function TestRequestSheet({ isOpen, onClose, address, policy, snapshot }: TestRequestSheetProps) {
-	const [method, setMethod] = useState("POST");
-	const [path, setPath] = useState("/");
-	const [headers, setHeaders] = useState<HeaderRow[]>([{ id: "first", name: "content-type", value: "application/json" }]);
-	const [bodySize, setBodySize] = useState(0);
-	const [result, setResult] = useState<{ key: string; value: TestResult } | null>(null);
-	const [failure, setFailure] = useState<{ key: string; message: string } | null>(null);
-
-	const headerRecord = Object.fromEntries(headers.filter((header) => header.name.trim()).map((header) => [header.name.trim().toLowerCase(), header.value]));
-	const input = protectionTestInput.safeParse({
-		policy,
-		request: {
-			method,
-			path,
-			headers: headerRecord,
-			bodySize,
-		},
-	});
-	const requestKey = JSON.stringify(input.success ? input.data : null);
-	const current = result?.key === requestKey ? result.value : null;
-	const failed = failure?.key === requestKey ? failure.message : "";
-
-	useEffect(() => {
-		if (!isOpen || !input.success) return;
-		let active = true;
-		const timer = window.setTimeout(() => {
-			api<TestResult>(address + "/test", { method: "POST", json: input.data }).then(
-				(value) => {
-					if (active) setResult({ key: requestKey, value });
-				},
-				(cause) => {
-					if (active) setFailure({ key: requestKey, message: message(cause, "The check failed.") });
-				},
-			);
-		}, 350);
-
-		return () => {
-			active = false;
-			window.clearTimeout(timer);
-		};
-		// The key captures every input the check depends on.
-		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [isOpen, requestKey, address]);
-
-	const names = new Map<string, string>([...snapshot.inherited.map((parent) => [parent.scope.type + parent.scope.id, parent.name] as const), [snapshot.scope.type + snapshot.scope.id, snapshot.name]]);
-	const deciding = current?.results.findIndex((item) => item.action === "block") ?? -1;
-	const limits = current?.results.flatMap((item) => item.rateRules) ?? [];
-	const chain = [...snapshot.inherited.map((parent) => ({ scope: parent.scope, name: parent.name })), { scope: snapshot.scope, name: snapshot.name }];
-	const decidingScope = current && deciding >= 0 ? current.results[deciding].scope : null;
-	const decidingAt = decidingScope ? chain.findIndex((level) => level.scope.type === decidingScope.type && level.scope.id === decidingScope.id) : -1;
-	const unreached = decidingAt >= 0 ? chain.slice(decidingAt + 1) : [];
-
-	const ruleCount = (level: ProtectionScope) => (level.type === snapshot.scope.type && level.id === snapshot.scope.id ? policy.rules.length : (snapshot.inherited.find((parent) => parent.scope.type === level.type && parent.scope.id === level.id)?.rules.length ?? 0));
-
-	const pathError = !path.startsWith("/") ? "Start the path with /." : /[?#]/.test(path) ? "Leave out the query string." : "";
+	const test = useProtectionTest(address, policy, isOpen);
 
 	return (
 		<Drawer.Backdrop
@@ -951,85 +886,8 @@ function TestRequestSheet({ isOpen, onClose, address, policy, snapshot }: TestRe
 						<Drawer.Heading>Test request</Drawer.Heading>
 					</Drawer.Header>
 					<Drawer.Body className='flex min-h-0 flex-col gap-5 overflow-y-auto'>
-						<div className='grid min-w-0 grid-cols-[7.5rem_minmax(0,1fr)] gap-3'>
-							<RuleSelect label='Method' value={method} items={methods.map((key) => ({ key, label: key }))} onChange={setMethod} />
-							<TextField value={path} onChange={setPath} isInvalid={Boolean(pathError)}>
-								<Label>Path</Label>
-								<PlainInput variant='secondary' className='font-mono text-sm' />
-								<FieldError>{pathError}</FieldError>
-							</TextField>
-						</div>
-
-						<fieldset className='flex min-w-0 flex-col gap-2'>
-							<legend className='mb-1 text-sm font-medium'>Headers</legend>
-							{headers.map((header, index) => (
-								<div key={header.id} className='grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2'>
-									<TextField aria-label={`Header ${index + 1} name`} value={header.name} onChange={(name) => setHeaders((rows) => rows.map((row) => (row.id === header.id ? { ...row, name } : row)))}>
-										{index === 0 && <Label>Name</Label>}
-										<PlainInput variant='secondary' placeholder='Name' className='font-mono text-sm' />
-									</TextField>
-									<TextField aria-label={`Header ${index + 1} value`} value={header.value} onChange={(value) => setHeaders((rows) => rows.map((row) => (row.id === header.id ? { ...row, value } : row)))}>
-										{index === 0 && <Label>Value</Label>}
-										<PlainInput variant='secondary' placeholder='Value' className='font-mono text-sm' />
-									</TextField>
-									<CloseButton aria-label={`Remove header ${header.name || index + 1}`} onPress={() => setHeaders((rows) => rows.filter((row) => row.id !== header.id))} />
-								</div>
-							))}
-							<Button variant='ghost' size='sm' className='self-start' isDisabled={headers.length >= 100} onPress={() => setHeaders((rows) => [...rows, { id: crypto.randomUUID(), name: "", value: "" }])}>
-								<IconPlus size={16} aria-hidden='true' />
-								Add header
-							</Button>
-						</fieldset>
-
-						<NumberField variant='secondary' value={bodySize} minValue={0} maxValue={1000000000} onChange={(value) => setBodySize(Number.isFinite(value) ? value : 0)}>
-							<Label>Body size (bytes)</Label>
-							<NumberField.Group>
-								<NumberField.Input {...plainFieldProps} />
-							</NumberField.Group>
-						</NumberField>
-
-						<section aria-label='Test result' aria-live='polite' className='border-border flex min-w-0 flex-col gap-3 rounded-2xl border p-3'>
-							{failed ? (
-								<p className='text-danger text-sm'>{failed}</p>
-							) : !input.success ? (
-								<p className='text-muted text-sm'>Fix the request above to see the result.</p>
-							) : !current ? (
-								<p className='text-muted text-sm'>Checking…</p>
-							) : (
-								<>
-									<div className='flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1'>
-										<Chip variant='soft' color={current.blocked ? "danger" : "success"} className='shrink-0'>
-											<Chip.Label>{current.blocked ? "Blocked · 403" : "Allowed"}</Chip.Label>
-										</Chip>
-										{current.blocked && deciding >= 0 && <span className='min-w-0 text-sm font-medium break-words'>{current.results[deciding].rule?.name ?? `Default action in ${names.get(current.results[deciding].scope.type + current.results[deciding].scope.id) ?? scopeNouns[current.results[deciding].scope.type]}`}</span>}
-										<span className='text-muted basis-full text-xs'>Checked without sending or using quota</span>
-									</div>
-									<ol className='flex min-w-0 flex-col gap-1'>
-										{current.results.map((item, index) => {
-											const name = names.get(item.scope.type + item.scope.id) ?? scopeNouns[item.scope.type];
-
-											return (
-												<li key={item.scope.type + item.scope.id} className={cn("flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2", index === deciding && "bg-danger-soft")}>
-													<ScopeName type={item.scope.type as SettingsScopeType} name={name} className='text-sm font-medium' />
-													<span className='text-muted truncate text-xs'>{traceLabel(item, ruleCount(item.scope))}</span>
-												</li>
-											);
-										})}
-										{unreached.map((level) => (
-											<li key={level.scope.type + level.scope.id} className='flex min-w-0 flex-col gap-0.5 rounded-xl px-3 py-2 opacity-60'>
-												<ScopeName type={level.scope.type as SettingsScopeType} name={level.name} className='text-sm font-medium' />
-												<span className='text-muted text-xs'>Not reached</span>
-											</li>
-										))}
-									</ol>
-									{limits.length > 0 && (
-										<p className='text-muted text-xs'>
-											{limits.length === 1 ? "Rate limit" : "Rate limits"} {limits.map((limit) => limit.name).join(", ")} would count this request.
-										</p>
-									)}
-								</>
-							)}
-						</section>
+						<TestRequestFields request={test.request} />
+						<TestRequestResult test={test} policy={policy} levels={snapshot} />
 					</Drawer.Body>
 				</Drawer.Dialog>
 			</Drawer.Content>
