@@ -1,7 +1,7 @@
 "use client";
 
 import { use, useCallback, useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Button, Chip } from "@heroui/react";
 import { IconPlugConnected, IconPlus, IconRoute, IconSend, IconTerminal2, IconWorld } from "@tabler/icons-react";
 import Link from "next/link";
@@ -216,19 +216,28 @@ export default function ProjectPage({ params }: { params: Promise<{ projectId: s
 		setSetupPutAway(window.localStorage.getItem(setupDoneKey(projectId)) === "1");
 	}, [projectId]);
 
-	// Links open the New route dialog directly: ?new=route[&destination=<id>], for example from a destination's card.
-	const [handledQuery, setHandledQuery] = useState(false);
+	// Links open a create dialog directly: ?new=route[&destination=<id>], for example from a destination's card, or
+	// ?new=destination. The query comes from the router: with this page's data already cached, it renders before the
+	// browser's address changes. Each link is handled once and then removed from the address, so the same one works again.
+	const query = useSearchParams();
 
-	if (!handledQuery && project && destinationsResource.data && typeof window !== "undefined") {
-		setHandledQuery(true);
-		const query = new URLSearchParams(window.location.search);
-		if (query.get("new") === "route" && project.permissions.includes("endpoints.configure")) setCreatingRoute({ destinationId: query.get("destination"), fromLink: Boolean(query.get("destination")) });
-		if (query.get("new") === "destination" && project.permissions.includes("destinations.configure")) setCreatingDestination(true);
+	const linked = query.get("new") ? query.toString() : "";
+	const linkedDestination = query.get("destination");
+
+	const [handledLink, setHandledLink] = useState("");
+
+	// A destination missing from the cached list may be in the fresh one.
+	const linkReady = project && destinationsResource.data && (!linkedDestination || !destinationsResource.isRefreshing || destinations.some((destination) => destination.id === linkedDestination));
+
+	if (handledLink !== linked && (!linked || linkReady)) {
+		setHandledLink(linked);
+		if (query.get("new") === "route" && project?.permissions.includes("endpoints.configure")) setCreatingRoute({ destinationId: linkedDestination, fromLink: Boolean(linkedDestination) });
+		if (query.get("new") === "destination" && project?.permissions.includes("destinations.configure")) setCreatingDestination(true);
 	}
 
 	useEffect(() => {
-		if (handledQuery && window.location.search) window.history.replaceState(null, "", window.location.pathname);
-	}, [handledQuery]);
+		if (handledLink) window.history.replaceState(null, "", window.location.pathname);
+	}, [handledLink]);
 
 	if (loading)
 		return (

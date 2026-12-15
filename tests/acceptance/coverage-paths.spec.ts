@@ -1990,7 +1990,24 @@ test("destinations explain failing targets, test and check them with retries and
 	await newDestination.getByRole("button", { name: "Create destination", exact: true }).click();
 	await expect(page.getByText("Spare is ready", { exact: true })).toBeVisible();
 	await toastAction(page, "Spare is ready", "Create route").click();
-	await expect(page).toHaveURL(new RegExp("/projects/" + empty.id + "(\\?|$)"));
+	// The project opens with the New route dialog, pointed at that destination and named after it.
+	const newRoute = page.getByRole("dialog", { name: "New route", exact: true });
+	await expect(newRoute.getByRole("button", { name: /Delivers to/ })).toContainText("Spare");
+	await expect(newRoute.getByRole("textbox", { name: "Name", exact: true })).toHaveValue("Spare");
+	await expect(page).toHaveURL(new RegExp("/projects/" + empty.id + "$"));
+	await newRoute.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(newRoute).toHaveCount(0);
+
+	// With the project already open, the command menu opens the same dialogs, every time.
+	for (const name of ["New route", "New route", "New destination"]) {
+		await page.keyboard.press("ControlOrMeta+k");
+		const command = page.getByRole("dialog", { name: "Search pages and resources", exact: true });
+		await command.getByRole("searchbox", { name: "Search pages and resources", exact: true }).fill(name);
+		await command.getByRole("menuitem").filter({ hasText: name }).first().click();
+		const dialog = page.getByRole("dialog", { name, exact: true });
+		await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+		await expect(dialog).toHaveCount(0);
+	}
 
 	// Production fails over from a failing primary to a healthy backup; Laptop has a Crane that dropped.
 	const production = await (await page.request.post("/api/v1/projects/" + seed.project.id + "/target-groups", { headers, data: { name: "Production", mode: "single" } })).json();
