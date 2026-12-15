@@ -4,6 +4,7 @@ import { transaction } from "./db.ts";
 import { encryptPrivate, decryptPrivate } from "./private-crypto.ts";
 import { requirePermission, dataAncestry, actorPermissions } from "./membership.ts";
 import type { Actor, ScopeRef } from "./authorization.ts";
+import { recordedName } from "../../contracts/src/account.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 
 type SecretInput = {
@@ -152,7 +153,7 @@ export async function listSecrets(pool: Pool, actor: Actor, scope: ScopeRef) {
 
 		return {
 			...row,
-			created_by_name: authors.get(row.created_by) ?? null,
+			created_by_name: recordedName(row.created_by, authors.get(row.created_by)),
 			can_manage: canManage,
 			overlap: canManage && !row.revoked_at ? (overlaps.get(row.id) ?? null) : null,
 			used_by: usage.get(row.id) ?? [],

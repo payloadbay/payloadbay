@@ -6,6 +6,7 @@ import { endpointFor } from "@domain/endpoints";
 import { publish, activatePublication, archivePublication } from "@domain/publication";
 import { replacedSecrets } from "@domain/secret-rotation";
 import { compileSource } from "@domain/executor-client";
+import { recordedName } from "@contracts/account";
 import { AppError } from "@contracts/errors";
 
 export const runtime = "nodejs";
@@ -35,7 +36,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ endp
 					'SELECT p.id,p.created_at,p.dependency_digest,p.created_by,u.name AS created_by_name,p.note,row_number() OVER (ORDER BY p.created_at,p.id)::int AS version_number,p.id=ep.active_publication_id AS active,a.publication_id IS NOT NULL AS archived FROM payloadbay.publication p JOIN payloadbay.endpoint ep ON ep.id=p.endpoint_id LEFT JOIN payloadbay.publication_archive a ON a.publication_id=p.id LEFT JOIN auth."user" u ON u.id=p.created_by WHERE p.endpoint_id=$1 ORDER BY p.created_at DESC,p.id DESC LIMIT 200',
 					[endpointId],
 				)
-			).rows;
+			).rows.map((row) => ({ ...row, created_by_name: recordedName(row.created_by, row.created_by_name) }));
 		const rows = (
 			await pool.query(
 				"SELECT p.id,p.endpoint_id,p.shared_versions,p.effective_bindings,CASE WHEN i.sdk_version='native' THEN '' ELSE i.body END AS ingress_body,CASE WHEN i.sdk_version='native' THEN '' ELSE i.bundle END AS ingress_bundle,CASE WHEN s.sdk_version='native' THEN '' ELSE s.body END AS processing_body,CASE WHEN s.sdk_version='native' THEN '' ELSE s.bundle END AS processing_bundle FROM payloadbay.publication p JOIN payloadbay.stage_revision i ON i.id=p.ingress_revision_id JOIN payloadbay.stage_revision s ON s.id=p.processing_revision_id WHERE p.id=$1 AND p.endpoint_id=$2",

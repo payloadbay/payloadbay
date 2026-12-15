@@ -12,6 +12,7 @@ import { provisionCustomerOrganization } from "../../packages/domain/src/onboard
 import { previewReviewerEmail } from "../../packages/domain/src/preview.ts";
 import { decryptPrivate, encryptPrivate } from "../../packages/domain/src/private-crypto.ts";
 import { provisionRuntimeLogins } from "../../packages/domain/src/runtime-logins.ts";
+import { listSecrets } from "../../packages/domain/src/secrets.ts";
 import { authenticateToken, createPersonalToken, createToken, listTokens } from "../../packages/domain/src/tokens.ts";
 
 const encryptionKey = "fixture-encryption-key-32-characters";
@@ -129,6 +130,8 @@ test("deleting an account removes the person everywhere, keeps their work and fr
 		// What the person made stays and is shown without their name.
 		const keys = await listTokens(pool, owner, { type: "organization", id: scope.organization });
 		assert.equal(keys.find((key) => key.id === scoped.id)?.created_by, "Deleted user");
+		await db.query("INSERT INTO payloadbay.secret_version(scope_type,scope_id,name,version,encrypted_value,key_id,created_at,created_by) VALUES('organization',$1,'SIGNING',1,$2,'v1',now(),'leaver')", [scope.organization, encryptPrivate({}, encryptionKey)]);
+		assert.equal((await listSecrets(pool, owner, { type: "organization", id: scope.organization }))[0].created_by_name, "Deleted user");
 		const log = await listAudit(pool, owner, { type: "organization", id: scope.organization }, { actor: "leaver", facets: "true" });
 		assert.ok(log.items.some((item) => item.operation === "membership.removed"));
 		assert.ok(log.items.every((item) => item.actorName === "Deleted user"));

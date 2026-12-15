@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { Actor, ScopeRef } from "./authorization.ts";
 import { instanceCascades, requirePermission } from "./membership.ts";
 import { transaction } from "./db.ts";
-import { deletedUserName } from "../../contracts/src/account.ts";
+import { recordedName } from "../../contracts/src/account.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import { auditPageSchema, auditQuery } from "../../contracts/src/audit.ts";
 
@@ -28,11 +28,6 @@ const filtered = `($7::text IS NULL OR a.operation ILIKE $7 OR replace(replace(a
  AND ($10::text IS NULL OR (a.scope_type || ':' || a.scope_id::text)=$10)
  AND ($11::timestamptz IS NULL OR a.created_at>=$11::timestamptz)
  AND ($12::timestamptz IS NULL OR a.created_at<$12::timestamptz)`;
-
-/** An account only disappears when its owner deletes it; everything the product does itself is recorded as `system`. */
-function actorName(actor: string, name: string | null | undefined) {
-	return name ?? (/^system(:|$)/.test(actor) ? null : deletedUserName);
-}
 
 function likePattern(text: string) {
 	return "%" + text.replace(/[\\%_]/g, (match) => "\\" + match) + "%";
@@ -106,7 +101,7 @@ export async function listAudit(pool: Pool, actor: Actor, target: string | Scope
 		const items = rows.slice(0, page.limit).map((row) => ({
 			id: row.id,
 			actor: row.actor,
-			actorName: actorName(row.actor, userNames.get(row.actor)),
+			actorName: recordedName(row.actor, userNames.get(row.actor)),
 			operation: row.operation,
 			scope: { type: row.scope_type, id: row.scope_id },
 			resourceId: row.resource_id,
@@ -141,5 +136,5 @@ async function auditFacets(db: Pick<Pool, "query">, scope: ScopeRef) {
 		)
 	).rows.map((row) => ({ type: row.type, id: String(row.id), name: row.name ?? null }));
 
-	return { actors: actors.map((row) => ({ id: row.id as string, name: actorName(row.id, row.name) })), operations, scopes };
+	return { actors: actors.map((row) => ({ id: row.id as string, name: recordedName(row.id, row.name) })), operations, scopes };
 }

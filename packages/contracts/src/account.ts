@@ -3,6 +3,13 @@ import { z } from "zod";
 /** Shown wherever a deleted person's name would be; their work stays under an opaque ID. */
 export const deletedUserName = "Deleted user";
 
+/** The name to show for a recorded person. An account only disappears when its owner deletes it; what the product does itself is recorded as `system` and has no name. */
+export function recordedName(userId: string | null | undefined, name: string | null | undefined) {
+	if (name) return name;
+
+	return !userId || /^system(:|$)/.test(userId) ? null : deletedUserName;
+}
+
 export const accountDeletionCheckSchema = z.object({
 	/** Deleting needs a sign-in from the last 10 minutes. */
 	signedInRecently: z.boolean(),
