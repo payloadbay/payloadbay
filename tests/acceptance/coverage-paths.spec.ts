@@ -1769,6 +1769,8 @@ test("a route without a destination gets one, sends a test event, edits its rout
 	await failOnce(page, "**/api/v1/projects/" + seed.project.id + "/target-groups");
 	await page.reload();
 	await expect(page.getByRole("link", { name: /Production/ }).first()).toBeVisible();
+	// The overview keeps polling through the mocked handlers, so drop them before the page closes.
+	await page.unrouteAll({ behavior: "ignoreErrors" });
 });
 
 test("destinations explain failing targets, test and check them with retries and open links to a target or Crane", async ({ page }) => {
