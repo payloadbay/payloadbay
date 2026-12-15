@@ -1,6 +1,6 @@
 # Your account and sessions
 
-The Account page in the dashboard lets you manage your profile, see where you have access, and manage sign-in methods, passkeys and the devices where you are signed in.
+The Account page in the dashboard lets you manage your profile, see where you have access, and manage sign-in methods, passkeys and the devices where you are signed in, and delete your account.
 
 ## Access
 
@@ -18,6 +18,23 @@ Each browser or device where you sign in has its own session, which stays valid 
 Both actions ask for confirmation first. If the request fails, nothing is signed out: the dialog stays open and you can try again.
 
 A device that was signed out is rejected on its next request, so it must sign in again with an email code, passkey or connected provider. Signing out does not delete personal API keys; revoke those separately under **Manage personal API keys**.
+
+## Delete your account
+
+**Delete account** at the end of the Account page removes you from Payload Bay. It happens right away, there is no grace period and it can't be undone. The dialog needs a sign-in from the last 10 minutes; if yours is older it offers **Sign in again** and brings you back.
+
+While you are the only owner of an organization, or the only owner of the instance, the account can't be deleted. The dialog names these places and links to their members, where you can make someone else an owner. Archiving an organization nobody needs works too.
+
+| What                                                                                     | What happens                                                                                                              |
+| ---------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| Name, email, passkeys, connected sign-in methods, sessions                               | Deleted.                                                                                                                  |
+| Memberships, notification settings, personal API keys                                    | Removed or revoked.                                                                                                       |
+| Invitations you sent or received that are still open                                     | Cancelled. Your address is removed from older invitations too.                                                            |
+| API keys of an organization, workspace or project that you created, and Cranes you added | They act with your access, so they stop working. The dialog lists them; ask a colleague to create replacements first.     |
+| Routes, scripts, versions and audit entries                                              | Stay. Where your name was shown, people see **Deleted user**.                                                             |
+| Workspaces and projects you own                                                          | Stay. Another owner of the place, or else an owner of the workspace or organization above it, becomes the recorded owner. |
+
+Your email address is free again afterwards. If you are invited or register later, you start as a new person without your former access. Backups of the database keep older data until the operator removes them.
 
 ## For operators and integrators
 

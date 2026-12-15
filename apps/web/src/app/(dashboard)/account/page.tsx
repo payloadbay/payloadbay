@@ -10,6 +10,7 @@ import { PlainInput } from "@components/ui/plain-input";
 import { IconChevronRight, IconDeviceDesktop, IconDeviceMobile, IconDevices, IconFingerprint, IconKey, IconLogin, IconLogout, IconMail, IconPlus } from "@tabler/icons-react";
 import { Page } from "@components/ui/page-header";
 import { RelativeTime } from "@components/ui/relative-time";
+import { DeleteAccountDialog } from "@components/delete-account-dialog";
 import { ScopeName, type SettingsScopeType, scopeHref } from "@components/scoped-settings";
 import { CopyableValue } from "@components/ui/copyable-value";
 import { RowMenu } from "@components/ui/row-menu";
@@ -167,6 +168,8 @@ export default function AccountPage() {
 
 	const [signingOut, setSigningOut] = useState<"others" | "everywhere" | null>(null);
 	const [signOutBusy, setSignOutBusy] = useState(false);
+
+	const [deletingAccount, setDeletingAccount] = useState(false);
 
 	const loadPasskeys = useCallback(async () => {
 		const result = await authClient.passkey.listUserPasskeys();
@@ -697,6 +700,16 @@ export default function AccountPage() {
 					</Button>
 				</SettingsRow>
 			</SettingsGroup>
+
+			<SettingsGroup title='Delete account' description='Removes you from Payload Bay for good.'>
+				<SettingsRow title='Delete your account' detail='What you made stays, without your name.'>
+					<Button size='sm' variant='danger-soft' onPress={() => setDeletingAccount(true)}>
+						Delete account
+					</Button>
+				</SettingsRow>
+			</SettingsGroup>
+
+			<DeleteAccountDialog isOpen={deletingAccount} onClose={() => setDeletingAccount(false)} />
 
 			<Modal.Backdrop
 				isOpen={addingPasskey}

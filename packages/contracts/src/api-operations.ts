@@ -54,7 +54,9 @@ export const apiOperations = [
 	["get", "/api/v1/health"],
 	["get", "/api/v1/audit"],
 	["get", "/api/v1/me"],
+	["delete", "/api/v1/me"],
 	["get", "/api/v1/me/access"],
+	["get", "/api/v1/me/deletion"],
 	["get", "/api/v1/members"],
 	["put", "/api/v1/members"],
 	["delete", "/api/v1/members"],
@@ -144,10 +146,10 @@ export const apiOperations = [
 
 /**
  * Operations that only the dashboard and the setup and sign-up flows call: the installation wizard, customer
- * onboarding, opening and accepting an invitation link, preview rendering and the dashboard overview. They stay in
+ * onboarding, opening and accepting an invitation link, preview rendering, the dashboard overview and deleting your own account. They stay in
  * the route-parity check but are left out of the published API reference, like the Better Auth routes.
  */
 /** Operations kept for existing clients; the OpenAPI document marks them deprecated. */
 export const deprecatedOperations: ReadonlySet<string> = new Set(["post /api/v1/projects/{projectId}/forward-endpoints"]);
 
-export const internalOperations: ReadonlySet<string> = new Set(["get /api/v1/bootstrap", "post /api/v1/bootstrap", "get /api/v1/onboarding", "post /api/v1/onboarding", "get /api/v1/invitations/token/{token}", "post /api/v1/invitations/accept", "post /api/v1/email-settings/preview", "post /api/v1/notification-channels/preview", "get /api/v1/overview", "get /api/v1/me/access"]);
+export const internalOperations: ReadonlySet<string> = new Set(["get /api/v1/bootstrap", "post /api/v1/bootstrap", "get /api/v1/onboarding", "post /api/v1/onboarding", "get /api/v1/invitations/token/{token}", "post /api/v1/invitations/accept", "post /api/v1/email-settings/preview", "post /api/v1/notification-channels/preview", "get /api/v1/overview", "delete /api/v1/me", "get /api/v1/me/access", "get /api/v1/me/deletion"]);

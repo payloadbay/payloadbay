@@ -4,6 +4,7 @@ import { transaction } from "./db.ts";
 import { requirePermission, scopeAncestry } from "./membership.ts";
 import { assertGrantSubset, type Actor, type ScopeRef } from "./authorization.ts";
 import { permissions as allPermissions, type Permission } from "../../contracts/src/permissions.ts";
+import { deletedUserName } from "../../contracts/src/account.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -109,7 +110,7 @@ export async function listTokens(pool: Pool, actor: Actor, scope: ScopeRef) {
 	await requirePermission(pool, actor, scope, "tokens.manage");
 
 	// Everyone who manages keys here sees every key of the scope with its creator, so a colleague's or a former member's key can be found and revoked.
-	return (await pool.query("SELECT t.id,t.name,t.permissions,t.workspace_ids,t.expires_at,t.revoked_at,t.created_at,t.key_prefix,t.key_last_four,t.last_used_at,t.user_id AS created_by_id,COALESCE(NULLIF(u.name,''),u.email) AS created_by FROM payloadbay.api_token t LEFT JOIN auth.\"user\" u ON u.id=t.user_id WHERE t.scope_type=$1 AND t.scope_id=$2 AND NOT t.personal ORDER BY t.created_at DESC LIMIT 200", [scope.type, scope.id])).rows;
+	return (await pool.query("SELECT t.id,t.name,t.permissions,t.workspace_ids,t.expires_at,t.revoked_at,t.created_at,t.key_prefix,t.key_last_four,t.last_used_at,t.user_id AS created_by_id,COALESCE(NULLIF(u.name,''),u.email,$3) AS created_by FROM payloadbay.api_token t LEFT JOIN auth.\"user\" u ON u.id=t.user_id WHERE t.scope_type=$1 AND t.scope_id=$2 AND NOT t.personal ORDER BY t.created_at DESC LIMIT 200", [scope.type, scope.id, deletedUserName])).rows;
 }
 
 export async function revokeToken(pool: Pool, actor: Actor, scope: ScopeRef, id: string) {

@@ -55,6 +55,8 @@ export async function createResource(
 	if (!input.name.trim() || input.name.length > 100 || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(input.slug)) throw new AppError("invalid_input", 400, "Provide a name and lowercase slug");
 
 	return transaction(pool, async (db) => {
+		// The creator becomes the owner; the lock keeps them from deleting their account before that is recorded.
+		await db.query("SELECT 1 FROM payloadbay.admission WHERE user_id=$1 AND active FOR SHARE", [actor.userId]);
 		const parent: ScopeRef = { type: input.type === "organization" ? "instance" : input.type === "workspace" ? "organization" : "workspace", id: input.parentId };
 		await requirePermission(db, actor, parent, input.type === "organization" ? "organizations.create" : input.type === "workspace" ? "workspaces.create" : "projects.create");
 		// Creating a new explicitly owned scope assigns full owner rights. Require that authority.

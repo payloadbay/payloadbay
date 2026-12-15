@@ -16,7 +16,7 @@ Access flows down: a role in an organization applies to all its workspaces and p
 
 Members pages list everyone with access to a place, with their role and where it is set ("Viewer, set in Acme"). Anyone who can see a place can see its members; only people with Manage members can invite, change roles or remove someone. Removing a person takes away their direct access to that place only; access inherited from a parent stays and is changed where it is set. Anyone can leave a place where they have direct access. The last owner of a place cannot be removed or leave; make someone else an owner first. Removing an owner needs Transfer ownership. Every removal is recorded in the audit log as `membership.removed`. At the instance level, removing a member takes away their instance role only; their access to organizations, workspaces and projects stays.
 
-Your account page lists your own direct access with a Leave action.
+Your account page lists your own direct access with a Leave action. It also deletes your account, unless you are the only owner of an organization or the instance; see [Your account and sessions](account.md#delete-your-account).
 
 Admins (Manage members) can rename an organization, workspace or project; its URL name stays. Only owners (Transfer ownership) can archive one. An archived place leaves every list and stops accepting webhooks at once; deliveries already queued still finish, its data is kept, and restoring it needs an instance operator.
 
