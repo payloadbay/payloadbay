@@ -340,7 +340,7 @@ test("UX52 overview recovers a failed snapshot and exposes the hourly graph valu
 	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
 	expect((await page.request.post("/api/v1/projects", { headers: commandHeaders(), data: { parentId: workspace.id, name: "Traffic summary", slug: "traffic-summary" } })).status()).toBe(200);
 	let unavailable = true;
-	await page.route("**/api/v1/overview", async (route) => {
+	await page.route(/\/api\/v1\/overview(\?|$)/, async (route) => {
 		if (unavailable) await route.fulfill({ status: 503, contentType: "text/html", body: "<html><body>Synthetic reverse proxy outage</body></html>" });
 		else await route.continue();
 	});

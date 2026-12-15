@@ -10,7 +10,8 @@ import { useNavigationSearch } from "@components/ui/use-navigation-search";
 import { useSingleKeyShortcut } from "@components/ui/use-shortcuts";
 import { api } from "@lib/api-client";
 import { notify } from "@lib/feedback";
-import { useDashboard } from "./dashboard-context";
+import { NotFoundState } from "@components/ui/page-state";
+import { OrganizationScopeContext, useDashboard } from "./dashboard-context";
 import { buildNavigationModel, routeIdFromPath, scopeIcons } from "./navigation-model";
 import { ShellNavigation } from "./sidebar-nav";
 import { ScopeCaption } from "./shell-breadcrumbs";
@@ -31,11 +32,6 @@ function storedList(key: string): string[] {
 	} catch {
 		return [];
 	}
-}
-
-/** The organization in the scope bar, so create dialogs start in the place the user is looking at. */
-export function rememberedOrganizationId(): string | undefined {
-	return typeof window === "undefined" ? undefined : storedList(ORGANIZATION_KEY)[0];
 }
 
 /** The workspace of the most recently opened project, among the given ones. */
@@ -205,7 +201,7 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 		preferredOrganizationId: organizationMemory[0],
 	});
 
-	const organizationId = model.currentOrganization?.id;
+	const organizationId = model.organizationScope?.id;
 	const projectId = model.currentProject?.id;
 
 	useEffect(() => {
@@ -382,7 +378,7 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 			>
 				<main className='mx-auto w-full max-w-6xl min-w-0 px-4 py-5 sm:px-6 lg:px-8 lg:py-7'>
 					<ScopeCaption model={model} onNavigate={navigate} />
-					{children}
+					<OrganizationScopeContext.Provider value={model.organizationScope ?? null}>{model.organizationUnavailable ? <NotFoundState title='Organization not found' description='It may have been archived, or you no longer have access.' backHref='/' backLabel='Go to overview' /> : children}</OrganizationScopeContext.Provider>
 				</main>
 			</DashboardLayout>
 			<CommandSearch

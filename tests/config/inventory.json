@@ -8,6 +8,7 @@
 		"tests/integration/worker-entry.test.ts": "node",
 		"tests/acceptance/account-sign-in.spec.ts": "browser",
 		"tests/acceptance/account-deletion.spec.ts": "browser",
+		"tests/acceptance/organization-scope.spec.ts": "browser",
 		"tests/integration/account-deletion.test.ts": "node",
 		"tests/integration/security-boundaries.test.ts": "node",
 		"tests/executor/providers.test.ts": "executor",

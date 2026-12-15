@@ -10,6 +10,7 @@ const states = z.array(z.enum(["queued", "running", "delivering", "retry_wait", 
 const selection = z.object({
 	projectId: z.uuid().optional(),
 	workspaceId: z.uuid().optional(),
+	organizationId: z.uuid().optional(),
 	endpointId: z.uuid().optional(),
 	publicationId: z.uuid().optional(),
 	state: states,
@@ -25,9 +26,12 @@ const events = selection.extend({
 	counts: z.enum(["true"]).optional().describe("Also return counts per quick tab for the same filters"),
 });
 
+/** One place at a time; without any, the overview covers every project the caller can read. */
+export const overviewQuery = z.object({ endpointId: z.uuid().optional(), organizationId: z.uuid().optional(), workspaceId: z.uuid().optional() }).refine((value) => Object.values(value).filter(Boolean).length <= 1, "Choose one of route, workspace or organization");
+
 /** Recognized HTTP filters, reusing canonical scope, page and usage primitives. */
 export const apiQuerySchemas: Record<string, z.ZodType> = {
-	"/api/v1/overview": z.object({ endpointId: z.uuid().optional() }),
+	"/api/v1/overview": overviewQuery,
 	"/api/v1/audit": auditQuery.extend({ scopeType: scopeSchema.shape.type.optional(), scopeId: scopeSchema.shape.id.optional() }).refine((value) => Boolean(value.scopeType) === Boolean(value.scopeId), "Choose a complete audit scope"),
 	"/api/v1/changes": z.object({
 		scopeType: z.enum(["instance", "workspace", "project", "accessible"]),
@@ -46,7 +50,7 @@ export const apiQuerySchemas: Record<string, z.ZodType> = {
 	"/api/v1/notification-channels/{channelId}": z.object({ revisionId: z.uuid().optional() }),
 	"/api/v1/notifications": z.object({ account: z.literal("true").optional(), scopeType: z.enum(["instance", "workspace", "project"]).optional(), scopeId: z.uuid().optional() }).refine((value) => (value.account === "true" ? !value.scopeType && !value.scopeId : Boolean(value.scopeType && value.scopeId)), "Choose an account inbox or a complete notification scope"),
 	"/api/v1/organizations/{organizationId}/usage": usageWindowInput,
-	"/api/v1/projects/{projectId}/events": events.omit({ projectId: true, workspaceId: true }),
+	"/api/v1/projects/{projectId}/events": events.omit({ projectId: true, workspaceId: true, organizationId: true }),
 	"/api/v1/projects": z.object({ workspaceId: z.uuid().optional() }),
 	"/api/v1/secrets": scopeQuery,
 	"/api/v1/shared-code": scopeQuery,

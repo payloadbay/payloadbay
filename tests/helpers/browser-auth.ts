@@ -1,4 +1,5 @@
 import { selectVerificationMail, type FixtureMail } from "./mail-selection";
+import { rolePermissions } from "../../packages/domain/src/authorization.ts";
 import { expect, test, type Page, type APIRequestContext } from "@playwright/test";
 
 const origin = () => String(test.info().project.use.baseURL);
@@ -33,6 +34,28 @@ export async function signInBrowser(page: Page, email: string) {
 	const requested = await page.request.post("/api/auth/email-otp/send-verification-otp", { headers: { origin: origin() }, data: { email, type: "sign-in" } });
 	expect(requested.status()).toBe(200);
 	await verifyNextCode(page, email, before);
+}
+
+/** Invite `email` to a place, accept the invitation with a browser session of its own and return that session's page. */
+export async function joinBrowserUser(page: Page, scope: { type: string; id: string }, email: string, role: "owner" | "viewer") {
+	const before = await mailSnapshot(page.request);
+	const invited = await page.request.post("/api/v1/invitations", { headers: commandHeaders(), data: { scope, email, grants: [{ scope, role, permissions: rolePermissions[role] }] } });
+	expect(invited.status()).toBe(200);
+	const token = ((await invited.json()).url as string).match(/[A-Za-z0-9_-]{43}/)![0];
+	// The invitation goes to the same address as the sign-in code, so it has to arrive before the code is looked up.
+	await expect
+		.poll(async () => {
+			const messages = await (await page.request.get(process.env.PAB_TEST_MAIL_URL + "/api/v1/messages")).json();
+
+			return Boolean(selectVerificationMail(messages.messages, email, before));
+		})
+		.toBe(true);
+	const context = await page.context().browser()!.newContext({ baseURL: origin() });
+	const other = await context.newPage();
+	await signInBrowser(other, email);
+	expect((await other.request.post("/api/v1/invitations/accept", { headers: commandHeaders(), data: { token } })).status()).toBe(200);
+
+	return other;
 }
 
 export async function ensureBrowserOwner(page: Page) {

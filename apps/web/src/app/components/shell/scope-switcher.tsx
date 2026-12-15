@@ -7,6 +7,7 @@ import { IconCheck, IconCornerDownLeft, IconChevronRight, IconLayoutList } from 
 import { Autocomplete, Header, Menu, MenuItem, MenuSection, SelectableCollectionContext } from "react-aria-components";
 import { api } from "@lib/api-client";
 import { cn } from "@lib/cn";
+import { pluralize } from "@lib/format";
 import { useIsMac, useNumberShortcut } from "@components/ui/use-shortcuts";
 import { scopeIcons, type DashboardData, type NavigationModel, type ScopeKind } from "./navigation-model";
 
@@ -138,13 +139,13 @@ export function ScopeSwitcher({ level, data, model, recentProjectIds, label, tri
 	const routeSuffix = model.routeSection === "protection" ? "/protection" : model.routeSection === "middleware" ? "?section=overview" : "?section=" + model.routeSection;
 
 	const everything: Option[] = [
-		...data.organizations.map((item): Option => ({
+		...model.scopes.map((item): Option => ({
 			id: "o-" + item.id,
 			label: item.name,
-			href: "/organizations/" + item.id,
-			kind: "organization",
-			meta: "Organization",
-			current: item.id === organization?.id && level === "organization",
+			href: model.organizationHref(item),
+			kind: item.organization ? "organization" : "shared",
+			meta: item.organization ? "Organization" : undefined,
+			current: item.id === model.organizationScope?.id && level === "organization",
 		})),
 		...workspaces.map((item): Option => ({
 			id: "w-" + item.id,
@@ -179,12 +180,13 @@ export function ScopeSwitcher({ level, data, model, recentProjectIds, label, tri
 						id: "organizations",
 						label: "Organizations",
 						options: [
-							...data.organizations.map((item): Option => ({
+							...model.scopes.map((item): Option => ({
 								id: "o-" + item.id,
 								label: item.name,
-								href: "/organizations/" + item.id,
-								kind: "organization",
-								current: item.id === organization?.id,
+								href: model.organizationHref(item),
+								kind: item.organization ? "organization" : "shared",
+								meta: pluralize(item.projects.length, "project"),
+								current: item.id === model.organizationScope?.id,
 							})),
 							...(model.instanceAccess
 								? [

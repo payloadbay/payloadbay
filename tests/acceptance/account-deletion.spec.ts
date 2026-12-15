@@ -1,31 +1,16 @@
-import type { Browser, Page } from "@playwright/test";
 import { test, expect } from "../helpers/browser-test.ts";
 import { clearLoginCooldown, resetBrowserData } from "../helpers/browser-data.ts";
-import { browserOrganization, commandHeaders, ensureBrowserOwner, signInBrowser } from "../helpers/browser-auth.ts";
-import { rolePermissions } from "../../packages/domain/src/authorization.ts";
+import { browserOrganization, commandHeaders, ensureBrowserOwner, joinBrowserUser } from "../helpers/browser-auth.ts";
 
 test.beforeEach(resetBrowserData);
 
 const leaver = "leaver@example.test";
 
-/** Invites `email` as another owner of the organization and accepts with a session of its own. */
-async function joinAsOwner(page: Page, browser: Browser, organizationId: string, email: string) {
-	const scope = { type: "organization", id: organizationId };
-	const invited = await page.request.post("/api/v1/invitations", { headers: commandHeaders(), data: { scope, email, grants: [{ scope, role: "owner", permissions: rolePermissions.owner }] } });
-	expect(invited.status()).toBe(200);
-	const token = ((await invited.json()).url as string).match(/[A-Za-z0-9_-]{43}/)![0];
-	const context = await browser.newContext({ baseURL: String(test.info().project.use.baseURL) });
-	const other = await context.newPage();
-	await signInBrowser(other, email);
-	expect((await other.request.post("/api/v1/invitations/accept", { headers: commandHeaders(), data: { token } })).status()).toBe(200);
-
-	return other;
-}
-
-test("a person deletes their account, their work stays as Deleted user and the address can join again", async ({ page, browser }) => {
+test("a person deletes their account, their work stays as Deleted user and the address can join again", async ({ page }) => {
 	await ensureBrowserOwner(page);
 	const organization = await browserOrganization(page);
-	const other = await joinAsOwner(page, browser, organization, leaver);
+	const scope = { type: "organization", id: organization };
+	const other = await joinBrowserUser(page, scope, leaver, "owner");
 	const headers = commandHeaders();
 	const key = await other.request.post("/api/v1/tokens", {
 		headers,
@@ -67,7 +52,7 @@ test("a person deletes their account, their work stays as Deleted user and the a
 	await page.keyboard.press("Escape");
 
 	await clearLoginCooldown();
-	const again = await joinAsOwner(page, browser, organization, leaver);
+	const again = await joinBrowserUser(page, scope, leaver, "owner");
 	const tokens = await (await again.request.get("/api/v1/tokens?scopeType=personal")).json();
 	expect(tokens).toEqual([]);
 	await again.context().close();

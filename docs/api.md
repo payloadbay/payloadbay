@@ -243,8 +243,10 @@ Changes: the earlier script-based destinations (the `/destinations` API and `ctx
 
 `GET /api/v1/overview?endpointId=<uuid>` applies the same current metadata and token
 checks as endpoint access before returning exact route-filtered traffic buckets
-and recent executions. Omitting endpointId retains the authorized all-project
-view. The filter never broadens access through an instance role.
+and recent executions. `organizationId` or `workspaceId` narrows the numbers to the projects you can read in that organization or workspace; someone with access to a single project there gets the numbers of that project, and a place you have no access to answers `403`. Send at most one of the three filters, otherwise the answer is `400`. Without a filter the
+overview covers every project you can read. The filter never broadens access through an instance role.
+
+`GET /api/v1/events` and `GET /api/v1/events/replay-selection` accept `organizationId` next to `workspaceId` and `projectId`. The narrowest of them applies.
 
 ## Forwarding to healthy targets
 

@@ -142,6 +142,7 @@ export async function listEvents(
 		view?: "requests" | "attempts";
 		projectId?: string;
 		workspaceId?: string;
+		organizationId?: string;
 		state?: string;
 		states?: string[];
 		endpointId?: string;
@@ -159,7 +160,7 @@ export async function listEvents(
 	},
 ) {
 	if (input.projectId) await requirePermission(pool, actor, { type: "project", id: input.projectId }, "metadata.read");
-	const projectIds = input.projectId ? [input.projectId] : (await listResources(pool, actor, "project", input.workspaceId)).map((project) => project.id);
+	const projectIds = input.projectId ? [input.projectId] : (await listResources(pool, actor, "project", { workspaceId: input.workspaceId, organizationId: input.organizationId })).map((project) => project.id);
 	if (!projectIds.length)
 		return {
 			items: [],

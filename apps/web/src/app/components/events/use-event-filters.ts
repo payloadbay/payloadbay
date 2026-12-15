@@ -22,6 +22,7 @@ export type EventFilters = {
 	from: number | null;
 	to: number | null;
 	route: string;
+	organization: string;
 	workspace: string;
 	project: string;
 	statuses: string[];
@@ -38,6 +39,7 @@ const keys = {
 	from: "from",
 	to: "to",
 	route: "route",
+	organization: "organization",
 	workspace: "workspace",
 	project: "project",
 	statuses: "status",
@@ -89,6 +91,7 @@ export function useEventFilters() {
 			from: number(params.get(keys.from)),
 			to: number(params.get(keys.to)),
 			route: params.get(keys.route) ?? "",
+			organization: params.get(keys.organization) ?? "",
 			workspace: params.get(keys.workspace) ?? "",
 			project: params.get(keys.project) ?? "",
 			statuses: readStatuses(params),

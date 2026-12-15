@@ -4,14 +4,14 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Button, Card, Skeleton } from "@heroui/react";
-import { IconActivity, IconFolderPlus, IconPlugConnected, IconPlus, IconUsers } from "@tabler/icons-react";
+import { IconActivity, IconFolderPlus, IconPlugConnected, IconPlus, IconStack2, IconUsers } from "@tabler/icons-react";
 
 import { api } from "@lib/api-client";
 import { useApiResource } from "@lib/use-api-resource";
 import { canDeliver, type Destination } from "@components/destinations-shared";
 import { SetupChecklist, type SetupStep } from "./projects/[projectId]/project-overview-parts";
 import { pluralize } from "@lib/format";
-import { useDashboard } from "@components/shell/dashboard-context";
+import { useDashboard, useOrganizationScope } from "@components/shell/dashboard-context";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { CreateScopeDialog } from "@components/ui/dialog-form";
 import { rememberedWorkspaceId } from "@components/shell/dashboard-shell";
@@ -20,7 +20,7 @@ import { EmptyState, ErrorState } from "@components/ui/page-state";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { StatusChip } from "@components/ui/status-chip";
 import { TrafficChart, TrafficHistogram } from "@components/traffic-chart";
-import { DeliveryAlert, IconTile, KpiSkeletons, LinkList, ProjectList, RecentExecutions, RecentExecutionsSkeleton, StaleAlert, TrafficKpis, WidgetCard, useOverviewSnapshot } from "@components/overview-widgets";
+import { DeliveryAlert, IconTile, KpiSkeletons, LinkList, ProjectList, RecentExecutions, RecentExecutionsSkeleton, StaleAlert, TrafficKpis, WidgetCard, eventsHref, useOverviewSnapshot } from "@components/overview-widgets";
 
 /** The same steps, in the same order, as the checklist inside a project. Only the first one can start before there is a project. */
 const lockedReason = "Create a project first";
@@ -56,17 +56,23 @@ const firstRunSteps = (onCreate: () => void): SetupStep[] => [
 ];
 
 export default function DashboardPage() {
-	const { me, organizations, projects, workspaces, reload } = useDashboard();
-	const { overview, error, updatedAt, load, isRefreshing, liveStatus } = useOverviewSnapshot();
+	const { me, reload } = useDashboard();
+	const scope = useOrganizationScope();
+
+	const projects = scope?.projects ?? [];
+	const workspaces = scope?.workspaces ?? [];
+	const place = scope && projects.length ? { organizationId: scope.id } : null;
+
+	const { overview, error, updatedAt, load, isRefreshing, liveStatus } = useOverviewSnapshot(place);
 	const router = useRouter();
 
 	const [creating, setCreating] = useState(false);
 
-	// `/overview` covers every visible project; it can name the organization only when there is just one.
-	const scopeLabel = organizations.length === 1 ? `All projects in ${organizations[0].name}` : "All projects";
+	const scopeLabel = scope?.organization ? `All projects in ${scope.name}` : "Projects shared with you";
 
 	const creatable = workspaces.filter((workspace) => workspace.permissions.includes("projects.create") && workspace.permissions.includes("ownership.transfer"));
 	const canCreate = creatable.length > 0;
+	const canWorkspace = Boolean(scope?.organization?.permissions.includes("workspaces.create") && scope.organization.permissions.includes("ownership.transfer"));
 
 	// "Set up failure alerts" opens the notification rules of the closest scope that has them.
 	const ruleProjects = projects.filter((project) => project.permissions.includes("notifications.rules.manage"));
@@ -93,7 +99,7 @@ export default function DashboardPage() {
 	if (!projects.length)
 		return (
 			<Page title='Overview'>
-				<FirstRun canCreate={canCreate} onCreate={() => setCreating(true)} admin={{ channels: me.permissions.includes("settings.manage"), members: me.permissions.includes("members.manage") }} />
+				<FirstRun canCreate={canCreate} canWorkspace={canWorkspace} onCreate={() => setCreating(true)} admin={{ channels: me.permissions.includes("settings.manage"), members: me.permissions.includes("members.manage") }} />
 				{createDialog}
 			</Page>
 		);
@@ -124,7 +130,7 @@ export default function DashboardPage() {
 				<>
 					<RefreshHint isRefreshing={isRefreshing} />
 					<StatusChip domain='live' status={liveStatus} dot />
-					<Link href='/events' className='button button--outline'>
+					<Link href={eventsHref(place)} className='button button--outline'>
 						<IconActivity size={18} aria-hidden='true' />
 						Events
 					</Link>
@@ -137,7 +143,7 @@ export default function DashboardPage() {
 
 				{overview ? (
 					<>
-						<DeliveryAlert overview={overview} rulesHref={rulesHref} />
+						<DeliveryAlert overview={overview} place={place} rulesHref={rulesHref} />
 						<TrafficKpis overview={overview} />
 						<BentoGrid.Item span={3} className='hidden lg:flex'>
 							<WidgetCard title='Incoming requests' description='Per hour, by outcome'>
@@ -153,7 +159,7 @@ export default function DashboardPage() {
 							<TrafficChart overview={overview} />
 						</BentoGrid.Item>
 						<BentoGrid.Item span={3}>
-							<RecentExecutions rows={overview.recent} />
+							<RecentExecutions rows={overview.recent} href={eventsHref(place)} />
 						</BentoGrid.Item>
 					</>
 				) : error ? (
@@ -164,7 +170,7 @@ export default function DashboardPage() {
 								description={`${error}. Routes keep receiving and delivering; only this summary couldn't load.`}
 								onRetry={() => void load()}
 								secondaryAction={
-									<Link href='/events' className='button button--secondary'>
+									<Link href={eventsHref(place)} className='button button--secondary'>
 										Open events
 									</Link>
 								}
@@ -203,8 +209,29 @@ function ChartSkeleton() {
 	);
 }
 
+type FirstRunProps = {
+	canCreate: boolean;
+	canWorkspace: boolean;
+	onCreate: () => void;
+	admin: { channels: boolean; members: boolean };
+};
+
 /** New instance: the real next steps instead of empty charts. */
-function FirstRun({ canCreate, onCreate, admin }: { canCreate: boolean; onCreate: () => void; admin: { channels: boolean; members: boolean } }) {
+function FirstRun({ canCreate, canWorkspace, onCreate, admin }: FirstRunProps) {
+	if (!canCreate && canWorkspace)
+		return (
+			<EmptyState
+				title='Create the first workspace'
+				description='Projects live in workspaces, and this organization has none yet.'
+				icon={<IconStack2 aria-hidden='true' />}
+				action={
+					<Link href='/workspaces' className='button button--primary'>
+						Open workspaces
+					</Link>
+				}
+			/>
+		);
+
 	if (!canCreate) return <EmptyState title='No projects shared with you' icon={<IconFolderPlus aria-hidden='true' />} />;
 
 	return (

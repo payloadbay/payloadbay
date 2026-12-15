@@ -118,7 +118,7 @@ function DeliveryCell({ event }: { event: EventSummary }) {
 
 export function EventLog({ projectId, endpointId, embedded = false }: EventLogProps) {
 	const { subscribe, status: liveStatus } = useLiveSubscription();
-	const { projects, workspaces } = useDashboard();
+	const { organizations, projects, workspaces } = useDashboard();
 	const { filters, update, hrefFor } = useEventFilters();
 
 	const [page, setPage] = useState<EventPage>({ items: [], nextCursor: null });
@@ -159,6 +159,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 		const params = new URLSearchParams();
 		if (activeProject && !projectId) params.set("projectId", activeProject);
 		if (!activeProject && filters.workspace) params.set("workspaceId", filters.workspace);
+		if (!activeProject && !filters.workspace && filters.organization) params.set("organizationId", filters.organization);
 		if (activeRoute) params.set("endpointId", activeRoute);
 		if (filters.version && activeRoute) params.set("publicationId", filters.version);
 		for (const state of filters.statuses) params.append("state", state);
@@ -174,7 +175,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 		return params;
 		// The window is derived from the range and the minute; listing it would refetch on every render.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
-	}, [activeProject, projectId, filters.workspace, activeRoute, filters.version, filters.statuses, search, filters.method, filters.range, filters.from, filters.to, filters.tab, minute]);
+	}, [activeProject, projectId, filters.organization, filters.workspace, activeRoute, filters.version, filters.statuses, search, filters.method, filters.range, filters.from, filters.to, filters.tab, minute]);
 
 	const listUrl = useCallback(
 		(cursor?: string) => {
@@ -340,6 +341,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 
 	const active: ActiveFilter[] = [
 		...(filters.range ? [{ id: "range", label: rangeLabel, onRemove: () => update({ range: "", from: null, to: null }) }] : []),
+		...(!projectId && filters.organization ? [{ id: "organization", label: `Organization: ${organizations.find((item) => item.id === filters.organization)?.name ?? "Shared with you"}`, onRemove: () => update({ organization: "" }) }] : []),
 		...(!projectId && filters.workspace
 			? [
 					{
@@ -368,6 +370,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 			range: "",
 			from: null,
 			to: null,
+			organization: "",
 			workspace: "",
 			project: "",
 			route: "",
@@ -393,7 +396,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 					<FilterSelect
 						label='Workspace'
 						value={filters.workspace}
-						options={[{ id: "", label: "All workspaces" }, ...workspaces.map((workspace) => ({ id: workspace.id, label: workspace.name }))]}
+						options={[{ id: "", label: "All workspaces" }, ...workspaces.filter((workspace) => !filters.organization || workspace.organization_id === filters.organization).map((workspace) => ({ id: workspace.id, label: workspace.name }))]}
 						onChange={(value) =>
 							update({
 								workspace: value,
@@ -404,7 +407,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 						}
 						className='md:w-full'
 					/>
-					<FilterSelect label='Project' value={filters.project} options={[{ id: "", label: "All projects" }, ...projects.filter((project) => !filters.workspace || project.workspace_id === filters.workspace).map((project) => ({ id: project.id, label: project.name }))]} onChange={(value) => update({ project: value, route: "", version: "" })} className='md:w-full' />
+					<FilterSelect label='Project' value={filters.project} options={[{ id: "", label: "All projects" }, ...projects.filter((project) => (!filters.organization || project.organization_id === filters.organization) && (!filters.workspace || project.workspace_id === filters.workspace)).map((project) => ({ id: project.id, label: project.name }))]} onChange={(value) => update({ project: value, route: "", version: "" })} className='md:w-full' />
 				</div>
 			)}
 			{statusGroups.map((group) => (

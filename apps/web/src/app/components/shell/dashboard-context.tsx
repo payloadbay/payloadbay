@@ -7,6 +7,7 @@ import { LiveSubscription } from "@components/live-subscription";
 import { useFeedbackToast } from "@lib/feedback";
 import { api, ApiFailure } from "@lib/api-client";
 import { bindApiCacheToUser } from "@lib/use-api-resource";
+import type { OrganizationScope } from "./navigation-model";
 import type { MeProfile, OrganizationSummary, WorkspaceSummary, ProjectSummary } from "@types";
 
 export type DashboardState = {
@@ -22,6 +23,13 @@ export type DashboardState = {
 /** Exported so component tests can provide a dashboard without the shell. */
 export const DashboardContext = createContext<DashboardState | null>(null);
 const Context = DashboardContext;
+
+/** The organization selected at the top, for the pages that show one organization at a time. The shell provides it. */
+export const OrganizationScopeContext = createContext<OrganizationScope | null>(null);
+
+export function useOrganizationScope() {
+	return useContext(OrganizationScopeContext);
+}
 
 export function useDashboard() {
 	const state = useContext(Context);

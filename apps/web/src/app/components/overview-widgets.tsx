@@ -21,10 +21,15 @@ export type OverviewSnapshot = TrafficSnapshot;
 
 const liveKinds = ["event.recorded", "event.accepted", "events.pruned", "execution.changed", "attempt.completed", "resync-required"] as const;
 
-/** Reads `/overview` with the visit cache and refreshes it on live changes. A failed refresh keeps the last figures on screen. */
-export function useOverviewSnapshot(enabled = true) {
+/** The place an overview describes: one organization, one workspace, or null while there is nothing to load. */
+export type OverviewPlace = { organizationId: string } | { workspaceId: string } | null;
+
+/** Reads the `/overview` of one place with the visit cache and refreshes it on live changes. A failed refresh keeps the last figures on screen. */
+export function useOverviewSnapshot(place: OverviewPlace) {
+	const enabled = place !== null;
+
 	const { subscribe, status } = useLiveSubscription();
-	const { data: overview, error, isLoading, isRefreshing, refresh } = useApiResource<OverviewSnapshot>(enabled ? "/overview" : null);
+	const { data: overview, error, isLoading, isRefreshing, refresh } = useApiResource<OverviewSnapshot>(place ? "/overview?" + new URLSearchParams(place) : null);
 
 	// When the figures on screen were loaded, for the stale-figures notice.
 	const [loaded, setLoaded] = useState<{ data: OverviewSnapshot | undefined; at: Date | null }>({ data: undefined, at: null });
@@ -62,11 +67,6 @@ export function useOverviewSnapshot(enabled = true) {
 	};
 }
 
-/** Only scopes that hold every project the viewer can see can reuse the instance-wide `/overview` totals. */
-export function coversAllProjects(projects: ProjectSummary[], inScope: (project: ProjectSummary) => boolean) {
-	return projects.length > 0 && projects.every(inScope);
-}
-
 type Health = { status: "danger" | "warning"; title: string; cause: string } | null;
 
 /**
@@ -93,18 +93,29 @@ export function deliveryHealth(totals: Record<string, number>): Health {
 	return null;
 }
 
-/** The Events page on "Needs attention", over the same 24 hours the alert counts. */
-export const needsAttentionHref = "/events?tab=attention&range=24h";
+/** The Events page with only the events of the place, so it lists what the numbers count. */
+export function eventsHref(place: OverviewPlace, filters: Record<string, string> = {}) {
+	const query = new URLSearchParams({ ...filters, ...(!place ? {} : "workspaceId" in place ? { workspace: place.workspaceId } : { organization: place.organizationId }) });
+
+	return query.size ? "/events?" + query : "/events";
+}
+
+type DeliveryAlertProps = {
+	overview: OverviewSnapshot;
+	place: OverviewPlace;
+	rulesHref?: string;
+	rulesLabel?: string;
+};
 
 /** The problem-first alert: shown only when events fail. */
-export function DeliveryAlert({ overview, rulesHref, rulesLabel = "Set up failure alerts" }: { overview: OverviewSnapshot; rulesHref?: string; rulesLabel?: string }) {
+export function DeliveryAlert({ overview, place, rulesHref, rulesLabel = "Set up failure alerts" }: DeliveryAlertProps) {
 	const health = deliveryHealth(overview.totals);
 
 	if (!health) return null;
 
 	return (
 		<BentoGrid.Item span={12} className='lg:col-span-full'>
-			<ProblemAlert status={health.status} title={health.title} cause={health.cause} action={{ label: "Review failed events", href: needsAttentionHref }} secondary={rulesHref ? { label: rulesLabel, href: rulesHref } : undefined} />
+			<ProblemAlert status={health.status} title={health.title} cause={health.cause} action={{ label: "Review failed events", href: eventsHref(place, { tab: "attention", range: "24h" }) }} secondary={rulesHref ? { label: rulesLabel, href: rulesHref } : undefined} />
 		</BentoGrid.Item>
 	);
 }
@@ -245,15 +256,17 @@ type Execution = OverviewSnapshot["recent"][number];
 /** Latest events as a resource table with status chips and relative times. */
 type RecentExecutionsProps = {
 	rows: Execution[];
+	/** The Events page with the same events; pass the place's own link. */
+	href?: string;
 	description?: string;
 	limit?: number;
 	/** Draws the table's remembered skeleton instead of rows. */
 	isLoading?: boolean;
 };
 
-export function RecentExecutions({ rows, description = "Latest events across your projects", limit = 6, isLoading = false }: RecentExecutionsProps) {
+export function RecentExecutions({ rows, href = "/events", description = "Latest events across your projects", limit = 6, isLoading = false }: RecentExecutionsProps) {
 	return (
-		<WidgetCard title='Recent events' description={description} link={{ href: "/events", label: "View all in Events" }}>
+		<WidgetCard title='Recent events' description={description} link={{ href, label: "View all in Events" }}>
 			<ResourceTable<Execution>
 				label='Recent events'
 				rows={rows.slice(0, limit)}

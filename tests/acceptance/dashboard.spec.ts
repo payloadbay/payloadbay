@@ -2399,7 +2399,7 @@ test.describe("browser-local chart dates", () => {
 		// The traffic chart only shows once a project exists; an empty instance gets the first-run guide.
 		const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
 		expect((await page.request.post("/api/v1/projects", { headers: commandHeaders(), data: { parentId: workspace.id, name: "Chart dates", slug: "chart-dates" } })).status()).toBe(200);
-		await page.route("**/api/v1/overview", async (route) => {
+		await page.route(/\/api\/v1\/overview(\?|$)/, async (route) => {
 			const response = await route.fetch();
 			const data = await response.json();
 			data.series = [
