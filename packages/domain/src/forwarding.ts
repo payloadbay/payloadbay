@@ -578,6 +578,13 @@ async function deliverOnce(pool: Pool, options: ForwardOptions, context: Forward
 }
 
 /**
+ * SQL for the moment a run's delivery window starts, for an `execution` aliased `run` and its `event` aliased `event`. The time
+ * limits of the group and the route count from when the event was received; a replay, and every copy it makes, gets the full
+ * window again from the moment of the replay. Everything that computes or shows a deadline uses this.
+ */
+export const deliveryWindowStartSql = (run: string, event: string) => `(CASE WHEN COALESCE(${run}.replay_of_id,(SELECT source.replay_of_id FROM payloadbay.execution source WHERE source.id=${run}.copy_of_id)) IS NULL THEN ${event}.received_at ELSE ${run}.created_at END)`;
+
+/**
  * Deliver one stored event. In `single` mode the event goes to the first healthy target in priority order: failed
  * targets are marked unhealthy and the next one is tried, and with no healthy target the execution is deferred, not
  * failed, until the group's time limit. In `broadcast` mode every target receives it (see `broadcastEvent`).
@@ -587,11 +594,11 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 	const context = (
 		await pool.query(
 			`SELECT x.id AS execution_id,x.attempt_number,x.max_attempts,e.id AS event_id,COALESCE(x.processed_body,e.accepted_body) AS original_body,x.processed_content_type,e.headers,e.request_method,e.endpoint_id,x.role,COALESCE(x.routing_decision,e.routing_decision) AS routing_decision,
- COALESCE((clock_timestamp()-e.received_at)>make_interval(secs=>ep.delivery_ttl_seconds),false) AS ttl_expired,
- (extract(epoch FROM (e.received_at+make_interval(secs=>ep.delivery_ttl_seconds)-clock_timestamp()))*1000)::float8 AS ttl_remaining_ms,
- (clock_timestamp()-e.received_at)>make_interval(secs=>LEAST(g.max_wait_seconds,COALESCE(ep.delivery_ttl_seconds,g.max_wait_seconds))) AS expired,g.id AS group_id,
+ COALESCE((clock_timestamp()-w.started_at)>make_interval(secs=>ep.delivery_ttl_seconds),false) AS ttl_expired,
+ (extract(epoch FROM (w.started_at+make_interval(secs=>ep.delivery_ttl_seconds)-clock_timestamp()))*1000)::float8 AS ttl_remaining_ms,
+ (clock_timestamp()-w.started_at)>make_interval(secs=>LEAST(g.max_wait_seconds,COALESCE(ep.delivery_ttl_seconds,g.max_wait_seconds))) AS expired,g.id AS group_id,
  CASE WHEN g.mode='broadcast' OR EXISTS(SELECT 1 FROM payloadbay.execution_target et WHERE et.execution_id=x.id) THEN 'broadcast' ELSE 'single' END AS mode
- FROM payloadbay.execution x JOIN payloadbay.event e ON e.id=x.event_id JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.target_group g ON g.id=ep.forward_group_id WHERE x.id=$1`,
+ FROM payloadbay.execution x JOIN payloadbay.event e ON e.id=x.event_id JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.target_group g ON g.id=ep.forward_group_id CROSS JOIN LATERAL(SELECT ${deliveryWindowStartSql("x", "e")} AS started_at)w WHERE x.id=$1`,
 			[authority.executionId],
 		)
 	).rows[0] as (ForwardContext & { endpoint_id: string; ttl_remaining_ms: number | null }) | undefined;

@@ -5,7 +5,7 @@ import { requirePermission, actorPermissions } from "./membership.ts";
 import { z } from "zod";
 import { pageQuery } from "../../contracts/src/api.ts";
 import { AppError } from "../../contracts/src/errors.ts";
-import { forwardMethods, forwardedHeaders } from "./forwarding.ts";
+import { deliveryWindowStartSql, forwardMethods, forwardedHeaders } from "./forwarding.ts";
 
 const cursorSchema = z.object({ at: z.iso.datetime(), id: z.uuid() }).strict();
 
@@ -308,7 +308,7 @@ export async function eventPayload(pool: Pool, actor: Actor, id: string) {
 export async function eventDetails(pool: Pool, actor: Actor, id: string) {
 	const row = (
 		await pool.query(
-			"SELECT e.id,e.routing_decision,e.metadata->'platform'->'protection' AS protection,e.ingress_outcome,e.request_method,e.response_status,e.endpoint_id,e.publication_id,e.received_at,e.content_type,octet_length(e.original_body) AS body_bytes,ep.project_id,ep.name AS endpoint_name,ep.paused AS route_paused,ep.forward_group_id,g.name AS forward_group_name,e.received_at+make_interval(secs=>LEAST(COALESCE(g.max_wait_seconds,ep.delivery_ttl_seconds),COALESCE(ep.delivery_ttl_seconds,g.max_wait_seconds))) AS gives_up_at FROM payloadbay.event e JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id LEFT JOIN payloadbay.target_group g ON g.id=ep.forward_group_id WHERE e.id=$1",
+			`SELECT e.id,e.routing_decision,e.metadata->'platform'->'protection' AS protection,e.ingress_outcome,e.request_method,e.response_status,e.endpoint_id,e.publication_id,e.received_at,e.content_type,octet_length(e.original_body) AS body_bytes,ep.project_id,ep.name AS endpoint_name,ep.paused AS route_paused,ep.forward_group_id,g.name AS forward_group_name,COALESCE(run.window_start,e.received_at)+make_interval(secs=>LEAST(COALESCE(g.max_wait_seconds,ep.delivery_ttl_seconds),COALESCE(ep.delivery_ttl_seconds,g.max_wait_seconds))) AS gives_up_at FROM payloadbay.event e JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id LEFT JOIN payloadbay.target_group g ON g.id=ep.forward_group_id LEFT JOIN LATERAL(SELECT ${deliveryWindowStartSql("x", "e")} AS window_start FROM payloadbay.execution x WHERE x.event_id=e.id AND x.role='primary' ORDER BY x.created_at DESC,x.id DESC LIMIT 1)run ON true WHERE e.id=$1`,
 			[id],
 		)
 	).rows[0];
@@ -350,7 +350,7 @@ export async function eventDetails(pool: Pool, actor: Actor, id: string) {
 		processingScripted: scripted,
 		routePaused: row.route_paused as boolean,
 		destination: row.forward_group_id ? { id: row.forward_group_id as string, name: row.forward_group_name as string } : null,
-		// When the open run is tried next, and the last moment it is tried at all (the destination's wait limit or the route's time to live).
+		// When the open run is tried next, and the last moment it is tried at all (the destination's wait limit or the route's time to live, counted from the replay when the latest run is one).
 		nextAttemptAt: latest && ["queued", "retry_wait"].includes(latest.state) ? (latest.due_at as Date).toISOString() : null,
 		givesUpAt: row.gives_up_at ? (row.gives_up_at as Date).toISOString() : null,
 		protection: row.ingress_outcome === "reject" ? (row.protection ?? null) : null,

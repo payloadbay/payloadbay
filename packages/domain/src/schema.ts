@@ -301,7 +301,7 @@ export const endpoint = domain.table(
 		configVersion: integer("config_version").notNull().default(1),
 		deploymentMode: text("deployment_mode").notNull().default("self_hosted"),
 		forwardGroupId: uuid("forward_group_id").references((): AnyPgColumn => targetGroup.id),
-		/** Time to live of this route's events: older than this (from when they were received), they are never delivered. Null means no expiry. */
+		/** Time to live of this route's events: older than this (from when they were received, or replayed), they are never delivered. Null means no expiry. */
 		deliveryTtlSeconds: integer("delivery_ttl_seconds"),
 	},
 	(t) => [check("endpoint_delivery_ttl", sql`${t.deliveryTtlSeconds} BETWEEN 1 AND 2592000`), unique("endpoint_ingress_key").on(t.ingressKey), unique("endpoint_project_slug").on(t.projectId, t.slug), unique("endpoint_id_project").on(t.id, t.projectId), foreignKey({ name: "endpoint_active_publication", columns: [t.activePublicationId, t.id], foreignColumns: [publication.id as AnyPgColumn, publication.endpointId as AnyPgColumn] })],

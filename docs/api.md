@@ -239,7 +239,7 @@ The create response keeps its snake case keys (`id`, `slug`, `forward_group_id`,
 
 Changes: the earlier script-based destinations (the `/destinations` API and `ctx.destinations`) were removed. They are unrelated to the dashboard's **Destinations**, which are target groups.
 
-`PATCH /api/v1/endpoints/{endpointId}` with `If-Match` renames the route and sets its delivery options: `name` (1 to 100 characters; the slug and receiving URL stay the same), `deliveryTtlSeconds` (1 to 2,592,000, or `null` for no time to live) and `groupId`, the target group the route delivers to. Send any of them. It needs `endpoints.configure`, returns `{ id, name, deliveryTtlSeconds, groupId, version }` and is audited as `endpoint.renamed` and `endpoint.delivery_options`. `GET /api/v1/endpoints/{endpointId}` returns `deliveryTtlSeconds`. An event older than the time to live is never delivered: it fails with reason `expired`.
+`PATCH /api/v1/endpoints/{endpointId}` with `If-Match` renames the route and sets its delivery options: `name` (1 to 100 characters; the slug and receiving URL stay the same), `deliveryTtlSeconds` (1 to 2,592,000, or `null` for no time to live) and `groupId`, the target group the route delivers to. Send any of them. It needs `endpoints.configure`, returns `{ id, name, deliveryTtlSeconds, groupId, version }` and is audited as `endpoint.renamed` and `endpoint.delivery_options`. `GET /api/v1/endpoints/{endpointId}` returns `deliveryTtlSeconds`. An event older than the time to live is never delivered: it fails with reason `expired`. A replay counts from the moment of the replay.
 
 `GET /api/v1/overview?endpointId=<uuid>` applies the same current metadata and token
 checks as endpoint access before returning exact route-filtered traffic buckets
@@ -351,12 +351,12 @@ provider's event id.
 two to fifteen seconds without spending the execution attempt limit. It is
 delivered as soon as a health check passes. When `maxWaitSeconds` has passed since
 it was received, the execution fails with reason `delivery_time_limit`; the event
-itself is always kept. A route's time to live (`deliveryTtlSeconds`) also applies: once it has passed the execution fails with reason `expired` instead, even if `maxWaitSeconds` is longer.
+itself is always kept. A route's time to live (`deliveryTtlSeconds`) also applies: once it has passed the execution fails with reason `expired` instead, even if `maxWaitSeconds` is longer. A replay gets both limits in full again, counted from the moment of the replay, however old the event is; the event's `receivedAt` does not change.
 
 **Inspection and replay.** `GET /api/v1/events/{eventId}` lists every delivery
 attempt with its target (name, id and `target_kind`), status and time, and
 `POST /api/v1/events/{eventId}/replay` replays the event through the same group, to the targets chosen when it arrived unless `reevaluate` is set (see [Routing rules](#routing-rules)).
-The event also returns `routePaused`, `destination` (`{ id, name }` of the group the route delivers to), `nextAttemptAt` and `givesUpAt`, the time after which an open run stops retrying (the shorter of the group's `maxWaitSeconds` and the route's time to live, counted from `receivedAt`), and `processingScripted`, false when the run's processing stage has no script.
+The event also returns `routePaused`, `destination` (`{ id, name }` of the group the route delivers to), `nextAttemptAt` and `givesUpAt`, the time after which an open run stops retrying (the shorter of the group's `maxWaitSeconds` and the route's time to live, counted from `receivedAt`, or from the replay when the latest run is one), and `processingScripted`, false when the run's processing stage has no script.
 
 `GET /api/v1/delivery-attempts/{attemptId}` returns the attempt with `targetId` and `url`, the target's current delivery URL (HTTP targets). With `payload.read` it also returns `responseBody` and `request`: `{ method, contentType, headers, body }`, the request as sent with the forwarding headers Payload Bay adds; `body` is base64. Headers configured on the target itself, such as credentials, are never returned.
 
