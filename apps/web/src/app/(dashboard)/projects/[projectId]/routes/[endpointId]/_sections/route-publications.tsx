@@ -73,7 +73,10 @@ function subscribeNarrow(onChange: () => void) {
 }
 
 export function RoutePublications({ workspace }: RoutePublicationsProps) {
-	const { route, history, savedSource, drafts, current, changes, endpointId, can, dirty, busy, scriptsEnabled, publishError } = workspace;
+	const { route, history, savedSource, drafts, current, changes, endpointId, can, busy, scriptsEnabled, publishError } = workspace;
+
+	// Publishing saves the flow and the secrets first, so unsaved edits of either are part of the draft here.
+	const dirty = workspace.dirty || Boolean(workspace.flow?.dirty);
 
 	const hasDraft = !route.activePublicationId || dirty || (changes?.count ?? 0) > 0;
 	const currentVersion = history.find((publication) => publication.id === route.activePublicationId) ?? null;

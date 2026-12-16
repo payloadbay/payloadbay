@@ -376,6 +376,7 @@ test("route editor has nested navigation, a flow with script steps, typed method
 			"/api/v1/endpoints/endpoint/drafts/processing": { ...draft, body: "return ctx.complete();" },
 			"/api/v1/endpoints/endpoint/flow": {
 				definition: {
+					version: 1,
 					nodes: [
 						{
 							id: "webhook",

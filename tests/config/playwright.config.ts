@@ -17,7 +17,8 @@ export default defineConfig({
 		url: `http://localhost:${port}`,
 		reuseExistingServer: false,
 		gracefulShutdown: { signal: "SIGTERM", timeout: 5000 },
-		env: { PORT: port, HOSTNAME: "127.0.0.1" },
+		// Node closes idle connections after a few seconds; a test that stays in the UI that long would then lose its next API call.
+		env: { PORT: port, HOSTNAME: "127.0.0.1", KEEP_ALIVE_TIMEOUT: "120000" },
 		timeout: 60000,
 	},
 });
