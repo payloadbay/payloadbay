@@ -1,511 +1,310 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { compile, CompilationError } from "../../apps/executor/src/compiler.ts";
+import { compile } from "../../apps/executor/src/compiler.ts";
 import { execute } from "../../apps/executor/src/supervisor.ts";
-import { defaultFlow, flowProblems, type FlowDefinition } from "../../packages/contracts/src/flow.ts";
-import { attributeLine, compileFlow } from "../../packages/script-sdk/src/flow/compiler.ts";
+import { flowProblems, type FlowDefinition, type FlowNode, type FlowStage, upgradeFlow } from "../../packages/contracts/src/flow.ts";
+import { attributeLine, compileFlow, type CompileFlowOptions } from "../../packages/script-sdk/src/flow/compiler.ts";
+import { generatedLine } from "../../packages/domain/src/source-map.ts";
 
 const secret = "synthetic-flow-signing-secret";
 
-const at = { x: 0, y: 0 };
+const connection = "3f0f6f0e-7c5b-4a53-9a44-0c9b7a1d1c11";
 
 type Decision = {
 	kind: string;
-	response?: { status: number; body: string; headers?: Record<string, string> };
-	event?: { body: Uint8Array; contentType: string; metadata?: Record<string, unknown> };
+	response?: { status: number; body: string };
+	event?: { body: Uint8Array | string; contentType: string; metadata?: Record<string, unknown> };
 	targets?: string[];
+	connection?: string;
 	reason?: string;
 	delayMs?: number;
 };
 
-type Run = { decision: Decision; logs: { level: string; message: string; data?: Record<string, unknown> }[] };
+type Log = { level: string; message: string; data?: Record<string, unknown> };
 
-/** The steps a run passed, from the trace the generated code writes. */
-const path = (run: Run) => run.logs.filter((log) => log.message === "flow.step").map((log) => `${log.data?.step}:${log.data?.outcome}`);
+const path = (logs: Log[]) => logs.filter((log) => log.message === "flow.step").map((log) => `${log.data?.step}:${log.data?.outcome}`);
 
-async function ingressHandler(flow: FlowDefinition, sharedModules: Record<string, { source: string; revisionId: string }> = {}) {
-	assert.deepEqual(flowProblems(flow), []);
-	const compiled = compileFlow(flow, { allowNative: false });
-	const bundle = (
-		await compile({
-			stage: "ingress",
-			body: compiled.ingress.body,
-			sourceId: "ingress",
-			sharedModules,
-		})
-	).bundle;
+/** Connects the nodes in order; `edges` adds the ones that branch. */
+function chain(nodes: FlowNode[], edges: FlowDefinition["edges"] = []): FlowDefinition {
+	return { version: 1, nodes, edges };
+}
 
-	return async (
-		request: {
-			body?: string | Uint8Array;
-			headers?: Record<string, string>;
-			method?: string;
-			contentType?: string;
+const respond: FlowNode = {
+	id: "respond",
+	type: "respond",
+	store: true,
+	response: { status: 200, contentType: "text/plain", body: "ok" },
+};
+
+const webhook: FlowNode = { id: "webhook", type: "webhook", methods: ["POST"] };
+
+async function run(flow: FlowDefinition, stage: FlowStage, context: Record<string, unknown>, options: CompileFlowOptions = { allowNative: false }) {
+	const source = compileFlow(flow, options)[stage];
+	const bundle = await compile({
+		stage,
+		body: source.body,
+		sourceId: stage,
+		sharedModules: {},
+	});
+	const result = await execute({
+		stage,
+		bundle: bundle.bundle,
+		deadlineMs: 10000,
+		input: context,
+	});
+
+	return {
+		decision: result.decision as Decision,
+		logs: result.logs as Log[],
+		source,
+		bundle,
+	};
+}
+
+const request = (body: unknown, headers: Record<string, string> = {}) => ({
+	request: {
+		body: new TextEncoder().encode(JSON.stringify(body)),
+		headers,
+		method: "POST",
+		contentType: "application/json",
+		url: "https://hooks.example.test",
+	},
+	endpointId: "endpoint",
+	receivedAt: new Date().toISOString(),
+	secrets: { STRIPE: secret },
+});
+
+const event = (body: unknown, metadata: Record<string, unknown> = {}, headers: Record<string, string> = {}) => ({
+	event: {
+		id: "event",
+		body: new TextEncoder().encode(JSON.stringify(body)),
+		originalBody: new Uint8Array(),
+		contentType: "application/json",
+		headers,
+		metadata,
+	},
+	executionId: "execution",
+	generation: 0,
+	attempt: 0,
+	secrets: {},
+});
+
+function stripe(body: unknown, at = Math.floor(Date.now() / 1000)) {
+	return {
+		"Stripe-Signature": `t=${at},v1=${createHmac("sha256", secret)
+			.update(`${at}.${JSON.stringify(body)}`)
+			.digest("hex")}`,
+	};
+}
+
+const verified = chain(
+	[
+		webhook,
+		{
+			id: "verify",
+			type: "verify",
+			provider: "stripe",
+			secret: "STRIPE",
 		},
-		secrets: Record<string, string> = {},
-	) => {
-		const result = await execute({
-			stage: "ingress",
-			bundle,
-			// The first run of a file pays for starting the sandbox; live requests keep their own deadline.
-			deadlineMs: 10000,
-			input: {
-				request: {
-					body: typeof request.body === "string" ? new TextEncoder().encode(request.body) : (request.body ?? new Uint8Array()),
-					headers: request.headers ?? {},
-					method: request.method ?? "POST",
-					contentType: request.contentType ?? "application/json",
-					url: "https://hooks.example.test/r/orders",
-				},
-				secrets,
-				endpointId: "00000000-0000-4000-8000-000000000001",
-				receivedAt: new Date().toISOString(),
-			},
-		});
-		assert.equal((result as { code?: string }).code, undefined, JSON.stringify(result));
+		respond,
+		{ id: "send", type: "send", body: "event" },
+	],
+	[
+		{ from: "webhook", port: "next", to: "verify" },
+		{ from: "verify", port: "verified", to: "respond" },
+		{ from: "respond", port: "next", to: "send" },
+	],
+);
 
-		return result as unknown as Run;
-	};
-}
+test("FE1 a genuine request is stored and answered, a forged or stale one is refused", async () => {
+	// Saved before the Webhook had its Respond setting: it is read with the 401 as a Respond node on Failed.
+	assert.deepEqual(flowProblems(upgradeFlow(verified)), []);
+	const body = { type: "invoice.paid" };
+	const genuine = await run(verified, "ingress", request(body, stripe(body)));
+	assert.equal(genuine.decision.kind, "accept");
+	assert.equal(genuine.decision.response?.status, 200);
+	assert.deepEqual(path(genuine.logs), ["webhook:next", "verify:verified", "respond:accept"]);
 
-async function processingHandler(flow: FlowDefinition) {
-	assert.deepEqual(flowProblems(flow), []);
-	const compiled = compileFlow(flow, { allowNative: false });
-	const bundle = (await compile({ stage: "processing", body: compiled.processing.body, sourceId: "processing" })).bundle;
-
-	return async (event: { body: string; contentType?: string; metadata?: Record<string, unknown> }) => {
-		const body = new TextEncoder().encode(event.body);
-		const result = await execute({
-			stage: "processing",
-			bundle,
-			deadlineMs: 10000,
-			input: {
-				event: {
-					id: "00000000-0000-4000-8000-000000000002",
-					body,
-					originalBody: body,
-					contentType: event.contentType ?? "application/json",
-					metadata: event.metadata ?? {},
-				},
-				executionId: "00000000-0000-4000-8000-000000000003",
-				generation: 1,
-				attempt: 1,
-				secrets: {},
-			},
-		});
-		assert.equal((result as { code?: string }).code, undefined, JSON.stringify(result));
-
-		return result as unknown as Run;
-	};
-}
-
-const text = (decision: Decision) => new TextDecoder().decode(decision.event!.body);
-
-test("flow ingress: the built-in lane compiled explicitly answers 200 ok for every method and 405 otherwise", async () => {
-	const run = await ingressHandler(defaultFlow());
-	for (const method of ["GET", "POST", "DELETE"]) {
-		const { decision } = await run({ body: '{"a":1}', method });
-		assert.equal(decision.kind, "accept");
-		assert.deepEqual(decision.response, { status: 200, body: "ok", headers: { "content-type": "text/plain" } });
-		assert.equal(text(decision), '{"a":1}');
-	}
-
-	const narrowed = defaultFlow();
-	(narrowed.nodes[0] as Extract<FlowDefinition["nodes"][number], { type: "webhook" }>).methods = ["POST"];
-	const only = await ingressHandler(narrowed);
-	assert.equal((await only({ method: "GET" })).decision.response?.status, 405);
+	const forged = await run(verified, "ingress", request(body, { "stripe-signature": "t=1,v1=00" }));
+	assert.equal(forged.decision.kind, "reject");
+	assert.equal(forged.decision.response?.status, 401);
 });
 
-test("flow ingress: Stripe verification, a body condition, a code step and responses run in workerd", async () => {
-	const flow: FlowDefinition = {
-		version: 1,
-		nodes: [
-			{
-				id: "webhook",
-				type: "webhook",
-				lane: "ingress",
-				position: at,
-				methods: ["POST"],
-			},
-			{
-				id: "verify",
-				type: "verify",
-				lane: "ingress",
-				position: at,
-				provider: "stripe",
-				secret: "STRIPE_WEBHOOK_SECRET",
-			},
-			{
-				id: "kind",
-				type: "condition",
-				lane: "ingress",
-				position: at,
-				when: {
-					source: "body",
-					field: "type",
-					operator: "equals",
-					value: "charge.succeeded",
-				},
-			},
-			{
-				id: "tag",
-				type: "code",
-				lane: "ingress",
-				position: at,
-				body: 'import { tag } from "@shared/helpers";\nctx.log.info("tagging");\nreturn ctx.continue({ request: { headers: { "x-tag": tag(ctx.request.method) }, contentType: "application/vnd.shop+json" } });',
-			},
-			{
-				id: "accept",
-				type: "respond",
-				lane: "ingress",
-				position: at,
-				action: "accept",
-				response: {
-					status: 202,
-					body: "queued",
-					contentType: "application/json",
-					headers: { "x-flow": "yes" },
-				},
-				metadata: { kind: "charge" },
-			},
-			{
-				id: "ignore",
-				type: "respond",
-				lane: "ingress",
-				position: at,
-				action: "respondOnly",
-				response: { status: 200, body: "ignored", contentType: "text/plain" },
-			},
-			{
-				id: "bad",
-				type: "respond",
-				lane: "ingress",
-				position: at,
-				action: "reject",
-				response: { status: 403, body: "nope", contentType: "text/plain" },
-			},
-			...defaultFlow().nodes.filter((node) => node.lane === "processing"),
-		],
-		edges: [
-			{ from: "webhook", port: "next", to: "verify" },
-			{ from: "verify", port: "verified", to: "kind" },
-			{ from: "verify", port: "failed", to: "bad" },
-			{ from: "kind", port: "yes", to: "tag" },
-			{ from: "kind", port: "no", to: "ignore" },
-			{ from: "tag", port: "next", to: "accept" },
-			{ from: "event", port: "next", to: "deliver" },
-		],
-	};
-	const helpers = { helpers: { revisionId: "fixture", source: "export function tag(method: string) {\n\treturn method.toLowerCase();\n}\n" } };
-	const run = await ingressHandler(flow, helpers);
-	const body = '{"type":"charge.succeeded","amount":12}';
-	const timestamp = String(Math.floor(Date.now() / 1000));
-	const signature = createHmac("sha256", secret).update(`${timestamp}.`).update(body).digest("hex");
-	const signed = { "stripe-signature": `t=${timestamp},v1=${signature}` };
+test("FE2 a test checks the signature as of the arrival, and lets an unsigned example pass", async () => {
+	const body = { type: "invoice.paid" };
+	const hourAgo = Math.floor(Date.now() / 1000) - 3600;
+	const stored = { ...request(body, stripe(body, hourAgo)), receivedAt: new Date(hourAgo * 1000).toISOString() };
+	assert.equal((await run(verified, "ingress", stored)).decision.kind, "reject");
+	assert.equal((await run(verified, "ingress", stored, { trace: {} })).decision.kind, "accept");
+	const example = await run(verified, "ingress", request(body), { trace: { unsigned: true } });
+	assert.deepEqual(path(example.logs), ["webhook:next", "verify:skipped", "respond:accept"]);
+});
 
-	const accepted = await run({ body, headers: signed }, { STRIPE_WEBHOOK_SECRET: secret });
-	assert.equal(accepted.decision.kind, "accept");
-	assert.deepEqual(accepted.decision.response, { status: 202, body: "queued", headers: { "content-type": "application/json", "x-flow": "yes" } });
-	assert.deepEqual(accepted.decision.event?.metadata, { kind: "charge" });
-	assert.equal(accepted.decision.event?.contentType, "application/vnd.shop+json", "a code step's patch reaches the response");
-	assert.equal(text(accepted.decision), body);
-	assert.deepEqual(path(accepted), ["verify:verified", "kind:yes", "tag:continue", "accept:accept"]);
-	assert.ok(
-		accepted.logs.some((log) => log.message === "tagging"),
-		"the code step's own logs are kept",
+const background = (nodes: FlowNode[], edges: FlowDefinition["edges"]) => chain([webhook, respond, ...nodes], [{ from: "webhook", port: "next", to: "respond" }, { from: "respond", port: "next", to: nodes[0].id }, ...edges]);
+
+const tell = background(
+	[
+		{ id: "amount", type: "code", body: "return { total: body.amount / 100, shop: headers['x-shop'] };" },
+		{ id: "fields", type: "set", fields: [{ name: "currency", value: "{{ body.currency }}" }] },
+		{
+			id: "failed",
+			type: "condition",
+			value: "{{ body.type }}",
+			operator: "equals",
+			compare: "payment_failed",
+		},
+		{
+			id: "tell",
+			type: "message",
+			channel: "discord",
+			connection,
+			text: 'From {{ data.shop }}: "{{ body.email }}" owes {{ data.total }} {{ data.currency }}',
+		},
+		{
+			id: "send",
+			type: "send",
+			body: "event",
+			targets: ["primary"],
+		},
+	],
+	[
+		{ from: "amount", port: "next", to: "fields" },
+		{ from: "fields", port: "next", to: "failed" },
+		{ from: "failed", port: "yes", to: "tell" },
+		{ from: "failed", port: "no", to: "send" },
+	],
+);
+
+test("FE3 code and fields travel along to the message, which names its connection", async () => {
+	assert.deepEqual(flowProblems(tell), []);
+	const sent = await run(
+		tell,
+		"processing",
+		event(
+			{
+				type: "payment_failed",
+				amount: 4900,
+				currency: "eur",
+				email: "mia@example.com",
+			},
+			{},
+			{ "X-Shop": "north" },
+		),
 	);
+	assert.equal(sent.decision.kind, "complete");
+	assert.equal(sent.decision.connection, connection);
+	assert.deepEqual(JSON.parse(String(sent.decision.event?.body)), { content: 'From north: "mia@example.com" owes 49 eur', allowed_mentions: { parse: [] } });
+	assert.deepEqual(path(sent.logs), ["amount:next", "fields:next", "failed:yes", "tell:send"]);
 
-	const other = '{"type":"charge.refunded"}';
-	const ignored = await run({ body: other, headers: { "stripe-signature": `t=${timestamp},v1=${createHmac("sha256", secret).update(`${timestamp}.`).update(other).digest("hex")}` } }, { STRIPE_WEBHOOK_SECRET: secret });
-	assert.equal(ignored.decision.kind, "respondOnly");
-	assert.deepEqual(path(ignored), ["verify:verified", "kind:no", "ignore:respondOnly"]);
-
-	const forged = await run({ body, headers: { "stripe-signature": `t=${timestamp},v1=${"0".repeat(64)}` } }, { STRIPE_WEBHOOK_SECRET: secret });
-	assert.deepEqual(forged.decision, { kind: "reject", response: { status: 403, body: "nope", headers: { "content-type": "text/plain" } } });
-	assert.deepEqual(path(forged), ["verify:failed", "bad:reject"]);
-
-	const unconfigured = await run({ body, headers: signed });
-	assert.equal(unconfigured.decision.response?.status, 503);
-	assert.deepEqual(path(unconfigured), ["verify:missing_secret"]);
+	const other = await run(tell, "processing", event({ type: "paid", amount: 1 }));
+	assert.deepEqual(other.decision.targets, ["primary"]);
+	assert.equal(other.decision.connection, undefined);
+	assert.equal(
+		other.logs.some((log) => log.data?.data),
+		false,
+		"a live run doesn't log payload data",
+	);
 });
 
-test("flow ingress: Twitch answers challenges itself and HMAC verification uses the chosen header", async () => {
-	const twitch: FlowDefinition = {
-		version: 1,
-		nodes: [
-			{
-				id: "webhook",
-				type: "webhook",
-				lane: "ingress",
-				position: at,
-				methods: ["POST"],
-			},
-			{
-				id: "verify",
-				type: "verify",
-				lane: "ingress",
-				position: at,
-				provider: "twitch",
-				secret: "TWITCH_WEBHOOK_SECRET",
-				failure: { status: 400, body: "bad signature" },
-			},
-			{
-				id: "accept",
-				type: "respond",
-				lane: "ingress",
-				position: at,
-				action: "accept",
-				response: { status: 204, body: "", contentType: "text/plain" },
-			},
-			...defaultFlow().nodes.filter((node) => node.lane === "processing"),
-		],
-		edges: [
-			{ from: "webhook", port: "next", to: "verify" },
-			{ from: "verify", port: "verified", to: "accept" },
-			{ from: "event", port: "next", to: "deliver" },
-		],
-	};
-	const run = await ingressHandler(twitch);
-	const time = new Date().toISOString();
-
-	const headers = (body: string, type: string) => ({
-		"Twitch-Eventsub-Message-Id": "id-1",
-		"twitch-eventsub-message-timestamp": time,
-		"twitch-eventsub-message-type": type,
-		"twitch-eventsub-message-signature":
-			"sha256=" +
-			createHmac("sha256", secret)
-				.update("id-1" + time)
-				.update(body)
-				.digest("hex"),
-	});
-
-	const challenge = await run({ body: '{"challenge":"abc é"}', headers: headers('{"challenge":"abc é"}', "webhook_callback_verification") }, { TWITCH_WEBHOOK_SECRET: secret });
-	assert.deepEqual(challenge.decision, { kind: "respondOnly", response: { status: 200, headers: { "content-type": "text/plain" }, body: "abc é" } });
-	const notification = await run({ body: '{"event":1}', headers: headers('{"event":1}', "notification") }, { TWITCH_WEBHOOK_SECRET: secret });
-	assert.equal(notification.decision.kind, "accept");
-	assert.equal(notification.decision.response?.status, 204);
-	const forged = await run({ body: '{"event":1}', headers: { ...headers('{"event":1}', "notification"), "twitch-eventsub-message-signature": "sha256=" + "f".repeat(64) } }, { TWITCH_WEBHOOK_SECRET: secret });
-	assert.deepEqual(forged.decision.response, { status: 400, body: "bad signature", headers: { "content-type": "text/plain" } });
-
-	const hmac: FlowDefinition = structuredClone(twitch);
-	hmac.nodes[1] = {
-		id: "verify",
-		type: "verify",
-		lane: "ingress",
-		position: at,
-		provider: "hmac",
-		secret: "SIGNING_SECRET",
-		header: "x-shop-signature",
-	};
-	const signed = await ingressHandler(hmac);
-	const digest = createHmac("sha256", secret).update("payload").digest("hex");
-	assert.equal((await signed({ body: "payload", headers: { "X-Shop-Signature": digest } }, { SIGNING_SECRET: secret })).decision.kind, "accept");
-	assert.equal((await signed({ body: "payload", headers: { "x-payloadbay-signature": digest } }, { SIGNING_SECRET: secret })).decision.response?.status, 401);
+test("FE4 a test reports what every node added, and stops where a setting is missing", async () => {
+	const unfinished = structuredClone(tell);
+	(unfinished.nodes.find((node) => node.id === "tell") as { connection: string | null }).connection = null;
+	const result = await run(unfinished, "processing", event({ type: "payment_failed", amount: 4900, currency: "eur" }), { trace: {} });
+	assert.deepEqual(path(result.logs), ["amount:next", "fields:next", "failed:yes", "tell:setup"]);
+	assert.deepEqual(result.logs.map((log) => log.data?.data).filter(Boolean), [{ total: 49 }, { currency: "eur" }]);
 });
 
-test("flow ingress: header and method conditions and a deciding code step", async () => {
-	const flow: FlowDefinition = {
-		version: 1,
-		nodes: [
-			{
-				id: "webhook",
-				type: "webhook",
-				lane: "ingress",
-				position: at,
-				methods: ["POST", "PUT"],
-			},
-			{
-				id: "method",
-				type: "condition",
-				lane: "ingress",
-				position: at,
-				when: { source: "method", operator: "equals", value: "PUT" },
-			},
-			{
-				id: "header",
-				type: "condition",
-				lane: "ingress",
-				position: at,
-				when: {
-					source: "header",
-					field: "X-Kind",
-					operator: "contains",
-					value: "ping",
-				},
-			},
-			{
-				id: "decide",
-				type: "code",
-				lane: "ingress",
-				position: at,
-				body: 'if (ctx.request.body.length === 0) return ctx.reject({ status: 400, body: "empty" });\nreturn ctx.continue();',
-			},
-			{
-				id: "accept",
-				type: "respond",
-				lane: "ingress",
-				position: at,
-				action: "accept",
-				response: { status: 200, body: "ok", contentType: "text/plain" },
-			},
-			{
-				id: "pong",
-				type: "respond",
-				lane: "ingress",
-				position: at,
-				action: "respondOnly",
-				response: { status: 200, body: "pong", contentType: "text/plain" },
-			},
-			{
-				id: "put",
-				type: "respond",
-				lane: "ingress",
-				position: at,
-				action: "reject",
-				response: { status: 405, body: "no put", contentType: "text/plain" },
-			},
-			...defaultFlow().nodes.filter((node) => node.lane === "processing"),
+test("FE5 a Code node that throws names its line in a test", async () => {
+	const broken = background(
+		[
+			{ id: "code", type: "code", body: "const object = body.data;\nreturn {\n  total: object.amount / 100,\n};" },
+			{ id: "send", type: "send", body: "event" },
 		],
-		edges: [
-			{ from: "webhook", port: "next", to: "method" },
-			{ from: "method", port: "yes", to: "put" },
-			{ from: "method", port: "no", to: "header" },
-			{ from: "header", port: "yes", to: "pong" },
-			{ from: "header", port: "no", to: "decide" },
-			{ from: "decide", port: "next", to: "accept" },
-			{ from: "event", port: "next", to: "deliver" },
-		],
-	};
-	const run = await ingressHandler(flow);
-	assert.equal((await run({ body: "x", method: "PUT" })).decision.response?.status, 405);
-	assert.equal((await run({ body: "x", headers: { "x-kind": "a-ping" } })).decision.response?.body, "pong");
-	const empty = await run({ body: "" });
-	assert.deepEqual(empty.decision, { kind: "reject", response: { status: 400, body: "empty" } });
-	assert.deepEqual(path(empty), ["method:no", "header:no", "decide:reject"]);
-	assert.equal((await run({ body: "x" })).decision.kind, "accept");
+		[{ from: "code", port: "next", to: "send" }],
+	);
+	const { logs, bundle, source } = await run(broken, "processing", event({}), { trace: {} });
+	const failure = logs.find((log) => log.data?.outcome === "error")!;
+	assert.match(String(failure.data?.message), /reading 'amount'/);
+	const line = generatedLine(String(failure.data?.stack), bundle.sourceMap, source.body);
+	assert.deepEqual(attributeLine(source.regions, line!), { nodeId: "code", line: 3 });
 });
 
-test("flow processing: conditions, a shaping code step, targets, drop and retry run in workerd", async () => {
-	const flow: FlowDefinition = {
-		version: 1,
-		nodes: [
-			...defaultFlow().nodes.filter((node) => node.lane === "ingress"),
+test("FE6 Set fields before the answer carries its values into the background", async () => {
+	const flow = chain(
+		[
+			webhook,
+			{ id: "copy", type: "set", fields: [{ name: "verb", value: "{{ method }}" }] },
+			respond,
 			{
-				id: "event",
-				type: "event",
-				lane: "processing",
-				position: at,
-			},
-			{
-				id: "test",
-				type: "condition",
-				lane: "processing",
-				position: at,
-				when: {
-					source: "metadata",
-					field: "livemode",
-					operator: "equals",
-					value: "false",
-				},
-			},
-			{
-				id: "drop",
-				type: "drop",
-				lane: "processing",
-				position: at,
-				reason: "Test events are not delivered",
-			},
-			{
-				id: "xml",
-				type: "condition",
-				lane: "processing",
-				position: at,
-				when: { source: "content_type", operator: "contains", value: "xml" },
-			},
-			{
-				id: "retry",
-				type: "retry",
-				lane: "processing",
-				position: at,
-				reason: "XML is converted later",
-				delayMs: 60000,
-			},
-			{
-				id: "shape",
-				type: "code",
-				lane: "processing",
-				position: at,
-				body: "const parsed = JSON.parse(new TextDecoder().decode(ctx.event.body)) as { items?: unknown[] };\nif (!parsed.items) return ctx.continue();\nreturn ctx.continue({ event: { body: JSON.stringify({ count: parsed.items.length }), metadata: { shaped: true } } });",
-			},
-			{
-				id: "big",
-				type: "condition",
-				lane: "processing",
-				position: at,
-				when: { source: "body", field: "count", operator: "exists" },
-			},
-			{
-				id: "bulk",
-				type: "deliver",
-				lane: "processing",
-				position: at,
-				targets: ["bulk", "archive"],
-			},
-			{
-				id: "deliver",
-				type: "deliver",
-				lane: "processing",
-				position: at,
+				id: "send",
+				type: "send",
+				body: "template",
+				template: '{"verb":"{{ data.verb }}"}',
 			},
 		],
-		edges: [
-			{ from: "webhook", port: "next", to: "respond" },
-			{ from: "event", port: "next", to: "test" },
-			{ from: "test", port: "yes", to: "drop" },
-			{ from: "test", port: "no", to: "xml" },
-			{ from: "xml", port: "yes", to: "retry" },
-			{ from: "xml", port: "no", to: "shape" },
-			{ from: "shape", port: "next", to: "big" },
-			{ from: "big", port: "yes", to: "bulk" },
-			{ from: "big", port: "no", to: "deliver" },
+		[
+			{ from: "webhook", port: "next", to: "copy" },
+			{ from: "copy", port: "next", to: "respond" },
+			{ from: "respond", port: "next", to: "send" },
 		],
-	};
-	const run = await processingHandler(flow);
-	const dropped = await run({ body: "{}", metadata: { livemode: false } });
-	assert.deepEqual(dropped.decision, { kind: "fail", reason: "Test events are not delivered" });
-	assert.deepEqual(path(dropped), ["test:yes", "drop:drop"]);
-	const retried = await run({ body: "<a/>", contentType: "application/xml" });
-	assert.deepEqual(retried.decision, { kind: "retry", reason: "XML is converted later", delayMs: 60000 });
-	const plain = await run({ body: '{"id":1}' });
-	assert.deepEqual(plain.decision, { kind: "complete" }, "an unchanged event is delivered as stored");
-	assert.deepEqual(path(plain), ["test:no", "xml:no", "shape:continue", "big:no", "deliver:deliver"]);
-	const shaped = await run({ body: '{"items":[1,2,3]}' });
-	assert.equal(shaped.decision.kind, "complete");
-	assert.deepEqual(shaped.decision.targets, ["bulk", "archive"]);
-	assert.equal(text(shaped.decision), '{"count":3}', "a code step's new body reaches delivery and later conditions");
-	assert.equal(shaped.decision.event?.contentType, "application/json");
-});
-
-test("flow compile errors inside a code step point at the step and its own line", async () => {
-	const flow = defaultFlow();
-	flow.nodes.splice(1, 0, {
-		id: "broken",
-		type: "code",
-		lane: "ingress",
-		position: at,
-		body: 'ctx.log.info("first line");\nconst n: number = "text";\nreturn ctx.continue();',
-	});
-	flow.edges[0] = { from: "webhook", port: "next", to: "broken" };
-	flow.edges.push({ from: "broken", port: "next", to: "respond" });
+	);
 	assert.deepEqual(flowProblems(flow), []);
-	const compiled = compileFlow(flow);
-	await assert.rejects(compile({ stage: "ingress", body: compiled.ingress.body, sourceId: "ingress" }), (error: unknown) => {
-		assert.ok(error instanceof CompilationError);
-		const located = error.diagnostics.map((diagnostic) => attributeLine(compiled.ingress.regions, diagnostic.line));
-		assert.deepEqual(located, [{ nodeId: "broken", line: 2 }]);
+	const accepted = await run(flow, "ingress", request({}));
+	const sent = await run(flow, "processing", event({}, accepted.decision.event?.metadata));
+	assert.equal(String(sent.decision.event?.body), '{"verb":"POST"}');
+});
 
-		return true;
-	});
+test("FE7 Drop and Retry later work without a reason", async () => {
+	const ends = (node: FlowNode) => background([node], []);
+
+	assert.equal((await run(ends({ id: "drop", type: "drop", reason: "" }), "processing", event({}))).decision.kind, "fail");
+	const retry = await run(
+		ends({
+			id: "retry",
+			type: "retry",
+			reason: "",
+			delayMs: 60000,
+		}),
+		"processing",
+		event({}),
+	);
+	assert.deepEqual([retry.decision.kind, retry.decision.delayMs], ["retry", 60000]);
+});
+
+test("FE8 a Code node may go over the request's lists without writing types", async () => {
+	const flow = chain(
+		[webhook, { id: "code", type: "code", body: "return { skus: body.lines.map((line) => line.sku), total: body.lines.reduce((sum, { qty }) => sum + qty, 0) };" }, { ...respond, store: false, response: { status: 200, contentType: "text/plain", body: "{{ data.total }} of {{ data.skus[1] }}" } }],
+		[
+			{ from: "webhook", port: "next", to: "code" },
+			{ from: "code", port: "next", to: "respond" },
+		],
+	);
+	assert.deepEqual(flowProblems(flow), []);
+	const { decision } = await run(
+		flow,
+		"ingress",
+		request({
+			lines: [
+				{ sku: "A-1", qty: 2 },
+				{ sku: "B-7", qty: 1 },
+			],
+		}),
+	);
+	assert.equal(decision.response?.body, "3 of B-7");
+});
+
+test("FE9 {{ }} expressions run as JavaScript, and a status that isn't one fails the request", async () => {
+	const answer = (status: string, body: string): FlowDefinition => chain([{ ...webhook, respond: "node" } as FlowNode, { ...respond, store: false, response: { status, body, contentType: "text/plain" } }], [{ from: "webhook", port: "next", to: "respond" }]);
+
+	const flow = answer("{{ headers['x-signature'] ? 200 : 401 }}", "{{ body.lines.map((line) => line.sku).join(', ') }} for {{ (body.total * 1.19).toFixed(2) }}");
+	assert.deepEqual(flowProblems(flow), []);
+	const body = { total: 10, lines: [{ sku: "A-1" }, { sku: "B-7" }] };
+	const signed = await run(flow, "ingress", request(body, { "x-signature": "abc" }));
+	assert.deepEqual([signed.decision.kind, signed.decision.response?.status, signed.decision.response?.body], ["respondOnly", 200, "A-1, B-7 for 11.90"]);
+	const unsigned = await run(flow, "ingress", request(body));
+	assert.deepEqual([unsigned.decision.kind, unsigned.decision.response?.status], ["reject", 401]);
+
+	await assert.rejects(run(answer("{{ body.total ? 0 : 200 }}", "ok"), "ingress", request(body)), /execution_error/);
+	await assert.rejects(run(answer("{{ 200 }}", "{{ body.missing.deeper + 1 }}"), "ingress", request(body)), /execution_error/);
 });

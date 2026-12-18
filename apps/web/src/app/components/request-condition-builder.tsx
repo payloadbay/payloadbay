@@ -90,7 +90,7 @@ const fields = [
 	{
 		key: "source_ip",
 		label: "Source IP",
-		description: "Not available yet. Check the address in an ingress script.",
+		description: "Not available yet.",
 		isDisabled: true,
 	},
 ];

@@ -1,421 +1,291 @@
 import { expect, test } from "bun:test";
-import { defaultFlow, flowDefinition, flowNodeCatalog, flowProblems, httpMethods, laneIsNative, parseFlow, type FlowDefinition, type FlowNode } from "../../packages/contracts/src/flow.ts";
-import { attributeLine, compileFlow, flowFromScripts } from "../../packages/script-sdk/src/flow/compiler.ts";
+import { defaultFlow, flowDefinition, flowProblems, flowZones, messagePayload, nodeSecrets, nodeSetup, parseFlow, upgradeFlow, type FlowDefinition, type FlowNode } from "../../packages/contracts/src/flow.ts";
+import { statusShape } from "../../packages/contracts/src/flow.ts";
+import { evaluateExpression, ExpressionUnknown } from "../../packages/contracts/src/flow-expression.ts";
+import { attributeLine, compileFlow } from "../../packages/script-sdk/src/flow/compiler.ts";
+import { generatedLine } from "../../packages/domain/src/source-map.ts";
 
-const at = { x: 0, y: 0 };
+const connection = "3f0f6f0e-7c5b-4a53-9a44-0c9b7a1d1c11";
 
-/** A flow with every ingress step kind: verify, condition, code and three responses. */
-function verifiedFlow(): FlowDefinition {
+const ok = { status: 200, contentType: "text/plain", body: "ok" };
+
+/** Webhook, signature, answer, code, a question, then a message or the route's destination. */
+function paymentFlow(change: Partial<Record<string, Partial<FlowNode>>> = {}): FlowDefinition {
+	const nodes = [
+		{
+			id: "webhook",
+			type: "webhook",
+			methods: ["POST"],
+			respond: "node",
+		},
+		{
+			id: "verify",
+			type: "verify",
+			provider: "stripe",
+			secret: "STRIPE_SIGNING_SECRET",
+		},
+		{
+			id: "respond",
+			type: "respond",
+			store: true,
+			response: ok,
+		},
+		{
+			id: "amount",
+			type: "code",
+			label: "Format amount",
+			body: "return { total: body.data.object.amount_due / 100 };",
+		},
+		{
+			id: "failed",
+			type: "condition",
+			label: "Payment failed?",
+			value: "{{ body.type }}",
+			operator: "equals",
+			compare: "invoice.payment_failed",
+		},
+		{
+			id: "tell",
+			type: "message",
+			channel: "discord",
+			connection,
+			text: "{{ body.data.object.customer_email }} couldn't pay {{ data.total }}",
+		},
+		{ id: "send", type: "send", body: "event" },
+		{
+			id: "refuse",
+			type: "respond",
+			store: false,
+			response: { status: 401, body: "Invalid signature", contentType: "text/plain" },
+		},
+	] as FlowNode[];
+
 	return {
 		version: 1,
-		nodes: [
-			{
-				id: "webhook",
-				type: "webhook",
-				lane: "ingress",
-				position: at,
-				methods: ["POST"],
-			},
-			{
-				id: "verify",
-				type: "verify",
-				lane: "ingress",
-				position: at,
-				provider: "stripe",
-				secret: "STRIPE_WEBHOOK_SECRET",
-			},
-			{
-				id: "kind",
-				type: "condition",
-				lane: "ingress",
-				position: at,
-				when: {
-					source: "body",
-					field: "type",
-					operator: "equals",
-					value: "charge.succeeded",
-				},
-			},
-			{
-				id: "tag",
-				type: "code",
-				lane: "ingress",
-				position: at,
-				body: 'import { tag } from "@shared/helpers";\nreturn ctx.continue({ request: { headers: { "x-tag": tag(ctx.request.method) } } });',
-			},
-			{
-				id: "accept",
-				type: "respond",
-				lane: "ingress",
-				position: at,
-				action: "accept",
-				response: { status: 202, body: "queued", contentType: "text/plain" },
-				metadata: { kind: "charge" },
-			},
-			{
-				id: "ignore",
-				type: "respond",
-				lane: "ingress",
-				position: at,
-				action: "respondOnly",
-				response: { status: 200, body: "ignored", contentType: "text/plain" },
-			},
-			{
-				id: "event",
-				type: "event",
-				lane: "processing",
-				position: at,
-			},
-			{
-				id: "deliver",
-				type: "deliver",
-				lane: "processing",
-				position: at,
-				targets: ["production"],
-			},
-		],
+		nodes: nodes.map((node) => ({ ...node, ...change[node.id] }) as FlowNode),
 		edges: [
 			{ from: "webhook", port: "next", to: "verify" },
-			{ from: "verify", port: "verified", to: "kind" },
-			{ from: "kind", port: "yes", to: "tag" },
-			{ from: "kind", port: "no", to: "ignore" },
-			{ from: "tag", port: "next", to: "accept" },
-			{ from: "event", port: "next", to: "deliver" },
+			{ from: "verify", port: "verified", to: "respond" },
+			{ from: "verify", port: "failed", to: "refuse" },
+			{ from: "respond", port: "next", to: "amount" },
+			{ from: "amount", port: "next", to: "failed" },
+			{ from: "failed", port: "yes", to: "tell" },
+			{ from: "failed", port: "no", to: "send" },
 		],
 	};
 }
 
-test("FL1 the default flow is valid and both lanes are the built-in behavior", () => {
+test("a new route answers 200 ok and delivers, without any generated code", () => {
 	const flow = defaultFlow();
 	expect(flowDefinition.safeParse(flow).success).toBe(true);
 	expect(flowProblems(flow)).toEqual([]);
-	expect(laneIsNative(flow, "ingress")).toBe(true);
-	expect(laneIsNative(flow, "processing")).toBe(true);
 	const compiled = compileFlow(flow);
-	expect(compiled.ingress).toEqual({
-		body: "",
-		native: true,
-		regions: [],
-		sharedBindings: [],
-	});
-	expect(compiled.processing.native).toBe(true);
-	// A route that runs scripts anyway gets explicit code for the same behavior.
-	const explicit = compileFlow(flow, { allowNative: false });
-	expect(explicit.ingress.native).toBe(false);
-	expect(explicit.ingress.body).toContain('return __ctx.accept({ event: { body: __ctx.request.body, contentType: __ctx.request.contentType }, response: { status: 200, body: "ok", headers: {"content-type":"text/plain"} } });');
-	for (const method of httpMethods) expect(explicit.ingress.body).toContain(`export async function ${method}(ctx: IngressContext)`);
-	expect(explicit.processing.body).toContain("export default async function processEvent(ctx: ProcessingContext)");
+	expect([compiled.ingress.native, compiled.processing.native]).toEqual([true, true]);
+	expect(compileFlow(flow, { trace: {} }).ingress.body).toContain("flow.step");
+	flow.nodes[0] = { ...flow.nodes[0], response: { ...ok, status: 202 } } as FlowNode;
+	expect(compileFlow(flow).ingress.native).toBe(false);
 });
 
-test("FL2 a changed response or a chosen target is no longer built in", () => {
-	const flow = defaultFlow();
-	const respond = flow.nodes[1] as Extract<FlowNode, { type: "respond" }>;
-	respond.response.status = 202;
-	expect(laneIsNative(flow, "ingress")).toBe(false);
-	const deliver = flow.nodes[3] as Extract<FlowNode, { type: "deliver" }>;
-	deliver.targets = ["production"];
-	expect(laneIsNative(flow, "processing")).toBe(false);
-	const narrowed = defaultFlow();
-	(narrowed.nodes[0] as Extract<FlowNode, { type: "webhook" }>).methods = ["POST"];
-	expect(laneIsNative(narrowed, "ingress")).toBe(false);
-});
-
-test("FL3 the schema rejects unknown steps, bad ids and conditions without a value", () => {
-	expect(
-		parseFlow({
-			version: 1,
-			nodes: [
-				{
-					id: "1bad",
-					type: "webhook",
-					lane: "ingress",
-					position: at,
-					methods: ["POST"],
-				},
-			],
-			edges: [],
-		}).flow,
-	).toBeUndefined();
-	expect(
-		parseFlow({
-			version: 1,
-			nodes: [
-				{
-					id: "a",
-					type: "transform",
-					lane: "ingress",
-					position: at,
-				},
-				{
-					id: "b",
-					type: "event",
-					lane: "processing",
-					position: at,
-				},
-			],
-			edges: [],
-		}).flow,
-	).toBeUndefined();
-	const missingValue = parseFlow({
-		...defaultFlow(),
-		nodes: [
-			...defaultFlow().nodes,
-			{
-				id: "c",
-				type: "condition",
-				lane: "ingress",
-				position: at,
-				when: { source: "header", field: "x-kind", operator: "equals" },
-			},
-		],
-	});
-	expect(missingValue.flow).toBeUndefined();
-	expect(missingValue.problems[0]).toEqual({ nodeId: "c", message: "when.value: Provide a value to compare with" });
-	expect(
-		parseFlow({
-			...defaultFlow(),
-			nodes: [
-				...defaultFlow().nodes,
-				{
-					id: "c",
-					type: "respond",
-					lane: "ingress",
-					position: at,
-					action: "accept",
-					response: {
-						status: 200,
-						body: "",
-						contentType: "text/plain",
-						headers: { "Content-Type": "text/html" },
-					},
-				},
-			],
-		}).flow,
-	).toBeUndefined();
-});
-
-test("FL4 graph problems name the step they belong to", () => {
-	const flow = verifiedFlow();
+test("a Webhook that answers right away answers after the signature checks, and runs every other node after it", () => {
+	const flow = paymentFlow();
+	flow.nodes = flow.nodes.filter((node) => node.id !== "respond" && node.id !== "refuse").map((node) => (node.type === "webhook" ? { ...node, respond: "immediately", response: { ...ok, status: 202 } } : node));
+	flow.edges = flow.edges.filter((edge) => edge.to !== "respond" && edge.from !== "respond" && edge.to !== "refuse").concat({ from: "verify", port: "verified", to: "amount" });
 	expect(flowProblems(flow)).toEqual([]);
-
-	const messages = (changed: (flow: FlowDefinition) => void) => {
-		const copy = structuredClone(flow);
-		changed(copy);
-
-		return flowProblems(copy);
-	};
-
-	expect(messages((f) => f.edges.splice(2, 1))).toEqual([
-		{ nodeId: "kind", port: "yes", message: "Connect the Yes outlet of Condition" },
-		{ nodeId: "tag", message: "Code isn't connected to the flow" },
-		{ nodeId: "accept", message: "Respond isn't connected to the flow" },
-	]);
-	expect(messages((f) => f.edges.push({ from: "kind", port: "yes", to: "ignore" }))).toEqual([{ nodeId: "kind", port: "yes", message: "The Yes outlet of Condition connects twice" }]);
-	expect(messages((f) => f.edges.push({ from: "tag", port: "later", to: "ignore" }))).toEqual([{ nodeId: "tag", message: "Code has no later outlet" }]);
-	expect(messages((f) => f.edges.push({ from: "accept", port: "next", to: "deliver" }))).toEqual([{ nodeId: "accept", message: "Respond has no next outlet" }]);
-	expect(messages((f) => (f.edges[4] = { from: "tag", port: "next", to: "deliver" }))).toEqual([
-		{ nodeId: "tag", port: "next", message: "Code can't connect to a step of the other lane" },
-		{ nodeId: "accept", message: "Respond isn't connected to the flow" },
-	]);
-	expect(messages((f) => (f.edges[4] = { from: "tag", port: "next", to: "webhook" }))).toEqual([
-		{ nodeId: "webhook", message: "Nothing can lead into Webhook received" },
-		{ nodeId: "accept", message: "Respond isn't connected to the flow" },
-	]);
-	expect(messages((f) => (f.edges[4] = { from: "tag", port: "next", to: "kind" }))).toEqual([
-		{ nodeId: "kind", message: "Condition leads back to itself" },
-		{ nodeId: "accept", message: "Respond isn't connected to the flow" },
-	]);
-	expect(messages((f) => f.edges.push({ from: "tag", port: "next", to: "gone" }))).toEqual([{ nodeId: "tag", message: "A connection points to a step that doesn't exist" }]);
-	expect(messages((f) => f.nodes.splice(0, 1))).toEqual([
-		{ message: "The flow needs a Webhook received step" },
-		{ nodeId: "verify", message: "A connection points to a step that doesn't exist" },
-		{ nodeId: "verify", message: "Verify signature isn't connected to the flow" },
-		{ nodeId: "kind", message: "Condition isn't connected to the flow" },
-		{ nodeId: "tag", message: "Code isn't connected to the flow" },
-		{ nodeId: "accept", message: "Respond isn't connected to the flow" },
-		{ nodeId: "ignore", message: "Respond isn't connected to the flow" },
-	]);
-	expect(
-		messages((f) =>
-			f.nodes.push({
-				id: "second",
-				type: "event",
-				lane: "processing",
-				position: at,
-			}),
-		),
-	).toEqual([
-		{ nodeId: "second", message: "Only one Event accepted step is allowed" },
-		{ nodeId: "second", port: "next", message: "Connect the Next outlet of Event accepted" },
-	]);
-	expect(messages((f) => f.nodes.push({ ...f.nodes[7] }))).toEqual([{ nodeId: "deliver", message: "Two steps share the id deliver" }]);
-	expect(messages((f) => (f.nodes[1].lane = "processing"))).toEqual([
-		{ nodeId: "verify", message: "Verify signature can't be used after acknowledging" },
-		{ nodeId: "webhook", port: "next", message: "Webhook received can't connect to a step of the other lane" },
-		{ nodeId: "verify", port: "verified", message: "Verify signature can't connect to a step of the other lane" },
-	]);
-	expect(messages((f) => ((f.nodes[2] as Extract<FlowNode, { type: "condition" }>).when = { source: "metadata", field: "kind", operator: "exists" }))).toEqual([{ nodeId: "kind", message: "Metadata field isn't available while the sender waits" }]);
-	expect(messages((f) => ((f.nodes[1] as Extract<FlowNode, { type: "verify" }>).header = "x-signature"))).toEqual([{ nodeId: "verify", message: "Only the HMAC provider takes a header name" }]);
-	expect(
-		messages((f) =>
-			f.nodes.push({
-				id: "file",
-				type: "script",
-				lane: "processing",
-				position: at,
-				body: "return ctx.complete();",
-			}),
-		),
-	).toEqual([
-		{ nodeId: "file", message: "Script file must be the only step after the start of its lane" },
-		{ nodeId: "file", message: "Script file isn't connected to the flow" },
-	]);
-	// A failed outlet may stay open: the verification then answers with its failure response.
-	expect(flowNodeCatalog.verify.ports.find((port) => port.id === "failed")?.required).toBe(false);
-});
-
-test("FL5 the ingress lane compiles to method handlers with the steps in order, deterministically", () => {
-	const flow = verifiedFlow();
-	const first = compileFlow(flow);
-	const second = compileFlow(structuredClone(flow));
-	expect(second).toEqual(first);
-	const { ingress, processing } = first;
-	expect(ingress.native).toBe(false);
-	expect(ingress.sharedBindings).toEqual(["helpers"]);
-	expect(ingress.body.startsWith('import { tag } from "@shared/helpers";\n')).toBe(true);
-	expect(ingress.body).toContain("export async function POST(ctx: IngressContext)");
-	expect(ingress.body).not.toContain("export async function GET(");
-	expect(ingress.body).toContain("async function __verifyStripe(");
-	expect(ingress.body).not.toContain("async function __verifyTwitch(");
-	expect(ingress.body).toContain('const __secret = __ctx.secrets["STRIPE_WEBHOOK_SECRET"];');
-	expect(ingress.body).toContain('__matches("equals", __field(__json(__ctx.request.body), "type"), "charge.succeeded")');
-	expect(ingress.body).toContain('__ctx.log.info("flow.step", { step: "kind", outcome: __matched ? "yes" : "no" });');
-	expect(ingress.body).toContain('return __ctx.accept({ event: { body: __ctx.request.body, contentType: __ctx.request.contentType, metadata: {"kind":"charge"} }, response: { status: 202, body: "queued", headers: {"content-type":"text/plain"} } });');
-	expect(ingress.body).toContain('return __ctx.respondOnly({ status: 200, body: "ignored", headers: {"content-type":"text/plain"} });');
-	// The unconnected failed outlet answers with the default failure.
-	expect(ingress.body).toContain('return __ctx.reject({ status: 401, body: "Invalid signature", headers: { "content-type": "text/plain" } });');
-	// The code step keeps its lines, with the hoisted import replaced by a blank line, and the region points at them.
-	const lines = ingress.body.split("\n");
-	expect(ingress.regions).toEqual([{ nodeId: "tag", start: ingress.regions[0].start, end: ingress.regions[0].start + 1 }]);
-	expect(lines[ingress.regions[0].start - 2]).toBe("async function __code_tag(ctx: IngressMiddlewareContext): Promise<IngressMiddlewareDecision> {");
-	expect(lines[ingress.regions[0].start - 1]).toBe("");
-	expect(lines[ingress.regions[0].start]).toBe('return ctx.continue({ request: { headers: { "x-tag": tag(ctx.request.method) } } });');
-	expect(attributeLine(ingress.regions, ingress.regions[0].start + 1)).toEqual({ nodeId: "tag", line: 2 });
-	expect(attributeLine(ingress.regions, 1)).toBeUndefined();
-
-	expect(processing.native).toBe(false);
-	expect(processing.body).toContain('__ctx.setTarget("production");');
-	expect(processing.body).toContain("return __changed ? __ctx.complete({ event: { body: __ctx.event.body, contentType: __ctx.event.contentType } }) : __ctx.complete();");
-});
-
-test("FL6 processing steps compile to the middleware contract with drop and retry endings", () => {
-	const flow: FlowDefinition = {
-		version: 1,
-		nodes: [
-			{
-				id: "webhook",
-				type: "webhook",
-				lane: "ingress",
-				position: at,
-				methods: [...httpMethods],
-			},
-			{
-				id: "respond",
-				type: "respond",
-				lane: "ingress",
-				position: at,
-				action: "accept",
-				response: { status: 200, body: "ok", contentType: "text/plain" },
-			},
-			{
-				id: "event",
-				type: "event",
-				lane: "processing",
-				position: at,
-			},
-			{
-				id: "test",
-				type: "condition",
-				lane: "processing",
-				position: at,
-				when: {
-					source: "metadata",
-					field: "livemode",
-					operator: "equals",
-					value: "false",
-				},
-			},
-			{
-				id: "drop",
-				type: "drop",
-				lane: "processing",
-				position: at,
-				reason: "Test events are not delivered",
-			},
-			{
-				id: "shape",
-				type: "code",
-				lane: "processing",
-				position: at,
-				body: 'return ctx.continue({ event: { body: JSON.stringify({ wrapped: true }), contentType: "application/json" } });',
-			},
-			{
-				id: "busy",
-				type: "condition",
-				lane: "processing",
-				position: at,
-				when: { source: "content_type", operator: "contains", value: "xml" },
-			},
-			{
-				id: "retry",
-				type: "retry",
-				lane: "processing",
-				position: at,
-				reason: "XML is converted later",
-				delayMs: 60000,
-			},
-			{
-				id: "deliver",
-				type: "deliver",
-				lane: "processing",
-				position: at,
-			},
-		],
-		edges: [
-			{ from: "webhook", port: "next", to: "respond" },
-			{ from: "event", port: "next", to: "test" },
-			{ from: "test", port: "yes", to: "drop" },
-			{ from: "test", port: "no", to: "shape" },
-			{ from: "shape", port: "next", to: "busy" },
-			{ from: "busy", port: "yes", to: "retry" },
-			{ from: "busy", port: "no", to: "deliver" },
-		],
-	};
-	expect(flowProblems(flow)).toEqual([]);
-	const { ingress, processing } = compileFlow(flow);
-	expect(ingress.native).toBe(true);
-	expect(processing.body).toContain('__matches("equals", __field(__ctx.event.metadata, "livemode"), "false")');
-	expect(processing.body).toContain('return __ctx.fail({ reason: "Test events are not delivered" });');
-	expect(processing.body).toContain('return __ctx.retry({ reason: "XML is converted later", delayMs: 60000 });');
-	expect(processing.body).toContain("async function __code_shape(ctx: ProcessingMiddlewareContext): Promise<ProcessingMiddlewareDecision> {");
-	expect(processing.body).toContain("__ctx = __patchEvent(__ctx, __outcome.patch);");
-	expect(processing.body).not.toContain("__verify");
-});
-
-test("FL7 scripts of an existing route become Script file steps and compile back to the same bodies", () => {
-	const ingress = 'export async function POST(ctx: IngressContext): Promise<IngressDecision> {\n\treturn ctx.accept({ event: { body: ctx.request.body, contentType: ctx.request.contentType }, response: { status: 200, body: "ok" } });\n}\n';
-	const converted = flowFromScripts({ ingress, processing: "" });
-	expect(flowProblems(converted)).toEqual([]);
-	expect(converted.nodes.map((node) => node.type)).toEqual(["webhook", "script", "event", "deliver"]);
-	const compiled = compileFlow(converted);
-	expect(compiled.ingress).toEqual({
-		body: ingress,
-		native: false,
-		regions: [{ nodeId: "ingress_script", start: 1, end: 4 }],
-		sharedBindings: [],
+	expect(Object.fromEntries(flowZones(flow).zones)).toMatchObject({
+		webhook: "waiting",
+		verify: "waiting",
+		amount: "after",
+		tell: "after",
 	});
-	expect(compiled.processing.native).toBe(true);
-	const helpers = flowFromScripts({ ingress: "", processing: 'import * as shape from "@shared/shape";\nexport default async function processEvent(ctx: ProcessingContext): Promise<ProcessingDecision> {\n\treturn ctx.complete(shape.wrap(ctx));\n}\n' });
-	expect(compileFlow(helpers).processing.sharedBindings).toEqual(["shape"]);
-	expect(flowFromScripts({ ingress: "  \n", processing: "" })).toEqual(defaultFlow());
+	const compiled = compileFlow(flow);
+	expect(compiled.ingress.body).toContain("status: 202");
+	expect(compiled.processing.body).toContain('case "amount"');
+
+	const answering = structuredClone(paymentFlow());
+	answering.nodes[0] = { ...answering.nodes[0], respond: "immediately" } as FlowNode;
+	expect(flowProblems(answering).map((problem) => problem.nodeId)).toContain("respond");
+});
+
+test("with Respond nodes every path has to answer: an open end blocks publishing and answers 500 in a test", () => {
+	const flow = paymentFlow();
+	flow.nodes = flow.nodes.filter((node) => node.id !== "refuse");
+	flow.edges = flow.edges.filter((edge) => edge.to !== "refuse");
+	expect(flowProblems(flow)).toEqual([
+		{
+			nodeId: "verify",
+			port: "failed",
+			message: "Nothing answers the sender after Verify signature on Failed",
+			setup: "Add a Respond node on Failed",
+		},
+	]);
+	const ingress = compileFlow(flow, { trace: {} }).ingress.body;
+	expect(ingress).toContain('reject({ status: 500, body: "The flow ended without an answer"');
+	expect(ingress).not.toContain("Invalid signature");
+});
+
+test("a Webhook that answers right away gives its answer to a failed signature too, and needs no Respond node", () => {
+	const flow = paymentFlow();
+	flow.nodes = flow.nodes.filter((node) => node.id !== "respond" && node.id !== "refuse").map((node) => (node.type === "webhook" ? { ...node, respond: "immediately", response: { ...ok, status: 202 } } : node));
+	flow.edges = flow.edges.filter((edge) => edge.to !== "respond" && edge.from !== "respond" && edge.to !== "refuse").concat({ from: "verify", port: "verified", to: "amount" });
+	expect(flowProblems(flow)).toEqual([]);
+	expect(compileFlow(flow).ingress.body).toContain('respondOnly({ status: 202, body: "ok"');
+});
+
+test("a flow saved before the Webhook had its answer setting gets a visible Respond node where Verify answered on its own", () => {
+	const old = paymentFlow();
+	old.nodes = old.nodes.filter((node) => node.id !== "refuse");
+	old.edges = old.edges.filter((edge) => edge.to !== "refuse");
+	old.nodes[0] = { id: "webhook", type: "webhook", methods: ["POST"] };
+	old.nodes[1] = { ...old.nodes[1], failure: { status: 403, body: "Bad signature" } } as FlowNode;
+	const upgraded = upgradeFlow(old);
+	expect(upgraded.nodes[0]).toMatchObject({ respond: "node" });
+	expect(upgraded.nodes[1]).not.toHaveProperty("failure");
+	expect(upgraded.edges).toContainEqual({ from: "verify", port: "failed", to: "verify_failed" });
+	expect(upgraded.nodes.find((node) => node.id === "verify_failed")).toMatchObject({ type: "respond", store: false, response: { status: 403, body: "Bad signature" } });
+	expect(upgradeFlow(upgraded)).toBe(upgraded);
+	expect(parseFlow(old).flow).toEqual(upgraded);
+});
+
+test("a complete flow has no problems, and nodes after the answer run in the background", () => {
+	const flow = paymentFlow();
+	expect(flowProblems(flow)).toEqual([]);
+	const { zones } = flowZones(flow);
+	expect(Object.fromEntries(zones)).toMatchObject({
+		webhook: "waiting",
+		verify: "waiting",
+		respond: "answer",
+		amount: "after",
+		tell: "after",
+	});
+});
+
+test("an unfinished draft is valid, and every missing setting is named in a few words", () => {
+	const flow = paymentFlow({ verify: { provider: undefined, secret: "" }, tell: { connection: null, text: "" }, failed: { value: "", compare: "" } } as never);
+	const parsed = parseFlow(flow);
+	expect(parsed.flow).toBeDefined();
+	expect(parsed.problems.map((problem) => [problem.nodeId, problem.setup])).toEqual([
+		["verify", "Choose a provider"],
+		["failed", "Set the condition"],
+		["tell", "Connect Discord"],
+	]);
+	expect(
+		nodeSetup({
+			id: "a",
+			type: "verify",
+			provider: "stripe",
+			secret: "",
+		}),
+	).toBe("Add signing secret");
+	expect(
+		nodeSetup({
+			id: "a",
+			type: "message",
+			channel: "slack",
+			connection,
+			text: " ",
+		}),
+	).toBe("Write the message");
+	expect(nodeSetup({ id: "a", type: "set", fields: [] })).toBe("Add a field");
+});
+
+test("an open end is fine: the path just ends there", () => {
+	const flow = paymentFlow();
+	flow.nodes = flow.nodes.filter((node) => node.id !== "send");
+	flow.edges = flow.edges.filter((edge) => edge.to !== "send");
+	expect(flowProblems(flow)).toEqual([]);
+	expect(compileFlow(flow).processing.body).toContain("The path ended without sending");
+});
+
+test("request headers can be read in the background, the method can't", () => {
+	expect(flowProblems(paymentFlow({ tell: { text: "{{ headers.x-shop }}" } as never }))).toEqual([]);
+	expect(flowProblems(paymentFlow({ tell: { text: "{{ method }}" } as never }))[0]?.setup).toBeUndefined();
+	expect(flowProblems(paymentFlow({ tell: { text: "{{ method }}" } as never }))).toHaveLength(1);
+});
+
+test("code and signature nodes name the secrets they read", () => {
+	expect(
+		nodeSecrets({
+			id: "a",
+			type: "verify",
+			provider: "stripe",
+			secret: "SIGNING",
+		}),
+	).toEqual(["SIGNING"]);
+	expect(nodeSecrets({ id: "a", type: "code", body: 'return { a: secrets.API_KEY, b: secrets["OTHER"], c: mysecrets.NOPE, d: ctx.secrets.API_KEY };' })).toEqual(["API_KEY", "OTHER"]);
+});
+
+test("messages can't mention everyone, whatever the request holds", () => {
+	expect(messagePayload("discord", "@everyone")).toEqual({ content: "@everyone", allowed_mentions: { parse: [] } });
+	expect(messagePayload("slack", "<!channel> hi")).toEqual({ text: "&lt;!channel> hi" });
+	expect(messagePayload("teams", "hi")).toMatchObject({ type: "message", attachments: [{ content: { type: "AdaptiveCard", body: [{ text: "hi" }] } }] });
+});
+
+test("generated code is the same for the same flow, and lines point at the node's own code", () => {
+	const compiled = compileFlow(paymentFlow({ amount: { body: "const total = 1;\nreturn { total };" } as never }));
+	expect(compileFlow(paymentFlow({ amount: { body: "const total = 1;\nreturn { total };" } as never }))).toEqual(compiled);
+	const region = compiled.processing.regions.find((candidate) => candidate.nodeId === "amount")!;
+	expect(compiled.processing.body.split("\n")[region.start]).toBe("return { total };");
+	expect(attributeLine(compiled.processing.regions, region.start + 1)).toEqual({ nodeId: "amount", line: 2 });
+	expect(attributeLine(compiled.processing.regions, 1)).toBeUndefined();
+	expect(compiled.processing.body).not.toContain("__traced");
+});
+
+test("code written for the old context keeps it", () => {
+	expect(compileFlow(paymentFlow({ amount: { body: "ctx.log.info(String(data.a));" } as never })).processing.body).toContain("__code_amount(ctx: ProcessingContext, data");
+	expect(compileFlow(paymentFlow()).processing.body).toContain("__code_amount({ body, headers");
+});
+
+test("a stack frame is traced back to the line of the stage body", () => {
+	const body = "a\nb\nc";
+	const content = `header\n${body}\n`;
+	// Line 1 of the bundle comes from line 1 of the source, line 2 from line 3.
+	const map = { mappings: "AAAA;AAEA", sourcesContent: [content] };
+	expect(generatedLine("Error: x\n at f (worker/bundle.js:2:5)", map, body)).toBe(2);
+	expect(generatedLine("Error: x\n at f (main.js:2:5)", map, body)).toBeUndefined();
+});
+
+test("a question can compare with a value of the request, not only with fixed text", () => {
+	const flow = paymentFlow({ failed: { compare: "{{ data.expected }}" } as Partial<FlowNode> });
+	expect(flowProblems(flow)).toEqual([]);
+	expect(compileFlow(flow).processing.body).toContain('__text(__field(__scope(), "data.expected"))');
+});
+
+test("{{ }} holds JavaScript: values are worked out per request, and mistakes are named before publishing", () => {
+	const flow = paymentFlow({ respond: { response: { status: "{{ headers.signature ? 200 : 401 }}", body: "{{ body.data.object.lines.map((line) => line.sku).join(', ') }}", contentType: "text/plain" } } } as never);
+	expect(flowProblems(flow)).toEqual([]);
+	const ingress = compileFlow(flow).ingress.body;
+	expect(ingress).toContain("__status(__expr(__scope()");
+	expect(ingress).toContain("(line) => line.sku");
+	expect(compileFlow(paymentFlow()).processing.body).toMatch(/JSON\.stringify\(\(__text\([^\n]*\)\.slice\(0, 2000\)\)/);
+
+	const broken = paymentFlow({ tell: { text: "{{ body.amount_due * }}" }, failed: { value: "{{ secrets.KEY }}" } } as never);
+	expect(flowProblems(broken).map((problem) => problem.nodeId)).toEqual(["failed", "tell"]);
+	expect(flowProblems(broken)[0].message).toContain("secrets isn't known here");
+	expect(flowProblems(paymentFlow({ tell: { text: "{{ (body.total = 1) }}" } } as never))[0].message).toContain("can't assign values");
+	expect(flowProblems(paymentFlow({ respond: { response: { status: "401{{ 402 }}", body: "", contentType: "text/plain" } } } as never))).toEqual([{ nodeId: "respond", message: statusShape }]);
+});
+
+test("the editor works expressions out without running code", () => {
+	const scope = {
+		body: {
+			type: "invoice.paid",
+			lines: [
+				{ sku: "A-1", qty: 2 },
+				{ sku: "B-2", qty: 1 },
+			],
+		},
+		headers: { "x-shop": "north", signature: "abc" },
+		data: { total: 49 },
+	};
+	expect(evaluateExpression("headers.x-shop", scope)).toBe("north");
+	expect(evaluateExpression("body.missing.deeper", scope)).toBeUndefined();
+	expect(evaluateExpression("headers.signature ? 200 : 401", scope)).toBe(200);
+	expect(evaluateExpression("body.lines.map((line) => line.sku).join(', ')", scope)).toBe("A-1, B-2");
+	expect(evaluateExpression("body.lines.reduce((sum, line) => sum + line.qty, 0)", scope)).toBe(3);
+	expect(evaluateExpression("`${body.type.toUpperCase()} ${Math.round(data.total * 1.19)}`", scope)).toBe("INVOICE.PAID 58");
+	expect(evaluateExpression("body.nothing?.deeper ?? 'none'", scope)).toBe("none");
+	expect(() => evaluateExpression("body.lines.sort()", scope)).toThrow(ExpressionUnknown);
+	expect(() => evaluateExpression('body.lines["constructor"]', scope)).toThrow("constructor can't be used");
+	expect(evaluateExpression("body.lines.constructor", scope)).toBeUndefined();
+	expect(() => evaluateExpression("body.nothing.deeper + 1", scope)).toThrow("Cannot read properties of undefined");
 });

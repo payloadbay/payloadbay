@@ -1,320 +1,233 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { defaultFlow, flowProblems, type FlowDefinition } from "@contracts/flow";
-import { compileFlow } from "@sdk/flow/compiler";
-import { addNode, attributeDiagnostics, canvasMinZoom, viewportFor, conditionSummary, connect, diagnosticPlace, flowOutline, freeOutlet, moveNode, newNodeId, nextPosition, problemsByNode, removeNodes, secretsOfFlow, stepSummary, traceFromLogs, wouldReplaceLane } from "@components/flow/flow-model";
+import { defaultFlow, flowProblems, nextOf, type FlowDefinition, type FlowNode } from "@contracts/flow";
+import { deletable, deletedWith, deleteNode, duplicateNode, flowChanges, flowWires, inBackground, insertNode, layoutFlow, nodeById, setupTasks, summaryOf, updateNode, type FlowResources } from "@components/flow/flow-model";
+import { exampleRequest, requestScope, resultLine, runFlow, runFromTest, runLine, type FlowRequest } from "@components/flow/flow-run";
 
-test("FM1 adding steps picks free ids, places them to the right and wires them in", () => {
-	const start = defaultFlow();
-	// The webhook already led to Respond, so the new step is inserted between the two.
-	const first = addNode(start, "condition", "ingress", { after: "webhook" });
-	assert.equal(first.id, "condition");
-	assert.deepEqual(
-		first.flow.edges.filter((edge) => edge.from !== "event"),
-		[
-			{ from: "webhook", port: "next", to: "condition" },
-			{ from: "condition", port: "yes", to: "respond" },
-		],
-	);
-	const placed = first.flow.nodes.find((node) => node.id === "condition")!;
-	assert.deepEqual(placed.position, { x: 320, y: 140 }, "Respond already sits to the right of the webhook");
+const resources: FlowResources = { connections: [{ id: "c-1", name: "#alerts", preset: "discord" }], secrets: ["STRIPE_SIGNING_SECRET"], destination: { name: "Orders", targets: ["primary"] } };
 
-	// The first free outlet of the anchor takes the next step.
-	const second = addNode(first.flow, "condition", "ingress", { after: "condition" });
-	assert.equal(second.id, "condition_2");
-	assert.ok(second.flow.edges.some((edge) => edge.from === "condition" && edge.port === "no" && edge.to === "condition_2"));
-	assert.equal(freeOutlet(second.flow, "condition"), undefined);
-	assert.deepEqual(nextPosition(second.flow, "ingress"), { x: 960, y: 140 });
+const change = (flow: FlowDefinition, id: string, values: Record<string, unknown>) => updateNode(flow, id, (node) => ({ ...node, ...values }) as FlowNode);
 
-	// A step without an outlet ends the chain, so nothing is re-linked behind it.
-	const ended = addNode(first.flow, "respond", "ingress", { after: "respond" });
-	assert.deepEqual(ended.flow.edges, first.flow.edges);
+const order = exampleRequest();
 
-	// Without an anchor the step is placed free, for the user to wire in.
-	const loose = addNode(start, "code", "ingress");
-	assert.deepEqual(loose.flow.edges, start.edges);
+const request = { ...order, kind: "event" } as FlowRequest & { payload: NonNullable<FlowRequest["payload"]> };
 
-	// A Script file replaces the lane's other steps; the caller asks first.
-	assert.equal(wouldReplaceLane(second.flow, "script", "ingress"), true);
-	assert.equal(wouldReplaceLane(second.flow, "script", "processing"), true, "the default Deliver step counts as a step");
-	assert.equal(wouldReplaceLane({ ...second.flow, nodes: second.flow.nodes.filter((node) => node.lane !== "processing" || node.type === "event"), edges: [] }, "script", "processing"), false);
-	assert.equal(wouldReplaceLane(second.flow, "condition", "processing"), false);
-	const scripted = addNode(second.flow, "script", "ingress");
-	assert.deepEqual(
-		scripted.flow.nodes.filter((node) => node.lane === "ingress").map((node) => node.id),
-		["webhook", "script"],
-	);
-	assert.deepEqual(
-		scripted.flow.edges.filter((edge) => edge.from === "webhook"),
-		[{ from: "webhook", port: "next", to: "script" }],
-	);
-	assert.deepEqual(flowProblems(scripted.flow), []);
-});
+const answer = (_flow: FlowDefinition) => "respond";
 
-test("FM2 connections replace the outlet's previous target and removing a step takes its connections", () => {
-	const flow = addNode(defaultFlow(), "verify", "ingress").flow;
-	const wired = connect(connect(flow, { from: "webhook", port: "next", to: "verify" }), { from: "verify", port: "verified", to: "respond" });
-	assert.deepEqual(
-		wired.edges.filter((edge) => edge.from === "webhook"),
-		[{ from: "webhook", port: "next", to: "verify" }],
-	);
-	assert.deepEqual(flowProblems(wired), []);
-
-	const without = removeNodes(wired, ["verify", "webhook"]);
-	assert.ok(
-		without.nodes.some((node) => node.id === "webhook"),
-		"start steps stay",
-	);
-	assert.ok(!without.nodes.some((node) => node.id === "verify"));
-	assert.deepEqual(
-		without.edges.filter((edge) => edge.from === "verify" || edge.to === "verify"),
-		[],
-	);
-	assert.deepEqual(
-		problemsByNode(flowProblems(without))
-			.get("webhook")
-			?.map((problem) => problem.message),
-		["Connect the Next outlet of Webhook received"],
-	);
-
-	const moved = moveNode(without, "respond", { x: 400.6, y: -20 });
-	assert.deepEqual(moved.nodes.find((node) => node.id === "respond")!.position, { x: 401, y: 0 });
-	assert.equal(newNodeId(moved, "respond"), "respond_2");
-});
-
-test("FM3 summaries say what a step is set to", () => {
-	const flow = defaultFlow();
-	assert.equal(stepSummary(flow.nodes[0]), "Any method");
-	assert.equal(
-		stepSummary({
-			id: "w",
-			type: "webhook",
-			lane: "ingress",
-			position: { x: 0, y: 0 },
-			methods: ["POST", "PUT"],
-		}),
-		"POST, PUT",
-	);
-	assert.equal(stepSummary(flow.nodes[1]), "Accept · HTTP 200");
-	assert.equal(stepSummary(flow.nodes[3], { destination: "Orders" }), "To Orders");
-	assert.equal(
-		stepSummary({
-			id: "d",
-			type: "deliver",
-			lane: "processing",
-			position: { x: 0, y: 0 },
-			targets: ["primary", "audit"],
-		}),
-		"To primary, audit",
-	);
-	assert.equal(
-		stepSummary({
-			id: "v",
-			type: "verify",
-			lane: "ingress",
-			position: { x: 0, y: 0 },
-			provider: "twitch",
-			secret: "TWITCH_WEBHOOK_SECRET",
-		}),
-		"Twitch EventSub · TWITCH_WEBHOOK_SECRET",
-	);
-	assert.equal(
-		stepSummary({
-			id: "r",
-			type: "retry",
-			lane: "processing",
-			position: { x: 0, y: 0 },
-			reason: "later",
-			delayMs: 90000,
-		}),
-		"later · after 2 min",
-	);
-	assert.equal(
-		stepSummary({
-			id: "r",
-			type: "retry",
-			lane: "processing",
-			position: { x: 0, y: 0 },
-			reason: "later",
-		}),
-		"later · backs off",
-	);
-	assert.equal(
-		stepSummary({
-			id: "c",
-			type: "code",
-			lane: "ingress",
-			position: { x: 0, y: 0 },
-			body: "a\nb\nc",
-		}),
-		"3 lines",
-	);
-	assert.equal(
-		conditionSummary({
-			source: "header",
-			field: "x-type",
-			operator: "equals",
-			value: "ping",
-		}),
-		'Header x-type is "ping"',
-	);
-	assert.equal(conditionSummary({ source: "method", operator: "not_equals", value: "GET" }), "Method is not GET");
-	assert.equal(conditionSummary({ source: "body", field: "items[0].id", operator: "exists" }), "Body field items[0].id exists");
-	assert.equal(
-		conditionSummary({
-			source: "metadata",
-			field: "source",
-			operator: "contains",
-			value: "stripe",
-		}),
-		'Metadata source contains "stripe"',
-	);
-	assert.equal(flowOutline(flow), "Respond · Deliver");
-	assert.equal(
-		flowOutline({
-			nodes: [
-				...flow.nodes,
-				{
-					id: "a",
-					type: "drop",
-					lane: "processing",
-					position: { x: 0, y: 0 },
-					reason: "x",
-				},
-				{
-					id: "b",
-					type: "retry",
-					lane: "processing",
-					position: { x: 0, y: 0 },
-					reason: "y",
-				},
-				{
-					id: "c",
-					type: "condition",
-					lane: "processing",
-					position: { x: 0, y: 0 },
-					when: { source: "body", field: "t", operator: "exists" },
-				},
-			],
-		}),
-		"Respond · Deliver · Drop · Retry later +1",
-	);
-	assert.equal(flowOutline({ nodes: [flow.nodes[0]] }), "No steps yet");
-});
-
-test("FM4 the trace, compile diagnostics and secrets are attributed to steps", () => {
-	assert.deepEqual(
-		traceFromLogs([
-			{ message: "flow.step", data: { step: "webhook", outcome: "next" } },
-			{ message: "hello", data: { step: "ignored" } },
-			{ message: "flow.step", data: { step: "respond" } },
-			{ message: "flow.step", data: { outcome: "no step" } },
-		]),
-		[
-			{ step: "webhook", outcome: "next" },
-			{ step: "respond", outcome: "" },
-		],
-	);
-
-	const flow: FlowDefinition = {
-		...defaultFlow(),
+/** A flow whose Respond node answers: Webhook, Respond 200 that saves the event, then the destination. */
+function respondFlow(): FlowDefinition {
+	return {
+		version: 1,
 		nodes: [
-			...defaultFlow().nodes.filter((node) => node.id !== "respond"),
 			{
-				id: "shape",
-				type: "code",
-				lane: "ingress",
-				position: { x: 320, y: 0 },
-				body: "const x: number = ctx.secrets.API_KEY;\nreturn ctx.continue();",
+				id: "webhook",
+				type: "webhook",
+				methods: ["POST"],
+				respond: "node",
 			},
 			{
 				id: "respond",
 				type: "respond",
-				lane: "ingress",
-				position: { x: 640, y: 0 },
-				action: "accept",
+				store: true,
 				response: { status: 200, body: "ok", contentType: "text/plain" },
 			},
+			{ id: "send", type: "send", body: "event" },
 		],
 		edges: [
-			{ from: "webhook", port: "next", to: "shape" },
-			{ from: "shape", port: "next", to: "respond" },
-			{ from: "event", port: "next", to: "deliver" },
+			{ from: "webhook", port: "next", to: "respond" },
+			{ from: "respond", port: "next", to: "send" },
 		],
 	};
-	const compiled = compileFlow(flow);
-	const region = compiled.ingress.regions.find((candidate) => candidate.nodeId === "shape")!;
-	const [inside, outside] = attributeDiagnostics(compiled, [
-		{
-			sourceId: "ingress",
-			line: region.start + 1,
-			column: 1,
-			severity: "error",
-			code: "TS2322",
-			message: "Type mismatch",
-		},
-		{
-			sourceId: "processing",
-			line: 3,
-			column: 1,
-			severity: "error",
-			code: "TS1",
-			message: "Elsewhere",
-		},
-	]);
-	assert.deepEqual({ nodeId: inside.nodeId, line: inside.line, lane: inside.lane }, { nodeId: "shape", line: 2, lane: "ingress" });
-	assert.equal(diagnosticPlace(flow, inside), "Code, line 2");
-	assert.deepEqual({ nodeId: outside.nodeId, line: outside.line }, { nodeId: undefined, line: 3 });
-	assert.equal(diagnosticPlace(flow, outside), "Processing code, line 3");
-	assert.deepEqual(attributeDiagnostics(null, [inside.diagnostic])[0].line, region.start + 1, "without a compilation the line is the file's");
+}
 
+test("FM1 a node added on a connection goes in between, and one added at an open end hangs there", () => {
+	const start = respondFlow();
+	const verify = insertNode(start, "verify", { from: "webhook", port: "next" });
+	assert.equal(nextOf(verify.flow, "webhook", "next"), verify.id);
+	assert.equal(nextOf(verify.flow, verify.id, "verified"), answer(start));
 	assert.deepEqual(
-		secretsOfFlow({
-			nodes: [
-				...flow.nodes,
-				{
-					id: "v",
-					type: "verify",
-					lane: "ingress",
-					position: { x: 0, y: 0 },
-					provider: "stripe",
-					secret: "STRIPE_WEBHOOK_SECRET",
-				},
-			],
-		}),
-		[
-			{ nodeId: "shape", lane: "ingress", name: "API_KEY" },
-			{ nodeId: "v", lane: "ingress", name: "STRIPE_WEBHOOK_SECRET" },
-		],
+		nodeById(verify.flow, nextOf(verify.flow, verify.id, "failed")),
+		{
+			id: "respond_2",
+			type: "respond",
+			label: "Respond 2",
+			store: false,
+			response: { status: 401, body: "Invalid signature", contentType: "text/plain" },
+		},
+		"what a failed signature answers is a node of its own",
+	);
+	assert.equal(nextOf(insertNode(defaultFlow(), "verify", { from: "webhook", port: "next" }).flow, "verify", "failed"), undefined, "a Webhook that answers right away needs no Respond node");
+
+	const question = insertNode(verify.flow, "condition", { from: answer(start), port: "next" });
+	const tell = insertNode(question.flow, "discord", { from: question.id, port: "no" });
+	assert.equal(nextOf(tell.flow, question.id, "no"), tell.id);
+	assert.ok(inBackground(tell.flow, tell.id));
+	assert.ok(!inBackground(tell.flow, verify.id));
+
+	const second = insertNode(tell.flow, "code", { from: "webhook", port: "next" });
+	const third = insertNode(second.flow, "code", { from: second.id, port: "next" });
+	assert.equal(nodeById(third.flow, third.id)?.label, "Code 2");
+});
+
+test("FM2 deleting closes the gap, takes the second path along and keeps the start", () => {
+	const start = respondFlow();
+	const question = insertNode(start, "condition", { from: answer(start), port: "next" });
+	const tell = insertNode(question.flow, "discord", { from: question.id, port: "no" });
+	const behind = nextOf(start, answer(start), "next");
+	assert.deepEqual(
+		deletedWith(tell.flow, question.id).map((node) => node.id),
+		[tell.id],
+	);
+	const after = deleteNode(tell.flow, question.id);
+	assert.equal(nextOf(after, answer(start), "next"), behind);
+	assert.equal(nodeById(after, tell.id), undefined);
+	assert.equal(deletable(after, nodeById(after, "webhook")!), false);
+	assert.equal(deletable(after, nodeById(after, "respond")!), true, "only the Webhook is fixed");
+
+	const code = insertNode(start, "code", { from: "webhook", port: "next" });
+	const copy = duplicateNode(code.flow, code.id);
+	assert.equal(nextOf(copy.flow, code.id, "next"), copy.id);
+	assert.equal(nextOf(copy.flow, copy.id, "next"), answer(start));
+});
+
+test("FM3 setup tasks name what a node still needs, also when its connection or secret is gone", () => {
+	const verify = insertNode(respondFlow(), "verify", { from: "webhook", port: "next" });
+	const missing = change(verify.flow, verify.id, { provider: "stripe", secret: "GONE" });
+	assert.deepEqual(
+		setupTasks(missing, resources).map((task) => task.text),
+		["Add signing secret"],
+	);
+	const ready = change(verify.flow, verify.id, { provider: "stripe", secret: "STRIPE_SIGNING_SECRET" });
+	assert.deepEqual(setupTasks(ready, resources), []);
+	assert.deepEqual(flowProblems(ready), []);
+	assert.deepEqual(
+		setupTasks(ready, { ...resources, destination: null }).map((task) => task.text),
+		["Connect your app"],
+	);
+
+	const tell = insertNode(ready, "discord", { from: answer(ready), port: "next" });
+	const removed = change(tell.flow, tell.id, { connection: "deleted", text: "Hi" });
+	assert.ok(setupTasks(removed, resources).some((task) => task.text === "Connect Discord"));
+});
+
+test("FM4 the layout gives every node its own place, left to right along the connections", () => {
+	const start = respondFlow();
+	const verify = insertNode(start, "verify", { from: "webhook", port: "next" });
+	const question = insertNode(verify.flow, "condition", { from: answer(start), port: "next" });
+	const { flow } = insertNode(question.flow, "discord", { from: question.id, port: "no" });
+	const layout = layoutFlow(flow);
+	const places = Object.values(layout.positions).map(({ x, y }) => `${x}:${y}`);
+	assert.equal(new Set(places).size, flow.nodes.length);
+	for (const edge of flow.edges) assert.ok(layout.positions[edge.to].x > layout.positions[edge.from].x, `${edge.from} → ${edge.to}`);
+	assert.deepEqual(
+		flowWires(flow, layout).filter((wire) => !wire.to),
+		[],
 	);
 });
 
-test("FM5 the canvas fits both lanes whole, centred, at no more than 100 % and no less than the smallest zoom", () => {
-	const bands = [
+test("FM5 changes say what differs from the published version, without blaming moved neighbours", () => {
+	const start = respondFlow();
+	assert.deepEqual(flowChanges(start, structuredClone(start)), []);
+	const reordered = change(start, answer(start), { response: Object.fromEntries(Object.entries((nodeById(start, answer(start)) as { response: object }).response).reverse()) });
+	assert.deepEqual(flowChanges(start, reordered), [], "the database doesn't keep the order of fields");
+	const code = insertNode(start, "code", { from: "webhook", port: "next" });
+	const edited = change(code.flow, answer(start), { response: { status: 202, body: "ok", contentType: "text/plain" } });
+	assert.deepEqual(
+		flowChanges(start, edited).map(({ node, kind }) => [node.type, kind]),
+		[
+			["respond", "Changed"],
+			["code", "Added"],
+		],
+	);
+	assert.deepEqual(
+		flowChanges(code.flow, start).map((item) => item.kind),
+		["Removed"],
+	);
+});
+
+test("FR1 the preview follows the request: values, questions and what each node adds", () => {
+	const start = respondFlow();
+	const set = insertNode(start, "set", { from: answer(start), port: "next" });
+	const question = insertNode(change(set.flow, set.id, { fields: [{ name: "kind", value: "{{ body.type }}" }] }), "condition", { from: set.id, port: "next" });
+	const flow = change(question.flow, question.id, { value: "{{ data.kind }}", operator: "equals", compare: "{{ body.type }}" });
+	const run = runFlow(flow, { request, resources, stepOf: () => undefined });
+	assert.equal(run.runs[question.id].port, "yes");
+	assert.equal(runLine(nodeById(flow, question.id)!, run.runs[question.id]), "Yes");
+	assert.equal(runLine(nodeById(flow, set.id)!, run.runs[set.id]), "Added kind");
+	assert.deepEqual(run.runs[set.id].added, { kind: (requestScope(request.payload).body as { type: string }).type });
+	assert.equal(run.runs[question.id].scope.method, undefined, "the method can't be read after the answer");
+	assert.ok(summaryOf(nodeById(flow, question.id)!, resources).length > 0);
+});
+
+test("FR2 a test shows the server's outcome: refused, failed code and what wasn't sent", () => {
+	const start = respondFlow();
+	const verify = insertNode(start, "verify", { from: "webhook", port: "next" });
+	const flow = change(verify.flow, verify.id, { provider: "stripe", secret: "STRIPE_SIGNING_SECRET" });
+	const result = { answer: null, delivery: null, durationMs: 3 };
+	const refused = runFromTest(
+		flow,
 		{
-			x: -40,
-			y: -60,
-			width: 800,
-			height: 300,
+			...result,
+			steps: [
+				{ nodeId: "webhook", outcome: "next" },
+				{ nodeId: verify.id, outcome: "failed" },
+			],
 		},
+		{ request, resources },
+	);
+	assert.equal(refused.runs[verify.id].state, "refused");
+	assert.match(resultLine(flow, refused).text, /^Refused/);
+	assert.equal(runLine(nodeById(flow, verify.id)!, refused.runs[verify.id]), "Signature didn't match");
+
+	const code = insertNode(start, "code", { from: "webhook", port: "next" });
+	const broke = runFromTest(
+		code.flow,
 		{
-			x: -40,
-			y: 360,
-			width: 500,
-			height: 300,
+			...result,
+			steps: [
+				{ nodeId: "webhook", outcome: "next" },
+				{
+					nodeId: code.id,
+					outcome: "error",
+					message: "x is not defined",
+					line: 2,
+				},
+			],
 		},
-	];
+		{ request, resources },
+	);
+	assert.equal(broke.runs[code.id].state, "broke");
+	assert.equal(broke.runs[code.id].line, 2);
+	assert.equal(resultLine(code.flow, broke).nodeId, code.id);
+	assert.equal(runLine(nodeById(code.flow, code.id)!, broke.runs[code.id]), "Stopped with an error");
+	assert.equal(broke.runs[answer(start)], undefined);
+});
 
-	const roomy = viewportFor(bands, { width: 1600, height: 1000 });
-	assert.equal(roomy.zoom, 1, "a small flow is not blown up");
-	assert.equal(roomy.x, (1600 - 800) / 2 + 40, "centred horizontally");
-	assert.equal(roomy.y, (1000 - 720) / 2 + 60, "centred vertically");
+test("FR3 a node on the path a request doesn't take still gets that request's values", () => {
+	const start = respondFlow();
+	const question = insertNode(start, "condition", { from: answer(start), port: "next" });
+	const tell = insertNode(question.flow, "discord", { from: question.id, port: "no" });
+	const flow = change(tell.flow, question.id, { value: "{{ body.type }}", operator: "exists", compare: undefined });
+	const options = { request, resources, stepOf: () => undefined };
+	assert.equal(runFlow(flow, options).runs[tell.id], undefined);
+	const led = runFlow(flow, { ...options, toward: tell.id });
+	assert.equal(led.runs[question.id].port, "no");
+	assert.deepEqual(led.runs[tell.id].scope.body, request.payload.body);
+});
 
-	const phone = viewportFor(bands, { width: 340, height: 460 });
-	assert.ok(phone.zoom < 1 && phone.zoom >= canvasMinZoom);
-	assert.ok(-40 * phone.zoom + phone.x >= 24 - 0.001, "the left edge of the lanes stays inside the margin");
-	assert.ok(760 * phone.zoom + phone.x <= 340 - 24 + 0.001, "the right edge too");
-	assert.ok(-60 * phone.zoom + phone.y >= 24 - 0.001, "the lane titles at the top stay visible");
+test("FR4 the preview gives the Webhook's answer when it answers right away, and 500 where a path ends before any Respond node", () => {
+	const quick = runFlow(defaultFlow(), { request, resources, stepOf: () => undefined });
+	assert.equal(quick.answer?.status, 200);
+	assert.equal(quick.runs.send.scope.method, undefined, "the nodes run after the answer");
 
-	assert.equal(viewportFor(bands, { width: 100, height: 100 }).zoom, canvasMinZoom, "a tiny canvas stops at the smallest zoom and lets the user pan");
+	const flow = change(respondFlow(), "webhook", { response: { status: 204, body: "", contentType: "text/plain" } });
+	const question = insertNode(flow, "condition", { from: "webhook", port: "next" });
+	const ended = change(question.flow, question.id, { value: "{{ body.type }}", operator: "equals", compare: "never" });
+	const run = runFlow(ended, { request, resources, stepOf: () => undefined });
+	assert.equal(run.runs[question.id].port, "no");
+	assert.equal(run.answer?.status, 500);
+	assert.ok(
+		setupTasks(ended, resources).some((task) => task.node.id === question.id && task.port === "no"),
+		"the open end is named before publishing",
+	);
 });

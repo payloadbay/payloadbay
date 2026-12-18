@@ -1,10 +1,6 @@
 # Webhook integration examples
 
-These examples run in Payload Bay's bounded workerd ingress stage. In the route's
-[flow](../flows.md), add a **Verify signature** step while the sender waits, pick the
-provider, bind the named secret on the Secrets page, save and publish. The linked
-templates are the same checks as scripts; use one as a **Script file** step when you
-want to change the code itself. Use the route's receiving URL as the provider
+These examples run in Payload Bay's bounded workerd sandbox. In the route's [flow](../flows.md), add a **Verify signature** node before Respond, pick the provider, create or choose its secret in the node, and publish. The linked templates are the same checks as code, for reading or for the [draft API](../api.md#write-test-and-publish-a-flow). Use the route's receiving URL as the provider
 callback. Secrets belong in secret bindings, never in source code.
 
 When a provider issues a new signing secret, choose **Rotate value** on the secret. The chosen routes switch to the new value right away, and for the time you select, 1 hour or 24 hours, requests signed with the old value are accepted too. The templates below need no change for this. [Rotate a secret](../api.md#rotate-a-secret) describes the details and limits.

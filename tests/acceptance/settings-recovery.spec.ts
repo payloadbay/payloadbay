@@ -1,4 +1,4 @@
-import { addFlowStep, chooseOption } from "../helpers/select-option.ts";
+import { addFlowNode, chooseOption } from "../helpers/select-option.ts";
 import { test, expect } from "../helpers/browser-test.ts";
 import type { Locator, Page } from "@playwright/test";
 import { createRoute, ensureBrowserOwner, signInBrowser } from "../helpers/browser-auth.ts";
@@ -359,7 +359,7 @@ test("UX52 overview recovers a failed snapshot and exposes the hourly graph valu
 	await expect(graph.locator(".recharts-tooltip-wrapper")).toContainText("Response only");
 });
 
-test("UX53 route keyboard saves and publication rollback preserve already queued version pins", async ({ page }) => {
+test("UX53 restoring an older version keeps already queued events on theirs", async ({ page }) => {
 	const { browserOrganization, commandHeaders } = await import("../helpers/browser-auth.ts");
 	await ensureBrowserOwner(page);
 	const headers = commandHeaders();
@@ -380,54 +380,30 @@ test("UX53 route keyboard saves and publication rollback preserve already queued
 	const endpoint = await (await page.request.get("/api/v1/endpoints/" + route.id)).json();
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(endpoint.ingressUrl);
 	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=flow");
-	await addFlowStep(page, "Script file", "processing");
-	const editor = page.getByRole("textbox", { name: "Processing code", exact: true });
-	await editor.focus();
-	await page.keyboard.press("ControlOrMeta+A");
-	await page.keyboard.insertText('export default async function processEvent(ctx: ProcessingContext): Promise<ProcessingDecision> { ctx.log.info("Keyboard draft"); return ctx.complete(); }');
-	// Ctrl+S saves the whole flow, which writes the processing draft the script step compiles to.
-	const savedResponse = page.waitForResponse((response) => response.url().endsWith("/flow") && response.request().method() === "PUT");
-	await page.keyboard.press("ControlOrMeta+s");
-	expect((await savedResponse).status()).toBe(200);
-	const draft = await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/processing")).json();
-	expect(draft.version).toBe(2);
-	expect(draft.body).toContain("Keyboard draft");
-	const secondResponse = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: first.version, draftVersions: { ingress: 2, processing: 2 } } });
+	const settings = await addFlowNode(page, "Set fields", "Respond");
+	await settings.getByRole("button", { name: /Add field$/ }).click();
+	await settings.getByRole("textbox", { name: "Field name", exact: true }).fill("kind");
+	await settings.getByRole("button", { name: "Close", exact: true }).click();
+	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/processing")).json()).body).toContain("kind");
+
+	const draftVersion = async (stage: string) => (await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/" + stage)).json()).version as number;
+
+	const secondResponse = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: first.version, draftVersions: { ingress: await draftVersion("ingress"), processing: await draftVersion("processing") } } });
 	expect(secondResponse.status()).toBe(200);
 	const second = await secondResponse.json();
 	expect((await page.request.post(endpoint.ingressUrl, { data: "queued version fixture" })).status()).toBe(202);
 	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=versions");
-	const versions = page.getByRole("list", { name: "Versions", exact: true });
-
-	const versionMenu = async (version: string) => {
-		await page.getByRole("button", { name: "Actions for " + version, exact: true }).click();
-
-		return page.getByRole("menu", { name: "Actions for " + version, exact: true });
-	};
-
-	// Creating the route published a native v1, so the two scripted versions are v2 and v3.
-	const secondRow = versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v3", exact: true }) });
-	const firstRow = versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v2", exact: true }) });
-	await expect(secondRow).toContainText("Current");
-	let menu = await versionMenu("v2");
-	await expect(menu.getByRole("menuitem", { name: /^Delete/ })).toBeDisabled();
-	await page.keyboard.press("Escape");
-	await expect(menu).toHaveCount(0);
-	menu = await versionMenu("v3");
-	await expect(menu.getByRole("menuitem", { name: /^Archive/ })).toBeDisabled();
-	await page.keyboard.press("Escape");
-	await expect(menu).toHaveCount(0);
-	menu = await versionMenu("v2");
-	await menu.getByRole("menuitem", { name: "Archive", exact: true }).click();
-	await expect(firstRow).toContainText("Archived");
-	menu = await versionMenu("v2");
-	await expect(menu.getByRole("menuitem", { name: /^Roll back to v2…/ })).toBeDisabled();
-	await menu.getByRole("menuitem", { name: "Restore", exact: true }).click();
-	await expect(firstRow).not.toContainText("Archived");
-	menu = await versionMenu("v2");
-	await menu.getByRole("menuitem", { name: "Roll back to v2…", exact: true }).click();
-	await page.getByRole("alertdialog", { name: "Roll back to v2?" }).getByRole("button", { name: "Roll back to v2", exact: true }).click();
-	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id)).json()).activePublicationId).toBe(first.id);
+	// Creating the route published version 1, so the two made here are 2 and 3.
+	const versions = page.getByRole("complementary", { name: "Versions", exact: true });
+	await expect(versions.getByText("Current", { exact: true })).toHaveCount(1);
+	await page.getByRole("button", { name: "Actions for version 2", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Restore to draft", exact: true }).click();
+	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/processing")).json()).body).not.toContain("kind");
+	await page.getByRole("button", { name: "Publish", exact: true }).click();
+	const publish = page.getByRole("dialog", { name: "Publish version 4", exact: true });
+	await publish.getByRole("button", { name: "Publish version 4", exact: true }).click();
+	await expect(publish).toHaveCount(0, { timeout: 20000 });
+	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id)).json()).activePublicationId).not.toBe(second.id);
 	const events = await (await page.request.get("/api/v1/projects/" + project.id + "/events")).json();
 	expect(events.items).toHaveLength(1);
 	const history = await (await page.request.get("/api/v1/events/" + events.items[0].id)).json();

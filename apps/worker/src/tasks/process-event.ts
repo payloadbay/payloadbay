@@ -5,10 +5,11 @@ import { randomUUID } from "node:crypto";
 import { executionReference as reference } from "../../../../packages/contracts/src/executor.ts";
 import type { ServerConfig } from "../../../../packages/domain/src/config.ts";
 import { assertAuthority, claimExecution, deferExecution, finishExecution, FenceError, type Authority } from "../../../../packages/domain/src/execution-lease.ts";
+import { projectConnections } from "../../../../packages/domain/src/flow-connections.ts";
 import { resolvePinnedSecrets } from "../../../../packages/domain/src/secrets.ts";
 import { executeSource } from "../../../../packages/domain/src/executor-client.ts";
 import { forwardEvent } from "../../../../packages/domain/src/forwarding.ts";
-import { scriptDecision } from "../../../../packages/domain/src/routing.ts";
+import { connectionDecision, scriptDecision } from "../../../../packages/domain/src/routing.ts";
 import { transaction } from "../../../../packages/domain/src/db.ts";
 import { processingDecision } from "../../../../packages/contracts/src/lifecycle.ts";
 import { startHeartbeat } from "../recovery.ts";
@@ -36,7 +37,7 @@ export function processEventTask(pool: Pool, config: ServerConfig, run?: (option
 
 		/** Run the route's processing script for this execution. */
 		async function runProcessing(claimed: NonNullable<typeof execution>, authority: Authority, signal: AbortSignal) {
-			const row = (await pool.query(`SELECT e.id,e.original_body,e.accepted_body,e.content_type,e.metadata,p.shared_versions,p.effective_bindings,r.bundle,ep.project_id FROM payloadbay.event e JOIN payloadbay.publication p ON p.id=$2 JOIN payloadbay.stage_revision r ON r.id=p.processing_revision_id JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id WHERE e.id=$1`, [claimed.event_id, claimed.publication_id])).rows[0];
+			const row = (await pool.query(`SELECT e.id,e.original_body,e.accepted_body,e.content_type,e.headers,e.metadata,p.shared_versions,p.effective_bindings,r.bundle,ep.project_id FROM payloadbay.event e JOIN payloadbay.publication p ON p.id=$2 JOIN payloadbay.stage_revision r ON r.id=p.processing_revision_id JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id WHERE e.id=$1`, [claimed.event_id, claimed.publication_id])).rows[0];
 			await assertExecutionDependencies(pool, row.project_id, "processing", row.shared_versions.processing ?? {}, row.effective_bindings ?? []);
 			const secrets = await resolvePinnedSecrets(pool, row.project_id, row.shared_versions.processing?.secrets ?? {}, config.encryptionKey);
 			const options: ExecuteOptions = {
@@ -50,6 +51,7 @@ export function processEventTask(pool: Pool, config: ServerConfig, run?: (option
 						body: new Uint8Array(row.accepted_body),
 						originalBody: new Uint8Array(row.original_body),
 						contentType: row.content_type,
+						headers: row.headers,
 						metadata: row.metadata,
 					},
 					executionId: claimed.id,
@@ -69,7 +71,7 @@ export function processEventTask(pool: Pool, config: ServerConfig, run?: (option
 		}
 
 		try {
-			const route = (await pool.query("SELECT ep.forward_group_id,r.sdk_version AS processing_sdk,x.processed_at FROM payloadbay.execution x JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.publication p ON p.id=x.publication_id JOIN payloadbay.stage_revision r ON r.id=p.processing_revision_id WHERE x.id=$1", [execution.id])).rows[0];
+			const route = (await pool.query("SELECT ep.forward_group_id,ep.project_id,r.sdk_version AS processing_sdk,x.processed_at FROM payloadbay.execution x JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.publication p ON p.id=x.publication_id JOIN payloadbay.stage_revision r ON r.id=p.processing_revision_id WHERE x.id=$1", [execution.id])).rows[0];
 			// Every route delivers through a target group. One created before that rule has none until it is given one.
 			if (!route?.forward_group_id) {
 				await finishExecution(pool, authority, { kind: "fail", reason: "no_target_group" }, { maxAttempts: execution.max_attempts });
@@ -87,10 +89,15 @@ export function processEventTask(pool: Pool, config: ServerConfig, run?: (option
 					return;
 				}
 
-				const chosen = decision.targets ? await scriptDecision(pool, route.forward_group_id, decision.targets) : undefined;
+				let chosen = decision.targets ? await scriptDecision(pool, route.forward_group_id, decision.targets) : undefined;
+				if (decision.connection) {
+					const [connection] = await projectConnections(pool, route.project_id, [decision.connection]);
+					chosen = connectionDecision(connection ?? { id: decision.connection, name: "Removed connection" });
+				}
+
 				await transaction(pool, async (db) => {
 					await assertAuthority(db, authority, true);
-					await db.query("UPDATE payloadbay.execution SET processed_at=clock_timestamp(),processed_body=$2,processed_content_type=$3,routing_decision=COALESCE($4::jsonb,routing_decision) WHERE id=$1", [execution.id, decision.event ? Buffer.from(decision.event.body) : null, decision.event?.contentType ?? null, chosen ? JSON.stringify(chosen) : null]);
+					await db.query("UPDATE payloadbay.execution SET processed_at=clock_timestamp(),processed_body=$2,processed_content_type=$3,routing_decision=COALESCE($4::jsonb,CASE WHEN routing_decision->>'source'='connection' THEN NULL ELSE routing_decision END) WHERE id=$1", [execution.id, decision.event ? Buffer.from(decision.event.body) : null, decision.event?.contentType ?? null, chosen ? JSON.stringify(chosen) : null]);
 				});
 			}
 

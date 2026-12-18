@@ -6,6 +6,7 @@
 		"lib": ["ES2023", "DOM", "DOM.Iterable", "DOM.AsyncIterable"],
 		"types": ["node", "bun"],
 		"allowImportingTsExtensions": true,
+		"allowJs": true,
 		"noEmit": true,
 		"strict": true,
 		"skipLibCheck": true,
@@ -19,6 +20,7 @@
 			"@contracts/*": ["../../apps/web/../../packages/contracts/src/*"],
 			"@domain/*": ["../../apps/web/../../packages/domain/src/*"],
 			"@sdk/*": ["../../apps/web/../../packages/script-sdk/src/*"],
+			"@formatting": ["../../.github/tooling/prettier/base.mjs"],
 			"next/dist/*": ["../../apps/web/node_modules/next/dist/*"]
 		},
 		"jsx": "react-jsx"

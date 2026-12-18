@@ -28,7 +28,7 @@ type StoredChannel = {
 const testsPerMinute = { user: 5, scope: 15 };
 
 /** Counts tests per person and per place in fixed one minute windows, so samples cannot flood a channel or a mailbox. */
-async function limitTests(pool: Pool, actor: Actor, scope: Scope) {
+export async function limitTests(pool: Pool, actor: Actor, scope: Scope) {
 	for (const [key, limit] of [
 		["alert-test:user:" + actor.userId, testsPerMinute.user],
 		["alert-test:" + scope.type + ":" + scope.id, testsPerMinute.scope],

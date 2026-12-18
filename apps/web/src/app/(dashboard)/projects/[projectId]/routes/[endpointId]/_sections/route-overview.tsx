@@ -279,7 +279,7 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 						</Button>
 					)}
 					{publishable && (
-						<Link href='?section=versions' className='button button--primary'>
+						<Link href='?section=flow' className='button button--primary'>
 							<IconRocket size={18} aria-hidden='true' />
 							Review and publish
 						</Link>
@@ -731,7 +731,7 @@ function ConfigurationCard({ workspace }: { workspace: RouteWorkspace }) {
 		{
 			id: "publication",
 			label: "Version",
-			href: "?section=versions",
+			href: "?section=flow&versions=1",
 			visible: can("code.read"),
 			value: (
 				<>

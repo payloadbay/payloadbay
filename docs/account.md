@@ -31,7 +31,7 @@ While you are the only owner of an organization, or the only owner of the instan
 | Memberships, notification settings, personal API keys                                    | Removed or revoked.                                                                                                       |
 | Invitations you sent or received that are still open                                     | Cancelled. Your address is removed from older invitations too.                                                            |
 | API keys of an organization, workspace or project that you created, and Cranes you added | They act with your access, so they stop working. The dialog lists them; ask a colleague to create replacements first.     |
-| Routes, scripts, versions and audit entries                                              | Stay. Where your name was shown, people see **Deleted user**.                                                             |
+| Routes, flows, versions and audit entries                                                | Stay. Where your name was shown, people see **Deleted user**.                                                             |
 | Workspaces and projects you own                                                          | Stay. Another owner of the place, or else an owner of the workspace or organization above it, becomes the recorded owner. |
 
 Your email address is free again afterwards. If you are invited or register later, you start as a new person without your former access. Backups of the database keep older data until the operator removes them.

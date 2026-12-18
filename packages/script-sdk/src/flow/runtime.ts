@@ -34,6 +34,7 @@ export const flowRuntime = {
 	matches: `function __matches(operator: string, found: unknown, expected?: string): boolean {
 	const actual = found === undefined || found === null ? undefined : Array.isArray(found) ? found.map((item) => (typeof item === "string" ? item : JSON.stringify(item))) : typeof found === "string" ? found : typeof found === "object" ? JSON.stringify(found) : String(found);
 	if (operator === "exists") return actual !== undefined;
+	if (operator === "not_exists") return actual === undefined;
 	if (actual === undefined || expected === undefined) return operator === "not_equals";
 	if (operator === "equals") return Array.isArray(actual) ? actual.includes(expected) : actual === expected;
 	if (operator === "not_equals") return Array.isArray(actual) ? !actual.includes(expected) : actual !== expected;
@@ -48,11 +49,11 @@ export const flowRuntime = {
 	return crypto.subtle.verify("HMAC", key, signature, new Uint8Array(payload));
 }`,
 	signature: `type __Signature = { kind: "verified" } | { kind: "failed" } | { kind: "respond"; response: ProviderResponse };`,
-	verifyStripe: `async function __verifyStripe(request: { headers: Record<string, string>; body: Uint8Array }, secret: string): Promise<__Signature> {
+	verifyStripe: `async function __verifyStripe(request: { headers: Record<string, string>; body: Uint8Array }, secret: string, now: number): Promise<__Signature> {
 	const entries = (__header(request.headers, "stripe-signature") ?? "").split(",").map((entry) => entry.trim().split("="));
 	const timestamps = entries.filter(([key]) => key === "t");
 	const timestamp = timestamps[0]?.[1] ?? "";
-	if (timestamps.length !== 1 || !/^[0-9]+$/.test(timestamp) || Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return { kind: "failed" };
+	if (timestamps.length !== 1 || !/^[0-9]+$/.test(timestamp) || Math.abs(now / 1000 - Number(timestamp)) > 300) return { kind: "failed" };
 	const prefix = new TextEncoder().encode(timestamp + ".");
 	const payload = new Uint8Array(prefix.length + request.body.length);
 	payload.set(prefix);
@@ -61,11 +62,11 @@ export const flowRuntime = {
 
 	return { kind: "failed" };
 }`,
-	verifyTwitch: `async function __verifyTwitch(request: { headers: Record<string, string>; body: Uint8Array }, secret: string): Promise<__Signature> {
+	verifyTwitch: `async function __verifyTwitch(request: { headers: Record<string, string>; body: Uint8Array }, secret: string, now: number): Promise<__Signature> {
 	const id = __header(request.headers, "twitch-eventsub-message-id") ?? "";
 	const timestamp = __header(request.headers, "twitch-eventsub-message-timestamp") ?? "";
 	const signature = __header(request.headers, "twitch-eventsub-message-signature") ?? "";
-	const age = Date.now() - Date.parse(timestamp);
+	const age = now - Date.parse(timestamp);
 	if (!id || !Number.isFinite(age) || age < -60000 || age > 600000 || !/^sha256=/i.test(signature)) return { kind: "failed" };
 	const prefix = new TextEncoder().encode(id + timestamp);
 	const payload = new Uint8Array(prefix.length + request.body.length);
@@ -87,26 +88,63 @@ export const flowRuntime = {
 	verifyHmac: `async function __verifyHmac(request: { headers: Record<string, string>; body: Uint8Array }, secret: string, header: string): Promise<__Signature> {
 	return (await __hmac(secret, request.body, __header(request.headers, header) ?? "")) ? { kind: "verified" } : { kind: "failed" };
 }`,
-	patchRequest: `function __patchRequest(ctx: IngressContext, patch?: IngressMiddlewarePatch): IngressContext {
-	if (!patch?.request) return ctx;
+	scopeIngress: `function __scopeIngress(ctx: IngressContext, data: Record<string, unknown>): Record<string, unknown> {
+	const body = __json(ctx.request.body) ?? new TextDecoder().decode(ctx.request.body);
+	const headers: Record<string, string> = {};
+	for (const key of Object.keys(ctx.request.headers)) headers[key.toLowerCase()] = ctx.request.headers[key];
 
-	return { ...ctx, request: { ...ctx.request, headers: { ...ctx.request.headers, ...patch.request.headers }, contentType: patch.request.contentType ?? ctx.request.contentType } };
+	return { body, headers, method: ctx.request.method.toUpperCase(), contentType: ctx.request.contentType, data };
 }`,
-	patchEvent: `function __patchEvent(ctx: ProcessingContext, patch?: ProcessingMiddlewarePatch): ProcessingContext {
-	if (!patch?.event) return ctx;
-	const body = patch.event.body === undefined ? ctx.event.body : typeof patch.event.body === "string" ? new TextEncoder().encode(patch.event.body) : patch.event.body;
+	scopeProcessing: `function __scopeProcessing(ctx: ProcessingContext, data: Record<string, unknown>): Record<string, unknown> {
+	const body = __json(ctx.event.body) ?? new TextDecoder().decode(ctx.event.body);
+	const { flow: _flow, ...metadata } = ctx.event.metadata;
+	const headers: Record<string, string> = {};
+	for (const key of Object.keys(ctx.event.headers ?? {})) headers[key.toLowerCase()] = ctx.event.headers[key];
 
-	return { ...ctx, event: { ...ctx.event, body, contentType: patch.event.contentType ?? ctx.event.contentType, metadata: { ...ctx.event.metadata, ...patch.event.metadata } } };
+	return { body, headers, contentType: ctx.event.contentType, metadata, data };
+}`,
+	expr: `function __expr(scope: Record<string, any>, source: string, run: (body: any, headers: any, method: any, contentType: any, data: any, metadata: any) => unknown): unknown {
+	try {
+		return run(scope.body, scope.headers, scope.method, scope.contentType, scope.data, scope.metadata);
+	} catch (error) {
+		throw new Error("{{ " + source + " }}: " + (error instanceof Error ? error.message : String(error)));
+	}
+}`,
+	status: `function __status(value: unknown): number {
+	const status = typeof value === "string" && value.trim() ? Number(value) : value;
+	if (typeof status !== "number" || !Number.isInteger(status) || status < 200 || status > 599) throw new Error("The status has to be a whole number from 200 to 599, not " + JSON.stringify(value));
+
+	return status;
+}`,
+	text: `function __text(value: unknown): string {
+	return value === undefined || value === null ? "" : typeof value === "string" ? value : typeof value === "object" ? JSON.stringify(value) : String(value);
+}`,
+	code: `function __codeResult(node: string, result: unknown): Record<string, unknown> {
+	if (result === undefined || result === null) return {};
+	if (typeof result !== "object" || Array.isArray(result)) throw new Error(node + " must return an object of fields, or nothing");
+	if (typeof (result as { kind?: unknown }).kind === "string" && ["accept", "reject", "respondOnly", "complete", "retry", "fail", "continue"].includes((result as { kind: string }).kind)) throw new Error(node + " can't answer or deliver; add a node after it");
+
+	return result as Record<string, unknown>;
+}`,
+	traced: `let __tracedSize = 0;
+function __traced(added: Record<string, unknown>): { data?: Record<string, unknown>; large?: true } {
+	const size = (JSON.stringify(added) ?? "").length;
+	if (__tracedSize + size > 8000) return { large: true };
+	__tracedSize += size;
+
+	return { data: added };
 }`,
 } as const;
 
 export type FlowRuntimeHelper = keyof typeof flowRuntime;
 
 /** Helpers in dependency order, so a helper is defined before one that calls it. */
-export const flowRuntimeOrder: FlowRuntimeHelper[] = ["header", "json", "field", "matches", "hmac", "signature", "verifyStripe", "verifyTwitch", "verifyHmac", "patchRequest", "patchEvent"];
+export const flowRuntimeOrder: FlowRuntimeHelper[] = ["header", "json", "field", "matches", "hmac", "signature", "verifyStripe", "verifyTwitch", "verifyHmac", "scopeIngress", "scopeProcessing", "expr", "text", "status", "code", "traced"];
 
 export const flowRuntimeDependencies: Partial<Record<FlowRuntimeHelper, FlowRuntimeHelper[]>> = {
 	verifyStripe: ["header", "hmac", "signature"],
 	verifyTwitch: ["header", "hmac", "json", "field", "signature"],
 	verifyHmac: ["header", "hmac", "signature"],
+	scopeIngress: ["json"],
+	scopeProcessing: ["json"],
 };

@@ -1,7 +1,8 @@
 import type { Permission } from "@contracts/permissions";
+import type { BodyFormat } from "@components/http-request-editor";
 import type { CompilationDiagnostic } from "@contracts/compilation";
-import type { FlowDefinition, FlowProblem } from "@contracts/flow";
-import type { FlowCompilation } from "@sdk/flow/compiler";
+import { upgradeFlow, type FlowDefinition, type FlowProblem } from "@contracts/flow";
+import { flowFromScripts, type FlowCompilation } from "@sdk/flow/compiler";
 
 export type Stage = "ingress" | "processing";
 
@@ -44,8 +45,13 @@ export type FlowWorkspace = {
 	definition: FlowDefinition;
 	dirty: boolean;
 	setDefinition: (update: FlowDefinition | ((previous: FlowDefinition) => FlowDefinition)) => void;
-	/** Saves the edited flow; resolves to the stored result, or null when it wasn't stored. */
-	save: () => Promise<FlowSaveResult | null>;
+	/**
+	 * Saves the edited flow; resolves to the stored result, or null when it wasn't stored. `quiet` is for autosave:
+	 * the failure is thrown instead of shown as a toast, so the editor can show it and retry.
+	 */
+	save: (options?: { quiet?: boolean }) => Promise<FlowSaveResult | null>;
+	/** Whether the canvas holds edits that aren't stored yet, read at the moment of the call. */
+	changed: () => boolean;
 };
 
 /** Why the last Publish failed, kept next to the button until the next try. */
@@ -97,6 +103,9 @@ export type PublishedSource = {
 	/** The flow this version was published from; null for versions published from scripts alone. */
 	flow_definition?: FlowDefinition | null;
 };
+
+/** The flow of a published version; a version published from scripts alone is converted, as its draft was. */
+export const publishedFlowOf = (source: PublishedSource): FlowDefinition => upgradeFlow(source.flow_definition ?? flowFromScripts({ ingress: source.ingress_body, processing: source.processing_body }));
 
 /** The drafts (and flow) a published version was made from, for resetting the draft to it. */
 export function publishedDrafts(source: PublishedSource): DraftReset {
@@ -169,7 +178,7 @@ export type RouteWorkspace = {
 	dirty: boolean;
 	busy: boolean;
 	diagnostics: CompilationDiagnostic[];
-	/** The last Publish failure, shown next to the Publish button. */
+	/** The last Publish failure, shown in the publish dialog. */
 	publishError: PublishFailure | null;
 	/** False when this installation can't run scripts; Run test and Publish say so instead of failing. */
 	scriptsEnabled: boolean;
@@ -206,3 +215,12 @@ export function draftChanges(saved: Drafts, current: PublishedSource | null): Dr
 
 	return { stages: changedStages, secrets: [...names].sort(), count: changedStages.length + names.size };
 }
+
+/** The request the Playground sends: its body, method and how the body is written. */
+export type SampleRequest = { body: string; method: string; format: BodyFormat };
+
+export const defaultSampleRequest: SampleRequest = {
+	body: JSON.stringify({ type: "purchase.completed", data: { orderId: "demo-001", amount: 4900, currency: "EUR" } }, null, 2),
+	method: "POST",
+	format: "json",
+};

@@ -22,28 +22,3 @@ body {
 	color: var(--foreground);
 	font-family: var(--font-sans);
 }
-
-/* The flow canvas (React Flow) takes the app's colors; its own stylesheet is loaded by the canvas component. */
-.react-flow {
-	--xy-background-color: var(--surface-secondary);
-	--xy-background-pattern-color: var(--separator);
-	--xy-edge-stroke: var(--muted);
-	--xy-edge-stroke-width: 1.5;
-	--xy-edge-stroke-selected: var(--accent);
-	--xy-edge-label-background-color: var(--surface);
-	--xy-edge-label-color: var(--muted);
-	--xy-handle-background-color: var(--surface);
-	--xy-handle-border-color: var(--muted);
-	--xy-controls-button-background-color: var(--surface);
-	--xy-controls-button-background-color-hover: var(--surface-secondary);
-	--xy-controls-button-color: var(--foreground);
-	--xy-controls-button-color-hover: var(--foreground);
-	--xy-controls-button-border-color: var(--separator);
-	--xy-selection-background-color: color-mix(in oklab, var(--accent) 10%, transparent);
-	--xy-selection-border: 1px dashed var(--accent);
-	--xy-minimap-background-color: var(--surface);
-}
-
-.react-flow__edge-textbg {
-	rx: 6px;
-}

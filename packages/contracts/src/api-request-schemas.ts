@@ -7,6 +7,7 @@ import { resourceInput, resourceRenameInput, tokenCreationInput, grantInput, mem
 import { forwardEndpointInput, targetGroupInput, targetGroupUpdateInput, targetInput, targetUpdateInput } from "./forwarding.ts";
 import { sharedVersionInput, sharedCopyInput, middlewareBindingInput, middlewareUpdateInput, middlewareOrderInput } from "./code.ts";
 import { notificationChannelInput, notificationChannelUpdate, notificationChannelPreview, emailSettingsInput } from "./notification-channels.ts";
+import { alertChannelCheckInput, flowMessageTestInput, flowTestInput } from "./flow-test.ts";
 import { alertChannelInput, alertChannelUpdateInput } from "./alert-channels.ts";
 import { notificationRuleInput, notificationRuleTestInput, notificationRuleUpdateInput, notificationSubscriptionInput } from "./notifications.ts";
 import { organizationSecurityInput, organizationPolicyInput } from "./organization-policy.ts";
@@ -34,6 +35,8 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"put /api/v1/email-settings": emailSettingsInput,
 	"patch /api/v1/endpoints/{endpointId}/drafts/{stage}": draftInput,
 	"put /api/v1/endpoints/{endpointId}/flow": flowInput,
+	"post /api/v1/endpoints/{endpointId}/flow/test": flowTestInput,
+	"post /api/v1/endpoints/{endpointId}/flow/message-test": flowMessageTestInput,
 	"post /api/v1/endpoints/{endpointId}/publications": publicationInput,
 	"patch /api/v1/endpoints/{endpointId}/publications": activationInput,
 	"patch /api/v1/endpoints/{endpointId}": endpointDeliveryInput,
@@ -71,6 +74,7 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"patch /api/v1/targets/{targetId}": targetUpdateInput,
 	"post /api/v1/projects/{projectId}/endpoints": endpointInput,
 	"post /api/v1/projects/{projectId}/alert-channels": alertChannelInput,
+	"post /api/v1/projects/{projectId}/alert-channels/check": alertChannelCheckInput,
 	"post /api/v1/projects/{projectId}/notification-rules/test": notificationRuleTestInput,
 	"post /api/v1/projects/{projectId}/notification-rules": notificationRuleInput,
 	"post /api/v1/projects": resourceInput,

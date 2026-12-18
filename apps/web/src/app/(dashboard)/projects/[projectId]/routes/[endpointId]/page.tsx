@@ -11,7 +11,7 @@ import type { Permission } from "@contracts/permissions";
 import { flowFromScripts } from "@sdk/flow/compiler";
 import type { ProjectSummary } from "@types";
 import { EventBrowser } from "@components/event-browser";
-import { SecretBindings, type SecretBindingsHandle } from "@components/secret-bindings";
+import type { SecretBindingsHandle } from "@components/secret-bindings";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { useUnsavedChanges } from "@components/unsaved-changes";
 import { Page } from "@components/ui/page-header";
@@ -19,19 +19,23 @@ import { ErrorState, LoadingState, NoAccessState, NotFoundState } from "@compone
 import { api, ApiFailure } from "@lib/api-client";
 import { notify } from "@lib/feedback";
 import { pluralize } from "@lib/format";
-import type { FlowTraceStep } from "@components/flow/flow-model";
 import { RestrictedSection } from "./_sections/restricted-section";
 import { RouteFlow } from "./_sections/route-flow";
 import { RouteOverview } from "./_sections/route-overview";
 import { RoutePlayground } from "./_sections/route-playground";
-import { RoutePublications } from "./_sections/route-publications";
-import { RouteScriptTest, defaultSampleRequest, type SampleRequest } from "./_sections/route-script-test";
-import { draftChanges, mergeDraft, mergePins, stages, type Draft, type Drafts, type DraftReset, type FlowSaveResult, type FlowState, type Publication, type PublishFailure, type PublishedSource, type Route, type RouteWorkspace, type Stage } from "./_sections/route-types";
+import { RouteSecretBindings } from "./_sections/route-secret-bindings";
+import { same } from "@components/flow/flow-model";
+import { draftChanges, mergeDraft, mergePins, stages, type Draft, type Drafts, type DraftReset, type FlowSaveResult, type FlowState, type Publication, type PublishFailure, type PublishedSource, type Route, type RouteWorkspace, type SampleRequest, defaultSampleRequest, type Stage } from "./_sections/route-types";
 
-const sections = ["overview", "events", "playground", "flow", "test", "secrets", "versions"] as const;
+const sections = ["overview", "events", "playground", "flow", "secrets"] as const;
 
-/** Older links: Publications became Versions, Scripts became Flow, and Middleware has its own page in the route sidebar. */
-const legacySections: Record<string, string> = { history: "versions", code: "flow" };
+/** Older links: Scripts, Flow test and Versions are part of the flow editor now, and Middleware has its own page in the route sidebar. */
+const legacySections: Record<string, string> = {
+	history: "flow&versions=1",
+	versions: "flow&versions=1",
+	code: "flow",
+	test: "flow",
+};
 
 type Section = (typeof sections)[number];
 
@@ -63,7 +67,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 
 	const requested = search.get("section") || "overview";
 	const renamed = legacySections[requested] ?? requested;
-	const section = (sections as readonly string[]).includes(renamed) ? (renamed as Section) : requested === "middleware" ? "flow" : null;
+	const section = (sections as readonly string[]).includes(renamed.split("&")[0]) ? (renamed.split("&")[0] as Section) : requested === "middleware" ? "flow" : null;
 
 	useEffect(() => {
 		if (requested === "middleware") router.replace("/code/endpoint/" + endpointId + "?projectId=" + projectId);
@@ -83,7 +87,6 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 	const [savedSource, setSavedSource] = useState<Drafts | null>(null);
 	const [flowState, setFlowState] = useState<FlowState | null>(null);
 	const [flowDefinition, setFlowDefinitionValue] = useState<FlowDefinition | null>(null);
-	const [trace, setTrace] = useState<FlowTraceStep[] | undefined>(undefined);
 	const [history, setHistory] = useState<Publication[]>([]);
 	const [current, setCurrent] = useState<PublishedSource | null>(null);
 	const [loading, setLoading] = useState(true);
@@ -91,7 +94,6 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 	const [busy, setBusy] = useState(false);
 	const [diagnostics, setDiagnostics] = useState<CompilationDiagnostic[]>([]);
 	const [publishError, setPublishError] = useState<PublishFailure | null>(null);
-	const [testDirty, setTestDirty] = useState(false);
 	const [request, setRequest] = useState<SampleRequest>(defaultSampleRequest);
 
 	const routeRef = useRef<Route | null>(null);
@@ -123,9 +125,10 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 	}, []);
 
 	const draftsDirty = Boolean(drafts && savedDrafts && JSON.stringify(drafts) !== JSON.stringify(savedDrafts));
-	const flowDirty = Boolean(flowState && flowDefinition && JSON.stringify(flowDefinition) !== JSON.stringify(flowState.definition));
+	const flowDirty = Boolean(flowState && flowDefinition && !same(flowDefinition, flowState.definition));
 
-	const { dialog: unsavedDialog, confirmDiscard } = useUnsavedChanges(testDirty || draftsDirty || flowDirty);
+	// The flow editor saves by itself and waits for that save before leaving; only flow edits left elsewhere need the question.
+	const { dialog: unsavedDialog } = useUnsavedChanges(draftsDirty || (flowDirty && section !== "flow"));
 
 	const fetchData = useCallback(async (): Promise<Loaded> => {
 		const [next, project] = await Promise.all([api<Route>("/endpoints/" + endpointId), api<ProjectSummary>("/projects/" + projectId).catch(() => null)]);
@@ -159,7 +162,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 			setSavedDrafts(data.code?.display ?? null);
 			setSavedSource(data.code?.source ?? null);
 			// Unsaved flow edits survive a reload of the rest; only a stored flow replaces what the canvas shows.
-			setFlow(data.code?.flow ?? null, flowRef.current.definition && flowRef.current.state && data.code?.flow && JSON.stringify(flowRef.current.definition) !== JSON.stringify(flowRef.current.state.definition) ? flowRef.current.definition : undefined);
+			setFlow(data.code?.flow ?? null, flowRef.current.definition && flowRef.current.state && data.code?.flow && !same(flowRef.current.definition, flowRef.current.state.definition) ? flowRef.current.definition : undefined);
 			setHistory(data.code?.history ?? []);
 			setCurrent(data.code?.current ?? null);
 			setLoadError(null);
@@ -302,7 +305,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 	}
 
 	/** Saves the edited flow. The server rewrites the drafts from it, so they are refreshed here too. */
-	async function saveFlow(): Promise<FlowSaveResult | null> {
+	async function saveFlow(options: { quiet?: boolean } = {}): Promise<FlowSaveResult | null> {
 		const state = flowRef.current.state;
 		const definition = flowRef.current.definition;
 		if (!state || !definition) return null;
@@ -311,7 +314,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		try {
 			const result = await api<FlowSaveResult>("/endpoints/" + endpointId + "/flow", { method: "PUT", version: state.version, json: { definition } });
 			// Edits made while the save was in flight stay on the canvas; the stored flow moves on.
-			const edited = JSON.stringify(flowRef.current.definition) !== JSON.stringify(definition);
+			const edited = !same(flowRef.current.definition, definition);
 			setFlow({ ...result, definition, converted: false }, edited ? flowRef.current.definition : definition);
 
 			const refresh = (previous: Drafts | null): Drafts | null => {
@@ -335,10 +338,11 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 
 			return result;
 		} catch (cause) {
-			if (isConflict(cause)) {
-				await rebaseFlow();
-				failed("Couldn't save the flow", cause);
-			} else failed("Couldn't save the flow", cause, () => void saveFlow());
+			if (isConflict(cause)) await rebaseFlow();
+			// Autosave shows the failure next to the version status and retries by itself.
+			if (options.quiet) throw cause;
+			if (isConflict(cause)) failed("Couldn't save the flow", cause);
+			else failed("Couldn't save the flow", cause, () => void saveFlow());
 
 			return null;
 		} finally {
@@ -352,7 +356,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		setDiagnostics([]);
 		setPublishError(null);
 		try {
-			if (flowRef.current.state && flowRef.current.definition && JSON.stringify(flowRef.current.definition) !== JSON.stringify(flowRef.current.state.definition)) {
+			if (flowRef.current.state && flowRef.current.definition && !same(flowRef.current.definition, flowRef.current.state.definition)) {
 				setBusy(false);
 				if (!(await saveFlow())) return false;
 				setBusy(true);
@@ -372,12 +376,12 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 				// The publication is live; the history refreshes on the next load.
 			}
 
-			notify.done(published ? `Published v${published.version_number}` : "Published");
+			notify.done(published ? `Published version ${published.version_number}` : "Published");
 
 			return true;
 		} catch (cause) {
 			if (isConflict(cause)) await rebase();
-			// The failure stays next to the Publish button, with the lines that failed, instead of a toast that disappears.
+			// The failure stays in the publish dialog, with the lines that failed, instead of a toast that disappears.
 			const diagnosticsFound = cause instanceof ApiFailure ? (cause.diagnostics ?? []) : [];
 			setDiagnostics(diagnosticsFound);
 			setPublishError({ code: cause instanceof ApiFailure ? cause.code : "unknown", message: message(cause, "Try again in a moment."), diagnostics: diagnosticsFound });
@@ -400,7 +404,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		setBusy(true);
 		try {
 			const current = await api<FlowState>("/endpoints/" + endpointId + "/flow");
-			// Versions published from scripts alone have no flow; their scripts become Script file steps.
+			// Versions published from scripts alone have no flow; their scripts are converted to one.
 			await api("/endpoints/" + endpointId + "/flow", { method: "PUT", version: current.version, json: { definition: next.flow ?? flowFromScripts({ ingress: next.ingress.body, processing: next.processing.body }) } });
 			const latest = await Promise.all(stages.map((slot) => api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot)));
 			for (const [index, slot] of stages.entries()) await api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot, { method: "PATCH", version: latest[index].version, json: { body: latest[index].body, sharedBindings: next[slot].shared_bindings, secretBindings: next[slot].secret_bindings } });
@@ -478,6 +482,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 						dirty: flowDirty,
 						setDefinition: (update) => setFlowDefinition(update),
 						save: saveFlow,
+						changed: () => Boolean(flowRef.current.state && flowRef.current.definition && !same(flowRef.current.definition, flowRef.current.state.definition)),
 					}
 				: null,
 	};
@@ -501,10 +506,8 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		<>
 			{unsavedDialog}
 			{section === "overview" && <RouteOverview workspace={workspace} onToggleDelivery={() => void toggleDelivery()} />}
-			{section === "flow" && <RouteFlow workspace={workspace} trace={trace} />}
+			{section === "flow" && <RouteFlow workspace={workspace} />}
 			{section === "playground" && <RoutePlayground workspace={workspace} request={request} onRequestChange={updateRequest} />}
-			{section === "test" && <RouteScriptTest workspace={workspace} request={request} onRequestChange={updateRequest} onDirtyChange={setTestDirty} confirmDiscard={confirmDiscard} onTrace={setTrace} />}
-			{section === "versions" && <RoutePublications workspace={workspace} />}
 			{section === "secrets" && <RouteSecrets workspace={workspace} />}
 		</>
 	);
@@ -529,7 +532,7 @@ function RouteSecrets({ workspace }: { workspace: RouteWorkspace }) {
 
 	const description = (
 		<>
-			Values this route&apos;s flow reads: Verify steps by name, code as <code className='font-mono text-xs'>ctx.secrets.NAME</code>. A value can&apos;t be shown again after it&apos;s saved.
+			Values this route&apos;s flow reads: Verify nodes by name, Code nodes as <code className='font-mono text-xs'>secrets.NAME</code>. A value can&apos;t be shown again after it&apos;s saved.
 		</>
 	);
 
@@ -543,16 +546,6 @@ function RouteSecrets({ workspace }: { workspace: RouteWorkspace }) {
 	const editable = can("code.edit");
 	const unpublished = changes?.secrets.length ?? 0;
 	const locked = !editable || busy;
-
-	/** Secret changes go into the draft at once, like every other setting, and say plainly that they aren't live yet. */
-	async function changeBindings(update: (previous: Drafts) => Drafts) {
-		workspace.setDrafts(update);
-		if (!(await workspace.save(true))) return;
-		notify.done("Saved to the draft", {
-			description: route.activePublicationId ? "Not live until you publish a new version." : "Goes live when you publish the route.",
-			action: can("code.publish") ? { label: "Review and publish", onPress: () => router.push("?section=versions") } : undefined,
-		});
-	}
 
 	return (
 		<Page
@@ -578,21 +571,9 @@ function RouteSecrets({ workspace }: { workspace: RouteWorkspace }) {
 				)
 			}
 		>
-			<SecretBindings
+			<RouteSecretBindings
 				ref={secrets}
-				draftKeys={route.activePublicationId ? changes?.secrets : undefined}
-				projectId={workspace.projectId}
-				bindings={drafts.ingress.secret_bindings}
-				onChange={(bindings) => void changeBindings((previous) => ({ ...previous, ingress: { ...previous.ingress, secret_bindings: bindings } }))}
-				availability={{
-					bindings: { ingress: drafts.ingress.secret_bindings, processing: drafts.processing.secret_bindings },
-					onChange: (bindings) => void changeBindings((previous) => ({ ingress: { ...previous.ingress, secret_bindings: bindings.ingress }, processing: { ...previous.processing, secret_bindings: bindings.processing } })),
-				}}
-				currentEndpointId={workspace.endpointId}
-				onRotated={workspace.refresh}
-				canUse={can("secrets.use")}
-				canManage={can("secrets.manage")}
-				disabled={!editable || busy}
+				workspace={workspace}
 				footer={
 					editable &&
 					(dirty || (unpublished > 0 && route.activePublicationId)) && (
@@ -605,7 +586,7 @@ function RouteSecrets({ workspace }: { workspace: RouteWorkspace }) {
 								</Button>
 							) : (
 								can("code.publish") && (
-									<Link href='?section=versions' className='button button--sm button--secondary'>
+									<Link href='?section=flow' className='button button--sm button--secondary'>
 										<IconRocket size={16} aria-hidden='true' />
 										Review and publish
 									</Link>

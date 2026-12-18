@@ -10,9 +10,11 @@ import { assertAuthority, type Authority } from "./execution-lease.ts";
 import { appendChange } from "./changes.ts";
 import { assertTargetUrl, isBlockedTarget, logBlockedTarget, targetFetch } from "./target-fetch.ts";
 import { actionProblem, actionTargets, routingAction, routingRules, type RoutingAction, type RoutingRule } from "../../contracts/src/routing.ts";
+import type { TargetTestInput } from "../../contracts/src/flow-test.ts";
 import { resolveNamed, resolveRandom, type RoutingDecision } from "./routing.ts";
 import { ensureGroupDrafts, insertNativeRevision } from "./publication.ts";
 import { recordEndpointUsage } from "./usage.ts";
+import { postMessage, projectConnections } from "./flow-connections.ts";
 
 /** Forwarding is native: the stored request is delivered as-is, with no sandbox script in the path. */
 
@@ -593,7 +595,7 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 	const { authority } = options;
 	const context = (
 		await pool.query(
-			`SELECT x.id AS execution_id,x.attempt_number,x.max_attempts,e.id AS event_id,COALESCE(x.processed_body,e.accepted_body) AS original_body,x.processed_content_type,e.headers,e.request_method,e.endpoint_id,x.role,COALESCE(x.routing_decision,e.routing_decision) AS routing_decision,
+			`SELECT x.id AS execution_id,x.attempt_number,x.max_attempts,e.id AS event_id,COALESCE(x.processed_body,e.accepted_body) AS original_body,x.processed_content_type,e.headers,e.request_method,e.endpoint_id,ep.project_id,x.role,COALESCE(x.routing_decision,e.routing_decision) AS routing_decision,
  COALESCE((clock_timestamp()-w.started_at)>make_interval(secs=>ep.delivery_ttl_seconds),false) AS ttl_expired,
  (extract(epoch FROM (w.started_at+make_interval(secs=>ep.delivery_ttl_seconds)-clock_timestamp()))*1000)::float8 AS ttl_remaining_ms,
  (clock_timestamp()-w.started_at)>make_interval(secs=>LEAST(g.max_wait_seconds,COALESCE(ep.delivery_ttl_seconds,g.max_wait_seconds))) AS expired,g.id AS group_id,
@@ -601,11 +603,12 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
  FROM payloadbay.execution x JOIN payloadbay.event e ON e.id=x.event_id JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.target_group g ON g.id=ep.forward_group_id CROSS JOIN LATERAL(SELECT ${deliveryWindowStartSql("x", "e")} AS started_at)w WHERE x.id=$1`,
 			[authority.executionId],
 		)
-	).rows[0] as (ForwardContext & { endpoint_id: string; ttl_remaining_ms: number | null }) | undefined;
+	).rows[0] as (ForwardContext & { endpoint_id: string; project_id: string; ttl_remaining_ms: number | null }) | undefined;
 	if (!context) return { kind: "fail", reason: "forward_group_unavailable" };
 	context.ttlDeadline = context.ttl_remaining_ms === null ? null : performance.now() + context.ttl_remaining_ms;
 	// An execution without a stored decision (created before routing existed) follows the group mode, as it always did.
 	let decision = context.routing_decision;
+	if (decision?.connection) return deliverMessage(pool, options, context, decision.connection);
 	if (decision?.unresolved) {
 		if (context.expired) return { kind: "fail", reason: expiryReason(context) };
 		// A random pick found no healthy target when the event was accepted, or none of the targets the script named
@@ -643,6 +646,46 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 	if (ttlEnded(context)) return { kind: "fail", reason: "expired" };
 
 	return { kind: "defer", delayMs: deferDelay(options, targets) };
+}
+
+/**
+ * Post the message a flow wrote to its connection. The chat service gets only the message: the stored request headers,
+ * which can hold signatures or tokens, stay here. An answer that says "not now" is tried again with growing pauses.
+ */
+async function deliverMessage(pool: Pool, options: ForwardOptions, context: ForwardContext & { endpoint_id: string; project_id: string }, connection: { id: string; name: string }): Promise<ForwardOutcome> {
+	const { authority } = options;
+	if (context.expired) return { kind: "fail", reason: expiryReason(context) };
+	const [channel] = await projectConnections(pool, context.project_id, [connection.id]);
+	if (!channel) return { kind: "fail", reason: "connection_removed" };
+	const { url } = decryptPrivate<{ url: string }>(channel.encrypted_url, options.encryptionKey);
+	const body = Buffer.from(context.original_body);
+	const operationId = "connection:" + channel.id + ":" + randomUUID();
+	const attemptId = randomUUID();
+	const attempt = await transaction(pool, async (db) => {
+		await assertAuthority(db, authority, true);
+		const count = (await db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt WHERE execution_id=$1", [authority.executionId])).rows[0].n + 1;
+		await db.query("INSERT INTO payloadbay.managed_operation(execution_id,operation_id,input_digest,generation,state) VALUES($1,$2,$3,$4,'sending')", [authority.executionId, operationId, createHash("sha256").update(body).digest("hex"), authority.generation]);
+		await db.query("INSERT INTO payloadbay.delivery_attempt(id,execution_id,operation_id,execution_attempt,generation,target_name,target_kind) VALUES($1,$2,$3,$4,$5,$6,'http')", [attemptId, authority.executionId, operationId, count, authority.generation, channel.name]);
+		await recordEndpointUsage(db, context.endpoint_id, "delivery.attempt.started", attemptId);
+
+		return count as number;
+	});
+
+	const started = performance.now();
+	const { status, networkError, blocked, response } = await postMessage(url, body, { signal: options.signal, timeoutMs: 15000 });
+	const outcome = classify(status);
+	await transaction(pool, async (db) => {
+		await db.query("UPDATE payloadbay.delivery_attempt SET ended_at=clock_timestamp(),status_code=$2,network_error=$3,response_digest=$4,response_body=$5,duration_ms=$6 WHERE id=$1", [attemptId, status ?? null, networkError ?? null, createHash("sha256").update(response).digest("hex"), response, Math.round(performance.now() - started)]);
+		await db.query("UPDATE payloadbay.managed_operation SET state=$3,result=$4::jsonb,successful_attempt_id=$5 WHERE execution_id=$1 AND operation_id=$2", [authority.executionId, operationId, outcome === "delivered" ? "succeeded" : "failed", JSON.stringify({ ok: outcome === "delivered", status: status ?? null, networkError: networkError ?? null }), outcome === "delivered" ? attemptId : null]);
+	});
+	if (options.signal?.aborted) throw new DOMException("Aborted", "AbortError");
+
+	if (outcome === "delivered") return { kind: "complete" };
+	if (outcome === "rejected") return { kind: "fail", reason: "target_rejected_" + status };
+	if (blocked) return { kind: "fail", reason: "target_unavailable" };
+	if (attempt >= context.max_attempts) return { kind: "fail", reason: "attempts_exhausted" };
+
+	return { kind: "defer", delayMs: Math.min(60000, 2000 * 2 ** (attempt - 1)) };
 }
 
 /** Whether the route's time to live ended while this execution was running. */
@@ -844,15 +887,15 @@ export async function checkTargetNow(pool: Pool, actor: Actor, encryptionKey: st
 export const testEventBody = { type: "payloadbay.test", message: "Test event from Payload Bay" };
 
 /**
- * Send one sample JSON event to a single HTTP target with its delivery headers, the way a real delivery is sent. Nothing
- * is stored and the target's health does not change. Returns the answer so the dashboard can show it.
+ * Send one event to a single HTTP target with its delivery headers, the way a real delivery is sent: the given body, or
+ * a sample JSON event. Nothing is stored and the target's health does not change. Returns the answer so the dashboard can show it.
  */
-export async function sendTestEvent(pool: Pool, actor: Actor, encryptionKey: string, targetId: string) {
+export async function sendTestEvent(pool: Pool, actor: Actor, encryptionKey: string, targetId: string, content?: TargetTestInput) {
 	const row = await httpTargetFor(pool, actor, targetId);
 	const headers = new Headers(storedDeliveryHeaders(row, encryptionKey) ?? {});
-	headers.set("content-type", "application/json");
+	headers.set("content-type", content?.contentType ?? "application/json");
 	headers.set("x-payloadbay-test", "true");
-	const body = Buffer.from(JSON.stringify({ ...testEventBody, sentAt: new Date().toISOString() }));
+	const body = Buffer.from(content?.body ?? JSON.stringify({ ...testEventBody, sentAt: new Date().toISOString() }));
 	const started = performance.now();
 	try {
 		const response = await targetFetch(row.delivery_url, {

@@ -56,7 +56,7 @@ function Consequences({ check }: { check: AccountDeletionCheck }) {
 		<div className='flex min-w-0 flex-col gap-3'>
 			<p>Your account is deleted right away. This can&apos;t be undone.</p>
 			<p>Your sign-in methods, sessions, memberships, notification settings and personal API keys are removed, and open invitations you sent are cancelled.</p>
-			<p>What you made stays: routes, scripts, versions and audit entries remain and show &quot;Deleted user&quot; instead of your name.</p>
+			<p>What you made stays: routes, flows, versions and audit entries remain and show &quot;Deleted user&quot; instead of your name.</p>
 			{stopping.length > 0 && (
 				<div className='flex min-w-0 flex-col gap-2'>
 					<p>These act with your access and stop working. Ask a colleague to replace them first:</p>

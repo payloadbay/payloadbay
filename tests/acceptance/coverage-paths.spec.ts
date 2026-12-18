@@ -280,7 +280,7 @@ test("event log filters from the inline selects and the filter popover", async (
 	await page.getByRole("button", { name: "Filters", exact: true }).click();
 	const popover = page.getByRole("dialog", { name: "Filters", exact: true });
 	await chooseOption(popover.getByRole("button", { name: /Method$/ }), { label: "POST" });
-	await chooseOption(popover.getByRole("button", { name: /Script version$/ }), seed.publication.id);
+	await chooseOption(popover.getByRole("button", { name: /Version$/ }), seed.publication.id);
 	await chooseOption(popover.getByRole("button", { name: /Workspace$/ }), seed.workspace.id);
 	await chooseOption(popover.getByRole("button", { name: /Project$/ }), seed.project.id);
 	await popover.getByRole("group", { name: "Delivery", exact: true }).getByText("Failed", { exact: true }).click();
@@ -400,48 +400,6 @@ test("a route sets and clears its time to live and retries a failed save", async
 	await expect(dialog).toHaveCount(0);
 	await expect(ttlRow).toContainText("Events never expire");
 	expect((await (await page.request.get("/api/v1/endpoints/" + demo.route.id)).json()).deliveryTtlSeconds).toBeNull();
-});
-
-test("route versions compare drafts and published scripts line by line", async ({ page }) => {
-	await ensureBrowserOwner(page);
-	const seed = await seedRoute(page, "Compare");
-	const headers = commandHeaders();
-	const draft = await (await page.request.get("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress")).json();
-
-	const edit = async (body: string, version: number) => {
-		const saved = await page.request.patch("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress", { headers: { ...headers, "if-match": JSON.stringify(String(version)) }, data: { body, sharedBindings: draft.shared_bindings ?? {} } });
-		expect(saved.status()).toBe(200);
-
-		return (await saved.json()).version as number;
-	};
-
-	const padding = Array.from({ length: 40 }, (_, index) => "// padding " + index).join("\n");
-	// A new route starts with an empty draft, so compare a real handler.
-	const handler = 'export async function POST(ctx: IngressContext): Promise<IngressDecision> {\n\treturn ctx.respondOnly({ status: 200, body: "ok" });\n}';
-	const second = await edit("// header one\n" + handler + "\n" + padding + "\n// footer one\n", draft.version);
-	const published = await page.request.post("/api/v1/endpoints/" + seed.route.id + "/publications", { headers, data: { expectedVersion: seed.publication.version, draftVersions: { ingress: second, processing: 1 } } });
-	expect(published.status(), await published.text()).toBe(200);
-	await edit("// header two\n" + handler + "\n" + padding + "\n// footer two\n", second);
-	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=versions");
-	const versions = page.getByRole("list", { name: "Versions", exact: true });
-	await versions.getByRole("button", { name: /^Draft/ }).click();
-	await expect(page.getByRole("region", { name: /^Changes in/ }).first()).toBeVisible();
-	await expect(page.getByText(/unchanged lines?/).first()).toBeVisible();
-	await versions.getByRole("button", { name: /^v2/ }).click();
-	await expect(page.getByRole("region", { name: /^Changes in/ }).first()).toBeVisible();
-	// Creating the route published v1 and the seed published v2, so v3 is current and the default comparison.
-	await chooseOption(page.getByRole("button", { name: /Compare with/ }), { label: "v1" });
-	// The seed published v2 from the same empty drafts as v1, so the two match.
-	await expect(page.getByRole("heading", { name: "v2 compared with v1", exact: true })).toBeVisible();
-	await expect(page.getByText("No differences.", { exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Actions for v1", exact: true }).click();
-	await page.getByRole("menu", { name: "Actions for v1", exact: true }).getByRole("menuitem", { name: "Compare with current", exact: true }).click();
-	await expect(versions.getByRole("button", { name: /^v1/ })).toHaveAttribute("aria-pressed", "true");
-	await page.getByRole("button", { name: "Roll back to v1", exact: true }).click();
-	const confirm = page.getByRole("alertdialog", { name: "Roll back to v1?", exact: true });
-	await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
-	await expect(confirm).toHaveCount(0);
-	await expect(versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v3", exact: true }) })).toContainText("Current");
 });
 
 test("a route without code access names what is restricted and what still works", async ({ page }) => {
@@ -1266,7 +1224,7 @@ test("secrets pages of each scope list, create, import, rotate, revoke and delet
 	await chooseOption(bind.getByRole("button", { name: /Secret version/ }), { value: first.id });
 	await bind.getByRole("button", { name: "Add to route", exact: true }).click();
 	await expect(bind.getByText("Use letters, digits and underscores, starting with a letter.")).toBeVisible();
-	await bind.getByLabel("Script key", { exact: true }).fill("STRIPE_KEY");
+	await bind.getByLabel("Name in code", { exact: true }).fill("STRIPE_KEY");
 	await expect(bind.getByText("Use letters, digits and underscores, starting with a letter.")).toHaveCount(0);
 	await bind.getByRole("button", { name: "Add to route", exact: true }).click();
 	await expect(bind).toHaveCount(0);
@@ -1482,24 +1440,17 @@ test("rotating a secret switches the chosen routes at once, shows the overlap an
 	await expect(page.getByText(/unpublished change/)).toHaveCount(0);
 	await closeToasts(page);
 
-	// Versions name who published and why; an older version comes back with the new secret, not with the old value.
-	await page.getByRole("link", { name: "Versions", exact: true }).click();
-	const versions = page.getByRole("list", { name: "Versions", exact: true });
+	// Versions name who published and why; an older flow comes back with the new secret, not with the old value.
+	await page.getByRole("link", { name: "Flow", exact: true }).click();
+	await page.getByRole("button", { name: "Versions", exact: true }).click();
+	const versions = page.getByRole("complementary", { name: "Versions", exact: true });
 	await expect(versions).toContainText("Rotated SIGNING to v3");
 	await expect(versions).toContainText("Checks the signature");
-	await expect(versions.getByRole("listitem").first()).toContainText(/Published Just now by \S+/);
 	await page.screenshot({ path: test.info().outputPath("versions-desktop.png"), animations: "disabled" });
-	const number = (await (await page.request.get("/api/v1/endpoints/" + seed.route.id + "/publications")).json()).find((item: { id: string }) => item.id === before.id).version_number as number;
-	await rowAction(page, `Actions for v${number}`, `Roll back to v${number}…`);
-	const confirm = page.getByRole("alertdialog", { name: `Roll back to v${number}?` });
-	await expect(confirm).toContainText("this creates a new version with SIGNING v3");
-	await confirm.getByRole("button", { name: `Roll back to v${number}`, exact: true }).click();
-	const done = page.getByRole("alertdialog", { name: `The scripts of v${number} are current` });
-	await expect(done).toContainText("In a new version with SIGNING v3.");
+	const rolledBack = await page.request.patch("/api/v1/endpoints/" + seed.route.id + "/publications", { headers, data: { publicationId: before.id, expectedVersion: (await (await page.request.get("/api/v1/endpoints/" + seed.route.id)).json()).version } });
+	expect(rolledBack.status(), await rolledBack.text()).toBe(200);
 	expect(await current(seed.route.id)).not.toBe(before.id);
 	expect(await pinned(seed.route.id)).toBe(await pinned(second.id));
-	await done.getByRole("button", { name: "Undo", exact: true }).click();
-	await expect(page.getByText("Rollback undone")).toBeVisible();
 });
 
 test("publishing asks for an optional note and shows it on the version", async ({ page }) => {
@@ -1509,12 +1460,12 @@ test("publishing asks for an optional note and shows it on the version", async (
 	const draft = await (await page.request.get("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress")).json();
 	expect((await page.request.patch("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress", { headers: { ...headers, "if-match": `"${draft.version}"` }, data: { body: 'return ctx.respondOnly({ status: 200, body: "moved" });', sharedBindings: {}, secretBindings: {} } })).status()).toBe(200);
 	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=versions");
-	await page.getByRole("button", { name: /^Publish as v\d+…$/ }).click();
-	const dialog = page.getByRole("alertdialog", { name: /^Publish v\d+\?$/ });
-	await dialog.getByLabel("Note (optional)", { exact: true }).fill("Answer directly during the move");
-	await dialog.getByRole("button", { name: /^Publish v\d+$/ }).click();
-	await expect(dialog).toHaveCount(0);
-	await expect(page.getByRole("list", { name: "Versions", exact: true }).getByRole("listitem").first()).toContainText("Answer directly during the move");
+	await page.getByRole("button", { name: "Publish", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: /^Publish version \d+$/ });
+	await dialog.getByLabel(/^Note/).fill("Answer directly during the move");
+	await dialog.getByRole("button", { name: /^Publish version \d+$/ }).click();
+	await expect(dialog).toHaveCount(0, { timeout: 20000 });
+	await expect(page.getByRole("complementary", { name: "Versions", exact: true })).toContainText("Answer directly during the move");
 });
 
 test("project and workspace menus rename and archive with validation, retry and confirmation", async ({ page }) => {

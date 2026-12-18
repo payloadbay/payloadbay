@@ -23,7 +23,7 @@ export type RoutingDecision = {
 	/** The group's version when the decision was made. */
 	groupVersion: number;
 	/** `rule` when a rule matched, `default` for the group's default action, `mode` when the group mode decided, `script` when the ingress script named the targets. */
-	source: "rule" | "default" | "mode" | "script";
+	source: "rule" | "default" | "mode" | "script" | "connection";
 	ruleIndex: number | null;
 	ruleName: string | null;
 	action: RoutingAction["type"] | "copy";
@@ -39,7 +39,25 @@ export type RoutingDecision = {
 	pool?: string[] | null;
 	/** Target names the script asked for; kept while none of them exists yet, so the worker can look them up again. */
 	names?: string[];
+	/** The flow sends a message through this connection; the route's targets take no part. `name` is the one at that time. */
+	connection?: { id: string; name: string };
 };
+
+/** The decision of a flow that sends a message through a connection. Only its id and name: the decision is shown with the event. */
+export function connectionDecision({ id, name }: { id: string; name: string }): RoutingDecision {
+	return {
+		version: 1,
+		groupVersion: 0,
+		source: "connection",
+		ruleIndex: null,
+		ruleName: null,
+		action: "target",
+		delivery: "failover",
+		targets: [],
+		copies: [],
+		connection: { id, name },
+	};
+}
 
 export type RoutingContext = {
 	headers: Record<string, string>;
