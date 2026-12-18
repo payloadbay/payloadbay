@@ -1,4 +1,4 @@
-import { test as base, type Page } from "@playwright/test";
+import { test as base, type Locator, type Page } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { createHash } from "node:crypto";
@@ -12,6 +12,22 @@ const checkpoints = new WeakMap<Page, () => Promise<void>>();
 /** Preserve completed work before a renderer-owned hard reload discards it. */
 export async function captureBrowserCoverage(page: Page) {
 	await checkpoints.get(page)?.();
+}
+
+/**
+ * Clicks a button once the toast holding it has settled. A toast slides in and grows for a moment, and on a busy runner
+ * a click during that can land on a sliver of the button and be lost. Buttons outside toasts are clicked right away.
+ */
+export async function settledClick(target: Locator) {
+	await target.evaluate(async (element) => {
+		const toast = element.closest(".toast");
+		if (!toast) return;
+		while (toast.getAttribute("data-entering") === "true") await new Promise((resolve) => requestAnimationFrame(resolve));
+		await new Promise((resolve) => requestAnimationFrame(resolve));
+		const finite = toast.getAnimations({ subtree: true }).filter((animation) => animation.effect?.getComputedTiming().endTime !== Infinity);
+		await Promise.all(finite.map((animation) => animation.finished.catch(() => undefined)));
+	});
+	await target.click();
 }
 
 export const test = base.extend<{ coverageAssets: { directory: string; prefix: string } | undefined }>({

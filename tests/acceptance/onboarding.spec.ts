@@ -1,5 +1,5 @@
 import { saveInstallationConfiguration } from "../../packages/domain/src/installation-configuration.ts";
-import { test as base, expect, captureBrowserCoverage } from "../helpers/browser-test.ts";
+import { test as base, expect, captureBrowserCoverage, settledClick } from "../helpers/browser-test.ts";
 import type { Page } from "@playwright/test";
 import { nextFixture } from "../helpers/next-fixture.ts";
 import { identity, setupSecret, fixtureConfig } from "../helpers/auth-fixtures.ts";
@@ -51,7 +51,7 @@ test("FT06b a verified new customer creates an organization through the mobile s
 		await expect(page.getByRole("heading", { name: "Organization setup unavailable", exact: true })).toBeVisible();
 		await captureBrowserCoverage(page);
 		onboardingUnavailable = false;
-		await page.getByRole("button", { name: "Try again", exact: true }).click();
+		await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 		await page.getByLabel("Organization name").fill("Customer company");
 		await page.getByRole("button", { name: "Create organization", exact: true }).click();
 		await expect(page).toHaveURL(f.url + "/");

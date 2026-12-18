@@ -1,5 +1,5 @@
 import { addFlowNode, flowNode } from "../helpers/select-option.ts";
-import { test, expect } from "../helpers/browser-test.ts";
+import { test, expect, settledClick } from "../helpers/browser-test.ts";
 import { nextFixture } from "../helpers/next-fixture.ts";
 import { ensureBrowserInstallation } from "../helpers/browser-auth.ts";
 import { identity, setupSecret } from "../helpers/auth-fixtures.ts";
@@ -252,7 +252,7 @@ test.describe("unavailable and empty states", () => {
 		await expect(page.getByRole("heading", { name: "Events unavailable", exact: true })).toBeVisible();
 		await expect(page.getByRole("heading", { name: "No events yet", exact: true })).toHaveCount(0);
 		unavailable = false;
-		await page.getByRole("button", { name: "Try again", exact: true }).click();
+		await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 		await expect(page.getByRole("heading", { name: "No events yet", exact: true })).toBeVisible();
 	});
 
@@ -286,7 +286,7 @@ test.describe("unavailable and empty states", () => {
 		release();
 		await expect(inbox.getByText("Notifications unavailable.", { exact: true })).toBeVisible();
 		unavailable = false;
-		await inbox.getByRole("button", { name: "Try again", exact: true }).click();
+		await settledClick(inbox.getByRole("button", { name: "Try again", exact: true }));
 		await expect(inbox.getByText("No active notifications.", { exact: true })).toBeVisible();
 	});
 });

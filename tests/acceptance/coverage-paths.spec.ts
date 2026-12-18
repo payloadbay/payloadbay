@@ -1,4 +1,4 @@
-import { test, expect } from "../helpers/browser-test.ts";
+import { test, expect, settledClick } from "../helpers/browser-test.ts";
 import { browserOrganization, ensureBrowserInstallation, ensureBrowserOwner, commandHeaders, createRoute, signInBrowser } from "../helpers/browser-auth.ts";
 import { resetBrowserData } from "../helpers/browser-data.ts";
 import { chooseOption } from "../helpers/select-option.ts";
@@ -83,7 +83,7 @@ test("security page retries a failed save and undoes a saved change", async ({ p
 	await page.getByText("Require a passkey", { exact: true }).click();
 	// The owner has no passkey yet, so turning the policy on asks first.
 	await page.getByRole("alertdialog", { name: "Lock out 1 member?" }).getByRole("button", { name: "Require a passkey", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("Passkeys are now required", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
 	// A toast goes away once its button is used.
@@ -112,7 +112,7 @@ test("sign-in recovers from code, verification and passkey failures", async ({ p
 	await expect(page.getByText(/Passkey didn.t finish/)).toBeVisible();
 	await page.getByLabel("Email address", { exact: true }).fill("someone@example.test");
 	await page.getByRole("button", { name: "Send sign-in code", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("heading", { name: "Check your email", exact: true })).toBeVisible();
 	await closeToasts(page);
 	const code = page.getByRole("textbox", { name: "Sign-in code", exact: true });
@@ -120,7 +120,7 @@ test("sign-in recovers from code, verification and passkey failures", async ({ p
 	await expect(page.getByText(/That code doesn.t match/)).toBeVisible();
 	await code.fill("");
 	await code.fill("654321");
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("This code has expired. Codes last 5 minutes.", { exact: true })).toBeVisible();
 	await closeToasts(page);
 	await page.clock.fastForward(31_000);
@@ -155,7 +155,7 @@ test("notification modules pause from the list, retry and undo", async ({ page }
 	});
 	await page.goto("/admin/notification-channels");
 	await rowAction(page, "Actions for Fixture module", "Pause");
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("Fixture module paused", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
 	await expect.poll(() => state.enabled).toBe(true);
@@ -312,7 +312,7 @@ test("event log selects, replays in bulk, loads older events and pauses live upd
 	await expect(page.getByRole("dialog")).toHaveCount(0);
 	await page.getByRole("button", { name: "Clear", exact: true }).click();
 	await page.getByRole("button", { name: "Load older events", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(grid.getByRole("row")).toHaveCount(6);
 });
 
@@ -361,10 +361,10 @@ test("a route recovers from a failed load and pauses delivery with retry and und
 	const base = "/projects/" + demo.project.id + "/routes/" + demo.route.id;
 	await failOnce(page, "**/api/v1/endpoints/" + demo.route.id, "GET");
 	await page.goto(base);
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await failOnce(page, "**/api/v1/endpoints/" + demo.route.id + "/pause", "POST");
 	await page.getByRole("button", { name: "Pause delivery", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("Delivery paused", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Pause delivery", exact: true })).toBeVisible();
@@ -464,7 +464,7 @@ test("audit log filters entries, opens one, loads more and reports a failed refr
 	await unfiltered;
 	await expect(page.getByRole("button", { name: "Clear all filters", exact: true })).toHaveCount(0);
 	await page.getByRole("button", { name: "Load more", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("button", { name: "Load more", exact: true })).toHaveCount(0);
 	await closeToasts(page);
 	refreshFailures = 1;
@@ -486,7 +486,7 @@ test("project members change a role with retry and undo, edit permissions and in
 		.first()
 		.click();
 	await page.getByRole("listbox").last().getByRole("option", { name: "Operator" }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText(/is now an? Operator/)).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
 	// Undo saves in the background; the row shows the earlier role once it is back.
@@ -556,7 +556,7 @@ test("notification rules recommend, pause, email and edit with retry and undo", 
 	await page.goto("/workspaces/" + workspace.id + "/notifications");
 	await failOnce(page, "**/api/v1/workspaces/" + workspace.id + "/notification-rules", "POST");
 	await page.getByRole("button", { name: "Add recommended rule", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText(/^Failure alerts on for/)).toBeVisible();
 	// Undo removes the rule again, so the recommendation comes back.
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -574,7 +574,7 @@ test("notification rules recommend, pause, email and edit with retry and undo", 
 		.getByRole("switch", { name: /^Rule .* on$/ })
 		.locator('xpath=ancestor::*[@data-slot="switch"][1]')
 		.click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText(/^Rule paused/)).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
 	await closeToasts(page);
@@ -649,7 +649,7 @@ test("targets reorder with retry, leave rotation with undo and open a connection
 
 	await failOnce(page, "**/api/v1/targets/*", "PATCH");
 	await act("Primary app", /^Move down/);
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("alertdialog", { name: "Priority changed" })).toBeVisible();
 	await closeToasts(page);
 	await act("Primary app", /^Move up/);
@@ -688,7 +688,7 @@ test("an event opens from its link and offers copy, download, stages, attempts a
 	await expect(page.getByRole("heading", { name: "Event unavailable", exact: true })).toBeVisible();
 	await page.waitForLoadState("networkidle");
 	eventLoadFails = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	const inspector = page.getByRole("region", { name: "Event", exact: true });
 	await expect(inspector).toBeVisible();
 	await page.unroute(liveUpdates);
@@ -775,7 +775,7 @@ test("route middleware recovers from a failed load and lists each level", async 
 	});
 	// Middleware has one place, its own page in the route sidebar; the old Scripts tab link (now Flow) redirects there.
 	await page.goto("/projects/" + demo.project.id + "/routes/" + demo.route.id + "?section=middleware");
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page).toHaveURL(/\/code\/endpoint\//);
 	await expect(page.getByText("Ingress middleware", { exact: true }).first()).toBeVisible();
 });
@@ -830,13 +830,13 @@ test("organization and workspace overviews recover, pause live updates and creat
 		await page.goto(path);
 		await expect(page.getByText("Traffic summary unavailable")).toBeVisible();
 		state.failing = false;
-		await page.getByRole("button", { name: "Try again", exact: true }).click();
+		await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 		await expect(page.getByText("Traffic summary unavailable")).toHaveCount(0);
 		state.failing = true;
 		expect((await page.request.post(route.ingressUrl, { data: "fixture" })).status()).toBeLessThan(500);
 		await expect(page.getByText("Couldn't refresh")).toBeVisible();
 		state.failing = false;
-		await page.getByRole("button", { name: "Try again", exact: true }).click();
+		await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 		await expect(page.getByText("Couldn't refresh")).toHaveCount(0);
 		const dialog = page.getByRole("dialog", { name: /^New (project|workspace)$/ });
 		await expect(async () => {
@@ -884,7 +884,7 @@ test("onboarding recovers from a failed load, a taken slug and a failed create, 
 	await page.goto("/onboarding");
 	await expect(page.getByRole("heading", { name: "Organization setup unavailable", exact: true })).toBeVisible();
 	loading = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await page.getByRole("button", { name: "Create organization", exact: true }).click();
 	await expect(page.getByText("Enter a name for your organization.")).toBeVisible();
 	await page.getByLabel("Organization name").fill("Acme Company");
@@ -897,7 +897,7 @@ test("onboarding recovers from a failed load, a taken slug and a failed create, 
 	await expect(page.getByText("Another organization uses this URL name.")).toBeVisible();
 	await page.getByRole("button", { name: "Use acme-2", exact: true }).click();
 	await page.getByRole("button", { name: "Create organization", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page).toHaveURL(/\/$/);
 	await page.goto("/onboarding");
 	await page.getByRole("button", { name: "Sign out", exact: true }).click();
@@ -923,7 +923,7 @@ test("an invitation recovers from a failed load and a failed accept, and handles
 	invitation = { status: 200, email: me.user.email };
 	await page.getByRole("button", { name: /^(Try again|Retry)/ }).click();
 	await page.getByRole("button", { name: /^Accept and open/ }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page).toHaveURL(/\/organizations\//);
 	invitation = { status: 200, email: "someone-else@example.test" };
 	await page.goto("/invitations/other-token");
@@ -943,7 +943,7 @@ test("a project recovers from a failed 24 hour summary and opens the new route d
 	await page.addInitScript((key) => window.localStorage.setItem(key, "1"), "payloadbay:project-setup-done:" + demo.project.id);
 	await page.goto("/projects/" + demo.project.id);
 	await expect(page.getByRole("heading", { name: "Couldn't load the last 24 hours", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("heading", { name: "Couldn't load the last 24 hours", exact: true })).toHaveCount(0);
 	await page.getByRole("button", { name: "New route", exact: true }).click();
 	const newRoute = page.getByRole("dialog", { name: "New route", exact: true });
@@ -989,7 +989,7 @@ test("first-run setup recovers from an unreachable server and a failed code requ
 	});
 	await page.goto("/setup");
 	await expect(page.getByText("Setup can’t start yet")).toBeVisible();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await page.getByRole("button", { name: "Show setup secret", exact: true }).click();
 	await page.getByPlaceholder("Paste the secret").fill("secret-value");
 	await page.getByRole("button", { name: "Hide setup secret", exact: true }).click();
@@ -999,7 +999,7 @@ test("first-run setup recovers from an unreachable server and a failed code requ
 	await page.getByLabel("Your name").fill("Owner Person");
 	await page.getByLabel("Email address").fill("owner-setup@example.test");
 	await page.getByRole("button", { name: "Send verification code", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("Setup secret").first()).toBeVisible();
 	await page.getByPlaceholder("Paste the secret").fill("secret-value");
 	await page.getByPlaceholder("Paste the secret").press("Enter");
@@ -1030,7 +1030,7 @@ test("a replay recovers from a failed version list and a failed queue, and the p
 	await expect(dialog.getByRole("switch", { name: /Pick targets again/ })).toHaveCount(0);
 	await failOnce(page, "**/api/v1/events/replay", "POST");
 	await dialog.getByRole("button", { name: /^Replay \d+ events?$/ }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(dialog).toHaveCount(0);
 });
 
@@ -1344,7 +1344,7 @@ test("rotating a secret switches the chosen routes at once, shows the overlap an
 	await expect(rotate.getByText("Couldn't load the routes that use it")).toBeVisible();
 	await expect(rotate.getByLabel("New value", { exact: true })).toBeFocused();
 	await expect(rotate.getByRole("button", { name: "Create new version", exact: true })).toBeDisabled();
-	await rotate.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(rotate.getByRole("button", { name: "Try again", exact: true }));
 	const routes = rotate.getByRole("list", { name: "Routes that use this secret" });
 	await expect(routes.getByRole("listitem")).toHaveCount(3);
 	for (const box of await routes.getByRole("checkbox").all()) await expect(box).toBeChecked();
@@ -1389,10 +1389,10 @@ test("rotating a secret switches the chosen routes at once, shows the overlap an
 	expect(await pinned(seed.route.id)).not.toBe(secret.id);
 	expect(await pinned(second.id)).toBe(secret.id);
 	await failOnce(page, "**/api/v1/secrets/*/switch", "POST");
-	await rotate.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(rotate.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("Couldn't switch the routes")).toBeVisible();
 	await closeToasts(page);
-	await rotate.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(rotate.getByRole("button", { name: "Try again", exact: true }));
 	await expect(rotate).toHaveCount(0);
 	await expect(page.getByRole("alertdialog", { name: "SIGNING v2 is live" })).toContainText("On 2 routes.");
 	await closeToasts(page);
@@ -1630,7 +1630,7 @@ test("account settings recover each list, leave a scope, sign out one device and
 	await expect(page.getByText("Enter a display name.", { exact: true })).toBeVisible();
 	await displayName.fill("Renamed owner");
 	await page.getByRole("button", { name: "Save", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect.poll(() => nameSaves).toBe(2);
 	await closeToasts(page);
 
@@ -1639,7 +1639,7 @@ test("account settings recover each list, leave a scope, sign out one device and
 	const addPasskey = page.getByRole("dialog", { name: "Add passkey", exact: true });
 	await addPasskey.getByRole("textbox", { name: "Passkey name", exact: true }).fill("Desk key");
 	await addPasskey.getByRole("button", { name: "Add passkey", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect.poll(() => registrations).toBe(2);
 	await closeToasts(page);
 	// Escape discards the typed name; Cancel just closes.
@@ -1676,7 +1676,7 @@ test("account settings recover each list, leave a scope, sign out one device and
 	await page.getByRole("button", { name: "Sign out of all other devices", exact: true }).click();
 	const others = page.getByRole("alertdialog", { name: "Sign out of all other devices?" });
 	await others.getByRole("button", { name: "Sign out other devices", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect.poll(() => otherSignOuts).toBe(2);
 	await closeToasts(page);
 	await others.getByRole("heading").click();
@@ -1707,7 +1707,7 @@ test("a new project walks its setup checklist from destination to test event, th
 	await failOnce(page, "**/api/v1/projects/" + project.id);
 	await page.goto(base);
 	await expect(page.getByRole("heading", { name: "Project unavailable", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 
 	// Step 1: the destination. The dialog offers a Crane for an app that isn't reachable from the internet.
 	await page.getByRole("button", { name: "Add HTTP endpoint", exact: true }).click();
@@ -1756,7 +1756,7 @@ test("a new project walks its setup checklist from destination to test event, th
 	});
 	await page.getByRole("button", { name: "Send test event", exact: true }).click();
 	await expect(page.getByText("The receiving URL answered HTTP 404", { exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("Couldn't send the test event", { exact: true })).toBeVisible();
 	await closeToasts(page);
 	await page.getByRole("button", { name: "Send test event", exact: true }).click();
@@ -2205,7 +2205,7 @@ test("a held event resumes with retry, then its grouped attempts filter, page an
 	const inspector = page.getByRole("region", { name: "Event", exact: true });
 	await expect(inspector.getByText(/is paused$/)).toBeVisible();
 	await inspector.getByRole("button", { name: "Resume delivery", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("Delivery resumed", { exact: true })).toBeVisible();
 	await closeToasts(page);
 	await expect(inspector.getByText(/^Retrying: /)).toBeVisible();

@@ -1,5 +1,5 @@
 import { addFlowNode, chooseOption, flowNode } from "../helpers/select-option.ts";
-import { test, expect } from "../helpers/browser-test.ts";
+import { test, expect, settledClick } from "../helpers/browser-test.ts";
 import { browserOrganization, createRoute, ensureBrowserInstallation } from "../helpers/browser-auth.ts";
 import { resetBrowserData } from "../helpers/browser-data.ts";
 import type { Locator, Page } from "@playwright/test";
@@ -49,7 +49,7 @@ test("U60 setup explains service errors and retry recovers", async ({ page }) =>
 	await expect(page.getByText("Database", { exact: true })).toBeVisible();
 	await expect(page.getByText("Email", { exact: true })).toBeVisible();
 	unavailable = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("heading", { name: "Set up Payload Bay", exact: true })).toBeVisible();
 	await expect(page.getByLabel("Setup secret", { exact: true })).toBeVisible();
 	await expect(page.getByLabel("Your name")).toHaveCount(0);
@@ -2468,7 +2468,7 @@ test.describe("mobile request protection", () => {
 		});
 		await page.goto("/organizations/" + organization + "/protection");
 		await expect(page.getByText("Request protection is unavailable.", { exact: true })).toBeVisible();
-		await page.getByRole("button", { name: "Try again", exact: true }).click();
+		await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 		await page.getByRole("button", { name: "Start from a template", exact: true }).click();
 		await page.getByRole("option", { name: /Block browser-like clients/ }).click();
 		const dialog = page.getByRole("dialog", { name: "New filter", exact: true });

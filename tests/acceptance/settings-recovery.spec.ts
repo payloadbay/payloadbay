@@ -1,5 +1,5 @@
 import { addFlowNode, chooseOption } from "../helpers/select-option.ts";
-import { test, expect } from "../helpers/browser-test.ts";
+import { test, expect, settledClick } from "../helpers/browser-test.ts";
 import type { Locator, Page } from "@playwright/test";
 import { createRoute, ensureBrowserOwner, signInBrowser } from "../helpers/browser-auth.ts";
 import { clearLoginCooldown, resetBrowserData } from "../helpers/browser-data.ts";
@@ -70,7 +70,7 @@ test("UX42b notification modules recover from an unavailable list and explain th
 	await expect(page.getByText("Notification channels are unavailable.", { exact: true })).toBeVisible();
 	await expect(page.getByRole("alertdialog")).toHaveCount(0);
 	unavailable = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("grid", { name: "Notification channels", exact: true })).toBeVisible();
 	await expect(page.getByText("Notification channels are unavailable.", { exact: true })).toHaveCount(0);
 });
@@ -102,7 +102,7 @@ test("UX43 job administration retries a transient snapshot failure using the act
 	await page.goto("/admin/jobs");
 	await expect(page.getByText("Job status is unavailable.", { exact: true })).toBeVisible();
 	unavailable = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("grid", { name: "Platform jobs", exact: true })).toBeVisible();
 	await expect(page.getByText("Job status is unavailable.", { exact: true })).toHaveCount(0);
 });
@@ -117,7 +117,7 @@ test("UX44 installation health recovers after an outage without exposing credent
 	await page.goto("/admin/installation");
 	await expect(page.getByText("Installation status is unavailable.", { exact: true })).toBeVisible();
 	unavailable = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("heading", { name: "Service health", exact: true })).toBeVisible();
 	await expect(page.locator("main")).not.toContainText(process.env.PAYLOADBAY_ENCRYPTION_KEY!);
 });
@@ -132,7 +132,7 @@ test("UX45 audit inspection retries its first page and refreshes the real author
 	await page.goto("/admin/audit");
 	await expect(page.getByText("Audit history is unavailable.", { exact: true })).toBeVisible();
 	unavailable = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("grid", { name: "Audit log", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Refresh", exact: true }).click();
 	await expect(page.getByRole("grid", { name: "Audit log", exact: true })).toBeVisible();
@@ -150,7 +150,7 @@ test("UX46 organization usage retries a failed window and switches its actual UT
 	await page.goto("/organizations/" + id + "/usage");
 	await expect(page.getByText("Usage is unavailable.", { exact: true })).toBeVisible();
 	unavailable = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("heading", { name: "Limits", exact: true })).toBeVisible();
 	const changed = page.waitForResponse((response) => response.url().includes("/organizations/" + id + "/usage?") && response.ok());
 	await page.getByRole("tablist", { name: "Usage window", exact: true }).getByRole("tab", { name: "7 days", exact: true }).click();
@@ -349,7 +349,7 @@ test("UX52 overview recovers a failed snapshot and exposes the hourly graph valu
 	await expect(failure.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
 	await expect(failure).toContainText("The server didn't respond as expected");
 	unavailable = false;
-	await failure.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(failure.getByRole("button", { name: "Try again", exact: true }));
 	const graph = page.getByRole("img", { name: /^24-hour traffic: .*incoming request/ });
 	await expect(graph).toBeVisible();
 	await expect(failure).toHaveCount(0);

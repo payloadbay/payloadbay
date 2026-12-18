@@ -1,4 +1,4 @@
-import { test, expect } from "../helpers/browser-test.ts";
+import { test, expect, settledClick } from "../helpers/browser-test.ts";
 import { clearLoginCooldown, resetBrowserData } from "../helpers/browser-data.ts";
 import { browserOrganization, commandHeaders, ensureBrowserOwner, joinBrowserUser } from "../helpers/browser-auth.ts";
 
@@ -99,7 +99,7 @@ test("the dialog recovers from failures and asks for a fresh sign-in", async ({ 
 	await page.getByRole("button", { name: "Delete account", exact: true }).click();
 	const dialog = page.getByRole("alertdialog", { name: "Delete your account?", exact: true });
 	await expect(dialog.getByRole("button", { name: "Delete account", exact: true })).toBeDisabled();
-	await dialog.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(dialog.getByRole("button", { name: "Try again", exact: true }));
 	await expect(dialog.getByRole("listitem")).toHaveCount(6);
 	await expect(dialog).toContainText("and 3 more");
 

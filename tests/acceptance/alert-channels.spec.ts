@@ -1,7 +1,7 @@
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Page } from "@playwright/test";
-import { test, expect } from "../helpers/browser-test.ts";
+import { test, expect, settledClick } from "../helpers/browser-test.ts";
 import { browserOrganization, commandHeaders, ensureBrowserOwner } from "../helpers/browser-auth.ts";
 import { resetBrowserData } from "../helpers/browser-data.ts";
 
@@ -112,7 +112,7 @@ for (const width of [1280, 390]) {
 			const failed = page.getByRole("alertdialog", { name: "Couldn't send to On call" });
 			await expect(failed).toContainText("HTTP 404");
 			service.state.status = 200;
-			await failed.getByRole("button", { name: "Try again", exact: true }).click();
+			await settledClick(failed.getByRole("button", { name: "Try again", exact: true }));
 			await expect.poll(() => service.alerts.length).toBe(3);
 
 			await menuAction(page, "Actions for On call", "Rename");
