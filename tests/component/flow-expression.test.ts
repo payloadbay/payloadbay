@@ -1,5 +1,21 @@
-import { expect, test } from "bun:test";
+import { test } from "node:test";
+import assert from "node:assert/strict";
 import { evaluateExpression, expressionPath, expressionProblem, expressionReads, ExpressionUnknown, splitTemplate, templateExpressions, wholeExpression } from "../../packages/contracts/src/flow-expression.ts";
+
+/** The few matchers these cases use, on node:assert, so they run in the component lane that feeds merged coverage. */
+const expect = (actual: unknown) => ({
+	toBe: (expected: unknown) => assert.equal(actual, expected),
+	toEqual: (expected: unknown) => assert.deepEqual(actual, expected),
+	toBeUndefined: () => assert.equal(actual, undefined),
+	toMatch: (pattern: RegExp) => assert.match(String(actual), pattern),
+	toThrow: (expected?: string | (new (...args: never[]) => Error)) =>
+		assert.throws(actual as () => unknown, (error: unknown) => {
+			if (expected === undefined) return true;
+			if (typeof expected === "string") return error instanceof Error && error.message.includes(expected);
+
+			return error instanceof expected;
+		}),
+});
 
 const scope = {
 	body: {

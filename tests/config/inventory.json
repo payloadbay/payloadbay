@@ -106,7 +106,7 @@
 		"tests/acceptance/security-headers.spec.ts": "browser",
 		"tests/unit/flow.test.ts": "unit",
 		"tests/unit/flow-convert.test.ts": "unit",
-		"tests/unit/flow-expression.test.ts": "unit",
+		"tests/component/flow-expression.test.ts": "component",
 		"tests/executor/flow.test.ts": "executor",
 		"tests/integration/flow.test.ts": "node"
 	},
