@@ -7,8 +7,6 @@ import { permissions } from "../../packages/contracts/src/permissions.ts";
 import { defaultFlow, type FlowDefinition } from "../../packages/contracts/src/flow.ts";
 import { compileFlow } from "../../packages/script-sdk/src/flow/compiler.ts";
 
-const at = { x: 0, y: 0 };
-
 const owner = { userId: "fixture-owner" };
 
 async function flowFixture(run: (f: Parameters<Parameters<typeof authFixture>[0]>[0] & { scope: Awaited<ReturnType<typeof seedScope>>; receiver: Awaited<ReturnType<typeof seedReceiver>> }) => Promise<void>) {
@@ -26,7 +24,7 @@ async function flowFixture(run: (f: Parameters<Parameters<typeof authFixture>[0]
 	});
 }
 
-/** A flow that verifies Twitch signatures, tags charge events and ignores the rest. */
+/** A flow that verifies Twitch signatures and delivers the event; a Respond node refuses a failed signature. */
 function twitchFlow(): FlowDefinition {
 	return {
 		version: 1,
@@ -34,49 +32,40 @@ function twitchFlow(): FlowDefinition {
 			{
 				id: "webhook",
 				type: "webhook",
-				lane: "ingress",
-				position: at,
 				methods: ["POST"],
+				respond: "node",
 			},
 			{
 				id: "verify",
 				type: "verify",
-				lane: "ingress",
-				position: at,
 				provider: "twitch",
 				secret: "TWITCH_WEBHOOK_SECRET",
 			},
 			{
 				id: "accept",
 				type: "respond",
-				lane: "ingress",
-				position: at,
-				action: "accept",
+				store: true,
 				response: { status: 204, body: "", contentType: "text/plain" },
 				metadata: { source: "twitch" },
 			},
+			{ id: "send", type: "send", body: "event" },
 			{
-				id: "event",
-				type: "event",
-				lane: "processing",
-				position: at,
-			},
-			{
-				id: "deliver",
-				type: "deliver",
-				lane: "processing",
-				position: at,
+				id: "refuse",
+				type: "respond",
+				store: false,
+				response: { status: 401, body: "Invalid signature", contentType: "text/plain" },
 			},
 		],
 		edges: [
 			{ from: "webhook", port: "next", to: "verify" },
 			{ from: "verify", port: "verified", to: "accept" },
-			{ from: "event", port: "next", to: "deliver" },
+			{ from: "accept", port: "next", to: "send" },
+			{ from: "verify", port: "failed", to: "refuse" },
 		],
 	};
 }
 
-test("FI1 a route without a saved flow shows its scripts as Script file steps, or the built-in flow when they are empty", async () => {
+test("FI1 a route without a saved flow is read from its earlier code, or is the built-in flow when there is none", async () => {
 	const { getFlow } = await import("../../packages/domain/src/flow.ts");
 	await flowFixture(async ({ pool, db, scope }) => {
 		await db.query("INSERT INTO payloadbay.draft(endpoint_id,stage,body) VALUES($1,'ingress',$2),($1,'processing','')", [scope.endpoint, 'return ctx.respondOnly({status:200,body:"pong"});']);
@@ -86,7 +75,7 @@ test("FI1 a route without a saved flow shows its scripts as Script file steps, o
 		assert.deepEqual(converted.problems, []);
 		assert.deepEqual(
 			converted.definition.nodes.map((node) => node.type),
-			["webhook", "script", "event", "deliver"],
+			["webhook", "script", "send"],
 		);
 		assert.equal(converted.compiled?.ingress.body, 'return ctx.respondOnly({status:200,body:"pong"});');
 		assert.equal(converted.compiled?.processing.native, true, "an empty processing script on a group route stays built in");
@@ -99,12 +88,24 @@ test("FI1 a route without a saved flow shows its scripts as Script file steps, o
 	});
 });
 
-test("FI2 saving a complete flow writes both stage drafts and keeps their secret bindings; scripts then change only through the flow", async () => {
+test("FI2 saving a complete flow writes both stage drafts and picks the secrets its nodes name", async () => {
 	const { getFlow, saveFlow } = await import("../../packages/domain/src/flow.ts");
 	const { saveDraft } = await import("../../packages/domain/src/publication.ts");
 	await flowFixture(async ({ pool, db, scope }) => {
-		await db.query("INSERT INTO payloadbay.draft(endpoint_id,stage,body,secret_bindings) VALUES($1,'ingress','',$2),($1,'processing','','{}')", [scope.endpoint, JSON.stringify({ TWITCH_WEBHOOK_SECRET: "00000000-0000-4000-8000-000000000009" })]);
+		await db.query("INSERT INTO payloadbay.draft(endpoint_id,stage,body) VALUES($1,'ingress',''),($1,'processing','')", [scope.endpoint]);
 		const flow = twitchFlow();
+		const early = await saveFlow(pool, owner, { endpointId: scope.endpoint, definition: flow, expectedVersion: 0 });
+		assert.deepEqual(
+			early.problems.map((problem) => [problem.nodeId, problem.setup]),
+			[["verify", "Add signing secret"]],
+			"a secret that isn't stored yet is named",
+		);
+		await db.query("DELETE FROM payloadbay.flow_draft WHERE endpoint_id=$1", [scope.endpoint]);
+		await db.query("UPDATE payloadbay.draft SET body='',version=1 WHERE endpoint_id=$1", [scope.endpoint]);
+		const { createSecret } = await import("../../packages/domain/src/secrets.ts");
+		const place = { type: "project" as const, id: scope.project };
+		await createSecret(pool, owner, { scope: place, name: "TWITCH_WEBHOOK_SECRET", value: "older" }, "fixture-key");
+		const secret = await createSecret(pool, owner, { scope: place, name: "TWITCH_WEBHOOK_SECRET", value: "newer" }, "fixture-key");
 		const saved = await saveFlow(pool, owner, { endpointId: scope.endpoint, definition: flow, expectedVersion: 0 });
 		assert.equal(saved.version, 1);
 		assert.deepEqual(saved.problems, []);
@@ -112,10 +113,10 @@ test("FI2 saving a complete flow writes both stage drafts and keeps their secret
 		const drafts = (await db.query("SELECT stage,body,version,secret_bindings,shared_bindings FROM payloadbay.draft WHERE endpoint_id=$1 ORDER BY stage", [scope.endpoint])).rows;
 		assert.equal(drafts[0].body, expected.ingress.body);
 		assert.equal(drafts[0].version, 2);
-		assert.deepEqual(drafts[0].secret_bindings, { TWITCH_WEBHOOK_SECRET: "00000000-0000-4000-8000-000000000009" }, "the Secrets page's bindings survive a flow save");
-		assert.equal(drafts[1].body, "", "the built-in processing lane leaves the draft empty");
+		assert.deepEqual(drafts[0].secret_bindings, { TWITCH_WEBHOOK_SECRET: secret.id }, "the newest version of the named secret is used");
+		assert.equal(drafts[1].body, "", "built-in processing leaves the draft empty");
 		assert.equal(drafts[1].version, 1, "an unchanged draft keeps its version");
-		assert.deepEqual(saved.drafts, { ingress: { version: 2, sharedBindings: {}, secretBindings: { TWITCH_WEBHOOK_SECRET: "00000000-0000-4000-8000-000000000009" } }, processing: { version: 1, sharedBindings: {}, secretBindings: {} } });
+		assert.deepEqual(saved.drafts, { ingress: { version: 2, sharedBindings: {}, secretBindings: { TWITCH_WEBHOOK_SECRET: secret.id } }, processing: { version: 1, sharedBindings: {}, secretBindings: {} } });
 
 		const read = await getFlow(pool, owner, scope.endpoint);
 		assert.equal(read.version, 1);
@@ -133,7 +134,7 @@ test("FI2 saving a complete flow writes both stage drafts and keeps their secret
 			}),
 			{ code: "flow_managed" },
 		);
-		// The Secrets page saves bindings through the drafts; with the body unchanged that still works on a flow-managed route.
+		// A client that still binds secrets through the drafts may do so while the body stays the same.
 		const rebound = await saveDraft(pool, owner, {
 			endpointId: scope.endpoint,
 			stage: "ingress",
@@ -152,7 +153,7 @@ test("FI2 saving a complete flow writes both stage drafts and keeps their secret
 		assert.equal(partial.compiled, null);
 		assert.deepEqual(
 			partial.problems.map((problem) => problem.nodeId),
-			["verify", "accept"],
+			["accept", "send", "verify"],
 		);
 		assert.equal((await db.query("SELECT body FROM payloadbay.draft WHERE endpoint_id=$1 AND stage='ingress'", [scope.endpoint])).rows[0].body, expected.ingress.body);
 	});
@@ -182,7 +183,7 @@ test("FI3 publishing records the flow, refuses an incomplete one and runs the ge
 			}),
 			(error: Error & { code?: string; details?: { problems?: unknown[] } }) => {
 				assert.equal(error.code, "flow_invalid");
-				assert.equal(error.details?.problems?.length, 2);
+				assert.equal(error.details?.problems?.length, 3);
 
 				return true;
 			},
@@ -351,4 +352,325 @@ test("FI5 a secret rotation and a rollback after it keep the flow the version wa
 		assert.deepEqual(restored.flow_definition, first);
 		assert.deepEqual(restored.shared_versions.ingress.secrets, { [name]: rotation.secret.id });
 	});
+});
+
+test("FI6 a message goes out through its connection without the request's headers, and its failures end or retry the event", async () => {
+	const { createServer } = await import("node:http");
+	const { saveFlow } = await import("../../packages/domain/src/flow.ts");
+	const { testFlowMessage } = await import("../../packages/domain/src/flow-connections.ts");
+	const { publish } = await import("../../packages/domain/src/publication.ts");
+	const { receiveIngress } = await import("../../packages/domain/src/ingress.ts");
+	const { removeAlertChannel } = await import("../../packages/domain/src/alert-channels.ts");
+	const { encryptPrivate } = await import("../../packages/domain/src/private-crypto.ts");
+	const { compile } = await import("../../apps/executor/src/compiler.ts");
+	const { execute } = await import("../../apps/executor/src/supervisor.ts");
+	const { processEventTask } = await import("../../apps/worker/src/tasks/process-event.ts");
+	await flowFixture(async ({ pool, db, scope, receiver }) => {
+		const posts: { headers: Record<string, unknown>; body: string }[] = [];
+		let answer = 204;
+		const service = createServer((request, response) => {
+			let body = "";
+			request.on("data", (chunk) => (body += chunk));
+			request.on("end", () => {
+				posts.push({ headers: request.headers, body });
+				response.writeHead(answer).end();
+			});
+		});
+		await new Promise<void>((resolve) => service.listen(0, "127.0.0.1", resolve));
+		try {
+			const url = `http://127.0.0.1:${(service.address() as { port: number }).port}/hook`;
+			const connection = (await db.query("INSERT INTO payloadbay.alert_channel(project_id,name,preset,encrypted_url,url_host,created_by) VALUES($1,'Payments alerts','discord',$2,'discord.com','fixture-owner') RETURNING id", [scope.project, encryptPrivate({ url }, "fixture-key")])).rows[0].id as string;
+			await db.query("INSERT INTO payloadbay.draft(endpoint_id,stage,body) VALUES($1,'ingress',''),($1,'processing','')", [scope.endpoint]);
+
+			const flow = defaultFlow();
+			flow.nodes[1] = {
+				id: "send",
+				type: "message",
+				channel: "discord",
+				connection: null,
+				text: "{{ body.email }} paid",
+			};
+			const unfinished = await saveFlow(pool, owner, { endpointId: scope.endpoint, definition: flow, expectedVersion: 0 });
+			assert.deepEqual(
+				unfinished.problems.map((problem) => problem.setup),
+				["Connect Discord"],
+			);
+			flow.nodes[1] = { ...flow.nodes[1], connection } as FlowDefinition["nodes"][number];
+			const saved = await saveFlow(pool, owner, { endpointId: scope.endpoint, definition: flow, expectedVersion: 1 });
+			assert.deepEqual(saved.problems, []);
+			await publish(pool, owner, {
+				endpointId: scope.endpoint,
+				expectedVersion: 1,
+				draftVersions: { ingress: saved.drafts.ingress.version, processing: saved.drafts.processing.version },
+				compile,
+			});
+
+			const key = (await db.query("SELECT ingress_key FROM payloadbay.endpoint WHERE id=$1", [scope.endpoint])).rows[0].ingress_key;
+			const task = processEventTask(pool, { encryptionKey: "fixture-key", processingDeadlineMs: 10000 } as never, execute);
+
+			const send = async () => {
+				const { status } = await receiveIngress(
+					pool,
+					{
+						key,
+						body: new TextEncoder().encode('{"email":"mia@example.com"}'),
+						headers: { "content-type": "application/json", "x-secret-token": "stays here" },
+						method: "POST",
+						url: "https://fixture.test/i/" + key,
+					},
+					{ encryptionKey: "fixture-key", run: execute, deadlineMs: 10000 },
+				);
+				assert.equal(status, 200);
+
+				return (await db.query("SELECT id,dispatch_generation FROM payloadbay.execution WHERE endpoint_id=$1 ORDER BY created_at DESC LIMIT 1", [scope.endpoint])).rows[0] as { id: string; dispatch_generation: number };
+			};
+
+			const process = async (id: string) => {
+				await db.query("UPDATE payloadbay.execution SET due_at=clock_timestamp() WHERE id=$1", [id]);
+				const { dispatch_generation: generation } = (await db.query("SELECT dispatch_generation FROM payloadbay.execution WHERE id=$1", [id])).rows[0];
+				await task({ executionId: id, endpointId: scope.endpoint, generation });
+
+				return (await db.query("SELECT state,routing_decision FROM payloadbay.execution WHERE id=$1", [id])).rows[0];
+			};
+
+			const first = await process((await send()).id);
+			assert.equal(first.state, "succeeded");
+			assert.deepEqual(first.routing_decision.connection, { id: connection, name: "Payments alerts" });
+			assert.deepEqual(JSON.parse(posts[0].body), { content: "mia@example.com paid", allowed_mentions: { parse: [] } });
+			assert.equal(posts[0].headers["x-secret-token"], undefined);
+			assert.equal(receiver.received(), 0, "the route's destination gets nothing");
+
+			answer = 404;
+			const refused = await send();
+			assert.equal((await process(refused.id)).state, "failed_terminal");
+			const attempt = (await db.query("SELECT status_code,target_name FROM payloadbay.delivery_attempt WHERE execution_id=$1", [refused.id])).rows[0];
+			assert.deepEqual(attempt, { status_code: 404, target_name: "Payments alerts" });
+
+			answer = 503;
+			const busy = await send();
+			assert.notEqual((await process(busy.id)).state, "failed_terminal", "a busy service is tried again");
+			answer = 204;
+			assert.equal((await process(busy.id)).state, "succeeded");
+
+			assert.deepEqual(await testFlowMessage(pool, owner, scope.endpoint, { connection, text: "Hello" }, "fixture-key"), { sent: true, status: 204, message: null });
+			answer = 404;
+			assert.deepEqual(await testFlowMessage(pool, owner, scope.endpoint, { connection, text: "Hello" }, "fixture-key"), { sent: false, status: 404, message: "Discord answered 404. The webhook was probably deleted." });
+
+			const orphan = await send();
+			await removeAlertChannel(pool, owner, connection);
+			assert.equal((await process(orphan.id)).state, "failed_terminal");
+			const { getFlow } = await import("../../packages/domain/src/flow.ts");
+			assert.deepEqual(
+				(await getFlow(pool, owner, scope.endpoint)).problems.map((problem) => problem.setup),
+				["Connect Discord"],
+			);
+		} finally {
+			await new Promise<void>((resolve) => service.close(() => resolve()));
+		}
+	});
+});
+
+test("FI7 a test runs the flow on a stored request without delivering, and reports the path", async () => {
+	const { testFlowRun } = await import("../../packages/domain/src/flow-testing.ts");
+	const { compile } = await import("../../apps/executor/src/compiler.ts");
+	const { execute } = await import("../../apps/executor/src/supervisor.ts");
+	const { createSecret } = await import("../../packages/domain/src/secrets.ts");
+	await flowFixture(async ({ pool, db, scope, receiver }) => {
+		await createSecret(pool, owner, { scope: { type: "project", id: scope.project }, name: "TWITCH_WEBHOOK_SECRET", value: "fixture-twitch-secret" }, "fixture-key");
+		const engine = { compile: (input: unknown) => compile(input as never), run: (options: Parameters<typeof execute>[0]) => execute({ ...options, deadlineMs: 10000 }) };
+		const received = new Date(Date.now() - 3600000).toISOString();
+		const body = '{"kind":"follow"}';
+
+		const store = async (signature: string) =>
+			(
+				await db.query("INSERT INTO payloadbay.event(endpoint_id,publication_id,original_body,headers,content_type,accepted_body,received_at,request_method) VALUES($1,$2,$3,$4,'application/json',$3,$5,'POST') RETURNING id", [
+					scope.endpoint,
+					scope.publication,
+					Buffer.from(body),
+					JSON.stringify({
+						"content-type": "application/json",
+						"twitch-eventsub-message-id": "m-1",
+						"twitch-eventsub-message-timestamp": received,
+						"twitch-eventsub-message-type": "notification",
+						"twitch-eventsub-message-signature": signature,
+					}),
+					received,
+				])
+			).rows[0].id as string;
+
+		const genuine = await store(
+			"sha256=" +
+				createHmac("sha256", "fixture-twitch-secret")
+					.update("m-1" + received + body)
+					.digest("hex"),
+		);
+		const result = await testFlowRun(pool, owner, scope.endpoint, { definition: twitchFlow(), eventId: genuine }, "fixture-key", engine);
+		assert.deepEqual(
+			result.steps.map((step) => `${step.nodeId}:${step.outcome}`),
+			["webhook:next", "verify:verified", "accept:accept", "send:send"],
+		);
+		assert.equal(result.answer?.status, 204);
+		assert.equal(result.delivery?.body, body);
+		assert.equal(receiver.received(), 0);
+
+		const forged = await testFlowRun(pool, owner, scope.endpoint, { definition: twitchFlow(), eventId: await store("sha256=" + "0".repeat(64)) }, "fixture-key", engine);
+		assert.deepEqual(
+			forged.steps.slice(1).map((step) => `${step.nodeId}:${step.outcome}`),
+			["verify:failed", `refuse:${forged.steps.at(-1)?.outcome}`],
+			"a failed signature goes to the Respond node on the Failed path",
+		);
+		assert.equal(forged.answer?.status, 401);
+
+		const coded = twitchFlow();
+		coded.nodes[1] = { id: "verify", type: "code", body: "const size: number = body.kind;\nreturn { size: size.missing };" };
+		coded.edges[1].port = "next";
+		coded.edges = coded.edges.filter((edge) => edge.port !== "failed");
+		coded.nodes = coded.nodes.filter((node) => node.id !== "refuse");
+		const broken = await testFlowRun(pool, owner, scope.endpoint, { definition: coded, eventId: genuine }, "fixture-key", engine);
+		assert.deepEqual([broken.steps.at(-1)?.nodeId, broken.steps.at(-1)?.outcome, broken.steps.at(-1)?.line], ["verify", "error", 2]);
+
+		// Code could hand a secret back, so testing it with secrets takes the right to publish.
+		await db.query("INSERT INTO payloadbay.admission(installation_id,user_id) VALUES($1,'tester')", [scope.installation]);
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('tester','project',$1,'custom',ARRAY['metadata.read','code.read','code.test','payload.read','secrets.use'])", [scope.project]);
+		const leaking = twitchFlow();
+		leaking.nodes.push({ id: "leak", type: "code", body: "return { value: btoa(secrets.TWITCH_WEBHOOK_SECRET) };" });
+		leaking.edges[1].to = "leak";
+		leaking.edges.push({ from: "leak", port: "next", to: "accept" });
+		await assert.rejects(testFlowRun(pool, { userId: "tester" }, scope.endpoint, { definition: leaking, eventId: genuine }, "fixture-key", engine), { code: "forbidden" });
+		assert.equal((await testFlowRun(pool, { userId: "tester" }, scope.endpoint, { definition: twitchFlow(), eventId: genuine }, "fixture-key", engine)).answer?.status, 204);
+	});
+});
+
+/** What a released route did with each request: its answer, and whether the event was delivered. */
+type Behavior = { status: number; body: string; delivered: boolean }[];
+
+/**
+ * A route as releases before flows left it: two scripts, published, no flow. It gets real requests, is opened in the
+ * editor (which converts it), saved and published again, and must then answer and deliver every request as before.
+ */
+async function migrate(scripts: { ingress: string; processing: string }, requests: { headers: Record<string, string>; body: string }[], options: { secret?: string; nodes: string[] }) {
+	const { getFlow, saveFlow } = await import("../../packages/domain/src/flow.ts");
+	const { publish } = await import("../../packages/domain/src/publication.ts");
+	const { compile } = await import("../../apps/executor/src/compiler.ts");
+	const { execute } = await import("../../apps/executor/src/supervisor.ts");
+	const { receiveIngress } = await import("../../packages/domain/src/ingress.ts");
+	const { createSecret } = await import("../../packages/domain/src/secrets.ts");
+	const { processEventTask } = await import("../../apps/worker/src/tasks/process-event.ts");
+	await flowFixture(async ({ pool, db, scope, receiver }) => {
+		await db.query("INSERT INTO payloadbay.draft(endpoint_id,stage,body) VALUES($1,'ingress',$2),($1,'processing',$3)", [scope.endpoint, scripts.ingress, scripts.processing]);
+		if (options.secret) {
+			const secret = await createSecret(pool, owner, { scope: { type: "project", id: scope.project }, name: "SIGNING_SECRET", value: options.secret }, "fixture-key");
+			await db.query("UPDATE payloadbay.draft SET secret_bindings=$2::jsonb WHERE endpoint_id=$1 AND stage='ingress'", [scope.endpoint, JSON.stringify({ SIGNING_SECRET: secret.id })]);
+		}
+
+		const live = async () => (await db.query("SELECT p.flow_definition FROM payloadbay.endpoint e JOIN payloadbay.publication p ON p.id=e.active_publication_id WHERE e.id=$1", [scope.endpoint])).rows[0] as { flow_definition: FlowDefinition | null };
+
+		const key = (await db.query("SELECT ingress_key FROM payloadbay.endpoint WHERE id=$1", [scope.endpoint])).rows[0].ingress_key as string;
+		const task = processEventTask(pool, { encryptionKey: "fixture-key", processingDeadlineMs: 10000 } as never, execute);
+
+		const behavior = async (): Promise<Behavior> => {
+			const seen: Behavior = [];
+			for (const request of requests) {
+				const before = receiver.received();
+				const known = new Set((await db.query("SELECT id FROM payloadbay.execution WHERE endpoint_id=$1", [scope.endpoint])).rows.map((row) => row.id as string));
+				const answer = await receiveIngress(
+					pool,
+					{
+						key,
+						body: new TextEncoder().encode(request.body),
+						headers: request.headers,
+						method: "POST",
+						url: "https://fixture.test/i/" + key,
+					},
+					{ encryptionKey: "fixture-key", run: execute, deadlineMs: 10000 },
+				);
+				for (const { id, dispatch_generation: generation } of (await db.query("SELECT id,dispatch_generation FROM payloadbay.execution WHERE endpoint_id=$1", [scope.endpoint])).rows) {
+					if (known.has(id)) continue;
+					await db.query("UPDATE payloadbay.execution SET due_at=clock_timestamp() WHERE id=$1", [id]);
+					await task({ executionId: id, endpointId: scope.endpoint, generation });
+				}
+
+				const body = (answer as { body?: unknown }).body;
+				seen.push({ status: answer.status, body: typeof body === "string" ? body : body instanceof Uint8Array ? new TextDecoder().decode(body) : "", delivered: receiver.received() > before });
+			}
+
+			return seen;
+		};
+
+		const routeVersion = async () => (await db.query("SELECT config_version FROM payloadbay.endpoint WHERE id=$1", [scope.endpoint])).rows[0].config_version as number;
+
+		// The route as it was released: published from its scripts, without a flow.
+		await publish(pool, owner, {
+			endpointId: scope.endpoint,
+			expectedVersion: await routeVersion(),
+			draftVersions: { ingress: 1, processing: 1 },
+			compile,
+		});
+		assert.equal((await live()).flow_definition, null);
+		const released = await behavior();
+		assert.ok(released.some((answer) => answer.delivered) && released.some((answer) => !answer.delivered), "the requests cover a delivered and a refused or dropped event");
+
+		// Opening it in the editor converts it; nothing changes until it is saved and published.
+		const converted = await getFlow(pool, owner, scope.endpoint);
+		assert.equal(converted.converted, true);
+		assert.deepEqual(converted.problems, []);
+		assert.deepEqual(
+			converted.definition.nodes.map((node) => node.type),
+			options.nodes,
+		);
+		assert.equal((await live()).flow_definition, null);
+
+		const saved = await saveFlow(pool, owner, { endpointId: scope.endpoint, definition: converted.definition, expectedVersion: 0 });
+		await publish(pool, owner, {
+			endpointId: scope.endpoint,
+			expectedVersion: await routeVersion(),
+			draftVersions: { ingress: saved.drafts.ingress.version, processing: saved.drafts.processing.version },
+			compile,
+		});
+		assert.deepEqual((await live()).flow_definition, converted.definition);
+
+		assert.deepEqual(await behavior(), released, "the migrated flow answers and delivers every request as the released scripts did");
+	});
+}
+
+const signed = (secret: string, body: string) => ({ "content-type": "application/json", "x-payloadbay-signature": createHmac("sha256", secret).update(body).digest("hex") });
+
+test("FI8 a released route built from a template becomes nodes and behaves as before", async () => {
+	const { hmacHttpTemplate } = await import("../../packages/script-sdk/src/templates/hmac.ts");
+	const body = '{"type":"invoice.paid"}';
+	await migrate(
+		{ ingress: hmacHttpTemplate.source, processing: "export default async function processEvent(ctx: ProcessingContext): Promise<ProcessingDecision> {\n\treturn ctx.complete();\n}\n" },
+		[
+			{ headers: signed("fixture-signing-secret", body), body },
+			{ headers: signed("someone-else", body), body },
+			{ headers: { "content-type": "application/json" }, body },
+		],
+		{ secret: "fixture-signing-secret", nodes: ["webhook", "verify", "respond", "send", "respond"] },
+	);
+});
+
+test("FI9 a released route with its own code keeps that code and behaves as before", async () => {
+	const ingress = `export async function POST(ctx: IngressContext): Promise<IngressDecision> {
+	const body = JSON.parse(new TextDecoder().decode(ctx.request.body));
+	if (body.test) return ctx.respondOnly({ status: 200, body: "test ignored" });
+	if (!body.id) return ctx.reject({ status: 422, body: "id is missing" });
+
+	return ctx.accept({ event: { body: ctx.request.body, contentType: ctx.request.contentType, metadata: { id: String(body.id) } }, response: { status: 202, body: "queued " + body.id } });
+}`;
+	const processing = `export default async function processEvent(ctx: ProcessingContext): Promise<ProcessingDecision> {
+	if (ctx.event.metadata.id === "skip") return ctx.fail({ reason: "skipped on purpose" });
+	return ctx.complete();
+}
+`;
+	const json = { "content-type": "application/json" };
+	await migrate(
+		{ ingress, processing },
+		[
+			{ headers: json, body: '{"id":"a1"}' },
+			{ headers: json, body: '{"id":"skip"}' },
+			{ headers: json, body: '{"test":true}' },
+			{ headers: json, body: "{}" },
+		],
+		{ nodes: ["webhook", "script", "script"] },
+	);
 });
