@@ -2351,3 +2351,48 @@ test("unknown addresses show the not found page in the dashboard, while API and 
 	await expect(page.getByRole("navigation")).toHaveCount(0);
 	await expect(page).toHaveURL(/\/nowhere$/);
 });
+
+test("saved route tests, helper imports, message tests and chat URL checks answer through the API", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const headers = commandHeaders();
+	const missing = "00000000-0000-4000-8000-0000000000f2";
+	const { project, route } = await seedRoute(page, "Api paths");
+
+	// Saved route tests: create at version zero, update with the current version, list and delete.
+	const definition = { stage: "ingress", fixture: { body: "{}" } };
+	const tests = "/api/v1/endpoints/" + route.id + "/tests";
+	const stale = await page.request.post(tests, { headers, data: { name: "Smoke", version: 3, definition } });
+	expect(stale.status()).toBe(409);
+	const created = await page.request.post(tests, { headers, data: { name: "Smoke", version: 0, definition } });
+	expect(created.status()).toBe(200);
+	const saved = await created.json();
+	expect(saved).toMatchObject({ name: "Smoke", version: 1 });
+	const renamed = await page.request.put(tests + "/" + saved.id, { headers, data: { name: "Smoke check", version: saved.version, definition } });
+	expect(renamed.status()).toBe(200);
+	expect(await renamed.json()).toMatchObject({ name: "Smoke check", version: 2 });
+	const conflict = await page.request.put(tests + "/" + saved.id, { headers, data: { name: "Old", version: saved.version, definition } });
+	expect(conflict.status()).toBe(409);
+	expect((await (await page.request.get(tests)).json()).map((test: { name: string }) => test.name)).toEqual(["Smoke check"]);
+	expect((await page.request.delete(tests + "/" + saved.id, { headers })).status()).toBe(200);
+	expect(await (await page.request.get(tests)).json()).toEqual([]);
+
+	// A shared helper is prepared for import into a body that does not have it yet.
+	const helper = await (await page.request.post("/api/v1/shared-code", { headers, data: { scope: { type: "project", id: project.id }, name: "Greeting", source: 'export function greet(){return "hi";}' } })).json();
+	const imported = await page.request.post("/api/v1/shared-code/" + helper.id + "/import", { headers, data: { scope: { type: "project", id: project.id }, body: "export const x = 1;", exports: ["greet"] } });
+	expect(imported.status()).toBe(200);
+	expect((await imported.json()).body).toContain("greet");
+	expect((await page.request.post("/api/v1/shared-code/" + missing + "/import", { headers, data: { scope: { type: "project", id: project.id }, body: "", exports: ["greet"] } })).status()).toBe(404);
+
+	// Chat URLs are checked before saving; only Discord can be asked without posting, so others are left unchecked.
+	const check = "/api/v1/projects/" + project.id + "/alert-channels/check";
+	const wrong = await (await page.request.post(check, { headers, data: { preset: "slack", url: "https://example.com/not-slack" } })).json();
+	expect(wrong).toMatchObject({ state: "failed", name: null });
+	expect(wrong.message).toBeTruthy();
+	expect(await (await page.request.post(check, { headers, data: { preset: "slack", url: "https://hooks.slack.com/services/T000/B000/fixture" } })).json()).toEqual({ state: "unchecked", name: null, message: null });
+
+	// A test message needs a connection the project still has.
+	const message = await page.request.post("/api/v1/endpoints/" + route.id + "/flow/message-test", { headers, data: { connection: missing, text: "Hello" } });
+	expect(message.status()).toBe(409);
+	expect((await message.json()).error.code).toBe("connection_unavailable");
+	expect((await page.request.post("/api/v1/endpoints/" + route.id + "/flow/message-test", { headers, data: { connection: missing, text: " " } })).status()).toBe(400);
+});

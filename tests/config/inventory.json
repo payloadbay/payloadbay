@@ -27,6 +27,10 @@
 		"tests/component/route-dialogs.test.tsx": "component",
 		"tests/component/rule-test-and-draft-merge.test.tsx": "component",
 		"tests/component/flow-model.test.ts": "component",
+		"tests/component/flow-setup.test.tsx": "component",
+		"tests/component/flow-dialog.test.tsx": "component",
+		"tests/component/flow-editor.test.tsx": "component",
+		"tests/component/code-helpers.test.tsx": "component",
 		"tests/unit/executor-isolation.test.ts": "unit",
 		"tests/unit/target-fetch.test.ts": "unit",
 		"tests/unit/target-allowlist.test.ts": "unit",
@@ -102,6 +106,7 @@
 		"tests/acceptance/security-headers.spec.ts": "browser",
 		"tests/unit/flow.test.ts": "unit",
 		"tests/unit/flow-convert.test.ts": "unit",
+		"tests/unit/flow-expression.test.ts": "unit",
 		"tests/executor/flow.test.ts": "executor",
 		"tests/integration/flow.test.ts": "node"
 	},

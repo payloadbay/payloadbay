@@ -38,7 +38,6 @@ export function RouteSecretBindings({ ref, workspace, footer, dialogsOnly = fals
 			draftKeys={route.activePublicationId ? changes?.secrets : undefined}
 			projectId={workspace.projectId}
 			bindings={drafts.ingress.secret_bindings}
-			onChange={(bindings) => void changeBindings((previous) => ({ ...previous, ingress: { ...previous.ingress, secret_bindings: bindings } }))}
 			availability={{
 				bindings: { ingress: drafts.ingress.secret_bindings, processing: drafts.processing.secret_bindings },
 				onChange: (bindings) => void changeBindings((previous) => ({ ingress: { ...previous.ingress, secret_bindings: bindings.ingress }, processing: { ...previous.processing, secret_bindings: bindings.processing } })),

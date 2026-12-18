@@ -541,6 +541,57 @@ test("FI7 a test runs the flow on a stored request without delivering, and repor
 	});
 });
 
+test("FI10 a test runs on the editor's example with the route's helper imports, and refuses a broken flow", async () => {
+	const { testFlowRun } = await import("../../packages/domain/src/flow-testing.ts");
+	const { createSharedVersion } = await import("../../packages/domain/src/shared-code.ts");
+	const { compile } = await import("../../apps/executor/src/compiler.ts");
+	const { execute } = await import("../../apps/executor/src/supervisor.ts");
+	await flowFixture(async ({ pool, db, scope }) => {
+		const engine = { compile: (input: unknown) => compile(input as never), run: (options: Parameters<typeof execute>[0]) => execute({ ...options, deadlineMs: 10000 }) };
+		await createSharedVersion(pool, owner, {
+			scope: { type: "project", id: scope.project },
+			name: "Greeting",
+			source: 'export function hello(name: string) { return "Hello " + name; }',
+			compile,
+		});
+		await db.query("INSERT INTO payloadbay.draft(endpoint_id,stage,body) VALUES($1,'ingress',''),($1,'processing','')", [scope.endpoint]);
+		const flow: FlowDefinition = {
+			version: 1,
+			nodes: [
+				{
+					id: "webhook",
+					type: "webhook",
+					methods: ["POST"],
+					respond: "node",
+				},
+				{ id: "greet", type: "code", body: 'import { hello } from "@shared/Greeting";\nreturn { greeting: hello(headers["x-name"]) };' },
+				{
+					id: "answer",
+					type: "respond",
+					store: false,
+					response: { status: 200, body: "{{ data.greeting }}", contentType: "text/plain" },
+				},
+			],
+			edges: [
+				{ from: "webhook", port: "next", to: "greet" },
+				{ from: "greet", port: "next", to: "answer" },
+			],
+		};
+		const example = {
+			method: "POST" as const,
+			contentType: "application/json",
+			headers: { "X-Name": "Mia" },
+			body: "{}",
+		};
+		const result = await testFlowRun(pool, owner, scope.endpoint, { definition: flow, example }, "fixture-key", engine);
+		assert.deepEqual(result.steps.find((step) => step.nodeId === "greet")?.data, { greeting: "Hello Mia" }, "the example's headers arrive in lower case and the helper is imported");
+		assert.equal(result.answer?.body, "Hello Mia");
+
+		const broken = { ...flow, edges: [...flow.edges, { from: "answer", port: "next", to: "nowhere" }] };
+		await assert.rejects(testFlowRun(pool, owner, scope.endpoint, { definition: broken, example }, "fixture-key", engine), { code: "flow_invalid" });
+	});
+});
+
 /** What a released route did with each request: its answer, and whether the event was delivered. */
 type Behavior = { status: number; body: string; delivered: boolean }[];
 

@@ -138,23 +138,6 @@ export function mergeDraft(local: Draft, saved: Draft, stored: Draft): Draft {
 	};
 }
 
-/** Secret names a script reads as `ctx.secrets.NAME`, so a missing one can be named before publishing. */
-export function secretsRead(body: string): string[] {
-	const names = new Set<string>();
-	for (const match of body.matchAll(/ctx\.secrets(?:\.([A-Za-z_][A-Za-z0-9_]*)|\[\s*["'`]([A-Za-z_][A-Za-z0-9_]*)["'`]\s*\])/g)) names.add(match[1] ?? match[2]);
-
-	return [...names].sort();
-}
-
-/** Secrets each stage reads but has no value for in the draft. */
-export function missingSecrets(drafts: Pick<Record<Stage, Pick<Draft, "body" | "secret_bindings">>, Stage>): { stage: Stage; name: string }[] {
-	return stages.flatMap((stage) =>
-		secretsRead(drafts[stage].body)
-			.filter((name) => !(name in drafts[stage].secret_bindings))
-			.map((name) => ({ stage, name })),
-	);
-}
-
 /** What differs between the saved draft and the current version. */
 export type DraftChanges = {
 	stages: Stage[];
