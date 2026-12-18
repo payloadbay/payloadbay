@@ -109,7 +109,6 @@ export async function getFlow(pool: Pool, actor: Actor, endpointId: string): Pro
 export async function saveFlow(pool: Pool, actor: Actor, input: { endpointId: string; definition: unknown; expectedVersion: number }) {
 	const parsed = parseFlow(input.definition);
 	if (!parsed.flow) throw new AppError("invalid_flow", 400, "The flow isn't valid", { problems: parsed.problems });
-	const flow = parsed.flow;
 
 	return transaction(pool, async (db) => {
 		const endpoint = await endpointRow(db, input.endpointId);
@@ -118,6 +117,10 @@ export async function saveFlow(pool: Pool, actor: Actor, input: { endpointId: st
 		const current = await readFlow(db, endpoint);
 		if (current.version !== input.expectedVersion) throw new AppError("version_conflict", 409, "The flow changed; reload before saving");
 		const { problems } = parsed;
+		// Store first and compile what was stored: jsonb reorders object keys, and publishing compiles the stored flow, so
+		// compiling the request's own key order could produce drafts that publishing then calls out of date.
+		const saved = (await db.query("INSERT INTO payloadbay.flow_draft(endpoint_id,definition) VALUES($1,$2::jsonb) ON CONFLICT(endpoint_id) DO UPDATE SET definition=EXCLUDED.definition,version=payloadbay.flow_draft.version+1,updated_at=clock_timestamp() RETURNING definition,version", [endpoint.id, JSON.stringify(parsed.flow)])).rows[0] as { definition: unknown; version: number };
+		const flow = parseFlow(saved.definition).flow ?? parsed.flow;
 		let compiled: FlowCompilation | null = null;
 		let drafts = current.drafts;
 		if (!problems.length) {
@@ -142,8 +145,6 @@ export async function saveFlow(pool: Pool, actor: Actor, input: { endpointId: st
 
 			drafts = updated;
 		}
-
-		const saved = (await db.query("INSERT INTO payloadbay.flow_draft(endpoint_id,definition) VALUES($1,$2::jsonb) ON CONFLICT(endpoint_id) DO UPDATE SET definition=EXCLUDED.definition,version=payloadbay.flow_draft.version+1,updated_at=clock_timestamp() RETURNING version", [endpoint.id, JSON.stringify(flow)])).rows[0] as { version: number };
 
 		return {
 			version: saved.version,

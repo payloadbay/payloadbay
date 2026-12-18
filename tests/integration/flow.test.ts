@@ -599,7 +599,7 @@ type Behavior = { status: number; body: string; delivered: boolean }[];
  * A route as releases before flows left it: two scripts, published, no flow. It gets real requests, is opened in the
  * editor (which converts it), saved and published again, and must then answer and deliver every request as before.
  */
-async function migrate(scripts: { ingress: string; processing: string }, requests: { headers: Record<string, string>; body: string }[], options: { secret?: string; nodes: string[] }) {
+async function migrate(scripts: { ingress: string; processing: string }, requests: { headers: Record<string, string>; body: string }[], options: { secret?: string; secretName?: string; nodes: string[] }) {
 	const { getFlow, saveFlow } = await import("../../packages/domain/src/flow.ts");
 	const { publish } = await import("../../packages/domain/src/publication.ts");
 	const { compile } = await import("../../apps/executor/src/compiler.ts");
@@ -610,8 +610,8 @@ async function migrate(scripts: { ingress: string; processing: string }, request
 	await flowFixture(async ({ pool, db, scope, receiver }) => {
 		await db.query("INSERT INTO payloadbay.draft(endpoint_id,stage,body) VALUES($1,'ingress',$2),($1,'processing',$3)", [scope.endpoint, scripts.ingress, scripts.processing]);
 		if (options.secret) {
-			const secret = await createSecret(pool, owner, { scope: { type: "project", id: scope.project }, name: "SIGNING_SECRET", value: options.secret }, "fixture-key");
-			await db.query("UPDATE payloadbay.draft SET secret_bindings=$2::jsonb WHERE endpoint_id=$1 AND stage='ingress'", [scope.endpoint, JSON.stringify({ SIGNING_SECRET: secret.id })]);
+			const secret = await createSecret(pool, owner, { scope: { type: "project", id: scope.project }, name: options.secretName ?? "SIGNING_SECRET", value: options.secret }, "fixture-key");
+			await db.query("UPDATE payloadbay.draft SET secret_bindings=$2::jsonb WHERE endpoint_id=$1 AND stage='ingress'", [scope.endpoint, JSON.stringify({ [options.secretName ?? "SIGNING_SECRET"]: secret.id })]);
 		}
 
 		const live = async () => (await db.query("SELECT p.flow_definition FROM payloadbay.endpoint e JOIN payloadbay.publication p ON p.id=e.active_publication_id WHERE e.id=$1", [scope.endpoint])).rows[0] as { flow_definition: FlowDefinition | null };
@@ -724,4 +724,74 @@ test("FI9 a released route with its own code keeps that code and behaves as befo
 		],
 		{ nodes: ["webhook", "script", "script"] },
 	);
+});
+
+test("FI11 a released route with hand-written Twitch verification and two metadata fields becomes nodes, publishes and behaves as before", async () => {
+	const ingress = `export async function POST(ctx: IngressContext): Promise<IngressDecision> {
+	const secret = ctx.secrets.TWITCH_WEBHOOK_SECRET;
+	if (!secret) return ctx.reject({ status: 503, body: "Signing secret is not configured" });
+
+	const id = ctx.request.headers["twitch-eventsub-message-id"] ?? "";
+	const timestamp = ctx.request.headers["twitch-eventsub-message-timestamp"] ?? "";
+	const signatureHeader = ctx.request.headers["twitch-eventsub-message-signature"] ?? "";
+	const age = Date.now() - Date.parse(timestamp);
+	if (!id || !Number.isFinite(age) || age < -60000 || age > 600000 || !/^sha256=[0-9a-f]{64}$/i.test(signatureHeader)) {
+		return ctx.reject({ status: 401, body: "Invalid signature" });
+	}
+
+	const prefix = new TextEncoder().encode(id + timestamp);
+	const payload = new Uint8Array(prefix.length + ctx.request.body.length);
+	payload.set(prefix);
+	payload.set(ctx.request.body, prefix.length);
+	const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+	const signature = Uint8Array.from(signatureHeader.slice(7).match(/../g)!, (byte) => parseInt(byte, 16));
+	if (!(await crypto.subtle.verify("HMAC", key, signature, payload))) return ctx.reject({ status: 401, body: "Invalid signature" });
+
+	const type = ctx.request.headers["twitch-eventsub-message-type"];
+	if (type === "webhook_callback_verification") {
+		let challenge: unknown;
+		try {
+			challenge = JSON.parse(new TextDecoder().decode(ctx.request.body)).challenge;
+		} catch {
+			return ctx.reject({ status: 400, body: "Invalid challenge" });
+		}
+		if (typeof challenge !== "string") return ctx.reject({ status: 400, body: "Invalid challenge" });
+
+		return ctx.respondOnly({ status: 200, headers: { "content-type": "text/plain" }, body: challenge });
+	}
+	if (type !== "notification" && type !== "revocation") return ctx.reject({ status: 400, body: "Unknown message type" });
+
+	return ctx.accept({
+		event: { body: ctx.request.body, contentType: ctx.request.contentType, metadata: { providerMessageId: id, messageType: type } },
+		response: { status: 204, body: "" },
+	});
+}`;
+	const secret = "fixture-twitch-secret";
+
+	const twitch = (type: string, body: string, options: { signedWith?: string; ageMs?: number } = {}) => {
+		const id = "message-" + type + "-" + body.length;
+		const timestamp = new Date(Date.now() - (options.ageMs ?? 0)).toISOString();
+		const signature =
+			"sha256=" +
+			createHmac("sha256", options.signedWith ?? secret)
+				.update(id + timestamp + body)
+				.digest("hex");
+
+		return {
+			headers: {
+				"content-type": "application/json",
+				"twitch-eventsub-message-id": id,
+				"twitch-eventsub-message-timestamp": timestamp,
+				"twitch-eventsub-message-signature": signature,
+				"twitch-eventsub-message-type": type,
+			},
+			body,
+		};
+	};
+
+	await migrate({ ingress, processing: "" }, [twitch("notification", '{"subscription":{"type":"stream.online"}}'), twitch("webhook_callback_verification", '{"challenge":"pogchamp"}'), twitch("revocation", '{"subscription":{"status":"authorization_revoked"}}'), twitch("notification", '{"x":1}', { signedWith: "someone-else" }), twitch("notification", '{"x":2}', { ageMs: 3600000 }), twitch("something_else", '{"x":3}')], {
+		secret,
+		secretName: "TWITCH_WEBHOOK_SECRET",
+		nodes: ["webhook", "verify", "respond", "send", "respond"],
+	});
 });
