@@ -95,8 +95,8 @@ export function ScopeBar({ model, data, recentProjectIds, onNavigate }: ScopeBar
 	const folds = (index: number) => (index === 0 ? firstFolded : index <= hidden && index < last);
 
 	return (
-		<nav ref={navRef} aria-label='Breadcrumbs' className='relative min-w-0 flex-1'>
-			{/* The trail at full width, unseen, to tell whether it fits. */}
+		<div className='relative min-w-0 flex-1'>
+			{/* The trail at full width, unseen, to tell whether it fits. Outside the nav, so nothing finds a crumb twice. */}
 			<ol ref={fullRef} aria-hidden='true' className='pointer-events-none invisible absolute top-0 left-0 m-0 flex list-none items-center gap-0.5 p-0 whitespace-nowrap max-md:hidden'>
 				{model.trail.map((segment, index) => (
 					<li key={segment.kind + (segment.id ?? "")} className={cn("flex shrink-0 items-center gap-0.5 text-[13.5px]", index === last && "font-semibold")}>
@@ -111,81 +111,83 @@ export function ScopeBar({ model, data, recentProjectIds, onNavigate }: ScopeBar
 				{model.pageParent && <li className='shrink-0 px-4 text-[13.5px]'>/ {model.pageParent.label}</li>}
 				{model.pageLabel && <li className='shrink-0 px-4 text-[13.5px]'>/ {model.pageLabel}</li>}
 			</ol>
-			<ol className='m-0 flex min-w-0 list-none items-center gap-0.5 p-0'>
-				{model.trail.map((segment, index) => {
-					const level = switchLevel(segment, model);
-					const current = index === last;
-					const page = current && !model.pageLabel;
-					if (folds(index))
-						return index === (firstFolded ? 0 : 1) ? (
-							<Fragment key='folded'>
+			<nav ref={navRef} aria-label='Breadcrumbs' className='min-w-0'>
+				<ol className='m-0 flex min-w-0 list-none items-center gap-0.5 p-0'>
+					{model.trail.map((segment, index) => {
+						const level = switchLevel(segment, model);
+						const current = index === last;
+						const page = current && !model.pageLabel;
+						if (folds(index))
+							return index === (firstFolded ? 0 : 1) ? (
+								<Fragment key='folded'>
+									{index > 0 && <Separator className='max-md:hidden' />}
+									<li className='flex shrink-0 items-center max-md:hidden'>
+										<Dropdown>
+											<Button isIconOnly variant='ghost' size='sm' aria-label='Show hidden breadcrumbs' className='text-muted size-8 min-w-8 rounded-[10px]'>
+												<IconDots size={16} aria-hidden='true' />
+											</Button>
+											<Dropdown.Popover placement='bottom start' className='min-w-52'>
+												<Dropdown.Menu aria-label='Folded breadcrumbs' onAction={(key) => onNavigate(String(key))}>
+													{middle.map((item) => (
+														<Dropdown.Item key={item.href} id={item.href} textValue={item.label}>
+															<span className='flex min-w-0 items-center gap-2'>
+																<ScopeTile kind={item.kind} label={item.label} />
+																<span className='truncate'>{item.label}</span>
+															</span>
+														</Dropdown.Item>
+													))}
+												</Dropdown.Menu>
+											</Dropdown.Popover>
+										</Dropdown>
+									</li>
+								</Fragment>
+							) : null;
+
+						return (
+							<Fragment key={segment.kind + (segment.id ?? "")}>
 								{index > 0 && <Separator className='max-md:hidden' />}
-								<li className='flex shrink-0 items-center max-md:hidden'>
-									<Dropdown>
-										<Button isIconOnly variant='ghost' size='sm' aria-label={`Show ${middle.map((item) => item.label).join(", ")}`} className='text-muted size-8 min-w-8 rounded-[10px]'>
-											<IconDots size={16} aria-hidden='true' />
-										</Button>
-										<Dropdown.Popover placement='bottom start' className='min-w-52'>
-											<Dropdown.Menu aria-label='Folded breadcrumbs' onAction={(key) => onNavigate(String(key))}>
-												{middle.map((item) => (
-													<Dropdown.Item key={item.href} id={item.href} textValue={item.label}>
-														<span className='flex min-w-0 items-center gap-2'>
-															<ScopeTile kind={item.kind} label={item.label} />
-															<span className='truncate'>{item.label}</span>
-														</span>
-													</Dropdown.Item>
-												))}
-											</Dropdown.Menu>
-										</Dropdown.Popover>
-									</Dropdown>
+								<li className={cn("flex min-w-0 items-center rounded-[10px]", current ? "max-md:shrink md:shrink-0" : cn("max-md:hidden", "shrink-0"), current && "font-semibold")}>
+									<Tooltip delay={500}>
+										<Link href={segment.href} aria-current={page ? "page" : undefined} className='hover:bg-default flex h-8 min-w-0 items-center gap-2 rounded-[10px] px-2 text-[13.5px] no-underline outline-offset-2 max-md:h-9 max-md:text-sm' onClick={follow(onNavigate, segment.href)}>
+											<ScopeTile kind={segment.kind} label={segment.label} />
+											<span className='min-w-0 truncate'>{segment.label}</span>
+										</Link>
+										<Tooltip.Content>
+											{scopeNames[segment.kind]} · {segment.label}
+										</Tooltip.Content>
+									</Tooltip>
+									{level && (
+										<ScopeSwitcher level={level} data={data} model={model} recentProjectIds={recentProjectIds} label={"Switch " + level} triggerClassName='text-muted -ml-1 size-7 min-w-7 shrink-0 rounded-lg p-0'>
+											<IconSelector size={15} aria-hidden='true' />
+										</ScopeSwitcher>
+									)}
 								</li>
 							</Fragment>
-						) : null;
-
-					return (
-						<Fragment key={segment.kind + (segment.id ?? "")}>
-							{index > 0 && <Separator className='max-md:hidden' />}
-							<li className={cn("flex min-w-0 items-center rounded-[10px]", current ? "max-md:shrink md:shrink-0" : cn("max-md:hidden", "shrink-0"), current && "font-semibold")}>
-								<Tooltip delay={500}>
-									<Link href={segment.href} aria-current={page ? "page" : undefined} className='hover:bg-default flex h-8 min-w-0 items-center gap-2 rounded-[10px] px-2 text-[13.5px] no-underline outline-offset-2 max-md:h-9 max-md:text-sm' onClick={follow(onNavigate, segment.href)}>
-										<ScopeTile kind={segment.kind} label={segment.label} />
-										<span className='min-w-0 truncate'>{segment.label}</span>
-									</Link>
-									<Tooltip.Content>
-										{scopeNames[segment.kind]} · {segment.label}
-									</Tooltip.Content>
-								</Tooltip>
-								{level && (
-									<ScopeSwitcher level={level} data={data} model={model} recentProjectIds={recentProjectIds} label={"Switch " + level} triggerClassName='text-muted -ml-1 size-7 min-w-7 shrink-0 rounded-lg p-0'>
-										<IconSelector size={15} aria-hidden='true' />
-									</ScopeSwitcher>
-								)}
+						);
+					})}
+					{model.pageParent && (
+						<>
+							<Separator className='max-md:hidden' />
+							<li className='flex min-w-0 shrink max-md:hidden md:min-w-[5rem]'>
+								<Link href={model.pageParent.href} className='hover:bg-default flex h-8 min-w-0 items-center rounded-[10px] px-2 text-[13.5px] no-underline outline-offset-2' onClick={follow(onNavigate, model.pageParent.href)}>
+									<span className='truncate'>{model.pageParent.label}</span>
+								</Link>
 							</li>
-						</Fragment>
-					);
-				})}
-				{model.pageParent && (
-					<>
-						<Separator className='max-md:hidden' />
-						<li className='flex min-w-0 shrink max-md:hidden md:min-w-[5rem]'>
-							<Link href={model.pageParent.href} className='hover:bg-default flex h-8 min-w-0 items-center rounded-[10px] px-2 text-[13.5px] no-underline outline-offset-2' onClick={follow(onNavigate, model.pageParent.href)}>
-								<span className='truncate'>{model.pageParent.label}</span>
-							</Link>
-						</li>
-					</>
-				)}
-				{model.pageLabel && (
-					<>
-						<Separator className='max-md:hidden' />
-						<li className='flex max-w-48 min-w-0 shrink-0 items-center px-2 text-[13.5px] max-md:hidden'>
-							<span aria-current='page' className='truncate'>
-								{model.pageLabel}
-							</span>
-						</li>
-					</>
-				)}
-			</ol>
-		</nav>
+						</>
+					)}
+					{model.pageLabel && (
+						<>
+							<Separator className='max-md:hidden' />
+							<li className='flex max-w-48 min-w-0 shrink-0 items-center px-2 text-[13.5px] max-md:hidden'>
+								<span aria-current='page' className='truncate'>
+									{model.pageLabel}
+								</span>
+							</li>
+						</>
+					)}
+				</ol>
+			</nav>
+		</div>
 	);
 }
 

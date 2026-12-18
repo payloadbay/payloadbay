@@ -38,7 +38,7 @@ string with the accepted requests counted in that window.
 
 Retries do not create another logical execution. A cached successful managed
 operation does not create another HTTP attempt. A recorded attempt cannot prove
-remote receipt across a network or process crash. Route scripts cannot use direct `fetch`; outgoing requests must use configured
+remote receipt across a network or process crash. A route's flow cannot make direct HTTP requests; outgoing requests must use configured
 destinations and are tracked as managed delivery attempts. Older event history is not automatically
 backfilled into a verified usage ledger.
 
@@ -94,7 +94,7 @@ Existing unflagged offers remain eligible without rewriting job IDs, payloads or
 generations. They do not acquire a retroactive fairness guarantee. New offers and
 recovery generations receive organization flags through the same enqueue path.
 
-Deliveries to a route's target group run outside the script, on the worker's
+Deliveries to a route's destination run outside the flow, on the worker's
 forwarding lane (`PAYLOADBAY_DELIVERY_CONCURRENCY` parallel deliveries per worker,
 16 by default).
 
@@ -105,7 +105,7 @@ result for a delivery recovery took over. This does not make external HTTP exact
 once: a response lost in a crash may be sent again, and an already-issued request
 cannot be withdrawn by a database fence.
 
-A destination at capacity does not reach the script: the delivery waits in the
+A destination at capacity does not run the flow again: the delivery waits in the
 queue and starts as soon as a slot frees. Forwarding routes run in the same
 delivery lane and are not limited by the organization's processing concurrency,
-because they run no processing script.
+because they run no code after the answer.

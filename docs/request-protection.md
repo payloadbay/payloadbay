@@ -86,13 +86,12 @@ and [rate-rule parameters](https://developers.cloudflare.com/waf/rate-limiting-r
 This is Payload Bay's own bounded condition tree, not Cloudflare expression syntax
 or a promise of Cloudflare operator/plan parity.
 
-## Script HTTP
+## Outgoing HTTP
 
-Route scripts cannot use direct `fetch`; the workerd outbound service stays denied.
-A route delivers only through its target group: the processing script returns
-`ctx.complete()`, or `ctx.complete({ event: { body, contentType } })` to deliver a
-different body, and the group's delivery retries and fails over without running the
-script again. Notification modules use a separate restricted HTTP transport.
+A route's [flow](flows.md), Code nodes included, cannot make direct HTTP requests; the workerd outbound service stays denied.
+A route delivers only through its destination: the flow's **Send to destination** node
+sends the event as received or with a body you write, and the destination's delivery retries and fails over without running the
+flow again. Discord, Slack and Teams messages and notification modules use a separate restricted HTTP transport.
 
 **Time to live.** A route can set a time to live (`PATCH /api/v1/endpoints/{endpointId}` with `deliveryTtlSeconds`, or Delivery settings on the route overview). It counts from when Payload Bay received the event; a replay gets the full time again, counted from the replay. An event that has not been delivered when it passes is never delivered, also not on a retry or when a Crane reconnects: it fails with reason `expired`. A delivery already in flight finishes.
 
