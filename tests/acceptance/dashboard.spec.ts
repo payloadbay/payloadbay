@@ -389,10 +389,50 @@ test("the flow editor adds a node between two others, tests the flow and publish
 	await expect.poll(async () => (await stored()).nodes.some((node) => node.type === "code")).toBe(false);
 	await page.getByRole("button", { name: "Close versions", exact: true }).click();
 
-	// On a phone the flow is a list that fits without sideways scrolling.
+	// On a phone the flow is the same canvas: the page never scrolls sideways, one finger pans and two fingers pinch.
 	await page.setViewportSize({ width: 390, height: 844 });
 	await expect(flowNode(page, "Webhook")).toBeVisible();
 	await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+	const camera = await page.getByRole("application", { name: "Flow", exact: true }).evaluate(async (box) => {
+		// Synthetic touches have no real pointer to capture.
+		box.setPointerCapture = () => undefined;
+
+		const read = () => ["--x", "--y", "--z"].map((name) => Math.round(parseFloat(getComputedStyle(box).getPropertyValue(name)) * 100) / 100);
+
+		const rect = box.getBoundingClientRect();
+		const [x, y] = [rect.left + 24, rect.top + 40];
+
+		const touch = (type: string, id: number, clientX: number) =>
+			box.dispatchEvent(
+				new PointerEvent(type, {
+					bubbles: true,
+					pointerId: id,
+					pointerType: "touch",
+					clientX,
+					clientY: y,
+					button: 0,
+				}),
+			);
+
+		const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+
+		const start = read();
+		touch("pointerdown", 1, x);
+		touch("pointermove", 1, x - 100);
+		touch("pointerup", 1, x - 100);
+		await frame();
+		const panned = read();
+		touch("pointerdown", 1, x);
+		touch("pointerdown", 2, x + 100);
+		touch("pointermove", 2, x + 150);
+		touch("pointerup", 2, x + 150);
+		touch("pointerup", 1, x);
+		await frame();
+
+		return { start, panned, pinched: read() };
+	});
+	expect(camera.panned).toEqual([camera.start[0] - 100, camera.start[1], camera.start[2]]);
+	expect(camera.pinched[2]).toBeCloseTo(camera.start[2] * 1.5, 2);
 	await page.screenshot({ path: test.info().outputPath("flow-editor-mobile.png"), fullPage: true });
 });
 

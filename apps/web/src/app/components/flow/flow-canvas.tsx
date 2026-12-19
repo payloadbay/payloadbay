@@ -1,13 +1,13 @@
 "use client";
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { Button, Kbd, Popover, Tooltip } from "@heroui/react";
 import { IconArrowBackUp, IconArrowForwardUp, IconCheck, IconCopy, IconExclamationMark, IconLoader2, IconMaximize, IconMinus, IconPlus, IconX } from "@tabler/icons-react";
-import { flowPorts, flowProblems, nodeTitle, type FlowDefinition, type FlowNode } from "@contracts/flow";
+import { flowProblems, nodeTitle, type FlowDefinition, type FlowNode } from "@contracts/flow";
 import { RowMenu, type RowMenuItem } from "@components/ui/row-menu";
 import { useIsMac } from "@components/ui/use-shortcuts";
 import { cn } from "@lib/cn";
-import { duplicable, edgeKey, flowWires, layoutFlow, needOf, nodeById, summaryOf, webhookOf, type FlowResources, type FlowWire } from "./flow-model";
+import { duplicable, flowWires, layoutFlow, needOf, summaryOf, type FlowResources, type FlowWire } from "./flow-model";
 import { NodeIcon } from "./flow-icons";
 import { runLine, type FlowRun } from "./flow-run";
 
@@ -233,7 +233,7 @@ function AddButton({
 
 	return (
 		<Popover isOpen={open} onOpenChange={(value) => onPickingChange(value ? key : null)}>
-			<Button isIconOnly size='sm' variant='tertiary' aria-label={label} style={at(x, y)} className={cn(placed, "border-border bg-surface hover:border-accent hover:text-accent -mt-3.5 -ml-3.5 size-7 min-w-0 rounded-lg border", mid && !open && !hovered && "opacity-0 transition-opacity hover:opacity-100 focus-visible:opacity-100", open && "bg-accent border-accent text-accent-foreground hover:text-accent-foreground")}>
+			<Button isIconOnly size='sm' variant='tertiary' aria-label={label} style={at(x, y)} className={cn(placed, "border-border bg-surface hover:border-accent hover:text-accent -mt-3.5 -ml-3.5 size-7 min-w-0 rounded-lg border", mid && !open && !hovered && "opacity-0 transition-opacity pointer-coarse:opacity-100 hover:opacity-100 focus-visible:opacity-100", open && "bg-accent border-accent text-accent-foreground hover:text-accent-foreground")}>
 				<IconPlus size={16} aria-hidden='true' />
 			</Button>
 			<Popover.Content placement='bottom start' className='w-80 max-w-[calc(100vw-24px)] p-0'>
@@ -388,6 +388,8 @@ export function FlowCanvas(props: FlowCanvasProps) {
 	}, [props.focus, layout, glide]);
 
 	const drag = useRef<{ x: number; y: number; id: number } | null>(null);
+	// Fingers on the surface: one pans, two pinch to zoom around the point between them.
+	const fingers = useRef(new Map<number, { x: number; y: number }>());
 	const [panning, setPanning] = useState(false);
 
 	// Nodes glide to their new place when the layout changes.
@@ -450,9 +452,12 @@ export function FlowCanvas(props: FlowCanvasProps) {
 
 	const connected = (node: FlowNode) => node.type !== "message" || Boolean(resources.connections?.some((item) => item.id === node.connection));
 
-	const stop = () => {
-		drag.current = null;
-		setPanning(false);
+	const stop = (event: PointerEvent<HTMLDivElement>) => {
+		fingers.current.delete(event.pointerId);
+		const [left] = fingers.current.entries();
+		// Lifting one finger of a pinch carries on as a pan with the other.
+		drag.current = left ? { x: left[1].x, y: left[1].y, id: left[0] } : null;
+		if (!left) setPanning(false);
 	};
 
 	return (
@@ -466,21 +471,45 @@ export function FlowCanvas(props: FlowCanvasProps) {
 			onPointerDown={(event) => {
 				if (event.button !== 0 || (event.target instanceof Element && event.target.closest("button,a,input,[role=dialog],[data-hit]"))) return;
 				still();
+				fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
 				drag.current = { x: event.clientX, y: event.clientY, id: event.pointerId };
 				event.currentTarget.setPointerCapture(event.pointerId);
 				setPanning(true);
 			}}
 			onPointerMove={(event) => {
+				const before = fingers.current.get(event.pointerId);
+				if (!before) return;
+				const after = { x: event.clientX, y: event.clientY };
+				touched.current = true;
+				const other = [...fingers.current.entries()].find(([id]) => id !== event.pointerId)?.[1];
+				fingers.current.set(event.pointerId, after);
+				if (other) {
+					const rect = event.currentTarget.getBoundingClientRect();
+					const factor = Math.hypot(after.x - other.x, after.y - other.y) / Math.max(1, Math.hypot(before.x - other.x, before.y - other.y));
+					const cx = (after.x + other.x) / 2 - rect.left;
+					const cy = (after.y + other.y) / 2 - rect.top;
+					const dx = (after.x - before.x) / 2;
+					const dy = (after.y - before.y) / 2;
+					setCamera((current) => {
+						if (!current) return current;
+						const z = Math.min(maxZoom, Math.max(minZoom, current.z * factor));
+
+						return { z, x: cx - ((cx - dx - current.x) * z) / current.z, y: cy - ((cy - dy - current.y) * z) / current.z };
+					});
+
+					return;
+				}
+
 				const start = drag.current;
 				if (!start || start.id !== event.pointerId) return;
-				touched.current = true;
-				drag.current = { ...start, x: event.clientX, y: event.clientY };
-				setCamera((current) => current && { ...current, x: current.x + event.clientX - start.x, y: current.y + event.clientY - start.y });
+				drag.current = { ...start, ...after };
+				setCamera((current) => current && { ...current, x: current.x + after.x - start.x, y: current.y + after.y - start.y });
 			}}
 			onPointerUp={stop}
 			onPointerCancel={stop}
 			className={cn(
-				"bg-background relative h-full min-h-0 w-full min-w-0 touch-none overflow-hidden outline-none select-none",
+				// Clip, not hidden: focus moving to a node off screen must not scroll the surface out from under the camera.
+				"bg-background relative h-full min-h-0 w-full min-w-0 touch-none overflow-clip outline-none select-none",
 				"[background-position:var(--x)_var(--y)] [background-size:var(--g)_var(--g)] bg-[radial-gradient(circle,color-mix(in_oklab,var(--muted)_var(--dot-tone,45%),transparent)_var(--dot),transparent_calc(var(--dot)+0.5px))]",
 				gliding && "transition-[background-position,background-size] duration-200 ease-out motion-reduce:transition-none",
 				panning ? "cursor-grabbing" : "cursor-grab",
@@ -565,7 +594,8 @@ export function FlowCanvas(props: FlowCanvasProps) {
 			</div>
 
 			{!readOnly && (
-				<div role='status' className='absolute bottom-16 left-5 flex min-h-6 items-center'>
+				// On a phone the top bar shows whether the draft is saved.
+				<div role='status' className='absolute bottom-16 left-5 flex min-h-6 items-center max-sm:hidden'>
 					{props.saveStatus}
 				</div>
 			)}
@@ -658,106 +688,4 @@ function ZoomButton({ label, keys, onPress, isDisabled, children }: ZoomButtonPr
 			</Tooltip.Content>
 		</Tooltip>
 	);
-}
-
-type FlowListProps = Pick<FlowCanvasProps, "flow" | "resources" | "run" | "readOnly" | "listening" | "busy" | "onOpen" | "picking" | "onPickingChange" | "renderPicker">;
-
-/** The flow on a phone: one column top to bottom, the two ways out of a node in boxes below it. */
-export function FlowList({ flow, resources, run, readOnly = false, listening, busy, onOpen, picking, onPickingChange, renderPicker }: FlowListProps) {
-	const problems = nodeProblems(flow);
-	const travelled = new Set(run?.edges ?? []);
-	const seen = new Set<string>();
-
-	const addButton = (from: FlowNode, port: string, between: boolean, children: ReactNode, className: string) => {
-		const key = edgeKey(from.id, port);
-
-		return (
-			<Popover isOpen={picking === key} onOpenChange={(open) => onPickingChange(open ? key : null)}>
-				<Button variant='ghost' aria-label={`Add a node after ${nodeTitle(from)}`} className={className}>
-					{children}
-				</Button>
-				<Popover.Content placement='bottom' className='w-80 max-w-[calc(100vw-24px)] p-0'>
-					<Popover.Dialog aria-label={`Add a node after ${nodeTitle(from)}`} className='p-0'>
-						{renderPicker({ from: from.id, port, between })}
-					</Popover.Dialog>
-				</Popover.Content>
-			</Popover>
-		);
-	};
-
-	const next = (node: FlowNode, port: string): ReactNode => {
-		const target = nodeById(flow, flow.edges.find((edge) => edge.from === node.id && edge.port === port)?.to);
-		const on = travelled.has(edgeKey(node.id, port));
-		if (target)
-			return (
-				<>
-					<div className={cn("ml-5.5 flex h-10 items-center border-l-2", on ? "border-success" : "border-[color-mix(in_oklab,var(--muted)_70%,transparent)]")}>{!readOnly && addButton(node, port, true, <IconPlus size={16} aria-hidden='true' />, "border-border bg-surface -ml-3.75 size-7 min-w-0 rounded-lg border p-0")}</div>
-					{step(target)}
-				</>
-			);
-		if (readOnly) return null;
-
-		return (
-			<>
-				{addButton(
-					node,
-					port,
-					false,
-					<>
-						<span className='border-border bg-surface grid size-7 place-items-center rounded-lg border'>
-							<IconPlus size={16} aria-hidden='true' />
-						</span>
-						<span className='text-accent text-xs font-medium'>Add what happens next</span>
-					</>,
-					"mt-2 h-11 w-full justify-start gap-3 px-2",
-				)}
-			</>
-		);
-	};
-
-	const step = (node: FlowNode): ReactNode => {
-		if (seen.has(node.id)) return null;
-		seen.add(node.id);
-		const look = lookOf(node, {
-			resources,
-			run,
-			listening,
-			busy,
-			problem: problems.get(node.id),
-		});
-		const ports = flowPorts(node);
-
-		return (
-			<div className='flex min-w-0 flex-col'>
-				<div className='flex min-h-14 min-w-0 items-center gap-3'>
-					<NodeTile node={node} look={look} size='sm' connected={node.type !== "message" || Boolean(resources.connections?.some((item) => item.id === node.connection))} aria-label={`${nodeTitle(node)}${look.text ? `, ${look.text}` : ""}`} onClick={() => onOpen(node.id)} />
-					<button type='button' className='min-w-0 flex-1 text-left' onClick={() => onOpen(node.id)} tabIndex={-1} aria-hidden='true'>
-						<span className='block truncate text-sm font-semibold'>{nodeTitle(node)}</span>
-						<span className={cn("block truncate text-xs", look.tone === "danger" ? "text-danger" : look.tone === "warning" ? "text-warning" : "text-muted")}>{look.text}</span>
-					</button>
-				</div>
-				{ports.length === 2 ? (
-					// The branches hang off the node's own line, like a tree, so each one visibly belongs to it.
-					<div className='ml-5.5 flex min-w-0 flex-col'>
-						{(node.type === "verify" ? [ports[1], ports[0]] : ports).map((port, index, all) => {
-							const on = travelled.has(edgeKey(node.id, port.id));
-							const last = index === all.length - 1;
-
-							return (
-								<div key={port.id} className={cn("relative min-w-0 pt-3 pb-2 pl-6", !last && "border-l-2", !last && (all.slice(index + 1).some((later) => travelled.has(edgeKey(node.id, later.id))) ? "border-success" : "border-[color-mix(in_oklab,var(--muted)_70%,transparent)]"))}>
-									<span aria-hidden='true' className={cn("absolute top-0 h-6 w-6 rounded-bl-xl border-b-2 border-l-2", last ? "left-0" : "-left-0.5", on ? "border-success" : "border-[color-mix(in_oklab,var(--muted)_70%,transparent)]")} />
-									<span className={cn("relative inline-flex h-6 items-center rounded-full px-2.5 text-xs font-medium", on ? "bg-success-soft text-success-soft-foreground" : "bg-default text-muted")}>{port.label}</span>
-									<div className='-ml-0.5'>{next(node, port.id)}</div>
-								</div>
-							);
-						})}
-					</div>
-				) : (
-					ports.length === 1 && next(node, ports[0].id)
-				)}
-			</div>
-		);
-	};
-
-	return <div className='flex min-w-0 flex-col px-4 pt-4 pb-40'>{step(webhookOf(flow))}</div>;
 }

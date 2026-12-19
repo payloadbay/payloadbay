@@ -8,7 +8,7 @@ import { nodeTitle, type FlowDefinition, type FlowNode } from "@contracts/flow";
 import type { FlowTestResult } from "@contracts/flow-test";
 import type { Permission } from "@contracts/permissions";
 import { FlowBanner, FlowDock, FlowPicker } from "@components/flow/flow-bars";
-import { FlowCanvas, FlowList } from "@components/flow/flow-canvas";
+import { FlowCanvas } from "@components/flow/flow-canvas";
 import { RunPanel } from "@components/flow/flow-run-panel";
 import { FlowDialog } from "@components/flow/flow-dialog";
 import { deletable, deletedWith, deleteNode, duplicable, duplicateNode, fingerprint, flowChanges, insertNode, nodeById, same, setupTasks, updateNode, webhookOf, type AddableKind, type FlowResources } from "@components/flow/flow-model";
@@ -540,7 +540,7 @@ export function RouteFlow({ workspace }: { workspace: RouteWorkspace }) {
 			}
 
 			setSteps((current) => ({ ...current, ...stored }));
-			// The run opens after every test: beside the canvas on a computer, over the list on a phone.
+			// The run opens after every test: beside the canvas on a computer, over it on a phone.
 			setRunOpen(true);
 			setVersionsOpen(false);
 
@@ -1001,43 +1001,37 @@ export function RouteFlow({ workspace }: { workspace: RouteWorkspace }) {
 							<Spinner aria-label='Loading the version' />
 						</div>
 					)}
-					{shownFlow &&
-						(phone ? (
-							<div className='bg-background h-full overflow-y-auto'>
-								<FlowList flow={shownFlow} resources={resources} run={testRun} readOnly={readOnly} listening={Boolean(listening)} onOpen={(id) => setOpen({ id })} picking={picking} onPickingChange={setPicking} renderPicker={renderPicker} />
-								{measuredDock && <div className='fixed inset-x-3 bottom-3 z-10 flex justify-center'>{measuredDock}</div>}
-							</div>
-						) : (
-							<FlowCanvas
-								flow={shownFlow}
-								resources={resources}
-								run={testRun}
-								shown={shown}
-								readOnly={readOnly}
-								listening={Boolean(listening)}
-								selected={open?.id}
-								marks={marks}
-								fitKey={viewing && viewedFlow ? viewing : (eventView?.id ?? "draft")}
-								compact={versionsOpen || (runOpen && Boolean(testRun))}
-								picking={picking}
-								onPickingChange={setPicking}
-								renderPicker={renderPicker}
-								highlighted={pointed}
-								focus={focus}
-								nodeActions={nodeActions}
-								onOpen={(id) => setOpen({ id })}
-								onDuplicate={duplicate}
-								onDelete={(id) => remove(id)}
-								history={{
-									canUndo: past.length > 0,
-									canRedo: future.length > 0,
-									onUndo: undo,
-									onRedo: redo,
-								}}
-								dock={measuredDock}
-								saveStatus={saveStatus}
-							/>
-						))}
+					{shownFlow && (
+						<FlowCanvas
+							flow={shownFlow}
+							resources={resources}
+							run={testRun}
+							shown={shown}
+							readOnly={readOnly}
+							listening={Boolean(listening)}
+							selected={open?.id}
+							marks={marks}
+							fitKey={viewing && viewedFlow ? viewing : (eventView?.id ?? "draft")}
+							compact={versionsOpen || (runOpen && Boolean(testRun))}
+							picking={picking}
+							onPickingChange={setPicking}
+							renderPicker={renderPicker}
+							highlighted={pointed}
+							focus={focus}
+							nodeActions={nodeActions}
+							onOpen={(id) => setOpen({ id })}
+							onDuplicate={duplicate}
+							onDelete={(id) => remove(id)}
+							history={{
+								canUndo: past.length > 0,
+								canRedo: future.length > 0,
+								onUndo: undo,
+								onRedo: redo,
+							}}
+							dock={measuredDock}
+							saveStatus={saveStatus}
+						/>
+					)}
 				</div>
 				{runOpen && !versionsOpen && testRun && request && shownFlow && (
 					<RunPanel
@@ -1084,7 +1078,7 @@ export function RouteFlow({ workspace }: { workspace: RouteWorkspace }) {
 						onSelect={(id) => {
 							setEventView(null);
 							setViewing(id === "draft" ? null : id);
-							// On a phone the list covers the canvas; the read only banner carries Back to draft and Restore.
+							// On a phone the list of versions covers the canvas; the read only banner carries Back to draft and Restore.
 							if (phone) setVersionsOpen(false);
 						}}
 						onRestore={(id) => void restore(id)}

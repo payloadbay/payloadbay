@@ -30,7 +30,7 @@ A node that can't run where it is shows a warning on the node, for example a Sen
 | Drop                             | After the answer  | Ends without sending, with an optional reason that shows in the event.                                                                                                                                                                                                                               |
 | Retry later                      | After the answer  | Runs the part after the answer again, with back-off or after a fixed pause.                                                                                                                                                                                                                          |
 
-Add a node with the **+** at an open end, or with the **+** that appears on a connection. The list always shows every node. Nodes arrange themselves. Sending nodes end a path, so an event goes to one place per path.
+Add a node with the **+** at an open end, or with the **+** that appears on a connection (on a phone the **+** on a connection always shows). Nodes arrange themselves. Drag the canvas to move around and zoom with the buttons at the bottom left; on a phone, pan with one finger and pinch with two. Sending nodes end a path, so an event goes to one place per path.
 
 When a test or an event stops at a node, that node turns red; its Output tab says why.
 
@@ -71,7 +71,7 @@ The bar at the bottom holds the request you test with. **Listen for a request** 
 
 **Test flow** (Cmd Enter or Ctrl Enter on the canvas) runs the flow you see in the sandbox and marks the path the request took in green; the ways it didn't take are dashed. Each node it passed says what it did, such as "Signature valid", "Added total" or "Answered 202".
 
-The test run opens beside the canvas (on a phone, from the bar at the bottom). It lists the request, every node it passed and what each one received or made, with a line where the event was stored. Pointing at a row marks its node on the canvas, and clicking it brings the node into view. Nothing is delivered and nobody gets a message in a test: a Send node or a chat node shows the request or message it would have sent, marked **Mocked**. **Send for real** sends that once, so you can see it arrive.
+The test run opens beside the canvas (on a phone, over it). It lists the request, every node it passed and what each one received or made, with a line where the event was stored. Pointing at a row marks its node on the canvas, and clicking it brings the node into view. Nothing is delivered and nobody gets a message in a test: a Send node or a chat node shows the request or message it would have sent, marked **Mocked**. **Send for real** sends that once, so you can see it arrive.
 
 A failed event has **Open in flow**, which opens the version that handled it with the failing node marked.
 
