@@ -41,7 +41,7 @@ export const runStatus = {
 	running: entry("Processing", "accent"),
 	delivering: entry("Delivering", "accent"),
 	retry_wait: entry("Retrying", "warning"),
-	passed: entry("Passed through", "default", "This route has no processing script, so requests are delivered as received."),
+	passed: entry("Passed through", "default", "Nothing in the flow changes the request, so it is delivered as received."),
 	succeeded: entry("Completed", "success"),
 	delivered: entry("Delivered", "success"),
 	failed: entry("Failed", "danger"),

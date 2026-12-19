@@ -18,16 +18,22 @@ export async function chooseOption(control: Locator, choice: string | { label?: 
 		.click();
 }
 
-/** Apply an ingress template from the Scripts page; confirms the replace dialog when there was code already. */
-export async function applyIngressTemplate(page: Page, id: string) {
-	await page.getByRole("button", { name: "Templates", exact: true }).click();
+/**
+ * Add a node with the plus after `after` in the flow editor, on `path` when that node has more than one way out. The new
+ * node's settings open at once; they are returned.
+ */
+export async function addFlowNode(page: Page, title: string, after: string, path?: string) {
+	const name = `Add a node after ${after}${path ? `, ${path}` : ""}`;
+	await page.getByRole("button", { name, exact: true }).click();
 	await page
-		.getByRole("menu", { name: "Templates", exact: true })
-		.locator("[data-key=" + JSON.stringify(id) + "]")
+		.getByRole("dialog", { name, exact: true })
+		.getByRole("button", { name: new RegExp("^" + title) })
 		.click();
-	const confirm = page.getByRole("alertdialog", { name: /^Replace the ingress script/ });
-	const applied = page.getByRole("alertdialog", { name: / template applied$/ });
-	await confirm.or(applied).first().waitFor();
-	if (await confirm.isVisible()) await confirm.getByRole("button", { name: "Replace script", exact: true }).click();
-	await expect(applied.first()).toBeVisible();
+	const settings = page.getByRole("dialog", { name: title, exact: true });
+	await expect(settings).toBeVisible();
+
+	return settings;
 }
+
+/** A node on the flow editor's canvas, by its name and, when given, the line under it. */
+export const flowNode = (page: Page, title: string, summary?: string) => page.getByRole("button", { name: summary ? `${title}, ${summary}` : new RegExp(`^${title}(,|$)`), exact: Boolean(summary) });

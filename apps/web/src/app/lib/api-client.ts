@@ -8,6 +8,8 @@ export class ApiFailure extends Error {
 		message: string,
 		public readonly correlationId?: string,
 		public readonly diagnostics?: CompilationDiagnostic[],
+		/** What is wrong with a route's flow, each attributed to a step where possible. */
+		public readonly problems?: { nodeId?: string; port?: string; message: string }[],
 	) {
 		super(message);
 	}
@@ -35,7 +37,7 @@ export async function api<T>(
 	});
 	if (!response.ok) {
 		const parsed = errorEnvelope.safeParse(await response.json().catch(() => null));
-		throw new ApiFailure(parsed.success ? parsed.data.error.code : "request_failed", response.status, parsed.success ? parsed.data.error.message : `The server didn't respond as expected (HTTP ${response.status}). Try again in a moment.`, parsed.success ? parsed.data.error.correlationId : undefined, parsed.success ? parsed.data.error.diagnostics : undefined);
+		throw new ApiFailure(parsed.success ? parsed.data.error.code : "request_failed", response.status, parsed.success ? parsed.data.error.message : `The server didn't respond as expected (HTTP ${response.status}). Try again in a moment.`, parsed.success ? parsed.data.error.correlationId : undefined, parsed.success ? parsed.data.error.diagnostics : undefined, parsed.success ? parsed.data.error.problems : undefined);
 	}
 
 	if (response.status === 204) return undefined as T;

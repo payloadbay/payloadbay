@@ -437,6 +437,25 @@ export const draft = domain.table(
 	(t) => [unique("draft_endpoint_stage").on(t.endpointId, t.stage), check("draft_stage", sql`${t.stage} IN ('ingress','processing')`), check("draft_secret_bindings_object", sql`jsonb_typeof(${t.secretBindings})='object'`)],
 );
 
+/**
+ * The flow a route is edited as: its steps and connections, saved as one document. Saving a valid flow also writes the
+ * two stage drafts it compiles to, so the test page, publishing and the versions keep working on scripts; publishing
+ * copies the flow onto the publication so a version can be restored as a flow.
+ */
+export const flowDraft = domain.table(
+	"flow_draft",
+	{
+		id: id(),
+		endpointId: uuid("endpoint_id")
+			.notNull()
+			.references((): AnyPgColumn => endpoint.id),
+		definition: jsonb("definition").notNull(),
+		version: integer("version").notNull().default(1),
+		updatedAt: time("updated_at").notNull().defaultNow(),
+	},
+	(t) => [unique("flow_draft_endpoint").on(t.endpointId), check("flow_draft_definition_object", sql`jsonb_typeof(${t.definition})='object'`)],
+);
+
 export const stageRevision = domain.table(
 	"stage_revision",
 	{
@@ -506,6 +525,8 @@ export const publication = domain.table(
 		effectiveBindings: jsonb("effective_bindings").notNull().default([]),
 		sharedVersions: jsonb("shared_versions").notNull().default({}),
 		dependencyDigest: text("dependency_digest").notNull(),
+		/** The flow this version was published from; null for versions published from scripts alone. */
+		flowDefinition: jsonb("flow_definition"),
 		createdBy: text("created_by").notNull(),
 		createdAt: time("created_at").notNull().defaultNow(),
 		/** What changed, as entered when publishing, or which command created this version. */

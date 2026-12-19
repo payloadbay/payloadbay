@@ -46,8 +46,12 @@ uses the same source-build approach. Prebuilt images remain the operator release
 interface, not a preview prerequisite.
 
 The preview-only `schema` service runs development Drizzle push after PostgreSQL
-is healthy. Application and worker startup wait for schema completion and executor
-readiness. Production continues to require CI-owned release migrations; preview
+is healthy. Application and worker startup wait until it reports healthy, which
+happens once push and seed finished, and for executor readiness. The service keeps
+running afterwards and restarts with PostgreSQL, so a server reboot, which empties
+the tmpfs database, pushes and reseeds again without a redeploy. A start that runs
+before PostgreSQL is ready fails and Docker retries it; the worker restarts until
+the schema exists. Production continues to require CI-owned release migrations; preview
 startup does not generate or commit release migration files. PostgreSQL storage
 is scoped to the Compose project; no fixed container or volume names are used.
 Mailpit collects synthetic preview email internally and has no public port mapping.

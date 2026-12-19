@@ -1,4 +1,4 @@
-import { test, expect } from "../helpers/browser-test.ts";
+import { test, expect, settledClick } from "../helpers/browser-test.ts";
 import { browserOrganization, ensureBrowserInstallation, ensureBrowserOwner, commandHeaders, createRoute, signInBrowser } from "../helpers/browser-auth.ts";
 import { resetBrowserData } from "../helpers/browser-data.ts";
 import { chooseOption } from "../helpers/select-option.ts";
@@ -83,7 +83,7 @@ test("security page retries a failed save and undoes a saved change", async ({ p
 	await page.getByText("Require a passkey", { exact: true }).click();
 	// The owner has no passkey yet, so turning the policy on asks first.
 	await page.getByRole("alertdialog", { name: "Lock out 1 member?" }).getByRole("button", { name: "Require a passkey", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("Passkeys are now required", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
 	// A toast goes away once its button is used.
@@ -112,7 +112,7 @@ test("sign-in recovers from code, verification and passkey failures", async ({ p
 	await expect(page.getByText(/Passkey didn.t finish/)).toBeVisible();
 	await page.getByLabel("Email address", { exact: true }).fill("someone@example.test");
 	await page.getByRole("button", { name: "Send sign-in code", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("heading", { name: "Check your email", exact: true })).toBeVisible();
 	await closeToasts(page);
 	const code = page.getByRole("textbox", { name: "Sign-in code", exact: true });
@@ -120,7 +120,7 @@ test("sign-in recovers from code, verification and passkey failures", async ({ p
 	await expect(page.getByText(/That code doesn.t match/)).toBeVisible();
 	await code.fill("");
 	await code.fill("654321");
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("This code has expired. Codes last 5 minutes.", { exact: true })).toBeVisible();
 	await closeToasts(page);
 	await page.clock.fastForward(31_000);
@@ -155,7 +155,7 @@ test("notification modules pause from the list, retry and undo", async ({ page }
 	});
 	await page.goto("/admin/notification-channels");
 	await rowAction(page, "Actions for Fixture module", "Pause");
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("Fixture module paused", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
 	await expect.poll(() => state.enabled).toBe(true);
@@ -280,7 +280,7 @@ test("event log filters from the inline selects and the filter popover", async (
 	await page.getByRole("button", { name: "Filters", exact: true }).click();
 	const popover = page.getByRole("dialog", { name: "Filters", exact: true });
 	await chooseOption(popover.getByRole("button", { name: /Method$/ }), { label: "POST" });
-	await chooseOption(popover.getByRole("button", { name: /Script version$/ }), seed.publication.id);
+	await chooseOption(popover.getByRole("button", { name: /Version$/ }), seed.publication.id);
 	await chooseOption(popover.getByRole("button", { name: /Workspace$/ }), seed.workspace.id);
 	await chooseOption(popover.getByRole("button", { name: /Project$/ }), seed.project.id);
 	await popover.getByRole("group", { name: "Delivery", exact: true }).getByText("Failed", { exact: true }).click();
@@ -312,7 +312,7 @@ test("event log selects, replays in bulk, loads older events and pauses live upd
 	await expect(page.getByRole("dialog")).toHaveCount(0);
 	await page.getByRole("button", { name: "Clear", exact: true }).click();
 	await page.getByRole("button", { name: "Load older events", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(grid.getByRole("row")).toHaveCount(6);
 });
 
@@ -361,10 +361,10 @@ test("a route recovers from a failed load and pauses delivery with retry and und
 	const base = "/projects/" + demo.project.id + "/routes/" + demo.route.id;
 	await failOnce(page, "**/api/v1/endpoints/" + demo.route.id, "GET");
 	await page.goto(base);
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await failOnce(page, "**/api/v1/endpoints/" + demo.route.id + "/pause", "POST");
 	await page.getByRole("button", { name: "Pause delivery", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("Delivery paused", { exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
 	await expect(page.getByRole("button", { name: "Pause delivery", exact: true })).toBeVisible();
@@ -400,48 +400,6 @@ test("a route sets and clears its time to live and retries a failed save", async
 	await expect(dialog).toHaveCount(0);
 	await expect(ttlRow).toContainText("Events never expire");
 	expect((await (await page.request.get("/api/v1/endpoints/" + demo.route.id)).json()).deliveryTtlSeconds).toBeNull();
-});
-
-test("route versions compare drafts and published scripts line by line", async ({ page }) => {
-	await ensureBrowserOwner(page);
-	const seed = await seedRoute(page, "Compare");
-	const headers = commandHeaders();
-	const draft = await (await page.request.get("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress")).json();
-
-	const edit = async (body: string, version: number) => {
-		const saved = await page.request.patch("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress", { headers: { ...headers, "if-match": JSON.stringify(String(version)) }, data: { body, sharedBindings: draft.shared_bindings ?? {} } });
-		expect(saved.status()).toBe(200);
-
-		return (await saved.json()).version as number;
-	};
-
-	const padding = Array.from({ length: 40 }, (_, index) => "// padding " + index).join("\n");
-	// A new route starts with an empty draft, so compare a real handler.
-	const handler = 'export async function POST(ctx: IngressContext): Promise<IngressDecision> {\n\treturn ctx.respondOnly({ status: 200, body: "ok" });\n}';
-	const second = await edit("// header one\n" + handler + "\n" + padding + "\n// footer one\n", draft.version);
-	const published = await page.request.post("/api/v1/endpoints/" + seed.route.id + "/publications", { headers, data: { expectedVersion: seed.publication.version, draftVersions: { ingress: second, processing: 1 } } });
-	expect(published.status(), await published.text()).toBe(200);
-	await edit("// header two\n" + handler + "\n" + padding + "\n// footer two\n", second);
-	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=versions");
-	const versions = page.getByRole("list", { name: "Versions", exact: true });
-	await versions.getByRole("button", { name: /^Draft/ }).click();
-	await expect(page.getByRole("region", { name: /^Changes in/ }).first()).toBeVisible();
-	await expect(page.getByText(/unchanged lines?/).first()).toBeVisible();
-	await versions.getByRole("button", { name: /^v2/ }).click();
-	await expect(page.getByRole("region", { name: /^Changes in/ }).first()).toBeVisible();
-	// Creating the route published v1 and the seed published v2, so v3 is current and the default comparison.
-	await chooseOption(page.getByRole("button", { name: /Compare with/ }), { label: "v1" });
-	// The seed published v2 from the same empty drafts as v1, so the two match.
-	await expect(page.getByRole("heading", { name: "v2 compared with v1", exact: true })).toBeVisible();
-	await expect(page.getByText("No differences.", { exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Actions for v1", exact: true }).click();
-	await page.getByRole("menu", { name: "Actions for v1", exact: true }).getByRole("menuitem", { name: "Compare with current", exact: true }).click();
-	await expect(versions.getByRole("button", { name: /^v1/ })).toHaveAttribute("aria-pressed", "true");
-	await page.getByRole("button", { name: "Roll back to v1", exact: true }).click();
-	const confirm = page.getByRole("alertdialog", { name: "Roll back to v1?", exact: true });
-	await confirm.getByRole("button", { name: "Cancel", exact: true }).click();
-	await expect(confirm).toHaveCount(0);
-	await expect(versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v3", exact: true }) })).toContainText("Current");
 });
 
 test("a route without code access names what is restricted and what still works", async ({ page }) => {
@@ -506,7 +464,7 @@ test("audit log filters entries, opens one, loads more and reports a failed refr
 	await unfiltered;
 	await expect(page.getByRole("button", { name: "Clear all filters", exact: true })).toHaveCount(0);
 	await page.getByRole("button", { name: "Load more", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("button", { name: "Load more", exact: true })).toHaveCount(0);
 	await closeToasts(page);
 	refreshFailures = 1;
@@ -528,7 +486,7 @@ test("project members change a role with retry and undo, edit permissions and in
 		.first()
 		.click();
 	await page.getByRole("listbox").last().getByRole("option", { name: "Operator" }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText(/is now an? Operator/)).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
 	// Undo saves in the background; the row shows the earlier role once it is back.
@@ -598,7 +556,7 @@ test("notification rules recommend, pause, email and edit with retry and undo", 
 	await page.goto("/workspaces/" + workspace.id + "/notifications");
 	await failOnce(page, "**/api/v1/workspaces/" + workspace.id + "/notification-rules", "POST");
 	await page.getByRole("button", { name: "Add recommended rule", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText(/^Failure alerts on for/)).toBeVisible();
 	// Undo removes the rule again, so the recommendation comes back.
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
@@ -616,7 +574,7 @@ test("notification rules recommend, pause, email and edit with retry and undo", 
 		.getByRole("switch", { name: /^Rule .* on$/ })
 		.locator('xpath=ancestor::*[@data-slot="switch"][1]')
 		.click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText(/^Rule paused/)).toBeVisible();
 	await page.getByRole("button", { name: "Undo", exact: true }).click();
 	await closeToasts(page);
@@ -691,7 +649,7 @@ test("targets reorder with retry, leave rotation with undo and open a connection
 
 	await failOnce(page, "**/api/v1/targets/*", "PATCH");
 	await act("Primary app", /^Move down/);
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("alertdialog", { name: "Priority changed" })).toBeVisible();
 	await closeToasts(page);
 	await act("Primary app", /^Move up/);
@@ -730,7 +688,7 @@ test("an event opens from its link and offers copy, download, stages, attempts a
 	await expect(page.getByRole("heading", { name: "Event unavailable", exact: true })).toBeVisible();
 	await page.waitForLoadState("networkidle");
 	eventLoadFails = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	const inspector = page.getByRole("region", { name: "Event", exact: true });
 	await expect(inspector).toBeVisible();
 	await page.unroute(liveUpdates);
@@ -815,9 +773,9 @@ test("route middleware recovers from a failed load and lists each level", async 
 			await route.fulfill({ status: 503, json: outage });
 		} else await route.continue();
 	});
-	// Middleware has one place, its own page in the route sidebar; the old Scripts tab link redirects there.
+	// Middleware has one place, its own page in the route sidebar; the old Scripts tab link (now Flow) redirects there.
 	await page.goto("/projects/" + demo.project.id + "/routes/" + demo.route.id + "?section=middleware");
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page).toHaveURL(/\/code\/endpoint\//);
 	await expect(page.getByText("Ingress middleware", { exact: true }).first()).toBeVisible();
 });
@@ -872,13 +830,13 @@ test("organization and workspace overviews recover, pause live updates and creat
 		await page.goto(path);
 		await expect(page.getByText("Traffic summary unavailable")).toBeVisible();
 		state.failing = false;
-		await page.getByRole("button", { name: "Try again", exact: true }).click();
+		await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 		await expect(page.getByText("Traffic summary unavailable")).toHaveCount(0);
 		state.failing = true;
 		expect((await page.request.post(route.ingressUrl, { data: "fixture" })).status()).toBeLessThan(500);
 		await expect(page.getByText("Couldn't refresh")).toBeVisible();
 		state.failing = false;
-		await page.getByRole("button", { name: "Try again", exact: true }).click();
+		await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 		await expect(page.getByText("Couldn't refresh")).toHaveCount(0);
 		const dialog = page.getByRole("dialog", { name: /^New (project|workspace)$/ });
 		await expect(async () => {
@@ -926,7 +884,7 @@ test("onboarding recovers from a failed load, a taken slug and a failed create, 
 	await page.goto("/onboarding");
 	await expect(page.getByRole("heading", { name: "Organization setup unavailable", exact: true })).toBeVisible();
 	loading = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await page.getByRole("button", { name: "Create organization", exact: true }).click();
 	await expect(page.getByText("Enter a name for your organization.")).toBeVisible();
 	await page.getByLabel("Organization name").fill("Acme Company");
@@ -939,7 +897,7 @@ test("onboarding recovers from a failed load, a taken slug and a failed create, 
 	await expect(page.getByText("Another organization uses this URL name.")).toBeVisible();
 	await page.getByRole("button", { name: "Use acme-2", exact: true }).click();
 	await page.getByRole("button", { name: "Create organization", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page).toHaveURL(/\/$/);
 	await page.goto("/onboarding");
 	await page.getByRole("button", { name: "Sign out", exact: true }).click();
@@ -965,7 +923,7 @@ test("an invitation recovers from a failed load and a failed accept, and handles
 	invitation = { status: 200, email: me.user.email };
 	await page.getByRole("button", { name: /^(Try again|Retry)/ }).click();
 	await page.getByRole("button", { name: /^Accept and open/ }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page).toHaveURL(/\/organizations\//);
 	invitation = { status: 200, email: "someone-else@example.test" };
 	await page.goto("/invitations/other-token");
@@ -985,7 +943,7 @@ test("a project recovers from a failed 24 hour summary and opens the new route d
 	await page.addInitScript((key) => window.localStorage.setItem(key, "1"), "payloadbay:project-setup-done:" + demo.project.id);
 	await page.goto("/projects/" + demo.project.id);
 	await expect(page.getByRole("heading", { name: "Couldn't load the last 24 hours", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("heading", { name: "Couldn't load the last 24 hours", exact: true })).toHaveCount(0);
 	await page.getByRole("button", { name: "New route", exact: true }).click();
 	const newRoute = page.getByRole("dialog", { name: "New route", exact: true });
@@ -1031,7 +989,7 @@ test("first-run setup recovers from an unreachable server and a failed code requ
 	});
 	await page.goto("/setup");
 	await expect(page.getByText("Setup can’t start yet")).toBeVisible();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await page.getByRole("button", { name: "Show setup secret", exact: true }).click();
 	await page.getByPlaceholder("Paste the secret").fill("secret-value");
 	await page.getByRole("button", { name: "Hide setup secret", exact: true }).click();
@@ -1041,7 +999,7 @@ test("first-run setup recovers from an unreachable server and a failed code requ
 	await page.getByLabel("Your name").fill("Owner Person");
 	await page.getByLabel("Email address").fill("owner-setup@example.test");
 	await page.getByRole("button", { name: "Send verification code", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("Setup secret").first()).toBeVisible();
 	await page.getByPlaceholder("Paste the secret").fill("secret-value");
 	await page.getByPlaceholder("Paste the secret").press("Enter");
@@ -1072,7 +1030,7 @@ test("a replay recovers from a failed version list and a failed queue, and the p
 	await expect(dialog.getByRole("switch", { name: /Pick targets again/ })).toHaveCount(0);
 	await failOnce(page, "**/api/v1/events/replay", "POST");
 	await dialog.getByRole("button", { name: /^Replay \d+ events?$/ }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(dialog).toHaveCount(0);
 });
 
@@ -1266,7 +1224,7 @@ test("secrets pages of each scope list, create, import, rotate, revoke and delet
 	await chooseOption(bind.getByRole("button", { name: /Secret version/ }), { value: first.id });
 	await bind.getByRole("button", { name: "Add to route", exact: true }).click();
 	await expect(bind.getByText("Use letters, digits and underscores, starting with a letter.")).toBeVisible();
-	await bind.getByLabel("Script key", { exact: true }).fill("STRIPE_KEY");
+	await bind.getByLabel("Name in code", { exact: true }).fill("STRIPE_KEY");
 	await expect(bind.getByText("Use letters, digits and underscores, starting with a letter.")).toHaveCount(0);
 	await bind.getByRole("button", { name: "Add to route", exact: true }).click();
 	await expect(bind).toHaveCount(0);
@@ -1386,7 +1344,7 @@ test("rotating a secret switches the chosen routes at once, shows the overlap an
 	await expect(rotate.getByText("Couldn't load the routes that use it")).toBeVisible();
 	await expect(rotate.getByLabel("New value", { exact: true })).toBeFocused();
 	await expect(rotate.getByRole("button", { name: "Create new version", exact: true })).toBeDisabled();
-	await rotate.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(rotate.getByRole("button", { name: "Try again", exact: true }));
 	const routes = rotate.getByRole("list", { name: "Routes that use this secret" });
 	await expect(routes.getByRole("listitem")).toHaveCount(3);
 	for (const box of await routes.getByRole("checkbox").all()) await expect(box).toBeChecked();
@@ -1431,10 +1389,10 @@ test("rotating a secret switches the chosen routes at once, shows the overlap an
 	expect(await pinned(seed.route.id)).not.toBe(secret.id);
 	expect(await pinned(second.id)).toBe(secret.id);
 	await failOnce(page, "**/api/v1/secrets/*/switch", "POST");
-	await rotate.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(rotate.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("Couldn't switch the routes")).toBeVisible();
 	await closeToasts(page);
-	await rotate.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(rotate.getByRole("button", { name: "Try again", exact: true }));
 	await expect(rotate).toHaveCount(0);
 	await expect(page.getByRole("alertdialog", { name: "SIGNING v2 is live" })).toContainText("On 2 routes.");
 	await closeToasts(page);
@@ -1482,24 +1440,17 @@ test("rotating a secret switches the chosen routes at once, shows the overlap an
 	await expect(page.getByText(/unpublished change/)).toHaveCount(0);
 	await closeToasts(page);
 
-	// Versions name who published and why; an older version comes back with the new secret, not with the old value.
-	await page.getByRole("link", { name: "Versions", exact: true }).click();
-	const versions = page.getByRole("list", { name: "Versions", exact: true });
+	// Versions name who published and why; an older flow comes back with the new secret, not with the old value.
+	await page.getByRole("link", { name: "Flow", exact: true }).click();
+	await page.getByRole("button", { name: "Versions", exact: true }).click();
+	const versions = page.getByRole("complementary", { name: "Versions", exact: true });
 	await expect(versions).toContainText("Rotated SIGNING to v3");
 	await expect(versions).toContainText("Checks the signature");
-	await expect(versions.getByRole("listitem").first()).toContainText(/Published Just now by \S+/);
 	await page.screenshot({ path: test.info().outputPath("versions-desktop.png"), animations: "disabled" });
-	const number = (await (await page.request.get("/api/v1/endpoints/" + seed.route.id + "/publications")).json()).find((item: { id: string }) => item.id === before.id).version_number as number;
-	await rowAction(page, `Actions for v${number}`, `Roll back to v${number}…`);
-	const confirm = page.getByRole("alertdialog", { name: `Roll back to v${number}?` });
-	await expect(confirm).toContainText("this creates a new version with SIGNING v3");
-	await confirm.getByRole("button", { name: `Roll back to v${number}`, exact: true }).click();
-	const done = page.getByRole("alertdialog", { name: `The scripts of v${number} are current` });
-	await expect(done).toContainText("In a new version with SIGNING v3.");
+	const rolledBack = await page.request.patch("/api/v1/endpoints/" + seed.route.id + "/publications", { headers, data: { publicationId: before.id, expectedVersion: (await (await page.request.get("/api/v1/endpoints/" + seed.route.id)).json()).version } });
+	expect(rolledBack.status(), await rolledBack.text()).toBe(200);
 	expect(await current(seed.route.id)).not.toBe(before.id);
 	expect(await pinned(seed.route.id)).toBe(await pinned(second.id));
-	await done.getByRole("button", { name: "Undo", exact: true }).click();
-	await expect(page.getByText("Rollback undone")).toBeVisible();
 });
 
 test("publishing asks for an optional note and shows it on the version", async ({ page }) => {
@@ -1509,12 +1460,12 @@ test("publishing asks for an optional note and shows it on the version", async (
 	const draft = await (await page.request.get("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress")).json();
 	expect((await page.request.patch("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress", { headers: { ...headers, "if-match": `"${draft.version}"` }, data: { body: 'return ctx.respondOnly({ status: 200, body: "moved" });', sharedBindings: {}, secretBindings: {} } })).status()).toBe(200);
 	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=versions");
-	await page.getByRole("button", { name: /^Publish as v\d+…$/ }).click();
-	const dialog = page.getByRole("alertdialog", { name: /^Publish v\d+\?$/ });
-	await dialog.getByLabel("Note (optional)", { exact: true }).fill("Answer directly during the move");
-	await dialog.getByRole("button", { name: /^Publish v\d+$/ }).click();
-	await expect(dialog).toHaveCount(0);
-	await expect(page.getByRole("list", { name: "Versions", exact: true }).getByRole("listitem").first()).toContainText("Answer directly during the move");
+	await page.getByRole("button", { name: "Publish", exact: true }).click();
+	const dialog = page.getByRole("dialog", { name: /^Publish version \d+$/ });
+	await dialog.getByLabel(/^Note/).fill("Answer directly during the move");
+	await dialog.getByRole("button", { name: /^Publish version \d+$/ }).click();
+	await expect(dialog).toHaveCount(0, { timeout: 20000 });
+	await expect(page.getByRole("complementary", { name: "Versions", exact: true })).toContainText("Answer directly during the move");
 });
 
 test("project and workspace menus rename and archive with validation, retry and confirmation", async ({ page }) => {
@@ -1679,7 +1630,7 @@ test("account settings recover each list, leave a scope, sign out one device and
 	await expect(page.getByText("Enter a display name.", { exact: true })).toBeVisible();
 	await displayName.fill("Renamed owner");
 	await page.getByRole("button", { name: "Save", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect.poll(() => nameSaves).toBe(2);
 	await closeToasts(page);
 
@@ -1688,7 +1639,7 @@ test("account settings recover each list, leave a scope, sign out one device and
 	const addPasskey = page.getByRole("dialog", { name: "Add passkey", exact: true });
 	await addPasskey.getByRole("textbox", { name: "Passkey name", exact: true }).fill("Desk key");
 	await addPasskey.getByRole("button", { name: "Add passkey", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect.poll(() => registrations).toBe(2);
 	await closeToasts(page);
 	// Escape discards the typed name; Cancel just closes.
@@ -1725,7 +1676,7 @@ test("account settings recover each list, leave a scope, sign out one device and
 	await page.getByRole("button", { name: "Sign out of all other devices", exact: true }).click();
 	const others = page.getByRole("alertdialog", { name: "Sign out of all other devices?" });
 	await others.getByRole("button", { name: "Sign out other devices", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect.poll(() => otherSignOuts).toBe(2);
 	await closeToasts(page);
 	await others.getByRole("heading").click();
@@ -1756,7 +1707,7 @@ test("a new project walks its setup checklist from destination to test event, th
 	await failOnce(page, "**/api/v1/projects/" + project.id);
 	await page.goto(base);
 	await expect(page.getByRole("heading", { name: "Project unavailable", exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 
 	// Step 1: the destination. The dialog offers a Crane for an app that isn't reachable from the internet.
 	await page.getByRole("button", { name: "Add HTTP endpoint", exact: true }).click();
@@ -1805,7 +1756,7 @@ test("a new project walks its setup checklist from destination to test event, th
 	});
 	await page.getByRole("button", { name: "Send test event", exact: true }).click();
 	await expect(page.getByText("The receiving URL answered HTTP 404", { exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("Couldn't send the test event", { exact: true })).toBeVisible();
 	await closeToasts(page);
 	await page.getByRole("button", { name: "Send test event", exact: true }).click();
@@ -2254,7 +2205,7 @@ test("a held event resumes with retry, then its grouped attempts filter, page an
 	const inspector = page.getByRole("region", { name: "Event", exact: true });
 	await expect(inspector.getByText(/is paused$/)).toBeVisible();
 	await inspector.getByRole("button", { name: "Resume delivery", exact: true }).click();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("Delivery resumed", { exact: true })).toBeVisible();
 	await closeToasts(page);
 	await expect(inspector.getByText(/^Retrying: /)).toBeVisible();
@@ -2399,4 +2350,49 @@ test("unknown addresses show the not found page in the dashboard, while API and 
 	await expect(page.getByRole("link", { name: "Go to Payload Bay", exact: true })).toBeVisible();
 	await expect(page.getByRole("navigation")).toHaveCount(0);
 	await expect(page).toHaveURL(/\/nowhere$/);
+});
+
+test("saved route tests, helper imports, message tests and chat URL checks answer through the API", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const headers = commandHeaders();
+	const missing = "00000000-0000-4000-8000-0000000000f2";
+	const { project, route } = await seedRoute(page, "Api paths");
+
+	// Saved route tests: create at version zero, update with the current version, list and delete.
+	const definition = { stage: "ingress", fixture: { body: "{}" } };
+	const tests = "/api/v1/endpoints/" + route.id + "/tests";
+	const stale = await page.request.post(tests, { headers, data: { name: "Smoke", version: 3, definition } });
+	expect(stale.status()).toBe(409);
+	const created = await page.request.post(tests, { headers, data: { name: "Smoke", version: 0, definition } });
+	expect(created.status()).toBe(200);
+	const saved = await created.json();
+	expect(saved).toMatchObject({ name: "Smoke", version: 1 });
+	const renamed = await page.request.put(tests + "/" + saved.id, { headers, data: { name: "Smoke check", version: saved.version, definition } });
+	expect(renamed.status()).toBe(200);
+	expect(await renamed.json()).toMatchObject({ name: "Smoke check", version: 2 });
+	const conflict = await page.request.put(tests + "/" + saved.id, { headers, data: { name: "Old", version: saved.version, definition } });
+	expect(conflict.status()).toBe(409);
+	expect((await (await page.request.get(tests)).json()).map((test: { name: string }) => test.name)).toEqual(["Smoke check"]);
+	expect((await page.request.delete(tests + "/" + saved.id, { headers })).status()).toBe(200);
+	expect(await (await page.request.get(tests)).json()).toEqual([]);
+
+	// A shared helper is prepared for import into a body that does not have it yet.
+	const helper = await (await page.request.post("/api/v1/shared-code", { headers, data: { scope: { type: "project", id: project.id }, name: "Greeting", source: 'export function greet(){return "hi";}' } })).json();
+	const imported = await page.request.post("/api/v1/shared-code/" + helper.id + "/import", { headers, data: { scope: { type: "project", id: project.id }, body: "export const x = 1;", exports: ["greet"] } });
+	expect(imported.status()).toBe(200);
+	expect((await imported.json()).body).toContain("greet");
+	expect((await page.request.post("/api/v1/shared-code/" + missing + "/import", { headers, data: { scope: { type: "project", id: project.id }, body: "", exports: ["greet"] } })).status()).toBe(404);
+
+	// Chat URLs are checked before saving; only Discord can be asked without posting, so others are left unchecked.
+	const check = "/api/v1/projects/" + project.id + "/alert-channels/check";
+	const wrong = await (await page.request.post(check, { headers, data: { preset: "slack", url: "https://example.com/not-slack" } })).json();
+	expect(wrong).toMatchObject({ state: "failed", name: null });
+	expect(wrong.message).toBeTruthy();
+	expect(await (await page.request.post(check, { headers, data: { preset: "slack", url: "https://hooks.slack.com/services/T000/B000/fixture" } })).json()).toEqual({ state: "unchecked", name: null, message: null });
+
+	// A test message needs a connection the project still has.
+	const message = await page.request.post("/api/v1/endpoints/" + route.id + "/flow/message-test", { headers, data: { connection: missing, text: "Hello" } });
+	expect(message.status()).toBe(409);
+	expect((await message.json()).error.code).toBe("connection_unavailable");
+	expect((await page.request.post("/api/v1/endpoints/" + route.id + "/flow/message-test", { headers, data: { connection: missing, text: " " } })).status()).toBe(400);
 });

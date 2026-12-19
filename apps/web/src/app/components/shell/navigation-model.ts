@@ -1,4 +1,4 @@
-import { IconActivity, IconArrowsExchange, IconBellBolt, IconBellCog, IconBraces, IconBuildingCommunity, IconClipboardList, IconClockCog, IconCode, IconFingerprint, IconFolder, IconFolderShare, IconFolders, IconGauge, IconHistory, IconKey, IconLayoutDashboard, IconLockPassword, IconPlayerPlay, IconPlugConnected, IconRoute, IconServer2, IconServerCog, IconShieldCheck, IconStack2, IconTestPipe, IconUserCircle, IconUsers } from "@tabler/icons-react";
+import { IconActivity, IconArrowsExchange, IconBellBolt, IconBellCog, IconBuildingCommunity, IconClipboardList, IconClockCog, IconCode, IconFingerprint, IconFolder, IconFolderShare, IconFolders, IconGauge, IconKey, IconLayoutDashboard, IconLockPassword, IconPlayerPlay, IconPlugConnected, IconRoute, IconServer2, IconServerCog, IconShieldCheck, IconSitemap, IconStack2, IconUserCircle, IconUsers } from "@tabler/icons-react";
 import type { Permission } from "@contracts/permissions";
 import type { MeProfile, OrganizationSummary, WorkspaceSummary, ProjectSummary } from "@types";
 import { extraPageLabel } from "./route-labels";
@@ -222,7 +222,7 @@ function routeGroups(project: ProjectSummary, routeId: string): NavigationGroup[
 		{
 			id: "build",
 			label: "Build",
-			items: [link("code", "Scripts", section("code"), IconBraces, has(can, "code.read")), link("middleware", "Middleware", "/code/endpoint/" + routeId + "?projectId=" + project.id, IconCode, has(can, "code.read")), link("test", "Script test", section("test"), IconTestPipe, has(can, "code.test")), link("versions", "Versions", section("versions"), IconHistory, has(can, "code.read"))],
+			items: [link("flow", "Flow", section("flow"), IconSitemap, has(can, "code.read")), link("middleware", "Middleware", "/code/endpoint/" + routeId + "?projectId=" + project.id, IconCode, has(can, "code.read"))],
 		},
 		// Secrets and Request protection both decide who may call the route and with what credentials.
 		{ id: "configure", label: "Configure", items: [link("secrets", "Secrets", section("secrets"), IconLockPassword, has(can, "secrets.use", "secrets.manage")), link("protection", "Request protection", address + "/protection", IconShieldCheck, has(can, "endpoints.configure"))] },
@@ -293,7 +293,7 @@ export function buildNavigationModel({ data, pathname, search, routeName, prefer
 	const currentOrganization = data.organizations.find((item) => item.id === explicitOrganizationId) ?? (explicitOrganizationId || instancePage ? undefined : fallbackScope?.organization);
 
 	const requestedSection = search.get("section") ?? "overview";
-	const routeSection = pathname.endsWith("/protection") && routeId ? "protection" : pathname.startsWith("/code/endpoint/") ? "middleware" : requestedSection === "history" ? "versions" : requestedSection;
+	const routeSection = pathname.endsWith("/protection") && routeId ? "protection" : pathname.startsWith("/code/endpoint/") ? "middleware" : ["history", "versions", "code", "test"].includes(requestedSection) ? "flow" : requestedSection;
 	const routeAddress = routeId && currentProject ? "/projects/" + currentProject.id + "/routes/" + routeId : "";
 
 	const kind: ScopeKind = accountPage ? "account" : routeId && currentProject ? "route" : currentProject ? "project" : currentWorkspace ? "workspace" : currentOrganization && !instancePage ? "organization" : organizationScope && !instancePage && !(personal && scopes.length === 1) ? "shared" : "instance";

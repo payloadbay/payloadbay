@@ -24,6 +24,7 @@ This directory is the single source of truth for Payload Bay documentation. The 
 ## Using Payload Bay
 
 - [API](api.md)
+- [Flows](flows.md): how a route's behaviour is drawn as steps, saved, tested and published
 - [Integration examples](integrations/examples.md)
 - [Failure alerts](integrations/alerts.md): rules, Slack, Discord, Microsoft Teams and webhook channels, test alerts
 - [Permissions](permissions.md)

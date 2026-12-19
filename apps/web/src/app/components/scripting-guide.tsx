@@ -4,20 +4,15 @@ import { Button, Modal } from "@heroui/react";
 import { IconInfoCircle } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 
-export const scriptingDocsUrl = "https://github.com/payloadbay/payloadbay/blob/master/docs/api.md#write-test-and-publish-a-script";
+export const scriptingDocsUrl = "https://github.com/payloadbay/payloadbay/blob/master/docs/api.md#write-test-and-publish-a-flow";
 
-const ingressExample = `export async function POST(ctx: IngressContext): Promise<IngressDecision> {
-	return ctx.accept({
-		event: { body: ctx.request.body, contentType: ctx.request.contentType },
-		response: { status: 202, body: "Accepted" },
-	});
-}`;
-
-const processingExample = `return ctx.complete();`;
+const middlewareExample = `return ctx.continue({
+	request: { headers: { ...ctx.request.headers, "x-source": "shop" } },
+});`;
 
 const helperExample = `import { describe } from "@shared/DemoHelpers";
 
-const secret = ctx.secrets.SIGNING_SECRET;`;
+return { summary: describe(body) };`;
 
 function Code({ children }: { children: ReactNode }) {
 	return <code className='bg-field-background rounded px-1 font-mono text-xs'>{children}</code>;
@@ -38,40 +33,33 @@ export function ScriptingGuide() {
 		<Modal>
 			<Button size='sm' variant='ghost'>
 				<IconInfoCircle size={18} aria-hidden='true' />
-				Scripting guide
+				Code guide
 			</Button>
 			<Modal.Backdrop>
 				<Modal.Container size='lg'>
 					<Modal.Dialog>
 						<Modal.CloseTrigger />
 						<Modal.Header>
-							<Modal.Heading>Scripting guide</Modal.Heading>
+							<Modal.Heading>Code guide</Modal.Heading>
 						</Modal.Header>
 						<Modal.Body className='flex flex-col gap-5'>
 							<section>
-								<h3 className='font-semibold'>Ingress script</h3>
+								<h3 className='font-semibold'>Middleware</h3>
 								<p className='text-muted mt-1 text-sm'>
-									Export a handler per HTTP method and answer with <Code>ctx.accept</Code>, <Code>ctx.respondOnly</Code> or <Code>ctx.reject</Code>.
+									Runs before the flow of every route it applies to. Return <Code>ctx.continue()</Code> to go on, with changes to the request if you need them, or <Code>ctx.reject()</Code> to stop it there.
 								</p>
-								<Sample>{ingressExample}</Sample>
+								<Sample>{middlewareExample}</Sample>
 							</section>
 							<section>
-								<h3 className='font-semibold'>Processing script</h3>
-								<p className='text-muted mt-1 text-sm'>
-									Runs for each accepted event. Return <Code>ctx.complete()</Code> to deliver it to the destination, or <Code>ctx.retry()</Code> or <Code>ctx.fail()</Code>. Call <Code>ctx.setTarget(&quot;name&quot;)</Code> first to pick the target.
-								</p>
-								<Sample>{processingExample}</Sample>
-							</section>
-							<section>
-								<h3 className='font-semibold'>Helpers and secrets</h3>
-								<p className='text-muted mt-1 text-sm'>
-									Import helpers from Shared code and read values you add under Secrets as <Code>ctx.secrets.NAME</Code>.
-								</p>
+								<h3 className='font-semibold'>Helpers</h3>
+								<p className='text-muted mt-1 text-sm'>Functions you write once and import in middleware or in the Code nodes of a flow.</p>
 								<Sample>{helperExample}</Sample>
 							</section>
 							<section>
-								<h3 className='font-semibold'>Save, test, publish</h3>
-								<p className='text-muted mt-1 text-sm'>Save the draft, try it in Script test, then publish it as a new version under Versions.</p>
+								<h3 className='font-semibold'>Secrets</h3>
+								<p className='text-muted mt-1 text-sm'>
+									Middleware reads them as <Code>ctx.secrets.NAME</Code>, a Code node as <Code>secrets.NAME</Code>.
+								</p>
 							</section>
 						</Modal.Body>
 						<Modal.Footer>

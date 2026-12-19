@@ -98,6 +98,8 @@ type SecretBindingsProps = {
 	onRotated?: () => Promise<void> | void;
 	/** Inventory of one scope's stored secrets, without binding them to anything (the Secrets page of a project, workspace or organization). */
 	store?: boolean;
+	/** Renders only the dialogs, so another page can open New secret through the handle. */
+	dialogsOnly?: boolean;
 };
 
 type Row = {
@@ -116,7 +118,7 @@ type Row = {
  * The secrets a script can read, in one table: where each is stored, which stage reads it
  * and which version. Values are write-only: visible while typing, never read back.
  */
-export function SecretBindings({ ref, draftKeys = [], availability, projectId, scope, bindings, onChange, canUse, canManage, disabled, footer, currentEndpointId, onRotated, store = false }: SecretBindingsProps) {
+export function SecretBindings({ ref, draftKeys = [], availability, projectId, scope, bindings, onChange, canUse, canManage, disabled, footer, currentEndpointId, onRotated, store = false, dialogsOnly = false }: SecretBindingsProps) {
 	const scopeType = scope?.type ?? "project";
 	const scopeId = scope?.id ?? projectId;
 
@@ -714,7 +716,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 
 	return (
 		<>
-			{routeEmpty ? (
+			{dialogsOnly ? null : routeEmpty ? (
 				<div className={storedRows.length ? "grid min-w-0 items-stretch gap-4 lg:grid-cols-[minmax(0,1fr)_380px]" : "min-w-0"}>
 					<Card className='min-w-0 justify-center'>
 						<EmptyState
@@ -986,7 +988,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 										</Select.Popover>
 									</Select>
 									<TextField value={binding?.key ?? ""} onChange={(key) => (setBinding((previous) => (previous ? { ...previous, key } : previous)), setBindingError(""))} isInvalid={Boolean(bindingError)}>
-										<Label>Script key</Label>
+										<Label>Name in code</Label>
 										<PlainInput variant='secondary' className='font-mono' />
 										<p className='text-danger min-h-4 text-xs'>{bindingError}</p>
 									</TextField>
@@ -1008,7 +1010,7 @@ export function SecretBindings({ ref, draftKeys = [], availability, projectId, s
 						</div>
 					) : (
 						<div className='flex flex-col gap-2'>
-							<p>Scripts that read this version stop working until they use another one. This can&apos;t be undone.</p>
+							<p>Flows that read this version stop working until they use another one. This can&apos;t be undone.</p>
 							{(revoking.used_by ?? []).some((use) => use.draft) && (
 								<>
 									<p>Drafts that use it:</p>

@@ -41,7 +41,8 @@ export function describeAction(action: RoutingAction, nameOf: (id: string) => st
 }
 
 type Decision = {
-	source: "rule" | "default" | "mode" | "script";
+	source: "rule" | "default" | "mode" | "script" | "connection";
+	connection?: { id: string; name: string };
 	ruleIndex: number | null;
 	ruleName: string | null;
 	action: string;
@@ -56,6 +57,7 @@ type Decision = {
 export function routingSummary(decision: Decision, sent = true) {
 	const verb = sent ? "Sent to " : "Will be sent to ";
 
+	if (decision.connection) return "The flow sends a message through " + decision.connection.name;
 	if (decision.source === "script") {
 		if (decision.unresolved) return "The ingress script chose " + (decision.names ?? []).join(", ") + ". It is delivered once one of these targets exists.";
 

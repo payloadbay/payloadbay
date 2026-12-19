@@ -253,12 +253,12 @@ const destination: Destination = {
 
 test("on a route the routing overview shows only its rules and names the routes whose scripts pick the target", async () => {
 	const edits: boolean[] = [];
-	const { container } = await render(<RoutingOverview destination={destination} canEdit routeSlug='orders' scriptRoutes={[{ name: "Orders", href: "?section=code" }]} onEdit={(addRule) => edits.push(addRule)} />);
+	const { container } = await render(<RoutingOverview destination={destination} canEdit routeSlug='orders' scriptRoutes={[{ name: "Orders", href: "?section=flow" }]} onEdit={(addRule) => edits.push(addRule)} />);
 	const text = container.textContent ?? "";
 	assert.match(text, /Orders only/);
 	assert.doesNotMatch(text, /Payments only/);
 	assert.match(text, /1 rule applies only to other routes\./);
-	assert.equal(container.querySelector("a[href='?section=code']")?.textContent, "Orders");
+	assert.equal(container.querySelector("a[href='?section=flow']")?.textContent, "Orders");
 	await act(async () => button("Edit rules").click());
 	assert.deepEqual(edits, [false]);
 });

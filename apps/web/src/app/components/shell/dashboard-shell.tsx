@@ -16,6 +16,7 @@ import { buildNavigationModel, routeIdFromPath, scopeIcons } from "./navigation-
 import { ShellNavigation } from "./sidebar-nav";
 import { ScopeCaption } from "./shell-breadcrumbs";
 import { ShellHeader } from "./shell-header";
+import { ShellActionsProvider } from "./shell-actions";
 import { useSignOut } from "./account-menu";
 import { OPEN_SHORTCUTS_EVENT, ShortcutHelp } from "./shortcut-help";
 
@@ -342,8 +343,12 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 					onSearch: (query: string) => navigate((projectEvents ? "/projects/" + projectEvents.id + "/events" : "/events") + "?q=" + encodeURIComponent(query)),
 				};
 
+	// The flow editor fills the window below the header and moves its own canvas; every other page scrolls.
+	const fullPage = model.kind === "route" && model.routeSection === "flow";
+
 	const scopeBar = {
-		model,
+		// In the flow editor the route is the last crumb: its actions sit in the same bar, so "Flow" would only repeat the sidebar.
+		model: fullPage ? { ...model, pageLabel: undefined, pageParent: undefined } : model,
 		data: state,
 		recentProjectIds,
 		onNavigate: navigate,
@@ -351,36 +356,39 @@ export function DashboardShell({ children, preview = false }: { children: ReactN
 
 	return (
 		<RouterProvider navigate={navigate}>
-			<DashboardLayout
-				pageScroll
-				brand='Payload Bay'
-				navigationLabel='Dashboard navigation'
-				width={248}
-				mobileWidth='min(320px, 86vw)'
-				background='var(--background)'
-				open={navigationOpen}
-				onOpenChange={onNavigationOpenChange}
-				onClosed={onNavigationClosed}
-				navigation={(collapsed, placement) => <ShellNavigation model={model} data={state} collapsed={collapsed} placement={placement} recentProjectIds={recentProjectIds} onNavigate={navigate} />}
-				header={(toggleNavigation, navigationExpanded) => (
-					<ShellHeader
-						{...scopeBar}
-						me={state.me}
-						preview={preview}
-						navigationExpanded={navigationExpanded}
-						onToggleNavigation={toggleNavigation}
-						onSearch={() => {
-							setWidened(false);
-							setSearchOpen(true);
-						}}
-					/>
-				)}
-			>
-				<main className='mx-auto w-full max-w-6xl min-w-0 px-4 py-5 sm:px-6 lg:px-8 lg:py-7'>
-					<ScopeCaption model={model} onNavigate={navigate} />
-					<OrganizationScopeContext.Provider value={model.organizationScope ?? null}>{model.organizationUnavailable ? <NotFoundState title='Organization not found' description='It may have been archived, or you no longer have access.' backHref='/' backLabel='Go to overview' /> : children}</OrganizationScopeContext.Provider>
-				</main>
-			</DashboardLayout>
+			<ShellActionsProvider>
+				<DashboardLayout
+					pageScroll
+					className={fullPage ? "h-[var(--dashboard-viewport-height,100dvh)] min-h-0 overflow-hidden" : undefined}
+					brand='Payload Bay'
+					navigationLabel='Dashboard navigation'
+					width={248}
+					mobileWidth='min(320px, 86vw)'
+					background='var(--background)'
+					open={navigationOpen}
+					onOpenChange={onNavigationOpenChange}
+					onClosed={onNavigationClosed}
+					navigation={(collapsed, placement) => <ShellNavigation model={model} data={state} collapsed={collapsed} placement={placement} recentProjectIds={recentProjectIds} onNavigate={navigate} />}
+					header={(toggleNavigation, navigationExpanded) => (
+						<ShellHeader
+							{...scopeBar}
+							me={state.me}
+							preview={preview}
+							navigationExpanded={navigationExpanded}
+							onToggleNavigation={toggleNavigation}
+							onSearch={() => {
+								setWidened(false);
+								setSearchOpen(true);
+							}}
+						/>
+					)}
+				>
+					<main className={fullPage ? "h-full min-h-0 min-w-0" : "mx-auto w-full max-w-6xl min-w-0 px-4 py-5 sm:px-6 lg:px-8 lg:py-7"}>
+						{!fullPage && <ScopeCaption model={model} onNavigate={navigate} />}
+						<OrganizationScopeContext.Provider value={model.organizationScope ?? null}>{model.organizationUnavailable ? <NotFoundState title='Organization not found' description='It may have been archived, or you no longer have access.' backHref='/' backLabel='Go to overview' /> : children}</OrganizationScopeContext.Provider>
+					</main>
+				</DashboardLayout>
+			</ShellActionsProvider>
 			<CommandSearch
 				open={searchOpen}
 				onOpenChange={(open) => {

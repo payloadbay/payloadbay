@@ -23,7 +23,7 @@ type PublicationPickerProps = {
 	disabled?: boolean;
 };
 
-export function PublicationPicker({ endpointId, value, onChange, originalId, allowAll = false, label = "Script version", disabled = false }: PublicationPickerProps) {
+export function PublicationPicker({ endpointId, value, onChange, originalId, allowAll = false, label = "Version", disabled = false }: PublicationPickerProps) {
 	const [versions, setVersions] = useState<PublicationVersion[]>([]);
 	const [error, setError] = useState("");
 

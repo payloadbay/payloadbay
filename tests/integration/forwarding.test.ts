@@ -530,6 +530,23 @@ test("F14 the built-in test receiver takes deliveries while every other private 
 	});
 });
 
+test("F15 a test can send a body of its own with its content type", async () => {
+	await forwardingFixture(async ({ pool, groupId }) => {
+		const app = await application();
+		try {
+			const target = await addTarget(pool, owner, key, groupId, { name: "A", deliveryUrl: app.base + "/hook" });
+			await sendTestEvent(pool, owner, key, target.id);
+			await sendTestEvent(pool, owner, key, target.id, { body: "total=49", contentType: "application/x-www-form-urlencoded" });
+			assert.equal(app.state.received[0].headers["content-type"], "application/json");
+			assert.equal(app.state.received[1].headers["content-type"], "application/x-www-form-urlencoded");
+			assert.equal(app.state.received[1].body.toString(), "total=49");
+			assert.equal(app.state.received[1].headers["x-payloadbay-test"], "true");
+		} finally {
+			await app.close();
+		}
+	});
+});
+
 test("F10 group and target management validates input, hides header values and protects groups in use", async () => {
 	await forwardingFixture(async ({ pool, db, groupId, scope }) => {
 		await assert.rejects(addTarget(pool, owner, key, groupId, { name: "x", deliveryUrl: "ftp://example.test/hook", healthUrl: "https://example.test/health" }), { code: "invalid_target" });

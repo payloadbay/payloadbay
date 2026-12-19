@@ -367,7 +367,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 		...(!endpointId && filters.route ? [{ id: "route", label: `Route: ${routeName}`, onRemove: () => update({ route: "", version: "" }) }] : []),
 		...filters.statuses.map((state) => ({ id: "status-" + state, label: statusLabel(state), onRemove: () => update({ statuses: filters.statuses.filter((item) => item !== state) }) })),
 		...(filters.method ? [{ id: "method", label: `Method: ${filters.method}`, onRemove: () => update({ method: "" }) }] : []),
-		...(filters.version ? [{ id: "version", label: "Script version", onRemove: () => update({ version: "" }) }] : []),
+		...(filters.version ? [{ id: "version", label: "Version", onRemove: () => update({ version: "" }) }] : []),
 	];
 
 	const clearAll = () =>
@@ -431,7 +431,7 @@ export function EventLog({ projectId, endpointId, embedded = false }: EventLogPr
 				</CheckboxGroup>
 			))}
 			<FilterSelect label='Method' value={filters.method} options={[{ id: "", label: "All methods" }, ...methodOptions.map((method) => ({ id: method, label: method }))]} onChange={(value) => update({ method: value })} className='md:w-full' />
-			{activeRoute && <PublicationPicker endpointId={activeRoute} value={filters.version} onChange={(id) => update({ version: id })} allowAll label='Script version' />}
+			{activeRoute && <PublicationPicker endpointId={activeRoute} value={filters.version} onChange={(id) => update({ version: id })} allowAll label='Version' />}
 		</>
 	);
 

@@ -543,9 +543,11 @@ export function attemptResult(attempt: { status_code: number | null; network_err
 
 /** Plain words for the codes a run is given up with in delivery; the raw code stays available in a tooltip. */
 const failureReasons: Record<string, { label: string; hint: string }> = {
+	configured_script_failed: { label: "A node in the flow stopped with an error", hint: "Open the event in the flow to see which node and why." },
 	delivery_time_limit: { label: "Gave up: no target could take it in time", hint: "No target of {destination} could take it before it stopped trying. Get a target working, then replay the event." },
 	expired: { label: "Expired: the route's time to live ended", hint: "It wasn't delivered within the route's time to live. Replay it to send it now." },
 	target_removed: { label: "The chosen target was removed", hint: "The target picked for it no longer exists. Replay it to pick a target again." },
+	connection_removed: { label: "The connection was removed", hint: "Choose another connection in the flow, then replay the event." },
 	target_unavailable: { label: "Target address isn't allowed", hint: "This instance doesn't allow connections to that address. Change the target's URL." },
 	attempts_exhausted: { label: "Out of attempts", hint: "Every attempt failed. Fix the target, then replay the event." },
 	delivery_failed: { label: "Every target failed", hint: "No target accepted it. Fix the targets, then replay the event." },

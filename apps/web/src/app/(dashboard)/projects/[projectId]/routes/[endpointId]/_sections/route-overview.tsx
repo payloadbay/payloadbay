@@ -29,6 +29,7 @@ import { formatPercent, formatNumber, pluralize } from "@lib/format";
 import { resolveStatus } from "@lib/status";
 import { cn } from "@lib/cn";
 import type { RouteWorkspace } from "./route-types";
+import { flowOutline } from "@components/flow/flow-model";
 import { deliveryLimit, RenameRouteDialog, RouteDeliveryOptionsDialog, ttlSummary } from "./route-delivery-options";
 import { RoutingDialog, RoutingOverview } from "@dashboard/projects/[projectId]/targets/destination-dialogs";
 
@@ -278,7 +279,7 @@ export function RouteOverview({ workspace, onToggleDelivery }: RouteOverviewProp
 						</Button>
 					)}
 					{publishable && (
-						<Link href='?section=versions' className='button button--primary'>
+						<Link href='?section=flow' className='button button--primary'>
 							<IconRocket size={18} aria-hidden='true' />
 							Review and publish
 						</Link>
@@ -593,7 +594,7 @@ function DeliveryCard({ workspace, group, onEdit, onGroupChanged }: DeliveryCard
 	const limit = deliveryLimit(route.deliveryTtlSeconds, group);
 	const configurable = can("endpoints.configure");
 
-	// Scripts that call setTarget pick the target themselves, which skips the destination's routing rules.
+	// A flow whose Deliver step names targets (or code that calls setTarget) picks the target itself, which skips the destination's routing rules.
 	const scriptSetsTarget = [workspace.current?.ingress_body, workspace.current?.processing_body].some((body) => body?.includes("setTarget"));
 
 	const [routing, setRouting] = useState<{ addRule: boolean } | null>(null);
@@ -672,7 +673,7 @@ function DeliveryCard({ workspace, group, onEdit, onGroupChanged }: DeliveryCard
 								})}
 							</ol>
 						)}
-						{group && group.targets.length > 0 && <RoutingOverview destination={group} canEdit={can("destinations.configure")} onEdit={(addRule) => setRouting({ addRule })} routeSlug={route.slug} scriptRoutes={scriptSetsTarget ? [{ name: route.name, href: "?section=code" }] : []} />}
+						{group && group.targets.length > 0 && <RoutingOverview destination={group} canEdit={can("destinations.configure")} onEdit={(addRule) => setRouting({ addRule })} routeSlug={route.slug} scriptRoutes={scriptSetsTarget ? [{ name: route.name, href: "?section=flow" }] : []} />}
 						{targets.some((target) => target.kind === "crane") && <p className='text-muted mt-auto text-xs'>Crane targets receive events only while their Crane is connected.</p>}
 					</>
 				) : (
@@ -730,7 +731,7 @@ function ConfigurationCard({ workspace }: { workspace: RouteWorkspace }) {
 		{
 			id: "publication",
 			label: "Version",
-			href: "?section=versions",
+			href: "?section=flow&versions=1",
 			visible: can("code.read"),
 			value: (
 				<>
@@ -752,11 +753,11 @@ function ConfigurationCard({ workspace }: { workspace: RouteWorkspace }) {
 			),
 		},
 		{
-			id: "scripts",
-			label: "Scripts",
-			href: "?section=code",
+			id: "flow",
+			label: "Flow",
+			href: "?section=flow",
 			visible: can("code.read"),
-			value: <span className='truncate'>{route.forwardGroupId ? [workspace.current?.ingress_body && "Ingress", workspace.current?.processing_body && "Processing"].filter(Boolean).join(" + ") || "None · requests are delivered as received" : "Ingress + Processing"}</span>,
+			value: <span className='truncate'>{workspace.flow ? flowOutline(workspace.flow.state.definition) : route.forwardGroupId ? [workspace.current?.ingress_body && "Ingress", workspace.current?.processing_body && "Processing"].filter(Boolean).join(" + ") || "None · requests are delivered as received" : "Ingress + Processing"}</span>,
 		},
 		{
 			id: "protection",

@@ -438,7 +438,7 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 					{!isRoute && (
 						<Button variant='secondary' className='h-auto flex-col items-start gap-1 p-4 text-left' isDisabled={!canEdit} onPress={startHelper}>
 							<span className='font-semibold'>New helper</span>
-							<span className='text-muted text-sm font-normal'>Functions scripts can import</span>
+							<span className='text-muted text-sm font-normal'>Functions your code can import</span>
 						</Button>
 					)}
 					<Button variant='secondary' className={`h-auto flex-col items-start gap-1 p-4 text-left ${isRoute ? "sm:col-span-2" : ""}`} isDisabled={!canWriteMiddleware} onPress={() => startMiddleware()}>
@@ -584,11 +584,11 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 						>
 							<Label>Helper name</Label>
 							<PlainInput variant='secondary' className='font-mono' />
-							<Description>Scripts import it as @shared/{name || "name"}.</Description>
+							<Description>Code imports it as @shared/{name || "name"}.</Description>
 							<FieldError>{nameError}</FieldError>
 						</TextField>
 					)}
-					{!isRoute && !readOnly && <p className='text-muted text-sm'>Each save adds a version. Scripts keep the version they were published with.</p>}
+					{!isRoute && !readOnly && <p className='text-muted text-sm'>Each save adds a version. Flows keep the version they were published with.</p>}
 				</div>
 			) : (
 				<>
