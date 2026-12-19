@@ -186,6 +186,15 @@ test("an unfinished draft is valid, and every missing setting is named in a few 
 		}),
 	).toBe("Write the message");
 	expect(nodeSetup({ id: "a", type: "set", fields: [] })).toBe("Add a field");
+	expect(
+		nodeSetup({
+			id: "a",
+			type: "condition",
+			value: "fixed",
+			operator: "equals",
+			compare: "other",
+		}),
+	).toBe("Use a value from the request");
 });
 
 test("an open end is fine: the path just ends there", () => {

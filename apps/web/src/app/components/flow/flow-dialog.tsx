@@ -561,7 +561,7 @@ function OutputColumn({ node, env, run, blocked, offPath, sent }: OutputProps) {
 		if (need)
 			return (
 				<ColumnEmpty icon={<IconSettings />} title='Not set up yet'>
-					{node.type === "condition" ? "Set the condition to see which path this request takes." : "Choose a provider and add its signing secret."}
+					{node.type === "condition" ? `${need === "Use a value from the request" ? need : "Set the condition"} to see which path this request takes.` : "Choose a provider and add its signing secret."}
 				</ColumnEmpty>
 			);
 

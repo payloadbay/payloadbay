@@ -501,6 +501,9 @@ export function nodeSetup(node: FlowNode): string | undefined {
 		case "verify":
 			return !node.provider ? "Choose a provider" : !node.secret ? "Add signing secret" : undefined;
 		case "condition":
+			// A fixed value takes the same path every time, so the value has to read the request.
+			if (node.value.trim() && !templatePaths(node.value).length) return "Use a value from the request";
+
 			return !templatePaths(node.value).length || (node.operator !== "exists" && node.operator !== "not_exists" && !node.compare) ? "Set the condition" : undefined;
 		case "set":
 			return node.fields.length && node.fields.every((field) => field.name) ? undefined : node.fields.length ? "Name every field" : "Add a field";

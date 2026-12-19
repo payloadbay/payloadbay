@@ -556,6 +556,24 @@ test("an If node shows the path this request takes and opens the next node", asy
 	await openDialog({ flow, nodeId: "answer" });
 	assert.match(column("Output").textContent ?? "", /The sender gets/);
 	assert.match(column("Output").textContent ?? "", /\{\n {2}"ok": true\n\}/);
+	await cleanup();
+
+	// An If node isn't set up until its value reads the request; each case names what is missing.
+	for (const [value, hint] of [
+		["fixed", /Not set up yetUse a value from the request to see which path this request takes\./],
+		["", /Not set up yetSet the condition to see which path this request takes\./],
+	] as const) {
+		const flow = flowOf({
+			id: "check",
+			type: "condition",
+			value,
+			operator: "equals",
+			compare: "order.created",
+		});
+		await openDialog({ flow, nodeId: "check" });
+		assert.match(column("Output").textContent ?? "", hint);
+		await cleanup();
+	}
 });
 
 test("the Webhook shows the request that arrived, or offers to listen or use an example", async () => {

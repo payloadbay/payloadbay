@@ -4,7 +4,7 @@ import { use, useState, type ReactNode } from "react";
 import { Button, Description, Dropdown, FieldError, Label, ListBox, Select, Switch, TextField } from "@heroui/react";
 import { IconAlertTriangle, IconKey, IconPlus, IconX } from "@tabler/icons-react";
 import { alertUrlProblem } from "@contracts/alert-channels";
-import { conditionOperatorNames, httpMethods, messageChannelNames, verifyProviderNames, webhookAnswer, type ConditionOperator, type FlowDefinition, type FlowNode, type FlowNodeOf, type FlowResponse, type MessageChannel, type VerifyProvider } from "@contracts/flow";
+import { conditionOperatorNames, httpMethods, messageChannelNames, templatePaths, verifyProviderNames, webhookAnswer, type ConditionOperator, type FlowDefinition, type FlowNode, type FlowNodeOf, type FlowResponse, type MessageChannel, type VerifyProvider } from "@contracts/flow";
 import { CodeEditor } from "@components/code-editor";
 import { CodeBlock } from "@components/ui/content";
 import { CopyableValue } from "@components/ui/copyable-value";
@@ -427,6 +427,8 @@ function NodeFields({ node, env, onPage, onAddField }: NodeSetupProps) {
 			const unary = node.operator === "exists" || node.operator === "not_exists";
 			const run = env.run?.runs[node.id];
 			const verdict = run && run.port && !needOf(node, env.resources) ? `, so ${run.port === "yes" ? "Yes" : "No"}` : undefined;
+			// A value that reads nothing from the request goes the same way every time, so the node doesn't count as set up.
+			const fixedValue = Boolean(node.value.trim()) && templatePaths(node.value).length === 0;
 
 			return (
 				<Field>
@@ -436,7 +438,13 @@ function NodeFields({ node, env, onPage, onAddField }: NodeSetupProps) {
 						<Choice label='Comparison' hideLabel value={node.operator} options={Object.entries(conditionOperatorNames).map(([id, label]) => ({ id, label }))} isDisabled={readOnly} className='w-fit min-w-40' onChange={(operator) => set<FlowNodeOf<"condition">>((current) => ({ ...current, operator: operator as ConditionOperator }))} />
 						{!unary && <TemplateField name='compare' label='Compare with' placeholder='Compare with' value={node.compare ?? ""} scope={scope} readOnly={readOnly} onChange={(compare) => set<FlowNodeOf<"condition">>((current) => ({ ...current, compare }))} />}
 					</div>
-					{verdict && <Preview template={node.value.includes("{{") ? node.value : `{{ ${JSON.stringify(node.value)} }}`} scope={scope} suffix={verdict} />}
+					{fixedValue && (
+						<Hint tone='warning'>
+							Use a value from the request, like <Code>{"{{ body.type }}"}</Code>. A fixed value would take the same path every time.
+						</Hint>
+					)}
+					{/* Only a value with an expression is set up, so the verdict always has one to preview. */}
+					{verdict && <Preview template={node.value} scope={scope} suffix={verdict} />}
 				</Field>
 			);
 		}

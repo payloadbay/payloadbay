@@ -524,6 +524,36 @@ test("an If node compares a value, hides the second value for exists, and says w
 	assert.equal(document.querySelector('[data-field="compare"]'), null);
 });
 
+test("an If node with a fixed value explains that the value has to come from the request", async () => {
+	const node: FlowNode = {
+		id: "condition",
+		type: "condition",
+		value: "fixed",
+		operator: "equals",
+		compare: "other",
+	};
+	const run: FlowRun = {
+		requestId: "example",
+		runs: {
+			condition: {
+				scope,
+				groups: [],
+				state: "ok",
+				port: "no",
+			},
+		},
+		order: [],
+		edges: [],
+		answer: null,
+	};
+	await renderSetup(node, { run });
+	// The node isn't set up, so it names the reason instead of a path it would always take.
+	assert.match(text(), /Use a value from the request, like \{\{ body\.type \}\}\. A fixed value would take the same path every time\./);
+	assert.doesNotMatch(text(), /, so (Yes|No)/);
+	await write("value", "{{ body.type }}");
+	assert.doesNotMatch(text(), /Use a value from the request/);
+});
+
 test("Set fields adds, names, fills and removes rows, and explains names it can't use", async () => {
 	const { last } = await renderSetup({ id: "set", type: "set", fields: [] });
 	assert.match(text(), /Drag a value from Input/);
