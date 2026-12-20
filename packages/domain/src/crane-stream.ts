@@ -19,12 +19,8 @@ const line = (value: unknown) => encoder.encode(JSON.stringify(value) + "\n");
  * in-flight ceiling covers all of them together, and a binding added or removed applies from the next heartbeat.
  */
 export async function openCraneStream(pool: Pool, token: string, encryptionKey: string, signal?: AbortSignal) {
-	let access: CraneAccess = await transaction(pool, async (db) => {
-		const authorized = await authenticate(db, token);
-		await recordPresence(db, authorized);
-
-		return authorized;
-	});
+	let access: CraneAccess = await transaction(pool, (db) => authenticate(db, token));
+	await recordPresence(pool, access);
 	let closed = false;
 	let pumping = false;
 	let again = false;
@@ -108,12 +104,8 @@ export async function openCraneStream(pool: Pool, token: string, encryptionKey: 
 
 	const beat = async () => {
 		try {
-			access = await transaction(pool, async (db) => {
-				const authorized = await authenticate(db, token);
-				await recordPresence(db, authorized);
-
-				return authorized;
-			});
+			access = await transaction(pool, (db) => authenticate(db, token));
+			await recordPresence(pool, access);
 			if (await listen()) void pump();
 			if (!closed) controller.enqueue(line({ type: "ping" }));
 		} catch {
