@@ -3,6 +3,7 @@ import { ToastHost } from "@lib/feedback";
 import type { Metadata } from "next";
 import type { AppLayoutProps } from "@types";
 import { connection } from "next/server";
+import { statusUrlFor } from "@lib/status-page";
 import "@fontsource-variable/inter";
 import "@styles/globals.css";
 
@@ -14,11 +15,12 @@ export const metadata: Metadata = {
 export default async function RootLayout({ children }: AppLayoutProps) {
 	await connection();
 	const preview = process.env.IS_PREVIEW === "true";
+	const statusUrl = statusUrlFor(process.env);
 
 	return (
 		<html lang='en' data-theme='dark'>
 			<body className='flex min-h-svh flex-col' data-preview={preview ? "true" : undefined}>
-				<AppProviders>
+				<AppProviders links={{ statusUrl }}>
 					{children}
 					<ToastHost />
 				</AppProviders>

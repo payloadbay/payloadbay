@@ -97,6 +97,7 @@
 		"tests/unit/shortcuts.test.ts": "unit",
 		"tests/unit/bounded.test.ts": "unit",
 		"tests/unit/duration.test.ts": "unit",
+		"tests/unit/status-page.test.ts": "unit",
 		"tests/unit/docker-resources.test.ts": "unit",
 		"tests/acceptance/delivery-targets.spec.ts": "browser",
 		"tests/unit/security-headers.test.ts": "unit",

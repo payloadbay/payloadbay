@@ -2,7 +2,8 @@
 
 import { useRouter } from "next/navigation";
 import { Avatar, Dropdown, Header, Label, Separator } from "@heroui/react";
-import { IconBook, IconDots, IconKeyboard, IconLogout } from "@tabler/icons-react";
+import { IconActivityHeartbeat, IconBook, IconDots, IconKeyboard, IconLogout } from "@tabler/icons-react";
+import { useInstanceLinks } from "@lib/app-providers";
 import { notify } from "@lib/feedback";
 import { resetApiCache } from "@lib/use-api-resource";
 import { cn } from "@lib/cn";
@@ -51,10 +52,11 @@ export function useSignOut({ stay = false }: { stay?: boolean } = {}) {
 
 /**
  * The account row in the sidebar footer and its menu: account pages, instance administration for admins,
- * the API documentation and Sign out.
+ * the API documentation, the service status page on the hosted service, and Sign out.
  */
 export function AccountMenu({ me, instanceAccess, collapsed }: { me: MeProfile; instanceAccess: boolean; collapsed: boolean }) {
 	const signOut = useSignOut();
+	const { statusUrl } = useInstanceLinks();
 
 	const InstanceIcon = scopeIcons.instance;
 
@@ -105,6 +107,12 @@ export function AccountMenu({ me, instanceAccess, collapsed }: { me: MeProfile; 
 							<IconBook size={18} aria-hidden='true' />
 							<Label>API documentation</Label>
 						</Dropdown.Item>
+						{statusUrl ? (
+							<Dropdown.Item id='status' textValue='Service status' href={statusUrl} target='_blank' rel='noreferrer'>
+								<IconActivityHeartbeat size={18} aria-hidden='true' />
+								<Label>Service status</Label>
+							</Dropdown.Item>
+						) : null}
 						<Dropdown.Item id='shortcuts' textValue='Keyboard shortcuts' onAction={() => document.dispatchEvent(new CustomEvent(OPEN_SHORTCUTS_EVENT))}>
 							<IconKeyboard size={18} aria-hidden='true' />
 							<Label>Keyboard shortcuts</Label>
