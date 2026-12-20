@@ -1,6 +1,7 @@
 import { test, expect, settledClick } from "../helpers/browser-test.ts";
 import { browserOrganization, ensureBrowserInstallation, ensureBrowserOwner, commandHeaders, createRoute, signInBrowser } from "../helpers/browser-auth.ts";
 import { resetBrowserData } from "../helpers/browser-data.ts";
+import { publishOpenedFlow, writeLegacyScripts } from "../helpers/legacy-route.ts";
 import { chooseOption } from "../helpers/select-option.ts";
 import type { Page } from "@playwright/test";
 
@@ -33,7 +34,7 @@ async function seedRoute(page: Page, label: string) {
 	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: organization, name: label + " workspace", slug: slug + "-workspace" } })).json();
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: label + " project", slug: slug + "-project" } })).json();
 	const route = await createRoute(page, project.id, { name: label + " route", slug: slug + "-route" }, headers);
-	const published = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 1, processing: 1 } } });
+	const published = await publishOpenedFlow(page, headers, route.id, route.config_version);
 	expect(published.status()).toBe(200);
 	const publication = await published.json();
 
@@ -1318,10 +1319,8 @@ test("rotating a secret switches the chosen routes at once, shows the overlap an
 
 	/** Publishes a version whose ingress script reads the secret. */
 	const publishWith = async (endpoint: string, expectedVersion: number) => {
-		const draft = await (await page.request.get("/api/v1/endpoints/" + endpoint + "/drafts/ingress")).json();
-		const saved = await page.request.patch("/api/v1/endpoints/" + endpoint + "/drafts/ingress", { headers: { ...headers, "if-match": `"${draft.version}"` }, data: { body: "return ctx.accept({ event: { body: ctx.request.body, contentType: ctx.request.contentType }, response: { status: 202, body: ctx.secrets.SIGNING.length > 0 ? 'ok' : '' } });", sharedBindings: {}, secretBindings: { SIGNING: secret.id } } });
-		expect(saved.status()).toBe(200);
-		const published = await page.request.post("/api/v1/endpoints/" + endpoint + "/publications", { headers, data: { expectedVersion, draftVersions: { ingress: (await saved.json()).version, processing: 1 }, note: "Checks the signature" } });
+		await writeLegacyScripts(endpoint, { ingress: { body: "return ctx.accept({ event: { body: ctx.request.body, contentType: ctx.request.contentType }, response: { status: 202, body: ctx.secrets.SIGNING.length > 0 ? 'ok' : '' } });", sharedBindings: {}, secretBindings: { SIGNING: secret.id } } });
+		const published = await publishOpenedFlow(page, headers, endpoint, expectedVersion, "Checks the signature");
 		expect(published.status()).toBe(200);
 
 		return (await published.json()) as { id: string; version: number };
@@ -1456,9 +1455,7 @@ test("rotating a secret switches the chosen routes at once, shows the overlap an
 test("publishing asks for an optional note and shows it on the version", async ({ page }) => {
 	await ensureBrowserOwner(page);
 	const seed = await seedRoute(page, "Noted");
-	const headers = commandHeaders();
-	const draft = await (await page.request.get("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress")).json();
-	expect((await page.request.patch("/api/v1/endpoints/" + seed.route.id + "/drafts/ingress", { headers: { ...headers, "if-match": `"${draft.version}"` }, data: { body: 'return ctx.respondOnly({ status: 200, body: "moved" });', sharedBindings: {}, secretBindings: {} } })).status()).toBe(200);
+	await writeLegacyScripts(seed.route.id, { ingress: { body: 'return ctx.respondOnly({ status: 200, body: "moved" });', sharedBindings: {}, secretBindings: {} } });
 	await page.goto("/projects/" + seed.project.id + "/routes/" + seed.route.id + "?section=versions");
 	await page.getByRole("button", { name: "Publish", exact: true }).click();
 	const dialog = page.getByRole("dialog", { name: /^Publish version \d+$/ });

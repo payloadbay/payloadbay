@@ -1,7 +1,6 @@
 "use client";
 
 import type { CompilationDiagnostic } from "@contracts/compilation";
-import { scriptTestContextDeclaration } from "@contracts/script-test";
 import { helperModuleBindings } from "@lib/helper-resolution";
 import { ErrorState } from "@components/ui/page-state";
 import { pluralize } from "@lib/format";
@@ -130,7 +129,7 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 				typescript.typescriptDefaults.setDiagnosticsOptions({ noSemanticValidation: false, noSyntaxValidation: false });
 				// Body already names the platform fetch-body interface; the SDK body remains available as PayloadBay.Body.
 				const contextTypes = [...sdkDeclarations.matchAll(/^export type (\w+)/gm)].map((match) => match[1]).filter((name) => name !== "Body");
-				const declarations = scriptTestContextDeclaration + `declare namespace PayloadBay {\n${sdkDeclarations}\n}\n` + contextTypes.map((name) => `type ${name} = PayloadBay.${name};`).join("\n");
+				const declarations = `declare namespace PayloadBay {\n${sdkDeclarations}\n}\n` + contextTypes.map((name) => `type ${name} = PayloadBay.${name};`).join("\n");
 				const sdk = typescript.typescriptDefaults.addExtraLib(declarations, "file:///payloadbay-sdk.d.ts");
 				const available: { id: string; name: string; scope: { type: string } }[] = helperType && helperId ? await api("/shared-code?scopeType=" + helperType + "&scopeId=" + helperId) : [];
 				const modules = helperModuleBindings(available, bindings);

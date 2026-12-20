@@ -10,10 +10,20 @@ import type { Actor } from "./authorization.ts";
 import { decryptPrivate } from "./private-crypto.ts";
 import { secretsByName } from "./flow-connections.ts";
 import { requirePermission } from "./membership.ts";
-import { requireTestAuthority } from "./script-testing.ts";
+import { endpointFor } from "./endpoints.ts";
 import { secretForUse } from "./secrets.ts";
 import { pinSourceImports, resolveSharedModules } from "./shared-code.ts";
 import { generatedLine } from "./source-map.ts";
+
+/** Testing a route needs read access to its code and the test permission; effects such as real messages need more. */
+export async function requireTestAuthority(pool: Pool, actor: Actor, endpointId: string, effects: boolean) {
+	const { endpoint } = await endpointFor(pool, actor, endpointId, "code.read");
+	const scope = { type: "project" as const, id: endpoint.project_id };
+	await requirePermission(pool, actor, scope, "code.test");
+	if (effects) await requirePermission(pool, actor, scope, "code.test.effects");
+
+	return endpoint;
+}
 
 type Engine = {
 	compile: (input: unknown) => ReturnType<typeof compile>;

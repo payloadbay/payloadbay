@@ -221,7 +221,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		for (const slot of slots) {
 			const sent = draftsRef.current?.[slot] ?? drafts[slot];
 			// The body is what the flow generated; only the bindings change here (Secrets page).
-			const value = await api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot, { method: "PATCH", version: sent.version, json: { body: sent.body, sharedBindings: sent.shared_bindings, secretBindings: sent.secret_bindings } });
+			const value = await api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot, { method: "PATCH", version: sent.version, json: { sharedBindings: sent.shared_bindings, secretBindings: sent.secret_bindings } });
 			saved = { ...saved, [slot]: value };
 			// Keystrokes typed while the save was in flight stay; only the stored version moves on.
 			setDraftsState((previous) => {
@@ -356,7 +356,8 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 		setDiagnostics([]);
 		setPublishError(null);
 		try {
-			if (flowRef.current.state && flowRef.current.definition && !same(flowRef.current.definition, flowRef.current.state.definition)) {
+			// A route whose flow was never saved (version 0) saves it first, since only a saved flow can be published.
+			if (flowRef.current.state && flowRef.current.definition && (!flowRef.current.state.version || !same(flowRef.current.definition, flowRef.current.state.definition))) {
 				setBusy(false);
 				if (!(await saveFlow())) return false;
 				setBusy(true);
@@ -407,7 +408,7 @@ export default function RoutePage({ params }: { params: Promise<{ projectId: str
 			// Versions published from scripts alone have no flow; their scripts are converted to one.
 			await api("/endpoints/" + endpointId + "/flow", { method: "PUT", version: current.version, json: { definition: next.flow ?? flowFromScripts({ ingress: next.ingress.body, processing: next.processing.body }) } });
 			const latest = await Promise.all(stages.map((slot) => api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot)));
-			for (const [index, slot] of stages.entries()) await api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot, { method: "PATCH", version: latest[index].version, json: { body: latest[index].body, sharedBindings: next[slot].shared_bindings, secretBindings: next[slot].secret_bindings } });
+			for (const [index, slot] of stages.entries()) await api<Draft>("/endpoints/" + endpointId + "/drafts/" + slot, { method: "PATCH", version: latest[index].version, json: { sharedBindings: next[slot].shared_bindings, secretBindings: next[slot].secret_bindings } });
 			flowRef.current = { ...flowRef.current, definition: null };
 			await reload();
 

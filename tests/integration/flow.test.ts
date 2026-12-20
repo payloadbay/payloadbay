@@ -587,6 +587,10 @@ test("FI10 a test runs on the editor's example with the route's helper imports, 
 		assert.deepEqual(result.steps.find((step) => step.nodeId === "greet")?.data, { greeting: "Hello Mia" }, "the example's headers arrive in lower case and the helper is imported");
 		assert.equal(result.answer?.body, "Hello Mia");
 
+		// A test has no effects: code in it can't reach the network.
+		const offline = { ...flow, nodes: flow.nodes.map((node) => (node.id === "greet" ? { ...node, body: 'try { await fetch("http://127.0.0.1:1/unreachable"); return { greeting: "reached" }; } catch { return { greeting: "offline" }; }' } : node)) } as FlowDefinition;
+		assert.equal((await testFlowRun(pool, owner, scope.endpoint, { definition: offline, example }, "fixture-key", engine)).answer?.body, "offline");
+
 		const broken = { ...flow, edges: [...flow.edges, { from: "answer", port: "next", to: "nowhere" }] };
 		await assert.rejects(testFlowRun(pool, owner, scope.endpoint, { definition: broken, example }, "fixture-key", engine), { code: "flow_invalid" });
 	});

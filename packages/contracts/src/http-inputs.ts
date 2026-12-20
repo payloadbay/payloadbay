@@ -18,7 +18,8 @@ export const bootstrapInput = z.discriminatedUnion("action", [
 
 export const emailPreviewInput = z.object({ branding: emailBranding, kind: z.enum(["login", "invitation", "alert"]) }).strict();
 
-export const draftInput = z.object({ body: z.string().max(131072), sharedBindings: z.record(z.string(), z.uuid()).optional(), secretBindings: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,99}$/), z.uuid()).optional() }).strict();
+/** A route's code is generated from its flow, so a draft only takes its bindings: pinned helpers and secret versions. */
+export const draftInput = z.object({ sharedBindings: z.record(z.string(), z.uuid()).optional(), secretBindings: z.record(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]{0,99}$/), z.uuid()).optional() }).strict();
 
 /** Save a route's flow; the saved flow's version goes in `If-Match`. */
 export const flowInput = z.object({ definition: flowDefinition }).strict();

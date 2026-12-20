@@ -87,7 +87,7 @@ A route that only answers and delivers publishes without the script runtime. Any
 
 ## Routes written as scripts
 
-A route that was written on the Scripts page opens as a flow that does the same as its scripts; nothing about it changes until you save and publish the flow.
+A route that was written as scripts before flows opens as a flow that does the same as its scripts. Its published version keeps running unchanged; to publish again, its flow is saved first (the dashboard does that when you publish).
 
 - The built-in ingress templates (unverified, generic HMAC, Stripe and Twitch) become a Webhook, a Verify signature node and a Respond node, keeping the secret name, signature header, accepted methods and answer. What a failed signature got before (401 "Invalid signature" unless the template said otherwise) becomes a Respond node on the Failed path. A route with no code at all becomes the flow of a new route.
 - Flows saved before the Webhook had its Respond setting open with "With a Respond node", and a Verify signature node that answered failed signatures itself gets that answer as a Respond node on Failed, so they behave as before.
@@ -95,7 +95,7 @@ A route that was written on the Scripts page opens as a flow that does the same 
 - Code that runs before a plain `ctx.accept` or `ctx.complete`, without returning or answering on its own, becomes a Code node followed by that answer or delivery.
 - Any other script becomes an **Earlier code** node that runs it exactly as written. It can't be added to other flows; replace it with nodes whenever you like.
 
-The drafts of a flow-managed route are generated from the flow. The draft API still accepts binding changes (secrets, pinned helper revisions) for them, but a body change is refused with `flow_managed`; change the flow instead.
+A route's drafts are generated from its flow. The draft API only changes their bindings (secrets, pinned helper revisions); it takes no code.
 
 ## API
 

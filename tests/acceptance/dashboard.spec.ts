@@ -2,6 +2,7 @@ import { addFlowNode, chooseOption, flowNode } from "../helpers/select-option.ts
 import { test, expect, settledClick } from "../helpers/browser-test.ts";
 import { browserOrganization, createRoute, ensureBrowserInstallation } from "../helpers/browser-auth.ts";
 import { resetBrowserData } from "../helpers/browser-data.ts";
+import { publishOpenedFlow, writeLegacyScripts } from "../helpers/legacy-route.ts";
 import type { Locator, Page } from "@playwright/test";
 
 test.beforeEach(resetBrowserData);
@@ -297,8 +298,7 @@ test("U80 a route written as scripts opens as a flow", async ({ page }) => {
 	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Editor workspace", slug: "editor-workspace" } })).json();
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Editor project", slug: "editor-project" } })).json();
 	const route = await createRoute(page, project.id, { name: "Editable route", slug: "editable" }, headers);
-	const saved = await page.request.patch("/api/v1/endpoints/" + route.id + "/drafts/ingress", { headers: { ...headers, "if-match": JSON.stringify("1") }, data: { body: "export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({ status: 200, body: 'ok' }); }" } });
-	expect(saved.status()).toBe(200);
+	await writeLegacyScripts(route.id, { ingress: { body: "export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({ status: 200, body: 'ok' }); }" } });
 	// Links to the former Scripts, Flow test and Versions pages all land on the flow.
 	for (const section of ["code", "test", "versions"]) {
 		await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=" + section);
@@ -484,7 +484,7 @@ test("U116a the delivery alert opens a Needs attention list with the events it c
 	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Alert workspace", slug: "alert-workspace" } })).json();
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Alert project", slug: "alert-project" } })).json();
 	const route = await createRoute(page, project.id, { name: "Alert route", slug: "alert" }, headers);
-	const published = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 1, processing: 1 } } });
+	const published = await publishOpenedFlow(page, headers, route.id, route.config_version);
 	const publication = await published.json();
 	const { database } = await import("../../packages/domain/src/db.ts");
 	const pool = database(process.env.DATABASE_URL!);
@@ -527,7 +527,7 @@ test("U116 event inspector displays HTML payload as escaped text", async ({ page
 	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Inspector workspace", slug: "inspector-workspace" } })).json();
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Inspector project", slug: "inspector-project" } })).json();
 	const route = await createRoute(page, project.id, { name: "Inspector route", slug: "inspector" }, headers);
-	const published = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 1, processing: 1 } } });
+	const published = await publishOpenedFlow(page, headers, route.id, route.config_version);
 	expect(published.status()).toBe(200);
 	const publication = await published.json();
 	const body = '<script>globalThis.PAYLOADBAY_ATTACKED=true</script><img src="x" onerror="globalThis.PAYLOADBAY_ATTACKED=true">';
@@ -648,7 +648,7 @@ test("U275 stored event appears through authenticated live updates", async ({ pa
 	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Live workspace", slug: "live-workspace" } })).json();
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Live project", slug: "live-project" } })).json();
 	const route = await createRoute(page, project.id, { name: "Live route", slug: "live" }, headers);
-	const published = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 1, processing: 1 } } });
+	const published = await publishOpenedFlow(page, headers, route.id, route.config_version);
 	expect(published.status()).toBe(200);
 	const publication = await published.json();
 	await page.goto("/projects/" + project.id + "/events");
@@ -805,15 +805,13 @@ test("U83 a route published with a shared helper answers with it", async ({ page
 	const created = await page.request.post("/api/v1/shared-code", { headers, data: { scope: { type: "project", id: project.id }, name: "Messages", source: 'export function message(){return "from shared helper";}\nexport function unused(){return "not imported";}' } });
 	expect(created.status()).toBe(200);
 	const helper = await created.json();
-	const draft = await page.request.patch("/api/v1/endpoints/" + route.id + "/drafts/ingress", {
-		headers: { ...headers, "if-match": JSON.stringify("1") },
-		data: {
+	await writeLegacyScripts(route.id, {
+		ingress: {
 			body: 'import { message } from "@shared/Messages";\nexport async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:200,body:message()}); }\nexport async function GET(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:200,body:"ready"}); }',
 			sharedBindings: { Messages: helper.id },
 		},
 	});
-	expect(draft.status()).toBe(200);
-	const published = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 2, processing: 1 } } });
+	const published = await publishOpenedFlow(page, headers, route.id, route.config_version);
 	expect(published.status()).toBe(200);
 	const endpoint = await (await page.request.get("/api/v1/endpoints/" + route.id)).json();
 	const response = await page.request.post(endpoint.ingressUrl, { data: "fixture" });
@@ -942,7 +940,7 @@ test("publishing reports success when the history refresh fails afterwards", asy
 	const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Publish workspace", slug: "publish-workspace" } })).json();
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Publish project", slug: "publish-project" } })).json();
 	const route = await createRoute(page, project.id, { name: "Publish route", slug: "publish-route" }, headers);
-	expect((await page.request.patch("/api/v1/endpoints/" + route.id + "/drafts/ingress", { headers: { ...headers, "if-match": JSON.stringify("1") }, data: { body: "export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({ status: 200, body: 'ok' }); }" } })).status()).toBe(200);
+	await writeLegacyScripts(route.id, { ingress: { body: "export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({ status: 200, body: 'ok' }); }" } });
 	let failHistory = false;
 	await page.route("**/api/v1/endpoints/" + route.id + "/publications", async (request) => {
 		if (request.request().method() === "GET" && failHistory) await request.fulfill({ status: 500, json: { error: { code: "unavailable", message: "Synthetic history outage", correlationId: "fixture" } } });
@@ -2008,9 +2006,8 @@ test("UX54 request client sends edited body and headers", async ({ page }) => {
 	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Request client", slug: "request-client" } })).json();
 	const route = await createRoute(page, project.id, { name: "Echo", slug: "echo" }, headers);
-	const draft = await page.request.patch("/api/v1/endpoints/" + route.id + "/drafts/ingress", { headers: { ...headers, "if-match": JSON.stringify("1") }, data: { body: 'export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:200,body:new TextDecoder().decode(ctx.request.body)+"|"+ctx.request.headers["x-review"]}); }' } });
-	expect(draft.status()).toBe(200);
-	const published = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 2, processing: 1 } } });
+	await writeLegacyScripts(route.id, { ingress: { body: 'export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:200,body:new TextDecoder().decode(ctx.request.body)+"|"+ctx.request.headers["x-review"]}); }' } });
+	const published = await publishOpenedFlow(page, headers, route.id, route.config_version);
 	expect(published.status()).toBe(200);
 	await page.setViewportSize({ width: 390, height: 844 });
 	await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -2166,8 +2163,8 @@ test("UX63 request format validation prevents malformed sends and supports XML",
 	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Body formats", slug: "body-formats" } })).json();
 	const route = await createRoute(page, project.id, { name: "Format route", slug: "format-route" }, headers);
-	await page.request.patch("/api/v1/endpoints/" + route.id + "/drafts/ingress", { headers: { ...headers, "if-match": JSON.stringify("1") }, data: { body: 'export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:200,body:ctx.request.contentType+"|"+new TextDecoder().decode(ctx.request.body)}); }' } });
-	const published = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 2, processing: 1 } } });
+	await writeLegacyScripts(route.id, { ingress: { body: 'export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:200,body:ctx.request.contentType+"|"+new TextDecoder().decode(ctx.request.body)}); }' } });
+	const published = await publishOpenedFlow(page, headers, route.id, route.config_version);
 	expect(published.status()).toBe(200);
 	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=playground");
 	let sent = 0;
@@ -2249,9 +2246,8 @@ test("UX68 route traffic recovers an outage and live counts stay specific to tha
 	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Traffic recovery", slug: "traffic-recovery" } })).json();
 	const endpoint = await createRoute(page, project.id, { name: "Traffic route", slug: "traffic-route" }, headers);
-	const draft = await page.request.patch("/api/v1/endpoints/" + endpoint.id + "/drafts/ingress", { headers: { ...headers, "if-match": JSON.stringify("1") }, data: { body: unverifiedHttpTemplate.source } });
-	expect(draft.status()).toBe(200);
-	const publication = await page.request.post("/api/v1/endpoints/" + endpoint.id + "/publications", { headers, data: { expectedVersion: endpoint.config_version, draftVersions: { ingress: 2, processing: 1 } } });
+	await writeLegacyScripts(endpoint.id, { ingress: { body: unverifiedHttpTemplate.source } });
+	const publication = await publishOpenedFlow(page, headers, endpoint.id, endpoint.config_version);
 	expect(publication.status()).toBe(200);
 	let unavailable = true;
 	await page.route(
@@ -2353,7 +2349,7 @@ test.describe("mobile request protection", () => {
 		const workspace = await (await page.request.post("/api/v1/workspaces", { headers, data: { parentId: await browserOrganization(page), name: "Protection workspace", slug: "protection-workspace" } })).json();
 		const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Protection project", slug: "protection-project" } })).json();
 		const route = await createRoute(page, project.id, { name: "Protected endpoint", slug: "protected" }, headers);
-		expect((await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 1, processing: 1 } } })).status()).toBe(200);
+		expect((await publishOpenedFlow(page, headers, route.id, route.config_version)).status()).toBe(200);
 		const endpoint = await (await page.request.get("/api/v1/endpoints/" + route.id)).json();
 		const path = "/projects/" + project.id + "/routes/" + route.id + "/protection";
 		await page.goto(path);

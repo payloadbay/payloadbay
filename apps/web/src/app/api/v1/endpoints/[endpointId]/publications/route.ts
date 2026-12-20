@@ -3,6 +3,7 @@ import { protectedRoute } from "@api/protected";
 import { readJson } from "@api/handler";
 import { uuid } from "@api/parameters";
 import { endpointFor } from "@domain/endpoints";
+import { isFlowManaged } from "@domain/flow";
 import { publish, activatePublication, archivePublication } from "@domain/publication";
 import { replacedSecrets } from "@domain/secret-rotation";
 import { compileSource } from "@domain/executor-client";
@@ -14,7 +15,15 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request, { params }: { params: Promise<{ endpointId: string }> }) {
-	return protectedRoute(request, async ({ pool, config }, actor) => publish(pool, actor, { ...(await readJson(request, publicationInput)), endpointId: uuid((await params).endpointId), compile: (input) => compileSource(config, input, request.signal) }));
+	return protectedRoute(request, async ({ pool, config }, actor) => {
+		const endpointId = uuid((await params).endpointId);
+		const input = await readJson(request, publicationInput);
+		// A route is built as a flow; one that still runs scripts from before flows needs its flow saved once.
+		await endpointFor(pool, actor, endpointId, "metadata.read");
+		if (!(await isFlowManaged(pool, endpointId))) throw new AppError("flow_required", 422, "Save the route's flow before publishing");
+
+		return publish(pool, actor, { ...input, endpointId, compile: (source) => compileSource(config, source, request.signal) });
+	});
 }
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ endpointId: string }> }) {

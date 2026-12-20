@@ -3,6 +3,7 @@ import { test, expect, settledClick } from "../helpers/browser-test.ts";
 import type { Locator, Page } from "@playwright/test";
 import { createRoute, ensureBrowserOwner, signInBrowser } from "../helpers/browser-auth.ts";
 import { clearLoginCooldown, resetBrowserData } from "../helpers/browser-data.ts";
+import { publishOpenedFlow, writeLegacyScripts } from "../helpers/legacy-route.ts";
 
 test.beforeEach(resetBrowserData);
 // Every test starts from a reset database, so Playwright may split the tests of this file across CI shards.
@@ -369,9 +370,8 @@ test("UX53 restoring an older version keeps already queued events on theirs", as
 	expect(projectResponse.status()).toBe(200);
 	const project = await projectResponse.json();
 	const route = await createRoute(page, project.id, { name: "Versioned route", slug: "versioned" }, headers);
-	const ingressDraft = await page.request.patch("/api/v1/endpoints/" + route.id + "/drafts/ingress", { headers: { ...headers, "if-match": JSON.stringify("1") }, data: { body: 'export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.accept({event:{body:ctx.request.body,contentType:ctx.request.contentType},response:{status:202,body:"Accepted"}}); }' } });
-	expect(ingressDraft.status()).toBe(200);
-	const firstResponse = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 2, processing: 1 } } });
+	await writeLegacyScripts(route.id, { ingress: { body: 'export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.accept({event:{body:ctx.request.body,contentType:ctx.request.contentType},response:{status:202,body:"Accepted"}}); }' } });
+	const firstResponse = await publishOpenedFlow(page, headers, route.id, route.config_version);
 	expect(firstResponse.status()).toBe(200);
 	const first = await firstResponse.json();
 	await page.goto("/projects/" + project.id + "/routes/" + route.id);

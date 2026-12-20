@@ -11,7 +11,6 @@ import { alertChannelCheckInput, flowMessageTestInput, flowTestInput, targetTest
 import { alertChannelInput, alertChannelUpdateInput } from "./alert-channels.ts";
 import { notificationRuleInput, notificationRuleTestInput, notificationRuleUpdateInput, notificationSubscriptionInput } from "./notifications.ts";
 import { organizationSecurityInput, organizationPolicyInput } from "./organization-policy.ts";
-import { savedScriptTestInput, scriptTestInput } from "./script-test.ts";
 import { bootstrapInput, emailPreviewInput, draftInput, flowInput, publicationInput, activationInput, eventReplayInput, bulkReplayInput, invitationInput, onboardingInput, endpointInput, secretInput, secretImportInput, secretRotateInput, secretSwitchInput, helperImportInput, invitationAcceptInput, tokenRevokeInput, emptyCommandInput, endpointDeliveryInput } from "./http-inputs.ts";
 
 /** The same validators used by HTTP handlers; no copied documentation shapes. */
@@ -42,9 +41,6 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"patch /api/v1/endpoints/{endpointId}": endpointDeliveryInput,
 	"post /api/v1/endpoints/{endpointId}/pause": emptyCommandInput,
 	"post /api/v1/endpoints/{endpointId}/resume": emptyCommandInput,
-	"post /api/v1/endpoints/{endpointId}/test": scriptTestInput,
-	"post /api/v1/endpoints/{endpointId}/tests": savedScriptTestInput,
-	"put /api/v1/endpoints/{endpointId}/tests/{testId}": savedScriptTestInput,
 	"post /api/v1/events/{eventId}/replay": eventReplayInput,
 	"post /api/v1/events/replay": bulkReplayInput,
 	"post /api/v1/invitations": invitationInput,
