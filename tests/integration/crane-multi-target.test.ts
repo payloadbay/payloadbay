@@ -13,7 +13,7 @@ import { openApiDocument } from "../../packages/contracts/src/openapi.ts";
 import { receiveIngress } from "../../packages/domain/src/ingress.ts";
 import { processEventTask } from "../../apps/worker/src/tasks/process-event.ts";
 import { addTarget, createForwardEndpoint, createTargetGroup, listTargetGroups, probeDueTargets, updateTarget } from "../../packages/domain/src/forwarding.ts";
-import { addCraneCredentialTargets, claimCraneDelivery, completeCraneDelivery, createProjectCraneCredential, createTargetCraneCredential, getProjectCraneCredential, listProjectCraneCredentials, renameProjectCraneCredential, removeCraneCredentialTarget, revokeProjectCraneCredential, revokeTargetCraneCredential } from "../../packages/domain/src/crane.ts";
+import { addCraneCredentialTargets, claimCraneDelivery, completeCraneDelivery, craneHeartbeatMs, cranePresenceRefreshSeconds, cranePresenceSeconds, createProjectCraneCredential, createTargetCraneCredential, getProjectCraneCredential, listProjectCraneCredentials, renameProjectCraneCredential, removeCraneCredentialTarget, revokeProjectCraneCredential, revokeTargetCraneCredential } from "../../packages/domain/src/crane.ts";
 import { openCraneStream } from "../../packages/domain/src/crane-stream.ts";
 
 const owner = { userId: "fixture-owner" };
@@ -573,5 +573,43 @@ test("MT12 a Crane has a name, can be renamed and read, takes targets from anoth
 		assert.equal(seen.state, "connected");
 		assert.notEqual(seen.lastSeenAt, null);
 		await rejects(getProjectCraneCredential(pool, { userId: "stranger" }, second.id), "unauthenticated", 401);
+	});
+});
+
+test("MT14 presence is written at most once per refresh window, outside the request transaction, and concurrent calls of one Crane never deadlock", async () => {
+	await fixture(async ({ pool, scope }) => {
+		const route = await localRoute(pool, scope.project, "busy-app");
+		const credential = await createProjectCraneCredential(pool, owner, scope.project, [route.target.id], { name: "Busy" });
+
+		const seenAt = async () => (await pool.query<{ credential: Date | null; target: Date | null }>("SELECT c.last_seen_at AS credential,t.runner_seen_at AS target FROM payloadbay.runner_credential c,payloadbay.target t WHERE c.id=$1 AND t.id=$2", [credential.id, route.target.id])).rows[0];
+
+		assert.equal(await claimCraneDelivery(pool, credential.token, key), null);
+		const first = await seenAt();
+		assert.ok(first.credential && first.target, "the first call records presence");
+
+		assert.equal(await claimCraneDelivery(pool, credential.token, key), null);
+		assert.deepEqual(await seenAt(), first, "a call inside the refresh window leaves both rows untouched");
+
+		const stale = async () => {
+			await pool.query("UPDATE payloadbay.runner_credential SET last_seen_at=clock_timestamp()-make_interval(secs=>$2) WHERE id=$1", [credential.id, cranePresenceRefreshSeconds + 1]);
+			await pool.query("UPDATE payloadbay.target SET runner_seen_at=clock_timestamp()-make_interval(secs=>$2) WHERE id=$1", [route.target.id, cranePresenceRefreshSeconds + 1]);
+		};
+
+		await stale();
+		const before = await seenAt();
+		await claimCraneDelivery(pool, credential.token, key);
+		const refreshed = await seenAt();
+		assert.ok(refreshed.credential! > before.credential! && refreshed.target! > before.target!, "a call after the window refreshes both rows");
+		assert.ok(cranePresenceRefreshSeconds * 1000 + craneHeartbeatMs < cranePresenceSeconds * 1000, "a beating Crane always reads connected");
+
+		// The production deadlock: every call took the credential's share lock and then updated the same row in one transaction.
+		await stale();
+		const calls = await Promise.allSettled(Array.from({ length: 24 }, (_, index) => (index % 2 ? claimCraneDelivery(pool, credential.token, key) : completeCraneDelivery(pool, credential.token, "00000000-0000-0000-0000-000000000000", "a".repeat(64), { status: 200, bodyBase64: "", contentType: "text/plain" }))));
+		for (const [index, call] of calls.entries()) {
+			if (index % 2) assert.equal(call.status, "fulfilled", String(call.status === "rejected" && call.reason));
+			else assert.ok(call.status === "rejected" && (call.reason as { code?: string }).code === "stale_delivery", "an unknown acknowledgement is stale, not a lock failure");
+		}
+
+		assert.equal((await getProjectCraneCredential(pool, owner, credential.id)).state, "connected");
 	});
 });

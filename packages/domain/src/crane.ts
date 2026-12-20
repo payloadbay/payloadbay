@@ -333,10 +333,33 @@ export async function authenticate(db: PoolClient, token: string): Promise<Crane
 	return { credentialId: row.id, targetIds: targets.map((target) => target.id) };
 }
 
-/** Every heartbeat, claim or acknowledgement of a connected Crane refreshes the presence of every target it serves. */
-export async function recordPresence(db: PoolClient, access: CraneAccess) {
-	await db.query("UPDATE payloadbay.runner_credential SET last_seen_at=clock_timestamp() WHERE id=$1", [access.credentialId]);
-	if (access.targetIds?.length) await db.query("UPDATE payloadbay.target SET runner_seen_at=clock_timestamp() WHERE id=ANY($1::uuid[])", [access.targetIds]);
+/**
+ * Presence is written at most this often. With a heartbeat every {@link craneHeartbeatMs}, a beating Crane's last
+ * write is never older than this plus one heartbeat, which stays inside {@link cranePresenceSeconds}.
+ */
+export const cranePresenceRefreshSeconds = 5;
+
+/**
+ * Every heartbeat, claim or acknowledgement of a connected Crane refreshes the presence of every target it serves.
+ * Call it with the pool, after the request's transaction has committed: each statement commits on its own, so the
+ * credential row is never locked across other statements, and only a write older than
+ * {@link cranePresenceRefreshSeconds} touches the row at all. Updating it inside the transaction that holds
+ * `authenticate`'s share lock made concurrent calls of one Crane deadlock. Presence is best effort: a failed write is
+ * retried by the next heartbeat and never fails the request.
+ */
+export async function recordPresence(pool: Pool, access: CraneAccess) {
+	try {
+		await pool.query("UPDATE payloadbay.runner_credential SET last_seen_at=clock_timestamp() WHERE id=$1 AND (last_seen_at IS NULL OR last_seen_at<clock_timestamp()-make_interval(secs=>$2))", [access.credentialId, cranePresenceRefreshSeconds]);
+		if (!access.targetIds.length) return;
+		// Rows are locked in id order, so two writers of overlapping targets wait for each other instead of deadlocking.
+		await pool.query(
+			`UPDATE payloadbay.target SET runner_seen_at=clock_timestamp() WHERE id IN (SELECT id FROM payloadbay.target WHERE id=ANY($1::uuid[])
+ AND (runner_seen_at IS NULL OR runner_seen_at<clock_timestamp()-make_interval(secs=>$2)) ORDER BY id FOR NO KEY UPDATE)`,
+			[access.targetIds, cranePresenceRefreshSeconds],
+		);
+	} catch (error) {
+		console.error("Crane presence not recorded", error instanceof Error ? error.message : error);
+	}
 }
 
 /**
@@ -399,12 +422,14 @@ export async function claimForScope(db: PoolClient, access: CraneAccess, encrypt
 
 /** Lease the next waiting request for the Crane holding `token`, or null. The stream uses `claimForScope`; this is its single-shot form. */
 export async function claimCraneDelivery(pool: Pool, token: string, encryptionKey: string) {
-	return transaction(pool, async (db) => {
+	const { access, envelope } = await transaction(pool, async (db) => {
 		const access = await authenticate(db, token);
-		await recordPresence(db, access);
 
-		return (await claimForScope(db, access, encryptionKey, 1))[0] ?? null;
+		return { access, envelope: (await claimForScope(db, access, encryptionKey, 1))[0] ?? null };
 	});
+	await recordPresence(pool, access);
+
+	return envelope;
 }
 
 export type CraneResult = { status: number; bodyBase64: string; contentType: string } | { networkError: "local_delivery_failed" };
@@ -412,9 +437,8 @@ export type CraneResult = { status: number; bodyBase64: string; contentType: str
 export async function completeCraneDelivery(pool: Pool, token: string, id: string, leaseToken: string, result: CraneResult) {
 	if (!craneCompletion.safeParse({ leaseToken, result }).success) throw new AppError("invalid_input", 400, "Check the delivery result");
 
-	return transaction(pool, async (db) => {
+	const { access } = await transaction(pool, async (db) => {
 		const access = await authenticate(db, token);
-		await recordPresence(db, access);
 		// A Crane target's response is never kept, only its status, so a target URL cannot be used to read a private service.
 		const stored = "status" in result ? { status: result.status, bodyBase64: "", contentType: "" } : result;
 		const row = (
@@ -435,8 +459,11 @@ export async function completeCraneDelivery(pool: Pool, token: string, id: strin
 			await db.query("SELECT pg_notify('payloadbay_crane_result',$1),pg_notify('payloadbay_crane',$2)", [id, "t:" + row.target_id]);
 		}
 
-		return { recorded: true };
+		return { access };
 	});
+	await recordPresence(pool, access);
+
+	return { recorded: true };
 }
 
 /**
