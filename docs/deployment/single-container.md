@@ -60,7 +60,9 @@ needs no domain.
 
 The container reports healthy once the web server answers. The compose file
 sets a read-only root filesystem, drops all capabilities and disables privilege
-escalation.
+escalation. Only two paths are writable, both as tmpfs: `/tmp` and the web
+server's cache at `/app/apps/web/.next/cache`, owned by the `node` user (1000).
+If you run the image yourself with a read-only root, mount both the same way.
 
 ## Schema and upgrades
 

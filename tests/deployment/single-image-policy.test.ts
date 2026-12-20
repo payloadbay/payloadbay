@@ -354,6 +354,21 @@ test("SI14 release notes categories exist and the policy names the release proce
 	for (const needle of ["v0.1.0-alpha.1", "release` environment", "ghcr.io/payloadbay/payloadbay", "@sha256:", "Rollback", "package public"]) assert.ok(doc.includes(needle), `docs/releases/single-container-image.md mentions ${needle}`);
 });
 
+test("SI21 the read-only web container gets a writable Next.js cache owned by node", () => {
+	for (const file of ["deploy/compose.hosted.image.yml", "deploy/compose.scripts.image.yml", "deploy/compose.single.image.yml", "deploy/compose.single.yml", "deploy/compose.preview.yml"]) {
+		const app = (yaml(file) as { services: Record<string, { read_only?: boolean; tmpfs?: string[] }> }).services["payload-bay"];
+		assert.equal(app.read_only, true, `${file}: the root filesystem stays read-only`);
+		const cache = app.tmpfs?.find((mount) => mount.startsWith("/app/apps/web/.next/cache:"));
+		assert.ok(cache, `${file}: Next.js needs /app/apps/web/.next/cache to be writable`);
+		assert.match(cache, /\buid=1000\b/, `${file}: the container runs as node (1000)`);
+		assert.match(cache, /\bgid=1000\b/, `${file}: the container runs as node (1000)`);
+		assert.ok(
+			app.tmpfs?.some((mount) => mount.startsWith("/tmp:")),
+			`${file}: /tmp stays writable`,
+		);
+	}
+});
+
 test("SI15 the published-image compose file mirrors compose.single.yml and pins a version, never latest", () => {
 	type Service = {
 		build?: unknown;
