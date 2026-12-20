@@ -1,4 +1,4 @@
-import { test, expect } from "../helpers/browser-test.ts";
+import { test, expect, settledClick } from "../helpers/browser-test.ts";
 import type { Page } from "@playwright/test";
 import { browserOrganization, commandHeaders, createRoute, ensureBrowserOwner } from "../helpers/browser-auth.ts";
 import { resetBrowserData } from "../helpers/browser-data.ts";
@@ -261,7 +261,7 @@ test("DT05 a failed load offers retry and a missing permission is explained with
 	await page.goto("/projects/" + projectId + "/targets");
 	await expect(page.getByRole("alert").filter({ hasText: "Couldn't load destinations" })).toBeVisible();
 	failing = false;
-	await page.getByRole("button", { name: "Try again" }).click();
+	await settledClick(page.getByRole("button", { name: "Try again" }));
 	await expect(page.getByRole("heading", { name: "Production", level: 2 })).toBeVisible();
 
 	await page.unroute("**/api/v1/projects/" + projectId + "/target-groups");
@@ -499,7 +499,7 @@ test("DT10 connecting a Crane checks every app, recovers from failures, creates 
 	await failOnce(page, "**/api/v1/projects/" + projectId + "/endpoints", "GET");
 	await page.goto("/projects/" + projectId + "/targets/cranes/new");
 	await expect(page.getByText("Couldn't load the project")).toBeVisible();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("heading", { name: "Connect a Crane", level: 1 })).toBeVisible();
 
 	const apps = page.getByRole("group", { name: "Apps it delivers to" });
@@ -578,7 +578,7 @@ test("DT10 connecting a Crane checks every app, recovers from failures, creates 
 	await send.click();
 	await expect(page.getByText("No Crane connected yet")).toBeVisible();
 	expect(ingressCalls).toBe(0);
-	await page.getByRole("alertdialog").filter({ hasText: "No Crane connected yet" }).getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("alertdialog").filter({ hasText: "No Crane connected yet" }).getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByText("No Crane connected yet")).toHaveCount(2);
 
 	await page.route("**/api/v1/target-groups/" + seeded.groupId, async (route) => {
@@ -611,7 +611,7 @@ test("DT10 connecting a Crane checks every app, recovers from failures, creates 
 	await send.click();
 	const failed = page.getByRole("alertdialog").filter({ hasText: "Couldn't send the test event" });
 	await expect(failed).toBeVisible();
-	await failed.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(failed.getByRole("button", { name: "Try again", exact: true }));
 	await expect(productionRoutes.getByRole("link", { name: "Open event", exact: true })).toHaveAttribute("href", "/projects/" + projectId + "/events?event=" + eventId);
 	expect(ingressCalls).toBe(3);
 
@@ -649,7 +649,7 @@ test("DT11 a Crane's page recovers from a failed load and reports failed renames
 	await failOnce(page, "**/api/v1/crane-credentials/" + craneId, "GET");
 	await page.goto("/projects/" + projectId + "/targets/cranes/" + craneId);
 	await expect(page.getByText("Couldn't load the Crane")).toBeVisible();
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("heading", { name: "App server", level: 1 })).toBeVisible();
 
 	const rename = page.getByRole("dialog", { name: "Rename Crane", exact: true });

@@ -102,7 +102,7 @@ export function HelperImportPicker({ scope, body, disabled, onImport }: HelperIm
 								<Modal.Heading>Import helper</Modal.Heading>
 							</Modal.Header>
 							<Modal.Body className='flex flex-col gap-4'>
-								<p className='text-muted text-sm'>Adds an import to the top of the script.</p>
+								<p className='text-muted text-sm'>Adds an import to the top of the code.</p>
 								<Select
 									variant='secondary'
 									aria-label='Helper revision'

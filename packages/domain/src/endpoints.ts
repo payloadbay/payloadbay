@@ -176,6 +176,7 @@ export async function deleteEndpoint(pool: Pool, actor: Actor, id: string, expec
 		// A route's own native publications (no script in either stage, as every new route starts with) are not history.
 		if (await endpointHasHistory(db, id)) throw new AppError("resource_in_use", 409, "This route has saved history or related settings. Pause delivery instead; its history must be preserved.");
 		await db.query("DELETE FROM payloadbay.draft WHERE endpoint_id=$1", [id]);
+		await db.query("DELETE FROM payloadbay.flow_draft WHERE endpoint_id=$1", [id]);
 		await db.query("UPDATE payloadbay.endpoint SET active_publication_id=NULL WHERE id=$1", [id]);
 		await db.query("DELETE FROM payloadbay.publication WHERE endpoint_id=$1", [id]);
 		await db.query("DELETE FROM payloadbay.endpoint WHERE id=$1", [id]);

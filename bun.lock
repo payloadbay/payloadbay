@@ -117,6 +117,7 @@
       "name": "@payloadbay/contracts",
       "version": "0.1.0",
       "dependencies": {
+        "acorn": "8.19.0",
         "re2js": "2.10.0",
         "zod": "4.6.7",
       },

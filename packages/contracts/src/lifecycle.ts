@@ -46,7 +46,18 @@ export const ingressDecision = z.discriminatedUnion("kind", [
 /** What a processing script hands to delivery instead of the stored event. */
 const deliveredEvent = z.object({ body: bytes, contentType: z.string().min(1).max(255) }).strict();
 
-export const processingDecision = z.discriminatedUnion("kind", [z.object({ kind: z.literal("complete"), event: deliveredEvent.optional(), targets: scriptTargets.optional() }).strict(), z.object({ kind: z.literal("retry"), reason: z.string().max(256), delayMs: z.number().int().min(0).max(3600000).optional() }).strict(), z.object({ kind: z.literal("fail"), reason: z.string().max(256) }).strict()]);
+export const processingDecision = z.discriminatedUnion("kind", [
+	z
+		.object({
+			kind: z.literal("complete"),
+			event: deliveredEvent.optional(),
+			targets: scriptTargets.optional(),
+			/** Deliver through this connection (a chat webhook) instead of the route's destination. */ connection: z.uuid().optional(),
+		})
+		.strict(),
+	z.object({ kind: z.literal("retry"), reason: z.string().max(256), delayMs: z.number().int().min(0).max(3600000).optional() }).strict(),
+	z.object({ kind: z.literal("fail"), reason: z.string().max(256) }).strict(),
+]);
 
 export const notificationDecision = z.union([z.object({ kind: z.literal("email"), message: emailContent }).strict(), processingDecision]);
 

@@ -232,9 +232,9 @@ export function RequestProtection({ scope, projectId }: RequestProtectionProps) 
 		}
 	}
 
-	// Signatures need the raw body and a secret, so they are checked in the route's ingress script, not here.
-	const signatureHref = scope.type === "endpoint" && projectId ? `/projects/${projectId}/routes/${scope.id}?section=code&templates=1` : null;
-	const signatureHint = "Signatures are checked in a route's ingress script. Open a route to add one.";
+	// Signatures need the raw body and a secret, so they are checked by a Verify signature step in the route's flow, not here.
+	const signatureHref = scope.type === "endpoint" && projectId ? `/projects/${projectId}/routes/${scope.id}?section=flow&add=verify` : null;
+	const signatureHint = "Signatures are checked by a Verify signature step in a route's flow. Open a route to add one.";
 
 	function chooseAdd(key: string) {
 		if (key === "template") setEditor({ kind: "templates" });
@@ -263,7 +263,7 @@ export function RequestProtection({ scope, projectId }: RequestProtectionProps) 
 						<IconSignature size={16} aria-hidden='true' />
 						<span className='flex min-w-0 flex-col'>
 							<Label>Verify a provider signature</Label>
-							<span className='text-muted text-xs'>{signatureHref ? "Opens the ingress script templates" : signatureHint}</span>
+							<span className='text-muted text-xs'>{signatureHref ? "Adds a Verify signature step to the flow" : signatureHint}</span>
 						</span>
 					</Dropdown.Item>
 				</Dropdown.Menu>

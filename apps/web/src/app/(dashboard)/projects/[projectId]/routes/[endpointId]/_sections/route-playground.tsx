@@ -10,7 +10,7 @@ import { notify } from "@lib/feedback";
 import { formatBytes, formatElapsed } from "@lib/format";
 import { RestrictedSection } from "./restricted-section";
 import type { RouteWorkspace } from "./route-types";
-import type { SampleRequest } from "./route-script-test";
+import type { SampleRequest } from "./route-types";
 
 type PlaygroundResult = {
 	status: number;
@@ -108,11 +108,11 @@ export function RoutePlayground({ workspace, request, onRequestChange }: RoutePl
 					<Alert.Indicator />
 					<Alert.Content className='min-w-0'>
 						<Alert.Title>{route.forwardGroupId ? `Requests sent here are delivered to ${route.forwardGroupName ?? "its destination"}` : "Requests sent here run the current version and are delivered like any other event"}</Alert.Title>
-						<Alert.Description>Use test data. To try scripts without delivering anything, use Script test.</Alert.Description>
+						<Alert.Description>Use test data. To try the flow without delivering anything, test it in the flow editor.</Alert.Description>
 					</Alert.Content>
 					{can("code.test") && (
-						<Link href='?section=test' className='button button--sm button--ghost shrink-0'>
-							Open Script test
+						<Link href='?section=flow' className='button button--sm button--ghost shrink-0'>
+							Open flow
 						</Link>
 					)}
 				</Alert>
@@ -124,7 +124,7 @@ export function RoutePlayground({ workspace, request, onRequestChange }: RoutePl
 						<Alert.Description>The receiving URL rejects requests until the first version is published.</Alert.Description>
 					</Alert.Content>
 					{can("code.publish") && (
-						<Link href='?section=versions' className='button button--sm button--secondary shrink-0'>
+						<Link href='?section=flow' className='button button--sm button--secondary shrink-0'>
 							Review and publish
 						</Link>
 					)}

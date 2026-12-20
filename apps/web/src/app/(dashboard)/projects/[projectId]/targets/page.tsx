@@ -502,7 +502,7 @@ function DestinationCard({ projectId, destination, routes, canEdit, onAddTarget,
 
 	const routeHref = (route: RouteSummary) => "/projects/" + projectId + "/routes/" + route.id;
 
-	const scriptRoutes = routes.filter((route) => route.script_sets_target).map((route) => ({ name: route.name, href: routeHref(route) + "?section=code" }));
+	const scriptRoutes = routes.filter((route) => route.script_sets_target).map((route) => ({ name: route.name, href: routeHref(route) + "?section=flow" }));
 	const checked = active - unchecked;
 	const chipColor = active === 0 || checked === 0 ? "default" : healthy === checked ? "success" : healthy === 0 ? "danger" : "warning";
 

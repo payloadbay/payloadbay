@@ -493,6 +493,44 @@ test("MT12 a Crane target takes a private local URL while private targets are no
 	});
 });
 
+test("MT13 a tunnel closed while it is still opening starts no heartbeat", async () => {
+	await fixture(async ({ pool, scope }) => {
+		const quick = await localRoute(pool, scope.project, "quick");
+		const credential = await createProjectCraneCredential(pool, owner, scope.project, [quick.target.id]);
+		const started: ReturnType<typeof setInterval>[] = [];
+		const cleared: unknown[] = [];
+		const setIntervalOriginal = globalThis.setInterval;
+		const clearIntervalOriginal = globalThis.clearInterval;
+		globalThis.setInterval = ((...args: Parameters<typeof setInterval>) => {
+			const handle = setIntervalOriginal(...args);
+			started.push(handle);
+
+			return handle;
+		}) as typeof setInterval;
+		globalThis.clearInterval = ((handle?: Parameters<typeof clearInterval>[0]) => {
+			cleared.push(handle);
+			clearIntervalOriginal(handle);
+		}) as typeof clearInterval;
+		try {
+			const controller = new AbortController();
+			const reader = (await openCraneStream(pool, credential.token, key, controller.signal)).getReader();
+			controller.abort();
+			while (!(await reader.read()).done);
+			await new Promise((resolve) => setTimeout(resolve, 300));
+		} finally {
+			globalThis.setInterval = setIntervalOriginal;
+			globalThis.clearInterval = clearIntervalOriginal;
+		}
+
+		for (const handle of started) clearIntervalOriginal(handle);
+		assert.deepEqual(
+			started.filter((handle) => !cleared.includes(handle)),
+			[],
+			"every heartbeat that started was cleared",
+		);
+	});
+});
+
 test("MT10 the target and binding contracts and the OpenAPI reference describe the URL model", () => {
 	assert.equal(craneCredentialTargetsInput.safeParse({ targetIds: [] }).success, false);
 	assert.equal(craneTargetInput.safeParse({ kind: "crane", name: "a", deliveryUrl: "http://app:3000/hook" }).success, true);

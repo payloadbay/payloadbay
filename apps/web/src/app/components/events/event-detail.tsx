@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Button, Card, Chip, Kbd, Label, ListBox, Select, Tabs, Tooltip } from "@heroui/react";
-import { IconArrowLeft, IconArrowsSplit, IconBolt, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp, IconCode, IconDownload, IconLink, IconPencil, IconRefresh, IconRoute, IconTerminal2, IconWebhook, IconWorld } from "@tabler/icons-react";
+import { IconArrowLeft, IconArrowsSplit, IconBolt, IconChevronDown, IconChevronLeft, IconChevronRight, IconChevronUp, IconCode, IconDownload, IconLink, IconPencil, IconRefresh, IconRoute, IconSitemap, IconTerminal2, IconWebhook, IconWorld } from "@tabler/icons-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, ApiFailure } from "@lib/api-client";
@@ -100,6 +100,9 @@ export function EventDetail({ eventId, stage, onStageChange, backHref, position,
 	const project = projects.find((item) => item.id === detail?.projectId);
 	const canReadPayload = Boolean(project?.permissions.includes("payload.read"));
 	const canReplay = detail?.ingressOutcome === "accept" && Boolean(project?.permissions.includes("events.replay"));
+
+	// A failed event opens in the flow editor on the version it ran with, with every node's data.
+	const flowHref = detail && project?.permissions.includes("code.test") && ["failed", "failed_terminal", "retry_wait", "delivery_failed", "partial", "rejected"].includes(detailStatus(detail)) ? `/projects/${detail.projectId}/routes/${detail.endpointId}?section=flow&event=${detail.id}` : null;
 
 	// The parent passes a new callback each render; keep the latest without refetching.
 	const goneRef = useRef(onGone);
@@ -294,6 +297,12 @@ export function EventDetail({ eventId, stage, onStageChange, backHref, position,
 						</Button>
 						<Tooltip.Content>Copy link</Tooltip.Content>
 					</Tooltip>
+					{flowHref && (
+						<Link href={flowHref} className='button button--sm button--secondary'>
+							<IconSitemap size={16} aria-hidden='true' />
+							Open in flow
+						</Link>
+					)}
 					{canReplay && (
 						<Button size='sm' variant='secondary' onPress={() => setReplayOpen(true)}>
 							<IconRefresh size={16} aria-hidden='true' />
@@ -592,8 +601,8 @@ function ProcessingPanel({ detail, versionOf, activeId }: { detail: EventDetailD
 	const execution = detail.executions.find((item) => item.id === selected?.execution_id);
 	const executions = detail.executions;
 
-	if (!executions.length) return <p className='text-muted py-8 text-center text-sm'>This request didn&apos;t run a script.</p>;
-	if (detail.processingScripted === false && !runs.length) return <p className='text-muted py-8 text-center text-sm'>This route has no processing script, so the request is delivered as received.</p>;
+	if (!executions.length) return <p className='text-muted py-8 text-center text-sm'>This request didn&apos;t get past the answer.</p>;
+	if (detail.processingScripted === false && !runs.length) return <p className='text-muted py-8 text-center text-sm'>Nothing in the flow changes the request, so it is delivered as received.</p>;
 
 	return (
 		<BentoGrid>
@@ -635,7 +644,7 @@ function ProcessingPanel({ detail, versionOf, activeId }: { detail: EventDetailD
 									items={[
 										{ label: "Status", value: <StatusChip domain='run' status={selected.state} /> },
 										{
-											label: "Script",
+											label: "Version",
 											value: (
 												<>
 													<span>{(execution && versionOf(execution.publication_id)) ?? "—"}</span>

@@ -184,7 +184,7 @@ export function EventReplayDialog({ detail, publications, isOpen, onOpenChange, 
 								{(status === "retry_wait" || status === "waiting" || status === "held") && <p className='text-warning'>This event is still waiting to be delivered. Replaying sends a second copy.</p>}
 							</section>
 							<SideEffectWarning>{detail.processingScripted === false ? `${receiver.charAt(0).toUpperCase() + receiver.slice(1)} receives this request a second time. If it isn't idempotent, it may act twice.` : `The script runs again and ${receiver} receives the result a second time. If it isn't idempotent, it may act twice.`}</SideEffectWarning>
-							{options.length > 1 && <OptionCards label='Script version' options={options} value={version} onChange={setVersion} columns={1} />}
+							{options.length > 1 && <OptionCards label='Version' options={options} value={version} onChange={setVersion} columns={1} />}
 							{hasRules && <TargetsSwitch value={reevaluate} onChange={setReevaluate} isDisabled={busy} description={reevaluate ? "On: the current routing rules pick the targets" : targets.length ? `Off: sends to ${targets.map((target) => target.name).join(", ")}` : "Off: sends to the targets chosen when it arrived"} />}
 						</Modal.Body>
 						<Modal.Footer className='flex-wrap items-center'>
@@ -324,8 +324,8 @@ export function BulkReplayDialog({ eventIds, routes, isOpen, onOpenChange, onRep
 						</Modal.Header>
 						<Modal.Body className='flex min-h-0 flex-col gap-4 overflow-y-auto'>
 							<SideEffectWarning>{choices?.versions === false ? "Each event is sent to its target again. Receivers that aren't idempotent may act twice." : "Each event is processed and sent to its target again. Receivers that aren't idempotent may act twice."}</SideEffectWarning>
-							{choices?.versions && <OptionCards label='Script version' options={options} value={policy} onChange={changed((value: string) => setPolicy(value as typeof policy))} columns={1} />}
-							{choices?.versions && singleRoute && policy === "selected" && <PublicationPicker endpointId={singleRoute} value={version} onChange={changed(setVersion)} label='Bulk replay script version' disabled={busy} />}
+							{choices?.versions && <OptionCards label='Version' options={options} value={policy} onChange={changed((value: string) => setPolicy(value as typeof policy))} columns={1} />}
+							{choices?.versions && singleRoute && policy === "selected" && <PublicationPicker endpointId={singleRoute} value={version} onChange={changed(setVersion)} label='Bulk replay version' disabled={busy} />}
 							{choices?.rules && <TargetsSwitch value={reevaluate} onChange={changed(setReevaluate)} isDisabled={busy} description={reevaluate ? "On: the current routing rules pick each event's targets" : "Off: each event goes to the targets it used before"} />}
 						</Modal.Body>
 						<Modal.Footer className='flex-wrap items-center'>

@@ -55,10 +55,22 @@ services:
     environment:
       <<: *runtime
       NODE_ENV: development
-    command: ["sh", "-c", "node --import tsx scripts/database/push.ts && node --import tsx scripts/preview/seed.ts"]
+    # The database lives in tmpfs, so a server reboot brings PostgreSQL back empty. Docker
+    # restarts containers after a reboot without waiting on depends_on, so this job stays
+    # running and restarts with PostgreSQL: each start pushes the schema and reseeds, and a
+    # start that races an unready database fails and is retried. The marker turns the
+    # service healthy only once seeding finished in this start; the seed is repeatable.
+    command: ["sh", "-c", "rm -f /tmp/seeded && node --import tsx scripts/database/push.ts && node --import tsx scripts/preview/seed.ts && touch /tmp/seeded && exec sleep infinity"]
+    init: true
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/seeded"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+      start_period: 600s
     depends_on:
       postgres: { condition: service_healthy }
-    restart: "no"
+    restart: unless-stopped
   executor:
     <<: *restricted
     build:
@@ -82,11 +94,13 @@ services:
       dockerfile: deploy/Dockerfile.worker
     environment: *runtime
     depends_on:
-      schema: { condition: service_completed_successfully }
+      schema: { condition: service_healthy }
       executor: { condition: service_healthy }
       email-catcher: { condition: service_started }
   payload-bay:
     <<: *restricted
+    # Next.js writes its cache next to the build; the root filesystem stays read-only, so that path is a tmpfs owned by node.
+    tmpfs: ["/tmp:size=67108864,mode=1777", "/app/apps/web/.next/cache:size=134217728,uid=1000,gid=1000,mode=0755"]
     build:
       context: ..
       dockerfile: deploy/Dockerfile.app
@@ -101,7 +115,7 @@ services:
         Project viewer: project-viewer@preview.payloadbay.test
     expose: ["3000"]
     depends_on:
-      schema: { condition: service_completed_successfully }
+      schema: { condition: service_healthy }
       executor: { condition: service_healthy }
       worker: { condition: service_started }
     healthcheck:

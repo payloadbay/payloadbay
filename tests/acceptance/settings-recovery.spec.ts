@@ -1,8 +1,9 @@
-import { chooseOption } from "../helpers/select-option.ts";
-import { test, expect } from "../helpers/browser-test.ts";
+import { addFlowNode, chooseOption } from "../helpers/select-option.ts";
+import { test, expect, settledClick } from "../helpers/browser-test.ts";
 import type { Locator, Page } from "@playwright/test";
 import { createRoute, ensureBrowserOwner, signInBrowser } from "../helpers/browser-auth.ts";
 import { clearLoginCooldown, resetBrowserData } from "../helpers/browser-data.ts";
+import { publishOpenedFlow, writeLegacyScripts } from "../helpers/legacy-route.ts";
 
 test.beforeEach(resetBrowserData);
 // Every test starts from a reset database, so Playwright may split the tests of this file across CI shards.
@@ -70,7 +71,7 @@ test("UX42b notification modules recover from an unavailable list and explain th
 	await expect(page.getByText("Notification channels are unavailable.", { exact: true })).toBeVisible();
 	await expect(page.getByRole("alertdialog")).toHaveCount(0);
 	unavailable = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("grid", { name: "Notification channels", exact: true })).toBeVisible();
 	await expect(page.getByText("Notification channels are unavailable.", { exact: true })).toHaveCount(0);
 });
@@ -102,7 +103,7 @@ test("UX43 job administration retries a transient snapshot failure using the act
 	await page.goto("/admin/jobs");
 	await expect(page.getByText("Job status is unavailable.", { exact: true })).toBeVisible();
 	unavailable = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("grid", { name: "Platform jobs", exact: true })).toBeVisible();
 	await expect(page.getByText("Job status is unavailable.", { exact: true })).toHaveCount(0);
 });
@@ -117,7 +118,7 @@ test("UX44 installation health recovers after an outage without exposing credent
 	await page.goto("/admin/installation");
 	await expect(page.getByText("Installation status is unavailable.", { exact: true })).toBeVisible();
 	unavailable = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("heading", { name: "Service health", exact: true })).toBeVisible();
 	await expect(page.locator("main")).not.toContainText(process.env.PAYLOADBAY_ENCRYPTION_KEY!);
 });
@@ -132,7 +133,7 @@ test("UX45 audit inspection retries its first page and refreshes the real author
 	await page.goto("/admin/audit");
 	await expect(page.getByText("Audit history is unavailable.", { exact: true })).toBeVisible();
 	unavailable = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("grid", { name: "Audit log", exact: true })).toBeVisible();
 	await page.getByRole("button", { name: "Refresh", exact: true }).click();
 	await expect(page.getByRole("grid", { name: "Audit log", exact: true })).toBeVisible();
@@ -150,7 +151,7 @@ test("UX46 organization usage retries a failed window and switches its actual UT
 	await page.goto("/organizations/" + id + "/usage");
 	await expect(page.getByText("Usage is unavailable.", { exact: true })).toBeVisible();
 	unavailable = false;
-	await page.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 	await expect(page.getByRole("heading", { name: "Limits", exact: true })).toBeVisible();
 	const changed = page.waitForResponse((response) => response.url().includes("/organizations/" + id + "/usage?") && response.ok());
 	await page.getByRole("tablist", { name: "Usage window", exact: true }).getByRole("tab", { name: "7 days", exact: true }).click();
@@ -349,7 +350,7 @@ test("UX52 overview recovers a failed snapshot and exposes the hourly graph valu
 	await expect(failure.getByRole("button", { name: "Try again", exact: true })).toBeVisible();
 	await expect(failure).toContainText("The server didn't respond as expected");
 	unavailable = false;
-	await failure.getByRole("button", { name: "Try again", exact: true }).click();
+	await settledClick(failure.getByRole("button", { name: "Try again", exact: true }));
 	const graph = page.getByRole("img", { name: /^24-hour traffic: .*incoming request/ });
 	await expect(graph).toBeVisible();
 	await expect(failure).toHaveCount(0);
@@ -359,7 +360,7 @@ test("UX52 overview recovers a failed snapshot and exposes the hourly graph valu
 	await expect(graph.locator(".recharts-tooltip-wrapper")).toContainText("Response only");
 });
 
-test("UX53 route keyboard saves and publication rollback preserve already queued version pins", async ({ page }) => {
+test("UX53 restoring an older version keeps already queued events on theirs", async ({ page }) => {
 	const { browserOrganization, commandHeaders } = await import("../helpers/browser-auth.ts");
 	await ensureBrowserOwner(page);
 	const headers = commandHeaders();
@@ -369,9 +370,8 @@ test("UX53 route keyboard saves and publication rollback preserve already queued
 	expect(projectResponse.status()).toBe(200);
 	const project = await projectResponse.json();
 	const route = await createRoute(page, project.id, { name: "Versioned route", slug: "versioned" }, headers);
-	const ingressDraft = await page.request.patch("/api/v1/endpoints/" + route.id + "/drafts/ingress", { headers: { ...headers, "if-match": JSON.stringify("1") }, data: { body: 'export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.accept({event:{body:ctx.request.body,contentType:ctx.request.contentType},response:{status:202,body:"Accepted"}}); }' } });
-	expect(ingressDraft.status()).toBe(200);
-	const firstResponse = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 2, processing: 1 } } });
+	await writeLegacyScripts(route.id, { ingress: { body: 'export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.accept({event:{body:ctx.request.body,contentType:ctx.request.contentType},response:{status:202,body:"Accepted"}}); }' } });
+	const firstResponse = await publishOpenedFlow(page, headers, route.id, route.config_version);
 	expect(firstResponse.status()).toBe(200);
 	const first = await firstResponse.json();
 	await page.goto("/projects/" + project.id + "/routes/" + route.id);
@@ -379,54 +379,31 @@ test("UX53 route keyboard saves and publication rollback preserve already queued
 	await page.getByRole("button", { name: "Copy receiving URL" }).click();
 	const endpoint = await (await page.request.get("/api/v1/endpoints/" + route.id)).json();
 	expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(endpoint.ingressUrl);
-	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=code");
-	await page.getByRole("tab", { name: "Processing", exact: true }).click();
-	const editor = page.getByRole("textbox", { name: "Processing code", exact: true });
-	await editor.focus();
-	await page.keyboard.press("ControlOrMeta+A");
-	await page.keyboard.insertText('export default async function processEvent(ctx: ProcessingContext): Promise<ProcessingDecision> { ctx.log.info("Keyboard draft"); return ctx.complete(); }');
-	const savedResponse = page.waitForResponse((response) => response.url().endsWith("/drafts/processing") && response.request().method() === "PATCH");
-	await page.keyboard.press("ControlOrMeta+s");
-	expect((await savedResponse).status()).toBe(200);
-	const draft = await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/processing")).json();
-	expect(draft.version).toBe(2);
-	expect(draft.body).toContain("Keyboard draft");
-	const secondResponse = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: first.version, draftVersions: { ingress: 2, processing: 2 } } });
+	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=flow");
+	const settings = await addFlowNode(page, "Set fields", "Respond");
+	await settings.getByRole("button", { name: /Add field$/ }).click();
+	await settings.getByRole("textbox", { name: "Field name", exact: true }).fill("kind");
+	await settings.getByRole("button", { name: "Close", exact: true }).click();
+	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/processing")).json()).body).toContain("kind");
+
+	const draftVersion = async (stage: string) => (await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/" + stage)).json()).version as number;
+
+	const secondResponse = await page.request.post("/api/v1/endpoints/" + route.id + "/publications", { headers, data: { expectedVersion: first.version, draftVersions: { ingress: await draftVersion("ingress"), processing: await draftVersion("processing") } } });
 	expect(secondResponse.status()).toBe(200);
 	const second = await secondResponse.json();
 	expect((await page.request.post(endpoint.ingressUrl, { data: "queued version fixture" })).status()).toBe(202);
 	await page.goto("/projects/" + project.id + "/routes/" + route.id + "?section=versions");
-	const versions = page.getByRole("list", { name: "Versions", exact: true });
-
-	const versionMenu = async (version: string) => {
-		await page.getByRole("button", { name: "Actions for " + version, exact: true }).click();
-
-		return page.getByRole("menu", { name: "Actions for " + version, exact: true });
-	};
-
-	// Creating the route published a native v1, so the two scripted versions are v2 and v3.
-	const secondRow = versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v3", exact: true }) });
-	const firstRow = versions.getByRole("listitem").filter({ has: page.getByRole("button", { name: "Actions for v2", exact: true }) });
-	await expect(secondRow).toContainText("Current");
-	let menu = await versionMenu("v2");
-	await expect(menu.getByRole("menuitem", { name: /^Delete/ })).toBeDisabled();
-	await page.keyboard.press("Escape");
-	await expect(menu).toHaveCount(0);
-	menu = await versionMenu("v3");
-	await expect(menu.getByRole("menuitem", { name: /^Archive/ })).toBeDisabled();
-	await page.keyboard.press("Escape");
-	await expect(menu).toHaveCount(0);
-	menu = await versionMenu("v2");
-	await menu.getByRole("menuitem", { name: "Archive", exact: true }).click();
-	await expect(firstRow).toContainText("Archived");
-	menu = await versionMenu("v2");
-	await expect(menu.getByRole("menuitem", { name: /^Roll back to v2…/ })).toBeDisabled();
-	await menu.getByRole("menuitem", { name: "Restore", exact: true }).click();
-	await expect(firstRow).not.toContainText("Archived");
-	menu = await versionMenu("v2");
-	await menu.getByRole("menuitem", { name: "Roll back to v2…", exact: true }).click();
-	await page.getByRole("alertdialog", { name: "Roll back to v2?" }).getByRole("button", { name: "Roll back to v2", exact: true }).click();
-	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id)).json()).activePublicationId).toBe(first.id);
+	// Creating the route published version 1, so the two made here are 2 and 3.
+	const versions = page.getByRole("complementary", { name: "Versions", exact: true });
+	await expect(versions.getByText("Current", { exact: true })).toHaveCount(1);
+	await page.getByRole("button", { name: "Actions for version 2", exact: true }).click();
+	await page.getByRole("menuitem", { name: "Restore to draft", exact: true }).click();
+	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/processing")).json()).body).not.toContain("kind");
+	await page.getByRole("button", { name: "Publish", exact: true }).click();
+	const publish = page.getByRole("dialog", { name: "Publish version 4", exact: true });
+	await publish.getByRole("button", { name: "Publish version 4", exact: true }).click();
+	await expect(publish).toHaveCount(0, { timeout: 20000 });
+	await expect.poll(async () => (await (await page.request.get("/api/v1/endpoints/" + route.id)).json()).activePublicationId).not.toBe(second.id);
 	const events = await (await page.request.get("/api/v1/projects/" + project.id + "/events")).json();
 	expect(events.items).toHaveLength(1);
 	const history = await (await page.request.get("/api/v1/events/" + events.items[0].id)).json();

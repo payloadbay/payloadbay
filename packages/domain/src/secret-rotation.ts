@@ -25,6 +25,7 @@ type PublicationRow = {
 	processing_revision_id: string;
 	shared_versions: StageVersions;
 	effective_bindings: PinnedBinding[];
+	flow_definition: unknown;
 };
 
 type SecretRow = {
@@ -56,7 +57,7 @@ export function swapPins(pins: Pins, replacements: ReadonlyMap<string, string>):
 }
 
 /**
- * A new version with the same frozen scripts, middleware and helpers as `source`; only its secret pins differ. Its time is
+ * A new version with the same frozen scripts, flow, middleware and helpers as `source`; only its secret pins differ. Its time is
  * taken now, with the route already locked, so versions and rotations sort by when they took effect.
  */
 async function insertRepinned(db: PoolClient, actor: Actor, source: PublicationRow, next: ReturnType<typeof swapPublication>, note: string) {
@@ -64,7 +65,19 @@ async function insertRepinned(db: PoolClient, actor: Actor, source: PublicationR
 		.update(JSON.stringify({ revisions: { ingress: source.ingress_revision_id, processing: source.processing_revision_id }, sharedVersions: next.shared, middleware: next.effective }))
 		.digest("hex");
 
-	return (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,shared_versions,dependency_digest,created_by,effective_bindings,note,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp()) RETURNING id", [source.endpoint_id, source.ingress_revision_id, source.processing_revision_id, JSON.stringify(next.shared), digest, actor.userId, JSON.stringify(next.effective), note])).rows[0].id as string;
+	return (
+		await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,shared_versions,dependency_digest,created_by,effective_bindings,note,flow_definition,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,clock_timestamp()) RETURNING id", [
+			source.endpoint_id,
+			source.ingress_revision_id,
+			source.processing_revision_id,
+			JSON.stringify(next.shared),
+			digest,
+			actor.userId,
+			JSON.stringify(next.effective),
+			note,
+			source.flow_definition ? JSON.stringify(source.flow_definition) : null,
+		])
+	).rows[0].id as string;
 }
 
 /** A retired version id, its version number (`from`) and the version that replaced it. */

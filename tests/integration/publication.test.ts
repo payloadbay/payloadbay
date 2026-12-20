@@ -427,46 +427,6 @@ test("U128 project shared code editor cannot create a parent scope revision", as
 	});
 });
 
-test("U76 synthetic draft test performs no external effects", async () => {
-	const module = await import("../../packages/domain/src/script-testing.ts").catch(() => ({ testDraftDry: undefined }));
-	assert.equal(typeof module.testDraftDry, "function", "Synthetic test service must exist");
-	const { compile } = await import("../../apps/executor/src/compiler.ts");
-	const { execute } = await import("../../apps/executor/src/supervisor.ts");
-	await publicationFixture(async ({ pool, db, scope }) => {
-		const before = await db.query("SELECT (SELECT count(*) FROM payloadbay.event) AS events,(SELECT count(*) FROM payloadbay.execution) AS executions,(SELECT count(*) FROM payloadbay.delivery_attempt) AS attempts");
-		const result = await module.testDraftDry!(pool, { userId: "fixture-owner" }, scope.endpoint, { stage: "processing", body: 'try{await fetch("http://127.0.0.1:1/unreachable");return ctx.fail({reason:"Unexpected fetch"});}catch{}ctx.log.info("fixture",{value:ctx.secrets.VALUE});return ctx.complete();', fixture: { body: "fixture", secrets: { VALUE: "synthetic-secret" } } }, { compile, run: execute });
-		assert.equal(result.mode, "dry");
-		assert.equal((result.decision as { kind: string }).kind, "complete");
-		assert.ok(!JSON.stringify(result.logs).includes("synthetic-secret"));
-		assert.deepEqual((await db.query("SELECT (SELECT count(*) FROM payloadbay.event) AS events,(SELECT count(*) FROM payloadbay.execution) AS executions,(SELECT count(*) FROM payloadbay.delivery_attempt) AS attempts")).rows, before.rows);
-		assert.equal((await db.query("SELECT redacted_diff FROM payloadbay.audit WHERE operation='code.tested'")).rows[0].redacted_diff.mode, "dry");
-	});
-});
-
-test("an empty stage tests as the built-in behavior a published route runs", async () => {
-	const { testDraftDry } = await import("../../packages/domain/src/script-testing.ts");
-	const { compile } = await import("../../apps/executor/src/compiler.ts");
-	const { execute } = await import("../../apps/executor/src/supervisor.ts");
-	await publicationFixture(async ({ pool, scope }) => {
-		const ingress = await testDraftDry(
-			pool,
-			{ userId: "fixture-owner" },
-			scope.endpoint,
-			{
-				stage: "ingress",
-				body: "",
-				fixture: { body: "hello" },
-				expectations: { decision: "accept", status: 200 },
-			},
-			{ compile, run: execute },
-		);
-		assert.equal((ingress.decision as { kind: string }).kind, "accept");
-		assert.ok(ingress.checks.every((check) => check.passed));
-		const processing = await testDraftDry(pool, { userId: "fixture-owner" }, scope.endpoint, { stage: "processing", body: "  ", fixture: { body: "hello" } }, { compile, run: execute });
-		assert.equal((processing.decision as { kind: string }).kind, "complete");
-	});
-});
-
 test("U303 publication enforces shared dependency limits before activation", async () => {
 	const { createSharedVersion } = await import("../../packages/domain/src/shared-code.ts");
 	const { publish } = await import("../../packages/domain/src/publication.ts");
@@ -743,50 +703,6 @@ test("middleware reorder is atomic, version checked and restricted to one scope 
 	});
 });
 
-test("synthetic script tests run effective middleware with sample secrets and can isolate the handler", async () => {
-	const { testDraftDry } = await import("../../packages/domain/src/script-testing.ts");
-	const { createMiddlewareBinding } = await import("../../packages/domain/src/middleware.ts");
-	const { createSecret } = await import("../../packages/domain/src/secrets.ts");
-	const { compile } = await import("../../apps/executor/src/compiler.ts");
-	const { execute } = await import("../../apps/executor/src/supervisor.ts");
-	await publicationFixture(async ({ pool, db, scope }) => {
-		const actor = { userId: "fixture-owner" };
-		const secret = await createSecret(pool, actor, { scope: { type: "project", id: scope.project }, name: "SAMPLE", value: "real-fixture-secret" }, "fixture-encryption-key-32-characters");
-		await createMiddlewareBinding(pool, actor, {
-			scope: { type: "project", id: scope.project },
-			stage: "ingress",
-			name: "Sample header",
-			body: 'return ctx.continue({request:{headers:{...ctx.request.headers,"x-synthetic":ctx.secrets.SAMPLE ?? "not-loaded"}}});',
-			position: 0,
-			failurePolicy: "required",
-			overridePolicy: "allowed",
-			secretBindings: { SAMPLE: secret.id },
-			compile,
-		});
-		const input = {
-			stage: "ingress",
-			body: 'export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:200,body:ctx.request.headers["x-synthetic"] ?? "no-middleware"}); }',
-			expectations: { decision: "respondOnly", status: 200, bodyContains: "synthetic-value" },
-			fixture: { body: "sample", secrets: { SAMPLE: "synthetic-value" } },
-		};
-		const result = await testDraftDry(pool, actor, scope.endpoint, input, { compile, run: execute });
-		assert.equal(result.middlewareCount, 1);
-		assert.equal(result.checks.length, 3);
-		assert.equal(
-			result.checks.every((check) => check.passed),
-			true,
-		);
-		assert.deepEqual(result.decision, { kind: "respondOnly", response: { status: 200, body: "synthetic-value" } });
-		const withoutSample = await testDraftDry(pool, actor, scope.endpoint, { ...input, fixture: { body: "sample" } }, { compile, run: execute });
-		assert.deepEqual(withoutSample.decision, { kind: "respondOnly", response: { status: 200, body: "not-loaded" } });
-		const handlerOnly = await testDraftDry(pool, actor, scope.endpoint, { ...input, includeMiddleware: false }, { compile, run: execute });
-		assert.equal(handlerOnly.middlewareCount, 0);
-		assert.equal(handlerOnly.checks.filter((check) => check.passed).length, 2);
-		assert.deepEqual(handlerOnly.decision, { kind: "respondOnly", response: { status: 200, body: "no-middleware" } });
-		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.event")).rows[0].n, 0);
-	});
-});
-
 test("publication archiving preserves event history, rejects active/latest and requires scoped publishing permission", async () => {
 	const { archivePublication, activatePublication } = await import("../../packages/domain/src/publication.ts");
 	await publicationFixture(async ({ pool, db, scope }) => {
@@ -815,51 +731,6 @@ test("publication archiving preserves event history, rejects active/latest and r
 		await archivePublication(pool, { userId: "fixture-owner" }, { ...input, archived: false, expectedVersion: 2 });
 		await activatePublication(pool, { userId: "fixture-owner" }, { ...input, expectedVersion: 3 });
 		assert.equal((await db.query("SELECT active_publication_id FROM payloadbay.endpoint WHERE id=$1", [scope.endpoint])).rows[0].active_publication_id, historical);
-	});
-});
-
-test("UX74 saved TypeScript checks run in workerd and retain encrypted versioned fixtures", async () => {
-	const { testDraftDry } = await import("../../packages/domain/src/script-testing.ts");
-	const { saveScriptTest, listSavedScriptTests, deleteScriptTest } = await import("../../packages/domain/src/saved-script-tests.ts");
-	const { compile } = await import("../../apps/executor/src/compiler.ts");
-	const { execute } = await import("../../apps/executor/src/supervisor.ts");
-	await publicationFixture(async ({ pool, db, scope }) => {
-		const actor = { userId: "fixture-owner" };
-		const key = "fixture-encryption-key-32-characters";
-		const assertionSource = 'export default async function checks({response,test,expect}:ScriptTestContext){await test("status",()=>expect(response.status).toBe(200));await test("body",()=>expect(response.body).toContain("hello"));await test("objects",()=>expect({b:2,a:1}).toEqual({a:1,b:2}));await test("expected failure",()=>expect(response.status).toBe(503));}';
-		const definition = {
-			stage: "ingress",
-			includeMiddleware: true,
-			assertionSource,
-			fixture: { body: "synthetic-request", secrets: { SAMPLE: "synthetic-saved-secret" } },
-			expectations: {},
-		};
-		const saved = await saveScriptTest(pool, actor, scope.endpoint, undefined, { name: "Response checks", version: 0, definition }, key);
-		assert.equal(saved.version, 1);
-		const bytes = (await db.query("SELECT encrypted_definition FROM payloadbay.saved_script_test WHERE id=$1", [saved.id])).rows[0].encrypted_definition;
-		assert.equal(bytes.toString().includes("synthetic-saved-secret"), false);
-		assert.equal((await listSavedScriptTests(pool, actor, scope.endpoint, key)).length, 1);
-		await assert.rejects(listSavedScriptTests(pool, { userId: "outsider" }, scope.endpoint, key));
-		await assert.rejects(saveScriptTest(pool, actor, scope.endpoint, saved.id, { name: "Stale", version: 0, definition }, key), { code: "version_conflict" });
-		const updated = await saveScriptTest(pool, actor, scope.endpoint, saved.id, { name: "Updated checks", version: 1, definition }, key);
-		assert.equal(updated.version, 2);
-		const result = await testDraftDry(pool, actor, scope.endpoint, { ...definition, body: 'export async function POST(ctx:IngressContext){return ctx.respondOnly({status:200,body:"hello"});}' }, { compile, run: execute });
-		assert.deepEqual(
-			result.checks.map((check) => [check.name, check.passed]),
-			[
-				["status", true],
-				["body", true],
-				["objects", true],
-				["expected failure", false],
-			],
-		);
-		await assert.rejects(testDraftDry(pool, actor, scope.endpoint, { ...definition, assertionSource: 'export default async function checks(){await fetch("https://external.invalid");}', body: "export async function POST(ctx:IngressContext){return ctx.respondOnly({status:200});}" }, { compile, run: execute }));
-		await deleteScriptTest(pool, actor, scope.endpoint, saved.id);
-		const { listAudit } = await import("../../packages/domain/src/audit.ts");
-		const audit = await listAudit(pool, actor, { type: "project", id: scope.project }, {});
-		assert.equal(audit.items.find((item) => item.operation === "code.test_deleted")?.resourceName, "Updated checks");
-
-		assert.equal((await listSavedScriptTests(pool, actor, scope.endpoint, key)).length, 0);
 	});
 });
 

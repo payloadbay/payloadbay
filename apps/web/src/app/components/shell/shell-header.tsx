@@ -7,6 +7,7 @@ import { PreviewNotice } from "@components/preview-notice";
 import { NotificationInbox } from "@components/notification-inbox";
 import type { MeProfile } from "@types";
 import { ScopeBar, type ScopeBarProps } from "./shell-breadcrumbs";
+import { ShellActionsTarget } from "./shell-actions";
 import { useIsMac } from "@components/ui/use-shortcuts";
 
 export type ShellHeaderProps = ScopeBarProps & {
@@ -18,7 +19,10 @@ export type ShellHeaderProps = ScopeBarProps & {
 	onSearch: () => void;
 };
 
-/** The top bar: navigation toggle, scope bar, search launcher (Ctrl K) and the notification bell. */
+/**
+ * The top bar: navigation toggle, scope bar, the page's own actions when it has any (the flow editor's status,
+ * Versions and Publish), search launcher (Ctrl K) and the notification bell.
+ */
 export function ShellHeader({ me, preview, navigationExpanded, onToggleNavigation, onSearch, ...scopeBar }: ShellHeaderProps) {
 	const mac = useIsMac();
 
@@ -32,6 +36,8 @@ export function ShellHeader({ me, preview, navigationExpanded, onToggleNavigatio
 				</Button>
 
 				<ScopeBar {...scopeBar} />
+
+				<ShellActionsTarget className='flex min-w-0 shrink-0 items-center gap-1 empty:hidden md:gap-1.5' />
 
 				<div className='ml-auto flex shrink-0 items-center gap-1 md:gap-1.5'>
 					{me.passkeyEnrollmentRequired && (

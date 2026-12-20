@@ -24,5 +24,9 @@ export const errorEnvelope = z.object({
 		reason: z.enum(["missing_permission", "out_of_scope", "token_revoked", "token_expired"]).optional(),
 		permission: z.string().optional(),
 		scope: z.object({ type: z.string(), id: z.string() }).optional(),
+		problems: z
+			.array(z.object({ nodeId: z.string().optional(), port: z.string().optional(), message: z.string() }))
+			.max(200)
+			.optional(),
 	}),
 });

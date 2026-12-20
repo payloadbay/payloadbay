@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
-import { Button, Checkbox, CheckboxGroup, Chip, FieldError, Form, Label, ListBox, Modal, Select, Tabs, TextField, Tooltip } from "@heroui/react";
+import { Accordion, Button, Checkbox, CheckboxGroup, Chip, FieldError, Form, Label, ListBox, Modal, Select, TextField, Tooltip, type Key } from "@heroui/react";
 import { PlainInput } from "@components/ui/plain-input";
 import { IconBook, IconKey } from "@tabler/icons-react";
 import Link from "next/link";
@@ -14,12 +14,13 @@ import { ResourceTable, type ResourceColumn } from "@components/ui/resource-tabl
 import { RowMenu } from "@components/ui/row-menu";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
 import { SecretRevealDialog } from "@components/ui/secret-reveal-dialog";
-import { OptionCards } from "@components/ui/option-cards";
+import { Segment } from "@components/ui/segment";
+import { cn } from "@lib/cn";
 import { StatusChip } from "@components/ui/status-chip";
 import { RelativeTime } from "@components/ui/relative-time";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { CopyableValue } from "@components/ui/copyable-value";
-import { PermissionChecklist, permissionGroups, permissionLabels } from "@components/scoped-settings";
+import { permissionGroups, permissionHints, permissionLabels } from "@components/scoped-settings";
 import { api } from "@lib/api-client";
 import { useApiResource } from "@lib/use-api-resource";
 import { notify } from "@lib/feedback";
@@ -63,22 +64,6 @@ function presetOf(permissions: readonly Permission[], available: readonly Permis
 	if (readOnly.length > 0 && readOnly.every((permission) => set.has(permission)) && set.size === readOnly.length) return "read";
 
 	return "custom";
-}
-
-/** Short nouns for what a read permission opens, so "Read only" says exactly what it reads. */
-const readNouns: Partial<Record<Permission, string>> = {
-	"metadata.read": "configuration and event lists",
-	"payload.read": "payloads",
-	"code.read": "code",
-	"audit.read": "audit history",
-	"notifications.read": "alerts",
-	"jobs.read": "platform jobs",
-};
-
-function readOnlyDescription(readOnly: readonly Permission[]) {
-	const nouns = readOnly.map((permission) => readNouns[permission]).filter(Boolean);
-
-	return nouns.length ? `See ${nouns.join(", ").replace(/, ([^,]*)$/, " and $1")}; change nothing` : "Nothing to read here";
 }
 
 function accessLabel(permissions: readonly Permission[], available: readonly Permission[]) {
@@ -490,12 +475,22 @@ type CreateKeyDialogProps = {
 	onCreated: (result: CreatedKey) => void;
 };
 
+/** Areas of the permission list that this key can get anything in, each with the rights it offers here. */
+function accessAreas(available: readonly Permission[]) {
+	return permissionGroups.map((group) => ({ label: group.label, permissions: group.permissions.filter((permission) => available.includes(permission)) })).filter((area) => area.permissions.length > 0);
+}
+
 function CreateKeyDialog({ isOpen, onClose, scope, onCreated }: CreateKeyDialogProps) {
+	const readOnly = scope.permissions.filter((permission) => permission.endsWith(".read"));
+	const areas = accessAreas(scope.permissions);
+
 	const [name, setName] = useState("");
 	const [nameError, setNameError] = useState("");
 	const [days, setDays] = useState("90");
-	const [preset, setPreset] = useState<Preset>("read");
-	const [selected, setSelected] = useState<Permission[]>([]);
+	const [selected, setSelected] = useState<Permission[]>(readOnly);
+	// Custom stays chosen while someone edits, even when the edit lands on a preset again.
+	const [editing, setEditing] = useState(false);
+	const [expanded, setExpanded] = useState<Set<Key>>(new Set());
 	const [permissionError, setPermissionError] = useState("");
 	const [workspaceMode, setWorkspaceMode] = useState<"all" | "selected">("all");
 	const [workspaceIds, setWorkspaceIds] = useState<string[]>([]);
@@ -506,8 +501,7 @@ function CreateKeyDialog({ isOpen, onClose, scope, onCreated }: CreateKeyDialogP
 
 	const organizationWorkspaces = scope.type === "organization" ? workspaces.filter((workspace) => workspace.organization_id === scope.id) : [];
 
-	const readOnly = scope.permissions.filter((permission) => permission.endsWith(".read"));
-	const chosen = preset === "full" ? scope.permissions : preset === "read" ? readOnly : selected;
+	const preset: Preset = editing ? "custom" : presetOf(selected, scope.permissions);
 
 	const expiresOn = (choice: string) => formatDate(fromNow(Number(choice)));
 
@@ -515,8 +509,9 @@ function CreateKeyDialog({ isOpen, onClose, scope, onCreated }: CreateKeyDialogP
 		setName("");
 		setNameError("");
 		setDays("90");
-		setPreset("read");
-		setSelected([]);
+		setSelected(readOnly);
+		setEditing(false);
+		setExpanded(new Set());
 		setWorkspaceMode("all");
 		setWorkspaceIds([]);
 		setWorkspaceError("");
@@ -529,6 +524,26 @@ function CreateKeyDialog({ isOpen, onClose, scope, onCreated }: CreateKeyDialogP
 		onClose();
 	}
 
+	function choosePreset(next: string) {
+		setPermissionError("");
+		if (next === "custom") {
+			// Custom means editing, so every area opens with its permissions.
+			setEditing(true);
+			setExpanded(new Set(areas.map((area) => area.label)));
+
+			return;
+		}
+
+		setEditing(false);
+		setSelected(next === "full" ? scope.permissions : readOnly);
+	}
+
+	function toggle(permission: Permission, checked: boolean) {
+		setPermissionError("");
+		setEditing(true);
+		setSelected((previous) => (checked ? [...new Set([...previous, permission])] : previous.filter((item) => item !== permission)));
+	}
+
 	async function submit(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
 		const trimmed = name.trim();
@@ -538,7 +553,7 @@ function CreateKeyDialog({ isOpen, onClose, scope, onCreated }: CreateKeyDialogP
 			return;
 		}
 
-		if (chosen.length === 0) {
+		if (selected.length === 0) {
 			setPermissionError("Choose at least one permission.");
 
 			return;
@@ -557,7 +572,7 @@ function CreateKeyDialog({ isOpen, onClose, scope, onCreated }: CreateKeyDialogP
 				json: {
 					scope: scope.type === "personal" ? { type: "personal" } : { type: scope.type, id: scope.id },
 					name: trimmed,
-					permissions: chosen,
+					permissions: selected,
 					expiresAt: new Date(fromNow(Number(days))).toISOString(),
 					...(workspaceMode === "selected" ? { workspaceIds } : {}),
 				},
@@ -565,7 +580,7 @@ function CreateKeyDialog({ isOpen, onClose, scope, onCreated }: CreateKeyDialogP
 			const summary = {
 				secret: result.secret,
 				name: trimmed,
-				access: accessLabel(chosen, scope.permissions) + (workspaceMode === "selected" ? ` · ${pluralize(workspaceIds.length, "workspace")}` : ""),
+				access: accessLabel(selected, scope.permissions) + (workspaceMode === "selected" ? ` · ${pluralize(workspaceIds.length, "workspace")}` : ""),
 				expires: expiresOn(days),
 			};
 			setBusy(false);
@@ -588,11 +603,12 @@ function CreateKeyDialog({ isOpen, onClose, scope, onCreated }: CreateKeyDialogP
 				<Modal.Container placement='auto' size='lg'>
 					<Modal.Dialog className='flex max-h-[calc(100dvh-2rem)] w-full max-w-xl flex-col'>
 						<Modal.CloseTrigger />
-						<Modal.Header>
+						<Modal.Header className='flex flex-col gap-1'>
 							<Modal.Heading>New API key</Modal.Heading>
+							<p className='text-muted text-sm'>{scope.type === "personal" ? "Acts as your account, with at most your own access." : `Only reaches ${scope.name}.`}</p>
 						</Modal.Header>
 						<Modal.Body className='min-h-0 overflow-y-auto'>
-							<Form id='create-api-key' onSubmit={(event) => void submit(event)} className='flex flex-col gap-5' validationBehavior='aria'>
+							<Form id='create-api-key' onSubmit={(event) => void submit(event)} className='flex min-w-0 flex-col gap-6' validationBehavior='aria'>
 								<div className='grid min-w-0 gap-4 sm:grid-cols-[minmax(0,1fr)_14rem]'>
 									<TextField
 										maxLength={100}
@@ -625,55 +641,82 @@ function CreateKeyDialog({ isOpen, onClose, scope, onCreated }: CreateKeyDialogP
 										</Select.Popover>
 									</Select>
 								</div>
-								<OptionCards
-									label={scope.type === "personal" ? "Access" : `Access in ${scope.name}`}
-									columns={3}
-									value={preset}
-									onChange={(next) => {
-										setPreset(next as Preset);
-										setPermissionError("");
-										if (next === "custom" && selected.length === 0) setSelected(readOnly);
-									}}
-									options={[
-										{
-											id: "read",
-											title: "Read only",
-											description: readOnlyDescription(readOnly),
-											isDisabled: readOnly.length === 0,
-										},
-										{ id: "full", title: "Full access", description: scope.type === "personal" ? "Everything your account can do" : "Everything you can do here, including changes" },
-										{ id: "custom", title: "Custom", description: "Choose permissions" },
-									]}
-								/>
-								{preset === "custom" && (
-									<PermissionChecklist
-										label='Permissions'
-										available={scope.permissions}
-										selected={selected}
-										errorMessage={permissionError}
-										onChange={(permission, checked) => {
-											setPermissionError("");
-											setSelected((previous) => (checked ? [...new Set([...previous, permission])] : previous.filter((item) => item !== permission)));
-										}}
-									/>
-								)}
+
+								<section aria-labelledby='key-access-label' className='flex min-w-0 flex-col gap-3'>
+									<div className='flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2'>
+										<Label id='key-access-label'>Permissions</Label>
+										<Segment
+											label='Permissions'
+											value={preset}
+											onChange={choosePreset}
+											className='w-full sm:w-fit'
+											itemClassName='flex-1 px-3 sm:flex-none'
+											items={[
+												{ id: "read", label: "Read only", isDisabled: readOnly.length === 0 },
+												{ id: "full", label: "Full access" },
+												{ id: "custom", label: "Custom" },
+											]}
+										/>
+									</div>
+									<Accordion allowsMultipleExpanded expandedKeys={expanded} onExpandedChange={setExpanded} variant='surface' className='min-w-0'>
+										{areas.map((area) => {
+											const granted = area.permissions.filter((permission) => selected.includes(permission));
+
+											return (
+												<Accordion.Item key={area.label} id={area.label}>
+													<Accordion.Heading>
+														<Accordion.Trigger className='flex w-full min-w-0 items-center gap-3 text-left'>
+															<span className='flex min-w-0 flex-1 flex-col'>
+																<span className='text-foreground text-sm font-medium'>{area.label}</span>
+																{/* An open area shows its checkboxes, so the summary would only repeat them. */}
+																{!expanded.has(area.label) && <span className='text-muted truncate text-xs'>{granted.length ? granted.map((permission) => permissionLabels[permission]).join(", ") : "No access"}</span>}
+															</span>
+															<span className={cn("shrink-0 text-xs tabular-nums", granted.length ? "text-foreground" : "text-muted")}>{granted.length === area.permissions.length ? "All" : `${granted.length} of ${area.permissions.length}`}</span>
+															<Accordion.Indicator />
+														</Accordion.Trigger>
+													</Accordion.Heading>
+													<Accordion.Panel>
+														<Accordion.Body>
+															<div role='group' aria-label={area.label} className='flex min-w-0 flex-col gap-2 pb-1'>
+																{area.permissions.map((permission) => (
+																	<Checkbox key={permission} variant='secondary' isSelected={selected.includes(permission)} onChange={(checked) => toggle(permission, checked)}>
+																		<Checkbox.Content className='min-w-0'>
+																			<Checkbox.Control>
+																				<Checkbox.Indicator />
+																			</Checkbox.Control>
+																			<span className='flex min-w-0 flex-1 flex-col'>
+																				<Label className='block min-w-0 truncate'>{permissionLabels[permission]}</Label>
+																				{permissionHints[permission] && <span className='text-muted min-w-0 truncate text-xs'>{permissionHints[permission]}</span>}
+																			</span>
+																		</Checkbox.Content>
+																	</Checkbox>
+																))}
+															</div>
+														</Accordion.Body>
+													</Accordion.Panel>
+												</Accordion.Item>
+											);
+										})}
+									</Accordion>
+									{permissionError && <FieldError className='px-0'>{permissionError}</FieldError>}
+								</section>
+
 								{organizationWorkspaces.length > 1 && (
-									<div className='flex min-w-0 flex-col gap-3'>
-										<Label id='key-workspaces-label'>Workspaces</Label>
-										<Tabs selectedKey={workspaceMode} onSelectionChange={(key) => (setWorkspaceMode(key === "selected" ? "selected" : "all"), setWorkspaceError(""))} variant='secondary'>
-											<Tabs.ListContainer className='w-full'>
-												<Tabs.List aria-labelledby='key-workspaces-label' className='w-full'>
-													<Tabs.Tab id='all' className='min-w-0 flex-1'>
-														<span className='truncate'>All workspaces</span>
-														<Tabs.Indicator />
-													</Tabs.Tab>
-													<Tabs.Tab id='selected' className='min-w-0 flex-1'>
-														<span className='truncate'>Selected workspaces</span>
-														<Tabs.Indicator />
-													</Tabs.Tab>
-												</Tabs.List>
-											</Tabs.ListContainer>
-										</Tabs>
+									<section aria-labelledby='key-workspaces-label' className='flex min-w-0 flex-col gap-3'>
+										<div className='flex min-w-0 flex-wrap items-center justify-between gap-x-4 gap-y-2'>
+											<Label id='key-workspaces-label'>Workspaces</Label>
+											<Segment
+												label='Workspaces'
+												value={workspaceMode}
+												onChange={(key) => (setWorkspaceMode(key === "selected" ? "selected" : "all"), setWorkspaceError(""))}
+												className='w-full sm:w-fit'
+												itemClassName='flex-1 px-3 sm:flex-none'
+												items={[
+													{ id: "all", label: "All workspaces" },
+													{ id: "selected", label: "Selected" },
+												]}
+											/>
+										</div>
 										{workspaceMode === "selected" && (
 											<CheckboxGroup aria-label='Workspaces' variant='secondary' value={workspaceIds} isInvalid={Boolean(workspaceError)} onChange={(values) => (setWorkspaceError(""), setWorkspaceIds(values))} className='flex min-w-0 flex-col gap-1.5'>
 												{organizationWorkspaces.map((workspace) => (
@@ -689,7 +732,7 @@ function CreateKeyDialog({ isOpen, onClose, scope, onCreated }: CreateKeyDialogP
 												<FieldError className='min-h-4'>{workspaceError}</FieldError>
 											</CheckboxGroup>
 										)}
-									</div>
+									</section>
 								)}
 							</Form>
 						</Modal.Body>

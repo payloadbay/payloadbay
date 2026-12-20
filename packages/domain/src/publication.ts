@@ -7,6 +7,7 @@ import type { Actor } from "./authorization.ts";
 import { secretForUse } from "./secrets.ts";
 import { activatable, withoutRetiredSecrets } from "./secret-rotation.ts";
 import { AppError } from "../../contracts/src/errors.ts";
+import { flowForPublication, isFlowManaged } from "./flow.ts";
 
 type Stage = "ingress" | "processing";
 
@@ -41,13 +42,14 @@ export async function saveDraft(
 	input: {
 		endpointId: string;
 		stage: Stage;
-		body: string;
+		/** Left out by the API: the body is what the route's flow generated. */
+		body?: string;
 		sharedBindings?: Record<string, string>;
 		secretBindings?: Record<string, string>;
 		expectedVersion: number;
 	},
 ) {
-	if (Buffer.byteLength(input.body) > 131072) throw new AppError("body_too_large", 413, "Script body is too large");
+	if (input.body !== undefined && Buffer.byteLength(input.body) > 131072) throw new AppError("body_too_large", 413, "Script body is too large");
 
 	return transaction(pool, async (db) => {
 		const endpoint = await endpointScope(db, input.endpointId);
@@ -56,10 +58,13 @@ export async function saveDraft(
 		await ensureGroupDrafts(db, endpoint);
 		const current = (await db.query("SELECT * FROM payloadbay.draft WHERE endpoint_id=$1 AND stage=$2", [endpoint.id, input.stage])).rows[0];
 		if (!current || current.version !== input.expectedVersion) throw new AppError("version_conflict", 409, "Draft changed; reload before saving");
+		// A flow owns the bodies of its route's drafts; bindings (secrets, pinned helpers) still change here.
+		const body: string = input.body ?? current.body;
+		if (body !== current.body && (await isFlowManaged(db, endpoint.id))) throw new AppError("flow_managed", 409, "This route is edited as a flow; change the flow instead of its scripts");
 		const existing = input.sharedBindings ?? current.shared_bindings;
-		const sourceFile = /^\s*(?:import|export)\s/m.test(input.body);
-		const bindings = sourceFile ? await pinSourceImports(db, actor, { type: "project", id: endpoint.project_id }, input.body, existing) : existing;
-		const row = (await db.query("UPDATE payloadbay.draft SET body=$1,shared_bindings=COALESCE($2::jsonb,shared_bindings),secret_bindings=COALESCE($6::jsonb,secret_bindings),version=version+1 WHERE endpoint_id=$3 AND stage=$4 AND version=$5 RETURNING *", [input.body, JSON.stringify(bindings), endpoint.id, input.stage, input.expectedVersion, input.secretBindings === undefined ? null : JSON.stringify(input.secretBindings)])).rows[0];
+		const sourceFile = /^\s*(?:import|export)\s/m.test(body);
+		const bindings = sourceFile ? await pinSourceImports(db, actor, { type: "project", id: endpoint.project_id }, body, existing) : existing;
+		const row = (await db.query("UPDATE payloadbay.draft SET body=$1,shared_bindings=COALESCE($2::jsonb,shared_bindings),secret_bindings=COALESCE($6::jsonb,secret_bindings),version=version+1 WHERE endpoint_id=$3 AND stage=$4 AND version=$5 RETURNING *", [body, JSON.stringify(bindings), endpoint.id, input.stage, input.expectedVersion, input.secretBindings === undefined ? null : JSON.stringify(input.secretBindings)])).rows[0];
 		if (!row) throw new AppError("version_conflict", 409, "Draft changed; reload before saving");
 
 		return row;
@@ -92,6 +97,7 @@ export async function publish(
 		await ensureGroupDrafts(db, locked);
 		const drafts = (await db.query("SELECT * FROM payloadbay.draft WHERE endpoint_id=$1 ORDER BY stage FOR UPDATE", [endpoint.id])).rows;
 		if (drafts.length !== 2 || drafts.some((d) => d.version !== input.draftVersions[d.stage as Stage])) throw new AppError("version_conflict", 409, "Draft changed; reload before publishing");
+		const flow = await flowForPublication(db, locked, drafts);
 		const ancestry = await dataAncestry(db, { type: "project", id: endpoint.project_id });
 		const middleware = await withoutRetiredSecrets(db, endpoint.id, await middlewareSnapshot(db, endpoint.id));
 		const compiled = [];
@@ -155,7 +161,7 @@ export async function publish(
 				}),
 			)
 			.digest("hex");
-		const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,shared_versions,dependency_digest,created_by,effective_bindings,note) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id", [endpoint.id, revisions.ingress, revisions.processing, JSON.stringify(sharedVersions), digest, actor.userId, JSON.stringify(middleware), input.note?.trim() || null])).rows[0];
+		const publication = (await db.query("INSERT INTO payloadbay.publication(endpoint_id,ingress_revision_id,processing_revision_id,shared_versions,dependency_digest,created_by,effective_bindings,note,flow_definition) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb) RETURNING id", [endpoint.id, revisions.ingress, revisions.processing, JSON.stringify(sharedVersions), digest, actor.userId, JSON.stringify(middleware), input.note?.trim() || null, flow ? JSON.stringify(flow) : null])).rows[0];
 		await db.query("UPDATE payloadbay.endpoint SET active_publication_id=$1,config_version=config_version+1 WHERE id=$2", [publication.id, endpoint.id]);
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,'project',$2,'code.published',$3)", [actor.userId, endpoint.project_id, publication.id]);
 

@@ -56,7 +56,7 @@ Through the API, send the same three requests. Browser-style requests need an `O
      -d '{"action":"complete","secret":"<setup secret>"}'
    ```
 
-For all settings, upgrades and backups, see [Single-container deployment](deployment/single-container.md). For scripted routes, see the [self-hosted stack with scripts](deployment/executor.md#self-hosted-stack-with-scripts-published-images).
+For all settings, upgrades and backups, see [Single-container deployment](deployment/single-container.md). To verify signatures, filter or transform what a route receives, draw its [flow](flows.md); steps beyond Respond and Deliver need the [self-hosted stack with scripts](deployment/executor.md#self-hosted-stack-with-scripts-published-images).
 
 ## Send your first webhook
 

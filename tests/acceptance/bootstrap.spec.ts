@@ -1,5 +1,5 @@
-import { applyIngressTemplate } from "../helpers/select-option.ts";
-import { test, expect } from "../helpers/browser-test.ts";
+import { addFlowNode, flowNode } from "../helpers/select-option.ts";
+import { test, expect, settledClick } from "../helpers/browser-test.ts";
 import { nextFixture } from "../helpers/next-fixture.ts";
 import { ensureBrowserInstallation } from "../helpers/browser-auth.ts";
 import { identity, setupSecret } from "../helpers/auth-fixtures.ts";
@@ -252,7 +252,7 @@ test.describe("unavailable and empty states", () => {
 		await expect(page.getByRole("heading", { name: "Events unavailable", exact: true })).toBeVisible();
 		await expect(page.getByRole("heading", { name: "No events yet", exact: true })).toHaveCount(0);
 		unavailable = false;
-		await page.getByRole("button", { name: "Try again", exact: true }).click();
+		await settledClick(page.getByRole("button", { name: "Try again", exact: true }));
 		await expect(page.getByRole("heading", { name: "No events yet", exact: true })).toBeVisible();
 	});
 
@@ -286,12 +286,12 @@ test.describe("unavailable and empty states", () => {
 		release();
 		await expect(inbox.getByText("Notifications unavailable.", { exact: true })).toBeVisible();
 		unavailable = false;
-		await inbox.getByRole("button", { name: "Try again", exact: true }).click();
+		await settledClick(inbox.getByRole("button", { name: "Try again", exact: true }));
 		await expect(inbox.getByText("No active notifications.", { exact: true })).toBeVisible();
 	});
 });
 
-test("route editor has nested navigation, a scripting guide, typed method handlers and formatted saves", async ({ page }, testInfo) => {
+test("route editor has nested navigation and a Code node with typed values and saves by itself", async ({ page }, testInfo) => {
 	test.setTimeout(90000);
 
 	await page.setViewportSize({ width: 390, height: 844 });
@@ -305,10 +305,23 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	};
 	await page.route("**/api/v1/**", (route) => {
 		const path = new URL(route.request().url()).pathname;
+		if (route.request().method() === "PUT" && path.endsWith("/flow")) {
+			const definition = route.request().postDataJSON().definition as { nodes: { id: string; body?: string }[] };
+			savedBody = definition.nodes.find((node) => node.id === "code")?.body ?? "";
+
+			return route.fulfill({
+				json: {
+					version: 2,
+					problems: [],
+					compiled: null,
+					drafts: { ingress: { version: 2, sharedBindings: {}, secretBindings: draft.secret_bindings }, processing: { version: 1, sharedBindings: {}, secretBindings: draft.secret_bindings } },
+				},
+			});
+		}
+
 		if (route.request().method() === "PATCH") {
-			// Save draft stores every stage, so keep the ingress body that this test edits.
+			// Secrets save their bindings per stage; the bodies stay with the flow.
 			const body = route.request().postDataJSON().body;
-			if (path.endsWith("/drafts/ingress")) savedBody = body;
 
 			return route.fulfill({ json: { ...draft, body, version: 2 } });
 		}
@@ -330,6 +343,7 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 				permissions,
 				roles: {},
 			},
+			"/api/v1/events": { items: [] },
 			"/api/v1/workspaces": [],
 			"/api/v1/secrets": [
 				{
@@ -360,6 +374,38 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 			},
 			"/api/v1/endpoints/endpoint/drafts/ingress": draft,
 			"/api/v1/endpoints/endpoint/drafts/processing": { ...draft, body: "return ctx.complete();" },
+			"/api/v1/endpoints/endpoint/flow": {
+				definition: {
+					version: 1,
+					nodes: [
+						{
+							id: "webhook",
+							type: "webhook",
+							methods: ["POST"],
+						},
+						{
+							id: "code",
+							type: "code",
+							body: "return { kind: body.type };",
+						},
+						{
+							id: "respond",
+							type: "respond",
+							store: false,
+							response: { status: 200, contentType: "text/plain", body: "ok" },
+						},
+					],
+					edges: [
+						{ from: "webhook", port: "next", to: "code" },
+						{ from: "code", port: "next", to: "respond" },
+					],
+				},
+				version: 1,
+				converted: false,
+				problems: [],
+				compiled: null,
+				drafts: { ingress: { version: 1, sharedBindings: {}, secretBindings: draft.secret_bindings }, processing: { version: 1, sharedBindings: {}, secretBindings: draft.secret_bindings } },
+			},
 		};
 
 		return route.fulfill({ json: responses[path] ?? [] });
@@ -373,38 +419,29 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	await expect(navigation.getByRole("link", { name: "Secrets", exact: true })).toBeVisible();
 	await expect(navigation.getByRole("link", { name: "Members", exact: true })).toHaveCount(0);
 	await expect(navigation.getByRole("link", { name: "Up to Playground", exact: true })).toBeVisible();
-	await navigation.getByRole("link", { name: "Scripts", exact: true }).click();
+	await navigation.getByRole("link", { name: "Flow", exact: true }).click();
 	await expect(navigation).toBeHidden();
-	await expect(page.getByRole("heading", { name: "Scripts", exact: true })).toBeVisible();
-	const editor = page.getByRole("textbox", { name: "Ingress code", exact: true });
-	await expect(page.locator(".monaco-editor .view-lines").first()).toBeVisible();
+	await flowNode(page, "Code").click();
+	const settings = page.getByRole("dialog", { name: "Code", exact: true });
+	const editor = settings.getByRole("textbox", { name: "Code", exact: true });
+	const lines = settings.locator(".monaco-editor .view-lines").first();
+	await expect(lines).toBeVisible();
 	await expect(page.getByText("Loading code editor…", { exact: true })).toHaveCount(0, { timeout: 20000 });
+	// The editor knows the values a Code node can read.
+	await expect(async () => {
+		await page.mouse.move(0, 0);
+		await lines.getByText("body", { exact: false }).first().hover();
+		await expect(page.locator(".monaco-hover:visible").first()).toContainText("body", { timeout: 1500 });
+	}).toPass({ timeout: 20000 });
 	await editor.focus();
-	await page.keyboard.press("Control+Home");
-	for (let i = 0; i < 28; i++) await page.keyboard.press("ArrowRight");
-	await page.keyboard.press("Control+k");
-	await page.keyboard.press("Control+i");
-	await expect(page.locator(".monaco-hover:visible").first()).toBeVisible({ timeout: 15000 });
-	await expect(page.locator(".monaco-hover:visible").first()).toContainText(/ctx: (PayloadBay\.)?IngressContext/);
-	await page.keyboard.press("Escape");
-	await editor.focus();
-	await page.keyboard.press("Control+Home");
 	await page.keyboard.press("Control+a");
-	await page.keyboard.insertText('export async function POST(ctx: IngressContext): Promise<IngressDecision> { return ctx.respondOnly({status:201,body:"formatted"}); }');
-	await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible();
-	await expect(page.getByText("Not published", { exact: true })).toBeVisible();
+	await page.keyboard.insertText('return {kind:"formatted"};');
 	await page.keyboard.press("Shift+Alt+f");
-	await expect(page.locator(".monaco-editor .view-lines").first()).toContainText("status: 201");
-	await page.getByRole("button", { name: "Save draft", exact: true }).click();
-	await expect.poll(() => savedBody).toContain('status: 201, body: "formatted"');
-	expect(savedBody.startsWith("export async function POST")).toBe(true);
-	await expect(page.getByText("Draft saved", { exact: true })).toBeVisible();
-	await expect(page.getByText("Not published", { exact: true })).toBeVisible();
-	await page.getByRole("button", { name: "Scripting guide", exact: true }).click();
-	await expect(page.getByRole("dialog", { name: "Scripting guide" })).toBeVisible();
-	await expect(page.getByRole("dialog").getByText(/Export a handler per HTTP method/)).toBeVisible();
-	await page.getByRole("button", { name: "Got it" }).click();
-	await applyIngressTemplate(page, "unverified");
+	await expect(lines).toContainText('kind: "formatted"');
+	await expect.poll(() => savedBody).toContain('kind: "formatted"');
+	await settings.getByRole("button", { name: "Close", exact: true }).click();
+	const added = await addFlowNode(page, "Set fields", "Code");
+	await added.getByRole("button", { name: "Close", exact: true }).click();
 	await page.getByRole("button", { name: "Toggle navigation" }).click();
 	await navigation.getByRole("link", { name: "Secrets", exact: true }).click();
 	const secrets = page.getByRole("list", { name: "Secret inventory", exact: true });
@@ -421,9 +458,9 @@ test("route editor has nested navigation, a scripting guide, typed method handle
 	await expect(page.getByRole("complementary", { name: "Dashboard navigation sidebar", exact: true }).getByRole("link", { name: "Events", exact: true })).toBeVisible();
 	await expect(page.getByRole("button", { name: "Toggle navigation" })).toBeVisible();
 	await page.getByRole("navigation", { name: "Breadcrumbs", exact: true }).getByRole("link", { name: "Playground", exact: true }).click();
-	await expect(page.getByRole("alertdialog", { name: "Discard unsaved changes?" })).toBeVisible();
-	await page.getByRole("button", { name: "Keep editing", exact: true }).click();
-	await expect(page.getByRole("grid", { name: "Secret inventory" })).toBeVisible();
+	// Everything is saved already, so leaving asks nothing.
+	await expect(page.getByRole("alertdialog", { name: "Discard unsaved changes?" })).toHaveCount(0);
+	await expect(page).toHaveURL(/\/projects\/project$/);
 });
 
 test("L01 sign-in hint is opt-in plain text without a demo account selector", async ({ page }) => {

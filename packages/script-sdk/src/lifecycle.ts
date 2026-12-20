@@ -17,7 +17,15 @@ export type IngressDecision =
 	  }
 	| { kind: "reject" | "respondOnly"; response: ProviderResponse };
 
-export type ProcessingDecision = { kind: "complete"; event?: DeliveredEvent; targets?: string[] } | { kind: "retry"; reason: string; delayMs?: number } | { kind: "fail"; reason: string };
+export type ProcessingDecision =
+	| {
+			kind: "complete";
+			event?: DeliveredEvent;
+			targets?: string[];
+			connection?: string;
+	  }
+	| { kind: "retry"; reason: string; delayMs?: number }
+	| { kind: "fail"; reason: string };
 
 export type Log = { info(message: string, data?: Record<string, unknown>): void; warn(message: string, data?: Record<string, unknown>): void; error(message: string, data?: Record<string, unknown>): void };
 
@@ -50,6 +58,8 @@ export type ProcessingContext = {
 		body: Uint8Array;
 		originalBody: Uint8Array;
 		contentType: string;
+		/** The headers of the request that created the event. */
+		headers: Record<string, string>;
 		metadata: Record<string, unknown>;
 	};
 	executionId: string;

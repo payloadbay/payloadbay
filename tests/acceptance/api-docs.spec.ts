@@ -322,12 +322,22 @@ test("K04 a custom personal key enforces its reduced permissions without changin
 	await page.getByRole("button", { name: "New API key", exact: true }).click();
 	const dialog = page.getByRole("dialog", { name: "New API key", exact: true });
 	await dialog.getByLabel("Name", { exact: true }).fill("Custom review access");
+	// The presets fill in the permissions; Custom opens them for editing.
+	await dialog.getByText("Full access", { exact: true }).click();
+	await expect(dialog.getByRole("radio", { name: "Full access", exact: true })).toBeChecked();
 	await dialog.getByText("Custom", { exact: true }).click();
 	await expect(dialog.getByRole("radio", { name: /^Custom/ })).toBeChecked();
+	const replay = dialog.getByRole("checkbox", { name: "Replay events", exact: true });
+	await expect(replay).toBeChecked();
+	await dialog.getByText("Read only", { exact: true }).click();
+	await expect(dialog.getByRole("radio", { name: /^Read only/ })).toBeChecked();
+	await expect(replay).not.toBeChecked();
 	const permission = dialog.getByRole("checkbox", { name: "View events and configuration", exact: true });
 	await expect(permission).toBeChecked();
+	// Editing a single permission makes the choice Custom.
 	await dialog.getByRole("group", { name: "Events", exact: true }).getByText("View events and configuration", { exact: true }).click();
 	await expect(permission).not.toBeChecked();
+	await expect(dialog.getByRole("radio", { name: /^Custom/ })).toBeChecked();
 	await dialog.getByRole("group", { name: "Events", exact: true }).getByText("View events and configuration", { exact: true }).click();
 	await expect(permission).toBeChecked();
 	await permission.press("Space");

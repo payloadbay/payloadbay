@@ -194,6 +194,8 @@ export default async function __payloadbayIngress(ctx: IngressContext): Promise<
 	const typeSource = sdk + "\n" + generated;
 	const options: ts.CompilerOptions = {
 		strict: true,
+		// Request data is untyped, so a callback over it has no type either: `body.items.map((item) => item.id)` must run.
+		noImplicitAny: false,
 		noEmit: true,
 		target: ts.ScriptTarget.ES2022,
 		module: ts.ModuleKind.ESNext,

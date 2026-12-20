@@ -1,15 +1,17 @@
 import formatting from "@formatting";
 
-export type ScriptStage = "ingress" | "processing" | "ingress_middleware" | "processing_middleware";
+export type ScriptStage = "ingress" | "processing" | "ingress_middleware" | "processing_middleware" | "ingress_code" | "processing_code";
 
 export function scriptFrame(stage?: ScriptStage, bindings: Record<string, string> = {}) {
 	if (!stage) return { prefix: "", suffix: "" };
-	const context = stage === "ingress" ? "IngressContext" : stage === "processing" ? "ProcessingContext" : stage === "ingress_middleware" ? "IngressMiddlewareContext" : "ProcessingMiddlewareContext";
-	const decision = context.replace("Context", "Decision");
-	const name = stage === "ingress" ? "ingress" : stage === "processing" ? "processEvent" : "middleware";
 	const imports = Object.keys(bindings)
 		.map((alias) => `import * as ${alias} from "@shared/${alias}";`)
 		.join("\n");
+	// A flow Code node: reads the request (or the stored event) and the data so far, returns fields to add to the data.
+	if (stage === "ingress_code" || stage === "processing_code") return { prefix: (imports ? imports + "\n\n" : "") + "export default async function code({ body, headers, method, contentType, metadata, data, secrets, log }: { body: any; headers: Record<string, string>; method: string; contentType: string; metadata: Record<string, any>; data: Record<string, any>; secrets: Readonly<Record<string, string>>; log: Log }): Promise<Record<string, unknown> | void> {\n", suffix: "\n}\n" };
+	const context = stage === "ingress" ? "IngressContext" : stage === "processing" ? "ProcessingContext" : stage === "ingress_middleware" ? "IngressMiddlewareContext" : "ProcessingMiddlewareContext";
+	const decision = context.replace("Context", "Decision");
+	const name = stage === "ingress" ? "ingress" : stage === "processing" ? "processEvent" : "middleware";
 
 	return { prefix: (imports ? imports + "\n\n" : "") + `export default async function ${name}(ctx: ${context}): Promise<${decision}> {\n`, suffix: "\n}\n" };
 }

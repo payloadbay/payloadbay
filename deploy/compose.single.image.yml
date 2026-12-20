@@ -61,6 +61,8 @@ services:
     restart: unless-stopped
   payload-bay:
     <<: *restricted
+    # Next.js writes its cache next to the build; the root filesystem stays read-only, so that path is a tmpfs owned by node.
+    tmpfs: ["/tmp:size=134217728,mode=1777", "/app/apps/web/.next/cache:size=134217728,uid=1000,gid=1000,mode=0755"]
     image: ${PAYLOADBAY_IMAGE:?Set the published application image of a release}
     environment: *runtime
     expose: ["3000"]

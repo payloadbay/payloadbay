@@ -1,8 +1,6 @@
 # Webhook integration examples
 
-These examples run in Payload Bay's bounded workerd ingress stage. Copy the
-`source` from the linked template into the route's ingress editor, bind the named
-secret to ingress, save and publish. Use the route's receiving URL as the provider
+These examples run in Payload Bay's bounded workerd sandbox. In the route's [flow](../flows.md), add a **Verify signature** node before Respond, pick the provider, create or choose its secret in the node, and publish. The linked templates are the same checks as code, for reading or for the [draft API](../api.md#write-test-and-publish-a-flow). Use the route's receiving URL as the provider
 callback. Secrets belong in secret bindings, never in source code.
 
 When a provider issues a new signing secret, choose **Rotate value** on the secret. The chosen routes switch to the new value right away, and for the time you select, 1 hour or 24 hours, requests signed with the old value are accepted too. The templates below need no change for this. [Rotate a secret](../api.md#rotate-a-secret) describes the details and limits.
@@ -32,8 +30,8 @@ original bytes with their message ID attached as metadata.
 
 The template also works on a route that delivers to a target group, for example a
 [Crane target](../crane/reference.md) on a developer machine: the challenge
-is answered by Payload Bay, and only verified notifications reach the target. Add
-`ctx.setTarget("name")` before `ctx.accept(...)` to pick the target yourself.
+is answered by Payload Bay, and only verified notifications reach the target. To pick
+the target yourself, name it in the flow's **Send to destination** node.
 
 The template follows [Twitch's EventSub webhook contract](https://dev.twitch.tv/docs/eventsub/handling-webhook-events/).
 Its freshness policy rejects messages older than ten minutes or more than one
@@ -45,7 +43,7 @@ Use [generic HMAC ingress](../../packages/script-sdk/src/templates/hmac.ts), bin
 `SIGNING_SECRET`, and have the producer send `x-payloadbay-signature` containing
 the hexadecimal HMAC-SHA256 of the raw body. This generic protocol has no timestamp
 or replay protection; choose provider-specific verification where available.
-Choose the target group the route delivers to; no processing script is needed.
+Choose the destination the route delivers to; the flow's **Send to destination** node forwards the event.
 The group forwards the accepted bytes with their content type and retries
 non-success. It does not forward provider authentication headers automatically. Configure
 receiver authentication separately rather than copying arbitrary request headers.

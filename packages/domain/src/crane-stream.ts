@@ -128,6 +128,8 @@ export async function openCraneStream(pool: Pool, token: string, encryptionKey: 
 			signal?.addEventListener("abort", onAbort);
 			controller.enqueue(line({ type: "hello", heartbeatMs: craneHeartbeatMs }));
 			await listen();
+			// A tunnel closed while it was still subscribing must not start a heartbeat nobody clears.
+			if (closed) return;
 			heartbeat = setInterval(() => void beat(), craneHeartbeatMs);
 			void pump();
 		},

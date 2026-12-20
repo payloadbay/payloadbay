@@ -218,7 +218,7 @@ export function RotateSecretDialog({ secret, switchOnly = false, currentEndpoint
 					</li>
 				))}
 			</ul>
-			<p className='text-muted text-xs'>Live right away, without publishing. Unpublished script changes stay in the draft.</p>
+			<p className='text-muted text-xs'>Live right away, without publishing. Unpublished changes stay in the draft.</p>
 		</fieldset>
 	);
 

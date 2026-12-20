@@ -220,7 +220,7 @@ type PermissionChecklistProps = {
 };
 
 /** A few permissions have consequences worth one line under their name. */
-const permissionHints: Partial<Record<Permission, string>> = {
+export const permissionHints: Partial<Record<Permission, string>> = {
 	"code.test.effects": "Tests can send real requests and notifications",
 	"secrets.manage": "Can read and replace stored secrets",
 	"ownership.transfer": "Can make others owners and remove owners",

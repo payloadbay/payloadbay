@@ -25,8 +25,12 @@ test("U318 PR preview builds branch services and initializes its own database", 
 		assert.equal(config.services[name].image, undefined, name + " must not require a published product image");
 	}
 
-	assert.equal(config.services["payload-bay"].depends_on.schema.condition, "service_completed_successfully");
-	assert.equal(config.services.worker.depends_on.schema.condition, "service_completed_successfully");
+	// tmpfs PostgreSQL comes back empty after a server reboot, so the schema job must restart with it and reseed.
+	assert.equal(config.services["payload-bay"].depends_on.schema.condition, "service_healthy");
+	assert.equal(config.services.worker.depends_on.schema.condition, "service_healthy");
+	assert.equal(config.services.schema.restart, "unless-stopped");
+	assert.deepEqual(config.services.schema.healthcheck.test, ["CMD", "test", "-f", "/tmp/seeded"]);
+	assert.match(config.services.schema.command.at(-1), /^rm -f \/tmp\/seeded && .*seed\.ts && touch \/tmp\/seeded && exec sleep infinity$/);
 	assert.equal(config.services.schema.environment.NODE_ENV, "development");
 	assert.match(config.services.schema.command.at(-1), /scripts\/database\/push\.ts.*scripts\/preview\/seed\.ts/);
 	assert.equal(config.services.schema.environment.IS_PREVIEW, "true");
