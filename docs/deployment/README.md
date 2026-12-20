@@ -70,6 +70,9 @@ Port 3000 binds to loopback by default for a local reverse proxy. Set
 Coolify can proxy the app's exposed port 3000 on the service network. Configure the
 proxy for the public URL, forwarded request headers and long-lived SSE responses.
 The executor, the worker health port and the database have no published host ports.
+To watch them from outside, point an uptime monitor at `GET /api/v1/health/ready`: it
+needs no credential and answers `503` when the database, the worker or the executor
+is not ready (see [readiness for uptime monitors](../api.md#readiness-for-uptime-monitors)).
 
 Open `/setup` for the one-time owner flow and supply the bootstrap secret. Email
 codes must arrive through the configured SMTP transport. After verification, the

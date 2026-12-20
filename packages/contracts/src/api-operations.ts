@@ -56,6 +56,7 @@ export const apiOperations = [
 	["get", "/api/v1/installation/settings"],
 	["put", "/api/v1/installation/settings"],
 	["get", "/api/v1/health"],
+	["get", "/api/v1/health/ready"],
 	["get", "/api/v1/audit"],
 	["get", "/api/v1/me"],
 	["delete", "/api/v1/me"],

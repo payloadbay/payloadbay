@@ -1931,6 +1931,18 @@ test("IH01 installation settings and health are factual and instance restricted"
 	expect(health.executor.hostAttestation).toBe(false);
 	expect(["recent", "not_seen"]).toContain(health.worker);
 	expect(health.smtp).toBe("ready");
+	// Readiness needs no credential: a plain fetch without the browser session.
+	const readyResponse = await fetch(new URL("/api/v1/health/ready", test.info().project.use.baseURL).href);
+	expect([200, 503]).toContain(readyResponse.status);
+	expect(readyResponse.headers.get("cache-control")).toBe("no-store");
+	const readiness = await readyResponse.json();
+	expect(Object.keys(readiness).sort()).toEqual(["checkedAt", "database", "executor", "ready", "worker"]);
+	expect(readiness.database).toBe("available");
+	// A hosted test instance whose executor isn't observed under gVisor reports it degraded.
+	expect(readiness.executor).toEqual(health.executor.observedRuntime === "gvisor" ? "ready" : expect.stringMatching(/^(ready|degraded)$/));
+	expect(["recent", "not_seen"]).toContain(readiness.worker);
+	expect(readiness.ready).toBe(readyResponse.status === 200);
+	expect(readiness.ready).toBe(readiness.worker === "recent" && readiness.executor === "ready");
 	await page.goto("/admin/installation");
 	await expect(page.getByRole("heading", { name: "Installation", exact: true })).toBeVisible();
 	await expect(page.getByRole("list", { name: "Service health", exact: true }).getByRole("listitem").filter({ hasText: "Email delivery" })).toContainText("Healthy");
