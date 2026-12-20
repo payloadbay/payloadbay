@@ -52,6 +52,7 @@ export const apiSummaries: Record<string, string> = {
 	"get /api/v1/installation/settings": "Get installation settings",
 	"put /api/v1/installation/settings": "Update installation settings",
 	"get /api/v1/health": "Get installation health",
+	"get /api/v1/health/ready": "Check instance readiness",
 	"get /api/v1/audit": "List audit log entries",
 	"get /api/v1/me": "Get the current user",
 	"delete /api/v1/me": "Delete your own account",

@@ -3,7 +3,7 @@ import { apiRequestSchemas, versionedOperations } from "./api-request-schemas.ts
 import { errorEnvelope } from "./api.ts";
 import { apiOperations, deprecatedOperations, internalOperations } from "./api-operations.ts";
 import { apiSummaries } from "./api-summaries.ts";
-import { configuredInstallationSettingsSchema, installationHealthSchema } from "./installation.ts";
+import { configuredInstallationSettingsSchema, installationHealthSchema, installationReadinessSchema } from "./installation.ts";
 import { accountDeletionCheckSchema } from "./account.ts";
 import { auditPageSchema } from "./audit.ts";
 import { jobAdministrationSchema } from "./jobs.ts";
@@ -82,7 +82,7 @@ export function openApiDocument({ includeInternal = false }: { includeInternal?:
 		if (internal && !includeInternal) continue;
 		const resource = path.split("/")[3];
 		const label = names[resource];
-		const publicOperation = path === "/api/v1/bootstrap" || path === "/api/v1/invitations/token/{token}";
+		const publicOperation = path === "/api/v1/bootstrap" || path === "/api/v1/health/ready" || path === "/api/v1/invitations/token/{token}";
 		const operation: Operation = {
 			operationId: method + path.replace(/[^a-zA-Z0-9]+(.)?/g, (_, next: string | undefined) => next?.toUpperCase() ?? ""),
 			summary: apiSummaries[`${method} ${path}`] ?? `${method.toUpperCase()} ${path.slice(7)}`,
@@ -142,6 +142,12 @@ export function openApiDocument({ includeInternal = false }: { includeInternal?:
 
 		if (method === "get" && path === "/api/v1/installation/settings") operation.responses["200"] = { description: "Instance settings.manage required. Configuration projection with editable OAuth client metadata; stored client secrets are excluded. SMTP remains deployment-managed.", content: { "application/json": { schema: z.toJSONSchema(configuredInstallationSettingsSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/health") operation.responses["200"] = { description: "Instance settings.manage required. Database/schema and bounded executor probe; worker/SMTP delivery and host isolation are not attested.", content: { "application/json": { schema: z.toJSONSchema(installationHealthSchema, { target: "draft-2020-12" }) } } };
+		if (method === "get" && path === "/api/v1/health/ready") {
+			const content = { "application/json": { schema: z.toJSONSchema(installationReadinessSchema, { target: "draft-2020-12" }) } };
+			operation.responses["200"] = { description: "No credential. The database answers, a worker heartbeat is from the last 60 seconds and the executor is ready or disabled; on a hosted instance it must be observed running under gVisor. Answers are reused for up to 5 seconds.", content };
+			operation.responses["503"] = { description: 'Not ready: the body names which part is not. If server configuration cannot be read, the body is only `{"ready":false}`.', content };
+		}
+
 		if (method === "get" && path === "/api/v1/organizations/{organizationId}/usage") operation.responses["200"] = { description: "metadata.read on the organization required. Window and lifetime counts, the current number of workspaces and projects, and accepted requests in the configured acceptance window (null when none).", content: { "application/json": { schema: z.toJSONSchema(usageReportSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/audit") operation.responses["200"] = { description: "audit.read required on the requested scope. Instance audit contains only platform actions; customer scope audit includes its descendants. Stored diffs are excluded.", content: { "application/json": { schema: z.toJSONSchema(auditPageSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/jobs") operation.responses["200"] = { description: "Instance jobs.read required. Bounded platform-job metadata and currently due, unpaused processing backlog by priority. Queue ages are not provider acknowledgement latency.", content: { "application/json": { schema: z.toJSONSchema(jobAdministrationSchema, { target: "draft-2020-12" }) } } };
