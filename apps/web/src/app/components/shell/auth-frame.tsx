@@ -5,6 +5,7 @@ import Image from "next/image";
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Card } from "@heroui/react";
 import { cn } from "@lib/cn";
+import { useInstanceLinks } from "@lib/app-providers";
 
 /** What the instance footer says about this instance: set up (green), not set up yet (amber) or unreachable (red). */
 export type InstanceState = "ready" | "pending" | "unavailable";
@@ -41,7 +42,8 @@ function subscribeToNothing() {
 /**
  * The one signed-out frame: the logo above one card that changes in place, and
  * the instance footer (host and status dot), so people running several
- * instances can tell which one they are on. Pages render only the card content.
+ * instances can tell which one they are on, plus the status page link on the hosted service.
+ * Pages render only the card content.
  */
 export function AuthFrame({ children }: { children: ReactNode }) {
 	const [state, setState] = useState<InstanceState>("ready");
@@ -53,6 +55,8 @@ export function AuthFrame({ children }: { children: ReactNode }) {
 	);
 
 	const label = instanceStateLabels[state];
+
+	const { statusUrl } = useInstanceLinks();
 
 	return (
 		<InstanceStateContext value={setState}>
@@ -70,6 +74,14 @@ export function AuthFrame({ children }: { children: ReactNode }) {
 								{host}
 							</code>
 							{label && <span className='shrink-0'>· {label}</span>}
+						</>
+					)}
+					{statusUrl && (
+						<>
+							{host && <span aria-hidden='true'>·</span>}
+							<a href={statusUrl} target='_blank' rel='noreferrer' className='hover:text-foreground shrink-0 underline-offset-2 hover:underline'>
+								Status
+							</a>
 						</>
 					)}
 				</footer>
