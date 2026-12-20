@@ -64,8 +64,8 @@ export function deliveryFailureSql(alias: string) {
 
 /**
  * One row per event with the status the dashboard shows: the furthest stage the latest run reached. A route that is
- * paused holds its open events (`held`); an open run that has not sent anything yet waits for a healthy target
- * (`waiting`); one that has sent and failed is retrying (`retry_wait`).
+ * paused holds its open events (`held`); an open run that is parked or has not sent anything yet waits for a
+ * healthy target (`waiting`); one that has sent and failed is retrying (`retry_wait`).
  */
 export function requestRowsSql(filters: RequestFilters, params: unknown[], options: { cursor?: { at: string; id: string } | null; tab?: boolean }) {
 	const add = (value: unknown) => {
@@ -92,7 +92,7 @@ export function requestRowsSql(filters: RequestFilters, params: unknown[], optio
 
 	const sql = `SELECT * FROM (
  SELECT e.id,e.ingress_outcome,e.request_method,e.response_status,ep.project_id,e.endpoint_id,e.publication_id,e.received_at,octet_length(e.original_body) AS body_bytes,ep.name AS endpoint_name,ep.paused AS route_paused,
- latest.id AS execution_id,latest.state,latest.attempt_number,latest.publication_id AS processing_publication_id,CASE WHEN latest.state IN ('queued','retry_wait') THEN latest.due_at END AS next_attempt_at,
+ latest.id AS execution_id,latest.state,latest.attempt_number,latest.publication_id AS processing_publication_id,CASE WHEN latest.state IN ('queued','retry_wait') AND latest.waiting_since IS NULL THEN latest.due_at END AS next_attempt_at,
  fan.total AS fanout_total,fan.delivered AS fanout_delivered,fan.failed AS fanout_failed,
  last_delivery.status_code AS delivery_status,last_delivery.ended_at AS delivery_ended_at,last_delivery.id AS delivery_id,
  counts.attempts AS delivery_attempts,counts.failed AS failed_attempts,counts.delivered AS delivered_attempts,counts.latest AS latest_attempts,counts.runs,
@@ -109,11 +109,11 @@ export function requestRowsSql(filters: RequestFilters, params: unknown[], optio
  WHEN last_delivery.status_code BETWEEN 200 AND 299 THEN 'delivered' ELSE 'delivery_failed' END AS status,latest.delivery_failure,
  to_char(e.received_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_at
  FROM payloadbay.event e JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id
- LEFT JOIN LATERAL(SELECT x.id,x.state,x.attempt_number,x.publication_id,x.due_at,${deliveryFailureSql("x")} AS delivery_failure FROM payloadbay.execution x WHERE x.event_id=e.id AND x.role='primary' ORDER BY x.created_at DESC,x.id DESC LIMIT 1)latest ON true
+ LEFT JOIN LATERAL(SELECT x.id,x.state,x.attempt_number,x.publication_id,x.due_at,x.waiting_since,${deliveryFailureSql("x")} AS delivery_failure FROM payloadbay.execution x WHERE x.event_id=e.id AND x.role='primary' ORDER BY x.created_at DESC,x.id DESC LIMIT 1)latest ON true
  LEFT JOIN LATERAL(SELECT count(*)::int AS total,count(*) FILTER(WHERE et.state='delivered')::int AS delivered,count(*) FILTER(WHERE et.state='failed')::int AS failed FROM payloadbay.execution_target et WHERE et.execution_id=latest.id)fan ON true
  LEFT JOIN LATERAL(SELECT a.id,a.status_code,a.ended_at FROM payloadbay.delivery_attempt a WHERE a.execution_id=latest.id ORDER BY a.started_at DESC,a.id DESC LIMIT 1)last_delivery ON true
  LEFT JOIN LATERAL(SELECT count(*)::int AS attempts,count(*) FILTER(WHERE a.ended_at IS NOT NULL AND (a.status_code IS NULL OR a.status_code NOT BETWEEN 200 AND 299))::int AS failed,count(*) FILTER(WHERE a.status_code BETWEEN 200 AND 299)::int AS delivered,count(*) FILTER(WHERE a.execution_id=latest.id)::int AS latest,(SELECT count(*)::int FROM payloadbay.execution r WHERE r.event_id=e.id AND r.role='primary') AS runs FROM payloadbay.delivery_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id WHERE x.event_id=e.id AND x.role='primary')counts ON true
- LEFT JOIN LATERAL(SELECT latest.state='retry_wait' AND counts.latest=0 AND NOT EXISTS(SELECT 1 FROM payloadbay.processing_attempt pa WHERE pa.execution_id=latest.id AND pa.state IN ('retry_wait','failed_terminal','interrupted')) AS flag)waiting ON true
+ LEFT JOIN LATERAL(SELECT latest.state='retry_wait' AND (latest.waiting_since IS NOT NULL OR counts.latest=0) AND NOT EXISTS(SELECT 1 FROM payloadbay.processing_attempt pa WHERE pa.execution_id=latest.id AND pa.state IN ('retry_wait','failed_terminal','interrupted')) AS flag)waiting ON true
  WHERE ${where.join(" AND ")}
 ) s${outer.length ? " WHERE " + outer.join(" AND ") : ""}`;
 
@@ -315,7 +315,7 @@ export async function eventDetails(pool: Pool, actor: Actor, id: string) {
 	).rows[0];
 	if (!row) throw new AppError("not_found", 404, "Event unavailable");
 	const held = await requirePermission(pool, actor, { type: "project", id: row.project_id }, "metadata.read");
-	const executions = (await pool.query(`SELECT x.id,x.publication_id,x.replay_of_id,x.role,x.copy_of_id,x.routing_decision,x.state,x.attempt_number,x.max_attempts,x.due_at,x.created_at,${deliveryFailureSql("x")} AS delivery_failure FROM payloadbay.execution x WHERE x.event_id=$1 ORDER BY x.created_at DESC,x.id DESC LIMIT 200`, [id])).rows;
+	const executions = (await pool.query(`SELECT x.id,x.publication_id,x.replay_of_id,x.role,x.copy_of_id,x.routing_decision,x.state,x.attempt_number,x.max_attempts,x.due_at,x.waiting_since,x.created_at,${deliveryFailureSql("x")} AS delivery_failure FROM payloadbay.execution x WHERE x.event_id=$1 ORDER BY x.created_at DESC,x.id DESC LIMIT 200`, [id])).rows;
 	const deliveryTargets = (await pool.query("SELECT et.execution_id,et.target_id,et.target_name,et.target_kind,et.state,et.attempts,et.due_at,et.last_status,et.last_error,et.final_reason,et.updated_at FROM payloadbay.execution_target et JOIN payloadbay.execution x ON x.id=et.execution_id WHERE x.event_id=$1 ORDER BY x.created_at DESC,x.id DESC,et.target_name,et.target_id LIMIT 1000", [id])).rows;
 	const latest = executions.find((execution) => execution.role === "primary");
 	const latestTargets = deliveryTargets.filter((target) => target.execution_id === latest?.id);
@@ -352,7 +352,8 @@ export async function eventDetails(pool: Pool, actor: Actor, id: string) {
 		routePaused: row.route_paused as boolean,
 		destination: row.forward_group_id ? { id: row.forward_group_id as string, name: row.forward_group_name as string } : null,
 		// When the open run is tried next, and the last moment it is tried at all (the destination's wait limit or the route's time to live, counted from the replay when the latest run is one).
-		nextAttemptAt: latest && ["queued", "retry_wait"].includes(latest.state) ? (latest.due_at as Date).toISOString() : null,
+		// A parked run has no next attempt: it is delivered as soon as a target is healthy again.
+		nextAttemptAt: latest && ["queued", "retry_wait"].includes(latest.state) && !latest.waiting_since ? (latest.due_at as Date).toISOString() : null,
 		givesUpAt: row.gives_up_at ? (row.gives_up_at as Date).toISOString() : null,
 		protection: row.ingress_outcome === "reject" ? (row.protection ?? null) : null,
 		attempts,

@@ -103,7 +103,7 @@ export function processEventTask(pool: Pool, config: ServerConfig, run?: (option
 
 			failure = "forwarding_failed";
 			const outcome = await forwardEvent(pool, { encryptionKey: config.encryptionKey, authority, signal: abort.signal });
-			if (outcome.kind === "defer") await deferExecution(pool, authority, outcome.delayMs);
+			if (outcome.kind === "defer" || outcome.kind === "wait") await deferExecution(pool, authority, outcome.delayMs, { waiting: outcome.kind === "wait" });
 			else await finishExecution(pool, authority, outcome.kind === "complete" ? { kind: "complete" } : { kind: "fail", reason: outcome.reason }, { maxAttempts: execution.max_attempts });
 		} catch (error) {
 			if (error instanceof FenceError || abort.signal.aborted) return;
