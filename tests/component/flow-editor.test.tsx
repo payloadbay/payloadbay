@@ -897,6 +897,24 @@ test("a failed event opened from Events shows where it stopped, sends it again a
 	assert.ok(document.querySelector("[role=dialog]"), "the node that stopped opens");
 });
 
+test("an event older than the latest requests stays the test request after going back to the draft", async () => {
+	// The route's latest requests don't include the event, as for one opened from further down in Events.
+	const state = publishedServer();
+	state.override = (call) => (call.path === `/events/${otherEventId}` ? { json: eventDetail } : undefined);
+	const calls = mockApi(state);
+	await openPage(`section=flow&event=${otherEventId}`);
+	await settle();
+	await settle();
+	assert.doesNotMatch(text(), /Event from earlier/, "the banner knows when the event arrived");
+
+	await press("Fix it");
+	await settle();
+	await press("Test flow");
+	await settle();
+	const tested = calls.filter((call) => call.path === "/endpoints/route-1/flow/test").at(-1);
+	assert.equal((tested?.body as { eventId?: string }).eventId, otherEventId, "the draft is tested with the event that was opened");
+});
+
 test("a publish the server refuses names the node it failed at, which opens from the dialog", async () => {
 	const state = server();
 	state.override = (call) =>

@@ -147,7 +147,8 @@ export function RouteFlow({ workspace }: { workspace: RouteWorkspace }) {
 	const resources: FlowResources = useMemo(() => ({ connections: connections && connections.map(({ id, name, preset }) => ({ id, name, preset })), secrets, destination: destinationName ? { name: destinationName, targets: destination?.targets.map((target) => target.name) ?? [] } : null }), [connections, secrets, destination, destinationName]);
 
 	// ---------- requests ----------
-	const [events, setEvents] = useState<EventItem[]>([]);
+	const [recent, setRecent] = useState<EventItem[]>([]);
+	const [opened, setOpened] = useState<EventItem | null>(null);
 	const [requestsKnown, setRequestsKnown] = useState(false);
 	const [payloads, setPayloads] = useState<Record<string, RequestPayload>>({});
 	const [requestId, setRequestId] = useState<string | null>(null);
@@ -155,9 +156,12 @@ export function RouteFlow({ workspace }: { workspace: RouteWorkspace }) {
 	const [timedOut, setTimedOut] = useState(false);
 	const [example, setExample] = useState<FlowRequest | null>(null);
 
+	// An event opened from Events may be older than the latest requests, so it stays in the list when that loads again.
+	const events = useMemo(() => (opened && !recent.some((item) => item.id === opened.id) ? [...recent, opened] : recent), [recent, opened]);
+
 	const loadEvents = useCallback(async () => {
 		const page = await api<{ items: EventItem[] }>(`/events?endpointId=${endpointId}&limit=10`).catch(() => null);
-		if (page) setEvents(page.items);
+		if (page) setRecent(page.items);
 
 		return page?.items ?? null;
 	}, [endpointId]);
@@ -474,9 +478,9 @@ export function RouteFlow({ workspace }: { workspace: RouteWorkspace }) {
 		if (!eventParam) return;
 		let active = true;
 		void (async () => {
-			const [items, detail] = await Promise.all([loadEvents(), api<EventDetailData>(`/events/${eventParam}`).catch(() => null)]);
+			const detail = await api<EventDetailData>(`/events/${eventParam}`).catch(() => null);
 			if (!active || !detail) return;
-			if (!items?.some((item) => item.id === detail.id)) setEvents([...(items ?? []), detail]);
+			setOpened(detail);
 			setRequestId(detail.id);
 			const { publicationId } = detail;
 			const [result, source] = await Promise.all([api<FlowTestResult>(`/endpoints/${endpointId}/flow/test`, { method: "POST", json: { publicationId, eventId: detail.id } }).catch(() => null), api<PublishedSource>(`/endpoints/${endpointId}/publications?id=${publicationId}`).catch(() => null)]);
