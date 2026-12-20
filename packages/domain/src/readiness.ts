@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import { probeExecutor } from "./installation.ts";
+import type { InstallationHealth } from "../../contracts/src/installation.ts";
 import type { ServerConfig } from "./config.ts";
 import { installationReadinessSchema, type InstallationReadiness } from "../../contracts/src/installation.ts";
 
@@ -28,7 +29,7 @@ export async function evaluateReadiness({ worker, executor, now = () => new Date
 	]);
 	const database = workerResult ? "available" : "unavailable";
 	const workerState = workerResult?.state ?? "unknown";
-	const ready = database === "available" && workerState === "recent" && (executorState === "ready" || executorState === "degraded" || executorState === "disabled");
+	const ready = database === "available" && workerState === "recent" && (executorState === "ready" || executorState === "disabled");
 
 	return installationReadinessSchema.parse({
 		ready,
@@ -48,6 +49,16 @@ function withTimeout<T>(promise: Promise<T>, ms: number) {
 	return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
 }
 
+/**
+ * The executor state readiness reports. A hosted instance runs other people's scripts, so its executor must be observed running
+ * under gVisor; a ready executor that isn't is reported `degraded`, which is not ready. A self-hosted executor keeps its own state.
+ */
+export function readinessExecutorState(executor: Pick<InstallationHealth["executor"], "state" | "observedRuntime">, deploymentMode: ServerConfig["deploymentMode"]): InstallationReadiness["executor"] {
+	if (deploymentMode === "hosted" && executor.state === "ready" && executor.observedRuntime !== "gvisor") return "degraded";
+
+	return executor.state;
+}
+
 /** Reads readiness from the database heartbeat and the executor's own health answer. */
 export function readInstallationReadiness(pool: Pool, config: Pick<ServerConfig, "executorUrl" | "executorEnabled" | "deploymentMode">) {
 	return evaluateReadiness({
@@ -56,7 +67,7 @@ export function readInstallationReadiness(pool: Pool, config: Pick<ServerConfig,
 
 			return result.rows[0]?.recent ? "recent" : "not_seen";
 		},
-		executor: async () => (await probeExecutor(config)).state,
+		executor: async () => readinessExecutorState(await probeExecutor(config), config.deploymentMode),
 	});
 }
 

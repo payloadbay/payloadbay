@@ -144,7 +144,7 @@ export function openApiDocument({ includeInternal = false }: { includeInternal?:
 		if (method === "get" && path === "/api/v1/health") operation.responses["200"] = { description: "Instance settings.manage required. Database/schema and bounded executor probe; worker/SMTP delivery and host isolation are not attested.", content: { "application/json": { schema: z.toJSONSchema(installationHealthSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/health/ready") {
 			const content = { "application/json": { schema: z.toJSONSchema(installationReadinessSchema, { target: "draft-2020-12" }) } };
-			operation.responses["200"] = { description: "No credential. The database answers, a worker heartbeat is from the last 60 seconds and the executor is ready, degraded or disabled. Answers are reused for up to 5 seconds.", content };
+			operation.responses["200"] = { description: "No credential. The database answers, a worker heartbeat is from the last 60 seconds and the executor is ready or disabled; on a hosted instance it must be observed running under gVisor. Answers are reused for up to 5 seconds.", content };
 			operation.responses["503"] = { description: 'Not ready: the body names which part is not. If server configuration cannot be read, the body is only `{"ready":false}`.', content };
 		}
 

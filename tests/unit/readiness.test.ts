@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { cachedReadiness, evaluateReadiness } from "../../packages/domain/src/readiness.ts";
+import { cachedReadiness, evaluateReadiness, readInstallationReadiness, readinessExecutorState } from "../../packages/domain/src/readiness.ts";
+import { executorCompatibility } from "../../packages/contracts/src/compatibility.ts";
 import { openApiDocument } from "../../packages/contracts/src/openapi.ts";
 import type { InstallationReadiness } from "../../packages/contracts/src/installation.ts";
 
@@ -16,7 +17,7 @@ test("readiness needs the database, a recent worker and a usable executor", asyn
 		executor: "ready",
 	});
 	expect((await probe("recent", "disabled")).ready).toBe(true);
-	expect((await probe("recent", "degraded")).ready).toBe(true);
+	expect((await probe("recent", "degraded")).ready).toBe(false);
 	expect((await probe("not_seen", "ready")).ready).toBe(false);
 	for (const executor of ["not_ready", "unavailable"] as const) expect((await probe("recent", executor)).ready).toBe(false);
 });
@@ -78,4 +79,46 @@ test("the readiness operation is public and documents 200 and 503", () => {
 
 	expect(operation.security).toEqual([]);
 	expect(Object.keys(operation.responses)).toEqual(expect.arrayContaining(["200", "503"]));
+});
+
+test("a hosted executor must be observed running under gVisor", () => {
+	expect(readinessExecutorState({ state: "ready", observedRuntime: "gvisor" }, "hosted")).toBe("ready");
+	for (const observedRuntime of ["none", "unverified", null] as const) expect(readinessExecutorState({ state: "ready", observedRuntime }, "hosted")).toBe("degraded");
+	expect(readinessExecutorState({ state: "ready", observedRuntime: "none" }, "self-hosted")).toBe("ready");
+	for (const state of ["not_ready", "unavailable", "disabled", "degraded"] as const) expect(readinessExecutorState({ state, observedRuntime: null }, "hosted")).toBe(state);
+});
+
+test("readiness follows the executor's own health answer", async () => {
+	let answer: { status: number; body: Record<string, unknown> } = { status: 200, body: {} };
+	const server = Bun.serve({ port: 0, fetch: () => Response.json(answer.body, { status: answer.status }) });
+
+	const health = (ready: boolean, configuredMode: string, observedRuntime: string) => ({
+		...executorCompatibility,
+		ready,
+		runtime: "workerd",
+		configuredMode,
+		observedRuntime,
+		hostAttestation: false,
+	});
+
+	const pool = { query: async () => ({ rows: [{ recent: true }] }) } as never;
+
+	const read = (deploymentMode: "hosted" | "self-hosted", executorUrl = server.url.href) => readInstallationReadiness(pool, { executorUrl, executorEnabled: true, deploymentMode });
+
+	try {
+		answer = { status: 200, body: health(true, "runsc", "gvisor") };
+		expect(await read("hosted")).toMatchObject({ ready: true, executor: "ready" });
+		answer = { status: 503, body: health(false, "runsc", "gvisor") };
+		expect(await read("hosted")).toMatchObject({ ready: false, executor: "not_ready" });
+		answer = { status: 200, body: health(true, "runsc", "none") };
+		expect(await read("hosted")).toMatchObject({ ready: false, executor: "degraded" });
+		answer = { status: 200, body: health(true, "runc", "none") };
+		expect(await read("hosted")).toMatchObject({ ready: false, executor: "degraded" });
+		expect(await read("self-hosted")).toMatchObject({ ready: true, executor: "ready" });
+	} finally {
+		server.stop(true);
+	}
+
+	expect(await read("hosted", "http://127.0.0.1:1")).toMatchObject({ ready: false, executor: "unavailable" });
+	expect(await readInstallationReadiness(pool, { executorUrl: "http://127.0.0.1:1", executorEnabled: false, deploymentMode: "hosted" })).toMatchObject({ ready: true, executor: "disabled" });
 });

@@ -1960,10 +1960,11 @@ test("IH01 installation settings and health are factual and instance restricted"
 	const readiness = await readyResponse.json();
 	expect(Object.keys(readiness).sort()).toEqual(["checkedAt", "database", "executor", "ready", "worker"]);
 	expect(readiness.database).toBe("available");
-	expect(readiness.executor).toBe("ready");
+	// A hosted test instance whose executor isn't observed under gVisor reports it degraded.
+	expect(readiness.executor).toEqual(health.executor.observedRuntime === "gvisor" ? "ready" : expect.stringMatching(/^(ready|degraded)$/));
 	expect(["recent", "not_seen"]).toContain(readiness.worker);
 	expect(readiness.ready).toBe(readyResponse.status === 200);
-	expect(readiness.ready).toBe(readiness.worker === "recent");
+	expect(readiness.ready).toBe(readiness.worker === "recent" && readiness.executor === "ready");
 	await page.goto("/admin/installation");
 	await expect(page.getByRole("heading", { name: "Installation", exact: true })).toBeVisible();
 	await expect(page.getByRole("list", { name: "Service health", exact: true }).getByRole("listitem").filter({ hasText: "Email delivery" })).toContainText("Healthy");

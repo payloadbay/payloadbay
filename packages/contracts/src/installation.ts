@@ -66,7 +66,8 @@ export type InstallationHealth = z.infer<typeof installationHealthSchema>;
 
 /**
  * The public readiness answer for uptime monitors. Coarse states only: no versions, hosts, errors or configuration.
- * `ready` is true when the database answers, a worker heartbeat is recent and the executor is ready, degraded or disabled.
+ * `ready` is true when the database answers, a worker heartbeat is recent and the executor is ready or disabled. On a hosted
+ * instance an executor that isn't observed running under gVisor is `degraded`, which is not ready.
  */
 export const installationReadinessSchema = z.object({
 	ready: z.boolean(),
