@@ -41,6 +41,7 @@ This directory is the single source of truth for Payload Bay documentation. The 
 ## Releases
 
 - [Release policy](releases/policy.md)
+- [Support and deprecation](releases/support.md): what counts as breaking, which releases get fixes, how features are retired
 - [Image publication](releases/single-container-image.md)
 
 ## Project

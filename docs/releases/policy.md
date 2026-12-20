@@ -12,8 +12,9 @@ breaking changes even before 1.0; alpha APIs, configuration and schemas can chan
 During alpha, fixes target the current `master` and the newest published alpha.
 Superseded alphas receive no separate maintenance or promised security backports.
 Operators should upgrade using the documented path and keep recovery backups.
-There is no alpha uptime SLA or guaranteed response deadline. Define stable-line
-support and deprecation windows before the first stable release.
+There is no alpha uptime SLA or guaranteed response deadline. From 0.1.0 on,
+[Support and deprecation](support.md) says what counts as breaking, which
+releases get fixes and how a feature is retired.
 
 ## Source and validation
 
@@ -91,4 +92,5 @@ undisclosed exploits or credentials in public release notes.
 Document removals and configuration changes in release notes with the exact
 replacement and operator action. During alpha, notice may arrive with the next
 prerelease; no compatibility or long-term support promise is implied. Stable
-policy changes require an explicit maintainer decision before a stable release.
+releases follow [Support and deprecation](support.md); changing it requires an
+explicit maintainer decision.
