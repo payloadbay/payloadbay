@@ -287,7 +287,7 @@ test("F17 parked events are woken oldest first in batches, and a paused route's 
 			await healthyNow(pool);
 			for (const body of ["first", "second", "third"]) {
 				await receive(pool, endpoint.ingressKey, Buffer.from(body));
-				await process(pool, config);
+				await process(pool, config, (await db.query("SELECT id FROM payloadbay.execution WHERE state='queued'")).rows[0].id);
 			}
 
 			const parked = (await db.query("SELECT id FROM payloadbay.execution WHERE waiting_since IS NOT NULL ORDER BY created_at,id")).rows.map((row) => row.id);
@@ -324,8 +324,10 @@ test("F18 the worker's waker drains parked events in full batches once a target 
 			await healthyNow(pool);
 			for (const body of ["one", "two", "three"]) {
 				await receive(pool, endpoint.ingressKey, Buffer.from(body));
-				await process(pool, config);
+				await process(pool, config, (await db.query("SELECT id FROM payloadbay.execution WHERE state='queued'")).rows[0].id);
 			}
+
+			assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.execution WHERE waiting_since IS NOT NULL")).rows[0].n, 3);
 
 			app.state.health = 200;
 			await healthyNow(pool);
