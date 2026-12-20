@@ -56,7 +56,7 @@ export function AuthFrame({ children }: { children: ReactNode }) {
 
 	const label = instanceStateLabels[state];
 
-const { statusUrl } = useInstanceLinks();
+	const { statusUrl } = useInstanceLinks();
 
 	return (
 		<InstanceStateContext value={setState}>
