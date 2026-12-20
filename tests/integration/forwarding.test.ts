@@ -10,7 +10,8 @@ import { seedScope } from "../helpers/domain-fixtures.ts";
 import { permissions } from "../../packages/contracts/src/permissions.ts";
 import { receiveIngress } from "../../packages/domain/src/ingress.ts";
 import { processEventTask } from "../../apps/worker/src/tasks/process-event.ts";
-import { addTarget, checkTargetNow, createForwardEndpoint, createTargetGroup, deleteTargetGroup, getTargetGroup, listTargetGroups, probeDueTargets, removeTarget, sendTestEvent, updateTarget, updateTargetGroup } from "../../packages/domain/src/forwarding.ts";
+import { startWaitingWaker } from "../../apps/worker/src/targets.ts";
+import { addTarget, checkTargetNow, createForwardEndpoint, createTargetGroup, deleteTargetGroup, getTargetGroup, listTargetGroups, probeDueTargets, removeTarget, sendTestEvent, updateTarget, updateTargetGroup, wakeWaitingExecutions } from "../../packages/domain/src/forwarding.ts";
 import { replayEvent, replayEvents } from "../../packages/domain/src/replay.ts";
 import { deliveryAttemptDetails, eventDetails } from "../../packages/domain/src/events.ts";
 import { withTargetEnv } from "../helpers/target-env.ts";
@@ -228,6 +229,118 @@ test("F04 with no healthy target the event waits without spending attempts and i
 			assert.equal(delivered.state, "succeeded");
 			assert.equal(app.state.received.length, 1);
 			assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.processing_attempt")).rows[0].n, 1, "only the real attempt is recorded");
+		});
+	} finally {
+		await app.close();
+	}
+});
+
+test("F16 with no healthy target the event is parked, nothing polls it, and it is woken and delivered once a check passes", async () => {
+	const app = await application({ health: 503 });
+	try {
+		await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+			await updateTargetGroup(pool, owner, { id: groupId, maxWaitSeconds: 600 });
+			await addTarget(pool, owner, key, groupId, { name: "dev", deliveryUrl: app.base + "/hook", healthUrl: app.base + "/health" });
+			await healthyNow(pool);
+			await receive(pool, endpoint.ingressKey, Buffer.from("parked"));
+			const parked = await process(pool, config);
+			assert.equal(parked.state, "retry_wait");
+			assert.equal(parked.attempt_number, 0, "parking does not spend an attempt");
+			assert.ok(parked.waiting_since, "the execution is parked");
+			const event = (await db.query("SELECT id,received_at FROM payloadbay.event")).rows[0];
+			const limit = event.received_at.getTime() + 600000;
+			assert.ok(parked.due_at.getTime() >= limit && parked.due_at.getTime() < limit + 5000, "its own dispatch only ends it at the time limit");
+			assert.equal((await eventDetails(pool, owner, event.id)).nextAttemptAt, null, "a parked event has no next try");
+
+			assert.equal(await wakeWaitingExecutions(pool), 0, "nothing is woken while no target is healthy");
+			assert.equal((await db.query("SELECT dispatch_generation FROM payloadbay.execution")).rows[0].dispatch_generation, parked.dispatch_generation);
+
+			app.state.health = 200;
+			await healthyNow(pool);
+			assert.equal(await wakeWaitingExecutions(pool), 1);
+			const woken = (await db.query("SELECT * FROM payloadbay.execution")).rows[0];
+			assert.equal(woken.waiting_since, null);
+			assert.equal(woken.dispatch_generation, parked.dispatch_generation + 1, "waking dispatches the same execution again");
+			assert.ok(woken.due_at.getTime() <= Date.now() + 1000);
+			assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.dispatch WHERE execution_id=$1 AND generation=$2", [woken.id, woken.dispatch_generation])).rows[0].n, 1);
+			assert.equal(await wakeWaitingExecutions(pool), 0, "a woken execution is woken once");
+
+			const delivered = await process(pool, config);
+			assert.equal(delivered.state, "succeeded");
+			assert.equal(app.state.received.length, 1);
+			assert.equal(delivered.attempt_number, 1);
+			// The dispatch scheduled for the time limit finds a newer generation and does nothing.
+			await processEventTask(pool, config)({ executionId: parked.id, endpointId: parked.endpoint_id, generation: parked.dispatch_generation });
+			assert.equal((await db.query("SELECT state FROM payloadbay.execution")).rows[0].state, "succeeded");
+			assert.equal(app.state.received.length, 1);
+		});
+	} finally {
+		await app.close();
+	}
+});
+
+test("F17 parked events are woken oldest first in batches, and a paused route's events stay parked", async () => {
+	const app = await application({ health: 503 });
+	try {
+		await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+			await addTarget(pool, owner, key, groupId, { name: "dev", deliveryUrl: app.base + "/hook", healthUrl: app.base + "/health" });
+			await healthyNow(pool);
+			for (const body of ["first", "second", "third"]) {
+				await receive(pool, endpoint.ingressKey, Buffer.from(body));
+				await process(pool, config, (await db.query("SELECT id FROM payloadbay.execution WHERE state='queued'")).rows[0].id);
+			}
+
+			const parked = (await db.query("SELECT id FROM payloadbay.execution WHERE waiting_since IS NOT NULL ORDER BY created_at,id")).rows.map((row) => row.id);
+			assert.equal(parked.length, 3);
+
+			app.state.health = 200;
+			await healthyNow(pool);
+			await db.query("UPDATE payloadbay.endpoint SET paused=true WHERE id=$1", [endpoint.id]);
+			assert.equal(await wakeWaitingExecutions(pool), 0, "a paused route holds its parked events");
+			await db.query("UPDATE payloadbay.endpoint SET paused=false WHERE id=$1", [endpoint.id]);
+
+			assert.equal(await wakeWaitingExecutions(pool, { limit: 2 }), 2);
+			const still = (await db.query("SELECT id FROM payloadbay.execution WHERE waiting_since IS NOT NULL")).rows.map((row) => row.id);
+			assert.deepEqual(still, [parked[2]], "the oldest are woken first");
+			assert.equal(await wakeWaitingExecutions(pool, { limit: 2 }), 1);
+
+			for (const id of parked) assert.equal((await process(pool, config, id)).state, "succeeded");
+			assert.deepEqual(
+				app.state.received.map((request) => request.body.toString()),
+				["first", "second", "third"],
+			);
+		});
+	} finally {
+		await app.close();
+	}
+});
+
+test("F18 the worker's waker drains parked events in full batches once a target is healthy", async () => {
+	const app = await application({ health: 503 });
+	try {
+		await forwardingFixture(async ({ pool, db, config, groupId, endpoint }) => {
+			assert.throws(() => startWaitingWaker(pool, { intervalMs: 5 }), /Invalid waiting waker interval/);
+			await addTarget(pool, owner, key, groupId, { name: "dev", deliveryUrl: app.base + "/hook", healthUrl: app.base + "/health" });
+			await healthyNow(pool);
+			for (const body of ["one", "two", "three"]) {
+				await receive(pool, endpoint.ingressKey, Buffer.from(body));
+				await process(pool, config, (await db.query("SELECT id FROM payloadbay.execution WHERE state='queued'")).rows[0].id);
+			}
+
+			assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.execution WHERE waiting_since IS NOT NULL")).rows[0].n, 3);
+
+			app.state.health = 200;
+			await healthyNow(pool);
+			const waker = startWaitingWaker(pool, { intervalMs: 20, limit: 1 });
+			try {
+				const deadline = Date.now() + 5000;
+				while ((await db.query("SELECT count(*)::int AS n FROM payloadbay.execution WHERE waiting_since IS NOT NULL")).rows[0].n > 0) {
+					assert.ok(Date.now() < deadline, "the waker woke every parked event");
+					await new Promise((resolve) => setTimeout(resolve, 20));
+				}
+			} finally {
+				await waker.stop();
+			}
 		});
 	} finally {
 		await app.close();

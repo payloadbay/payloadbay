@@ -371,9 +371,14 @@ provider's event id.
 | Network error, timeout (for a Crane target: no Crane took the delivery, or it dropped before reporting), `3xx`, `408`, `425`, `429` or `5xx` | The target is marked unhealthy and the next healthy target is tried.                                                              |
 | Any other `4xx`                                                                                                                              | The application refused the event. It fails as `target_rejected_<status>`, the target stays healthy and no other target is tried. |
 
-**Waiting.** With no healthy target the event stays queued and is retried every
-two to fifteen seconds without spending the execution attempt limit. It is
-delivered as soon as a health check passes. When `maxWaitSeconds` has passed since
+**Waiting.** With no healthy target the event is parked: it waits for delivery
+without spending the execution attempt limit, and nothing retries it in the
+meantime. As soon as a target it may use is healthy again (a health check passes,
+a Crane connects, a delivery hold ends, or a target is added or enabled), every
+parked event of that group is resumed, oldest first, in batches. Resuming is not a
+replay: the time limits below still count from when the event was received. While
+parked, an event has no `nextAttemptAt`. An event that names targets which do not
+exist yet is looked up again every few seconds instead. When `maxWaitSeconds` has passed since
 it was received, the execution fails with reason `delivery_time_limit`; the event
 itself is always kept. A route's time to live (`deliveryTtlSeconds`) also applies: once it has passed the execution fails with reason `expired` instead, even if `maxWaitSeconds` is longer. A replay gets both limits in full again, counted from the moment of the replay, however old the event is; the event's `receivedAt` does not change.
 

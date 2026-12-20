@@ -106,12 +106,23 @@ export async function finishExecution(pool: Pool, authority: Authority, decision
  * target is healthy: waiting is bounded by the group's time limit, not by the attempt limit. The in-flight
  * attempt row is removed so the next claim can reuse the same attempt number.
  */
-export async function deferExecution(pool: Pool, authority: Authority, delayMs: number) {
+/**
+ * Put a running execution back to wait without spending an attempt. With `waiting` it is parked: no target it may use
+ * is healthy, so it is not polled; `wakeWaitingExecutions` dispatches it again once one is, and the dispatch scheduled
+ * here after `delayMs` only ends it at its time limit (or looks again after at most an hour).
+ */
+export async function deferExecution(pool: Pool, authority: Authority, delayMs: number, options: { waiting?: boolean } = {}) {
 	if (!Number.isInteger(delayMs) || delayMs < 0 || delayMs > 3600000) throw Error("Invalid deferral delay");
 
 	return transaction(pool, async (client) => {
 		const execution = await assertAuthority(client, authority, true);
-		const updated = (await client.query(`UPDATE payloadbay.execution SET state='retry_wait',attempt_number=attempt_number-1,lease_owner=NULL,lease_expiry=NULL,dispatch_generation=dispatch_generation+1,due_at=clock_timestamp()+$2::int*interval '1 millisecond' WHERE id=$1 RETURNING *`, [execution.id, delayMs])).rows[0];
+		const updated = (
+			await client.query(
+				`UPDATE payloadbay.execution SET state='retry_wait',attempt_number=attempt_number-1,lease_owner=NULL,lease_expiry=NULL,dispatch_generation=dispatch_generation+1,due_at=clock_timestamp()+$2::int*interval '1 millisecond',
+ waiting_since=CASE WHEN $3::boolean THEN clock_timestamp() END WHERE id=$1 RETURNING *`,
+				[execution.id, delayMs, options.waiting === true],
+			)
+		).rows[0];
 		await client.query("DELETE FROM payloadbay.processing_attempt WHERE execution_id=$1 AND attempt_number=$2 AND generation=$3 AND ended_at IS NULL", [execution.id, execution.attempt_number, authority.generation]);
 		const endpoint = (await client.query("SELECT priority FROM payloadbay.endpoint WHERE id=$1", [execution.endpoint_id])).rows[0];
 		await scheduleDispatch(client, updated, endpoint.priority);
@@ -139,7 +150,7 @@ export async function claimExecution(pool: Pool, executionId: string, generation
 		}
 
 		const result = await db.query(
-			`UPDATE payloadbay.execution e SET state='running',lease_owner=$3,lease_expiry=clock_timestamp()+interval '30 seconds',attempt_number=attempt_number+1
+			`UPDATE payloadbay.execution e SET state='running',lease_owner=$3,lease_expiry=clock_timestamp()+interval '30 seconds',attempt_number=attempt_number+1,waiting_since=NULL
  FROM payloadbay.endpoint p WHERE e.id=$1 AND e.dispatch_generation=$2 AND e.endpoint_id=p.id AND NOT p.paused AND e.state IN ('queued','retry_wait') AND e.attempt_number<e.max_attempts AND e.due_at<=clock_timestamp()
  RETURNING e.*`,
 			[executionId, generation, owner],

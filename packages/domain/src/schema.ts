@@ -643,6 +643,11 @@ export const execution = domain.table(
 		/** The body and content type the processing script handed to delivery, or null to deliver the stored event. */
 		processedBody: bytes("processed_body"),
 		processedContentType: text("processed_content_type"),
+		/**
+		 * Set while a `retry_wait` execution is parked: no target it may use was healthy. It is not polled; the worker
+		 * wakes it when one is healthy again, and its one dispatch at `due_at` only ends it at its time limit.
+		 */
+		waitingSince: time("waiting_since"),
 		createdAt: time("created_at").notNull().defaultNow(),
 	},
 	(t) => [
@@ -656,6 +661,9 @@ export const execution = domain.table(
 		index("execution_recovery").on(t.state, t.dueAt, t.leaseExpiry),
 		index("execution_event_history").on(t.eventId, t.createdAt.desc(), t.id.desc()),
 		index("execution_replay_parent").on(t.replayOfId),
+		index("execution_waiting")
+			.on(t.createdAt, t.id)
+			.where(sql`${t.waitingSince} IS NOT NULL`),
 	],
 );
 

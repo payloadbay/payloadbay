@@ -6,7 +6,7 @@ import type { Actor } from "./authorization.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import { decryptPrivate, encryptPrivate } from "./private-crypto.ts";
 import { healthSql, craneStateSql, storedDeliveryHeaders, targetKinds, type TargetRecord } from "./target-kinds.ts";
-import { assertAuthority, type Authority } from "./execution-lease.ts";
+import { assertAuthority, scheduleDispatch, type Authority } from "./execution-lease.ts";
 import { appendChange } from "./changes.ts";
 import { assertTargetUrl, isBlockedTarget, logBlockedTarget, targetFetch } from "./target-fetch.ts";
 import { actionProblem, actionTargets, routingAction, routingRules, type RoutingAction, type RoutingRule } from "../../contracts/src/routing.ts";
@@ -457,7 +457,12 @@ export async function createForwardEndpoint(
 	});
 }
 
-export type ForwardOutcome = { kind: "complete" } | { kind: "fail"; reason: string } | { kind: "defer"; delayMs: number };
+/**
+ * How a delivery run ended. `defer` tries again after `delayMs`. `wait` parks the execution: no target it may use is
+ * healthy, so nothing polls it; it is woken when one is (`wakeWaitingExecutions`), and `delayMs` is when its time limit
+ * ends it.
+ */
+export type ForwardOutcome = { kind: "complete" } | { kind: "fail"; reason: string } | { kind: "defer"; delayMs: number } | { kind: "wait"; delayMs: number };
 
 /** A delivery attempt either reached the application, was refused by it, or never got a usable answer. */
 function classify(status: number | undefined): "delivered" | "rejected" | "target_failure" {
@@ -599,11 +604,19 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
  COALESCE((clock_timestamp()-w.started_at)>make_interval(secs=>ep.delivery_ttl_seconds),false) AS ttl_expired,
  (extract(epoch FROM (w.started_at+make_interval(secs=>ep.delivery_ttl_seconds)-clock_timestamp()))*1000)::float8 AS ttl_remaining_ms,
  (clock_timestamp()-w.started_at)>make_interval(secs=>LEAST(g.max_wait_seconds,COALESCE(ep.delivery_ttl_seconds,g.max_wait_seconds))) AS expired,g.id AS group_id,
+ (extract(epoch FROM (w.started_at+make_interval(secs=>LEAST(g.max_wait_seconds,COALESCE(ep.delivery_ttl_seconds,g.max_wait_seconds)))-clock_timestamp()))*1000)::float8 AS wait_remaining_ms,
  CASE WHEN g.mode='broadcast' OR EXISTS(SELECT 1 FROM payloadbay.execution_target et WHERE et.execution_id=x.id) THEN 'broadcast' ELSE 'single' END AS mode
  FROM payloadbay.execution x JOIN payloadbay.event e ON e.id=x.event_id JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.target_group g ON g.id=ep.forward_group_id CROSS JOIN LATERAL(SELECT ${deliveryWindowStartSql("x", "e")} AS started_at)w WHERE x.id=$1`,
 			[authority.executionId],
 		)
-	).rows[0] as (ForwardContext & { endpoint_id: string; project_id: string; ttl_remaining_ms: number | null }) | undefined;
+	).rows[0] as
+		| (ForwardContext & {
+				endpoint_id: string;
+				project_id: string;
+				ttl_remaining_ms: number | null;
+				wait_remaining_ms: number;
+		  })
+		| undefined;
 	if (!context) return { kind: "fail", reason: "forward_group_unavailable" };
 	context.ttlDeadline = context.ttl_remaining_ms === null ? null : performance.now() + context.ttl_remaining_ms;
 	// An execution without a stored decision (created before routing existed) follows the group mode, as it always did.
@@ -614,7 +627,8 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 		// A random pick found no healthy target when the event was accepted, or none of the targets the script named
 		// existed yet: resolve once, now, and keep the result.
 		const resolved = decision.source === "script" ? await resolveNamed(pool, context.group_id, decision) : await resolveRandom(pool, context.group_id, decision);
-		if (!resolved) return { kind: "defer", delayMs: options.defaultDeferMs ?? 5000 };
+		// A random pick waits for one of its targets to be healthy; named targets that do not exist yet are looked up again.
+		if (!resolved) return decision.source === "script" ? { kind: "defer", delayMs: options.defaultDeferMs ?? 5000 } : { kind: "wait", delayMs: waitDelay(context.wait_remaining_ms) };
 		await pool.query("UPDATE payloadbay.execution SET routing_decision=$2 WHERE id=$1", [authority.executionId, JSON.stringify(resolved)]);
 		decision = resolved;
 	}
@@ -645,7 +659,13 @@ export async function forwardEvent(pool: Pool, options: ForwardOptions): Promise
 
 	if (ttlEnded(context)) return { kind: "fail", reason: "expired" };
 
-	return { kind: "defer", delayMs: deferDelay(options, targets) };
+	// Every target it may use is unhealthy now, including any that just failed: park until one is healthy again.
+	return { kind: "wait", delayMs: waitDelay(context.wait_remaining_ms) };
+}
+
+/** When a parked execution's own dispatch runs: just after its time limit, and at least once an hour. */
+function waitDelay(remainingMs: number) {
+	return Math.min(3600000, Math.max(1000, Math.ceil(remainingMs) + 250));
 }
 
 /**
@@ -703,7 +723,7 @@ function expiryReason(context: Pick<ForwardContext, "ttl_expired">) {
 	return context.ttl_expired ? "expired" : "delivery_time_limit";
 }
 
-/** How long to wait before looking for a healthy target again: the shortest health interval, within two to fifteen seconds. */
+/** How long a broadcast waits before looking for a healthy target again: the shortest health interval, within two to fifteen seconds. */
 function deferDelay(options: ForwardOptions, targets: Pick<TargetRecord, "health_interval_seconds">[]) {
 	return Math.min(options.defaultDeferMs ?? 15000, Math.max(2000, Math.min(...targets.map((t) => t.health_interval_seconds * 1000), 15000)));
 }
@@ -851,6 +871,42 @@ async function probeTarget(pool: Pool, encryptionKey: string, target: ProbeRow, 
 }
 
 /** Probe every target whose check is due. Claiming is lease-based so several workers never probe the same target at once. */
+/**
+ * The targets a parked execution may be delivered to, as a condition on target `t` for decision `decision`: the pool
+ * of an unresolved random pick, the targets a decision names, or any target of the group.
+ */
+const waitsForTarget = (decision: string) => `(CASE WHEN (${decision}->>'unresolved')='true' AND jsonb_typeof(${decision}->'pool')='array' THEN t.id::text IN (SELECT jsonb_array_elements_text(${decision}->'pool'))
+ WHEN jsonb_typeof(${decision}->'targets')='array' AND jsonb_array_length(${decision}->'targets')>0 THEN t.id::text IN (SELECT c->>'id' FROM jsonb_array_elements(${decision}->'targets') c)
+ ELSE true END)`;
+
+/**
+ * Dispatch parked executions again, oldest first, once a target they may use is healthy: a Crane reconnected, a health
+ * check passed, a delivery hold ended or a target was added or enabled. Waking resumes the same execution, so its time
+ * limit still counts from when the event was received. Several workers can run it; each wakes at most `limit`.
+ */
+export async function wakeWaitingExecutions(pool: Pool, options: { limit?: number } = {}) {
+	return transaction(pool, async (db) => {
+		const due = (
+			await db.query(
+				// Health is read once per target, so a large backlog in a group that is still down costs one cheap scan.
+				`WITH ready AS MATERIALIZED(SELECT t.id,t.group_id FROM payloadbay.target t WHERE t.enabled AND ${healthSql("t")})
+ SELECT x.id,ep.priority,ep.project_id FROM payloadbay.execution x JOIN payloadbay.endpoint ep ON ep.id=x.endpoint_id JOIN payloadbay.event e ON e.id=x.event_id
+ WHERE x.waiting_since IS NOT NULL AND x.state='retry_wait' AND NOT ep.paused AND ep.forward_group_id IN (SELECT group_id FROM ready)
+ AND EXISTS(SELECT 1 FROM ready t WHERE t.group_id=ep.forward_group_id AND ${waitsForTarget("COALESCE(x.routing_decision,e.routing_decision)")})
+ ORDER BY x.created_at,x.id LIMIT $1 FOR UPDATE OF x SKIP LOCKED`,
+				[options.limit ?? 100],
+			)
+		).rows as { id: string; priority: number; project_id: string }[];
+		for (const row of due) {
+			const woken = (await db.query("UPDATE payloadbay.execution SET waiting_since=NULL,dispatch_generation=dispatch_generation+1,due_at=clock_timestamp() WHERE id=$1 RETURNING *", [row.id])).rows[0];
+			await scheduleDispatch(db, woken, row.priority);
+			await appendChange(db, { scope: { type: "project", id: row.project_id }, kind: "execution.changed", resourceId: row.id });
+		}
+
+		return due.length;
+	});
+}
+
 export async function probeDueTargets(pool: Pool, encryptionKey: string, options: { limit?: number; signal?: AbortSignal } = {}) {
 	const claimed = (
 		await pool.query(

@@ -11,7 +11,7 @@ import { processEventTask } from "./tasks/process-event.ts";
 import { startRecovery } from "./recovery.ts";
 import { createHealthServer } from "./health-server.ts";
 import { startRetentionProducer } from "./retention.ts";
-import { startTargetProber } from "./targets.ts";
+import { startTargetProber, startWaitingWaker } from "./targets.ts";
 
 const config = readServerConfig(process.env);
 // Each lane keeps a listening connection, and the delivery lane runs many short transactions in parallel.
@@ -25,6 +25,7 @@ const healthServer = createHealthServer(pool);
 let notificationProducer: ReturnType<typeof startNotificationProducer> | undefined;
 let retentionProducer: ReturnType<typeof startRetentionProducer> | undefined;
 let targetProber: ReturnType<typeof startTargetProber> | undefined;
+let waitingWaker: ReturnType<typeof startWaitingWaker> | undefined;
 let closing = false;
 let health: ReturnType<typeof startWorkerHealth> | undefined;
 
@@ -40,6 +41,7 @@ async function shutdown(code: number) {
 	await notificationProducer?.stop();
 	await retentionProducer?.stop();
 	await targetProber?.stop();
+	await waitingWaker?.stop();
 	await Promise.allSettled(runners.map((runner) => runner.stop()));
 	await pool.end();
 	clearTimeout(timer);
@@ -82,6 +84,7 @@ try {
 	notificationProducer = startNotificationProducer(pool, { encryptionKey: config.encryptionKey, publicUrl: config.publicUrl });
 	retentionProducer = startRetentionProducer(pool, config, { resolveConfig: currentConfig });
 	targetProber = startTargetProber(pool, config.encryptionKey);
+	waitingWaker = startWaitingWaker(pool);
 	healthServer.listen(Number(process.env.PORT ?? 8081), "0.0.0.0");
 	process.on("SIGTERM", () => void shutdown(0));
 	process.on("SIGINT", () => void shutdown(0));
