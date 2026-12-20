@@ -185,6 +185,25 @@ it does not establish mailbox delivery. Configured `runc`/`runsc` modes are
 reported separately for the app and executor, without claiming host attestation.
 This administrative snapshot is not an end-to-end readiness or delivery test.
 
+### Readiness for uptime monitors
+
+`GET /api/v1/health/ready` needs no credential, so an external uptime monitor can
+watch the parts it cannot reach itself. It answers `200` when the database answers,
+a worker heartbeat is from the last 60 seconds and the executor is `ready`,
+`degraded` or `disabled`, and `503` otherwise:
+
+```json
+{ "ready": true, "checkedAt": "2026-12-20T00:00:00.000Z", "database": "available", "worker": "recent", "executor": "ready" }
+```
+
+`database` is `available` or `unavailable`; `worker` is `recent`, `not_seen`, or
+`unknown` when the database could not be read; `executor` uses the states above.
+A `degraded` executor keeps the answer `200`, so a monitor that should report it
+can check the body. The body carries no versions, hosts, errors or configuration;
+if the server configuration cannot be read it is only `{"ready":false}`. Answers are
+reused for up to five seconds, so frequent requests do not reach the database or
+the executor each time.
+
 The dashboard calls publications **Versions** (route sidebar, Build group; older `?section=history` links redirect there). The version that handles new events is the **current** one. Middleware for a route is edited on its own page, linked from the route sidebar and from Scripts.
 
 ## Write, test and publish a script

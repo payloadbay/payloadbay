@@ -64,6 +64,20 @@ export type InstallationSettings = z.infer<typeof installationSettingsSchema>;
 
 export type InstallationHealth = z.infer<typeof installationHealthSchema>;
 
+/**
+ * The public readiness answer for uptime monitors. Coarse states only: no versions, hosts, errors or configuration.
+ * `ready` is true when the database answers, a worker heartbeat is recent and the executor is ready, degraded or disabled.
+ */
+export const installationReadinessSchema = z.object({
+	ready: z.boolean(),
+	checkedAt: z.iso.datetime(),
+	database: z.enum(["available", "unavailable"]),
+	worker: z.enum(["recent", "not_seen", "unknown"]),
+	executor: z.enum(["ready", "degraded", "not_ready", "unavailable", "disabled"]),
+});
+
+export type InstallationReadiness = z.infer<typeof installationReadinessSchema>;
+
 /** Operator-editable policy, bounded by executor and transport safety ceilings. */
 export const installationPolicyInput = z
 	.object({
