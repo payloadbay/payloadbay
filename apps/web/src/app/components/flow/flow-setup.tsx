@@ -11,6 +11,7 @@ import { CopyableValue } from "@components/ui/copyable-value";
 import { PlainInput } from "@components/ui/plain-input";
 import { Segment } from "@components/ui/segment";
 import { Tooltip } from "@components/ui/tooltip";
+import { OptionLabel } from "@components/ui/option-label";
 import { api, ApiFailure } from "@lib/api-client";
 import { cn } from "@lib/cn";
 import { notify } from "@lib/feedback";
@@ -180,7 +181,7 @@ function Choice({ label, value, options, onChange, placeholder, hideLabel, isDis
 							{option.icon}
 							{option.description ? (
 								<span className='flex min-w-0 flex-col'>
-									<Label>{option.label}</Label>
+									<OptionLabel>{option.label}</OptionLabel>
 									<Description>{option.description}</Description>
 								</span>
 							) : (

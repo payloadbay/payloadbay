@@ -432,7 +432,12 @@ test("a Webhook node with an unusual set of methods shows them as they are", asy
 	assert.doesNotMatch(text(), /Add option/, "a read-only flow has no options to add");
 });
 
-test("a signature check offers the provider found in the request and asks for a signing secret", async () => {
+test("a signature check offers the provider found in the request and asks for a signing secret", async (context) => {
+	// The option marked "Found in your request" names itself, so the Provider select keeps its own name.
+	const unnamed: string[] = [];
+	context.mock.method(console, "warn", (...args: unknown[]) => {
+		if (String(args[0]).includes("aria-label")) unnamed.push(String(args[0]));
+	});
 	const request = { ...example, payload: { ...example.payload!, headers: { ...example.payload!.headers, "stripe-signature": "t=1,v1=abc" } } };
 	const { last, recorded } = await renderSetup({ id: "verify", type: "verify", secret: "" }, { request, resources: { connections: [], secrets: ["STRIPE_SIGNING_SECRET", "OTHER"], destination: null } });
 	assert.match(text(), /Your request has a Stripe signature\./);
@@ -452,6 +457,7 @@ test("a signature check offers the provider found in the request and asks for a 
 
 	await choose("Signing secret", "\u0000create");
 	assert.deepEqual(recorded.pages, [{ kind: "secret" }]);
+	assert.deepEqual(unnamed, [], "every select has a name");
 });
 
 test("a signature check without secrets offers to add one, or says who can", async () => {

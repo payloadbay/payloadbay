@@ -2,6 +2,7 @@
 
 import { Button, Checkbox, Description, Disclosure, FieldError, Label, ListBox, NumberField, Select, TextField, Tooltip } from "@heroui/react";
 import { PlainInput, PlainTextArea, plainFieldProps } from "@components/ui/plain-input";
+import { OptionLabel } from "@components/ui/option-label";
 import { IconBrackets, IconPlus, IconTrash } from "@tabler/icons-react";
 import { conditionNodes, formatCondition, newCondition, newConditionGroup, operatorsFor, requestCondition, type ConditionField, type ConditionOperator, type RequestCondition } from "@contracts/ingress-policy";
 
@@ -45,7 +46,7 @@ export function RuleSelect({ label, value, items, onChange, disabled = false, hi
 						<ListBox.Item key={item.key} id={item.key} textValue={item.label}>
 							{item.description ? (
 								<span className='flex min-w-0 flex-col'>
-									<Label>{item.label}</Label>
+									<OptionLabel>{item.label}</OptionLabel>
 									<Description>{item.description}</Description>
 								</span>
 							) : (
