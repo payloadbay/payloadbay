@@ -2349,29 +2349,22 @@ test("unknown addresses show the not found page in the dashboard, while API and 
 	await expect(page).toHaveURL(/\/nowhere$/);
 });
 
-test("saved route tests, helper imports, message tests and chat URL checks answer through the API", async ({ page }) => {
+test("the API takes no route code, and helper imports, message tests and chat URL checks answer through it", async ({ page }) => {
 	await ensureBrowserOwner(page);
 	const headers = commandHeaders();
 	const missing = "00000000-0000-4000-8000-0000000000f2";
 	const { project, route } = await seedRoute(page, "Api paths");
 
-	// Saved route tests: create at version zero, update with the current version, list and delete.
-	const definition = { stage: "ingress", fixture: { body: "{}" } };
-	const tests = "/api/v1/endpoints/" + route.id + "/tests";
-	const stale = await page.request.post(tests, { headers, data: { name: "Smoke", version: 3, definition } });
-	expect(stale.status()).toBe(409);
-	const created = await page.request.post(tests, { headers, data: { name: "Smoke", version: 0, definition } });
-	expect(created.status()).toBe(200);
-	const saved = await created.json();
-	expect(saved).toMatchObject({ name: "Smoke", version: 1 });
-	const renamed = await page.request.put(tests + "/" + saved.id, { headers, data: { name: "Smoke check", version: saved.version, definition } });
-	expect(renamed.status()).toBe(200);
-	expect(await renamed.json()).toMatchObject({ name: "Smoke check", version: 2 });
-	const conflict = await page.request.put(tests + "/" + saved.id, { headers, data: { name: "Old", version: saved.version, definition } });
-	expect(conflict.status()).toBe(409);
-	expect((await (await page.request.get(tests)).json()).map((test: { name: string }) => test.name)).toEqual(["Smoke check"]);
-	expect((await page.request.delete(tests + "/" + saved.id, { headers })).status()).toBe(200);
-	expect(await (await page.request.get(tests)).json()).toEqual([]);
+	// Routes are built as flows: the API takes no route code, and a route publishes only with a saved flow.
+	expect((await page.request.post("/api/v1/endpoints/" + route.id + "/test", { headers, data: {} })).status()).toBe(404);
+	expect((await page.request.get("/api/v1/endpoints/" + route.id + "/tests")).status()).toBe(404);
+	const draft = await (await page.request.get("/api/v1/endpoints/" + route.id + "/drafts/ingress")).json();
+	const coded = await page.request.patch("/api/v1/endpoints/" + route.id + "/drafts/ingress", { headers: { ...headers, "if-match": `"${draft.version}"` }, data: { body: "return ctx.complete();" } });
+	expect(coded.status()).toBe(400);
+	const unsaved = await createRoute(page, project.id, { name: "Unsaved flow", slug: "unsaved-flow" }, headers);
+	const refused = await page.request.post("/api/v1/endpoints/" + unsaved.id + "/publications", { headers, data: { expectedVersion: unsaved.config_version, draftVersions: { ingress: 1, processing: 1 } } });
+	expect(refused.status()).toBe(422);
+	expect((await refused.json()).error.code).toBe("flow_required");
 
 	// A shared helper is prepared for import into a body that does not have it yet.
 	const helper = await (await page.request.post("/api/v1/shared-code", { headers, data: { scope: { type: "project", id: project.id }, name: "Greeting", source: 'export function greet(){return "hi";}' } })).json();

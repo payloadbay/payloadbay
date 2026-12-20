@@ -1693,7 +1693,7 @@ test("U160 job screen distinguishes due backlog age and excludes future or pause
 	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Queue inspection", slug: "queue-inspection" } })).json();
 	const route = await createRoute(page, project.id, { name: "Critical delivery", slug: "critical", priority: 0 }, headers);
-	const published = await page.request.post(`/api/v1/endpoints/${route.id}/publications`, { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 1, processing: 1 } } });
+	const published = await publishOpenedFlow(page, headers, route.id, route.config_version);
 	expect(published.status()).toBe(200);
 	const publication = await published.json();
 	const pool = database(process.env.DATABASE_URL!);
@@ -1732,7 +1732,7 @@ test("U157 dashboard multiplexes live events and notifications on one connection
 	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Live project", slug: "live-project" } })).json();
 	const route = await createRoute(page, project.id, { name: "Live route", slug: "live-route" }, headers);
-	const published = await page.request.post(`/api/v1/endpoints/${route.id}/publications`, { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 1, processing: 1 } } });
+	const published = await publishOpenedFlow(page, headers, route.id, route.config_version);
 	expect(published.status()).toBe(200);
 	const publication = await published.json();
 	await page.addInitScript(() => {
@@ -1801,7 +1801,7 @@ test("U157b open attempt inspector refreshes when delivery completes", async ({ 
 	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Live inspector", slug: "live-inspector" } })).json();
 	const route = await createRoute(page, project.id, { name: "Inspector completion", slug: "inspector-completion" }, headers);
-	const published = await page.request.post(`/api/v1/endpoints/${route.id}/publications`, { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 1, processing: 1 } } });
+	const published = await publishOpenedFlow(page, headers, route.id, route.config_version);
 	expect(published.status()).toBe(200);
 	const publication = await published.json();
 	const pool = database(process.env.DATABASE_URL!);
@@ -1979,7 +1979,7 @@ test("RT15 live retention removes expired rows and closes an open inspector with
 	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
 	const project = await (await page.request.post("/api/v1/projects", { headers, data: { parentId: workspace.id, name: "Retained history", slug: "retained-history" } })).json();
 	const route = await createRoute(page, project.id, { name: "Expired request", slug: "expired-request" }, headers);
-	const publication = await (await page.request.post(`/api/v1/endpoints/${route.id}/publications`, { headers, data: { expectedVersion: route.config_version, draftVersions: { ingress: 1, processing: 1 } } })).json();
+	const publication = await (await publishOpenedFlow(page, headers, route.id, route.config_version)).json();
 	const pool = database(process.env.DATABASE_URL!);
 	try {
 		await pool.query("INSERT INTO payloadbay.event(endpoint_id,publication_id,received_at,original_body,accepted_body,headers,content_type,ingress_outcome) VALUES($1,$2,statement_timestamp()-interval '40 days',$3,$3,'{}','text/plain','reject') RETURNING id", [route.id, publication.id, Buffer.from("synthetic expired request")]);

@@ -181,7 +181,7 @@ test("A2 real API denies anonymous and inactive access", async () => {
 	});
 });
 
-test("A5 API draft changes leave published runtime behavior unchanged", async () => {
+test("A5 API flow changes leave the published version unchanged, and the API takes no route code", async () => {
 	await nextFixture(async (f) => {
 		const post = (path: string, data: unknown, cookie = "") =>
 			fetch(f.url + path, {
@@ -236,24 +236,30 @@ test("A5 API draft changes leave published runtime behavior unchanged", async ()
 		assert.equal(created.status, 200, "endpoint API must be available");
 		const endpoint = await created.json();
 
-		const save = (stage: string, body: string, version: number) => fetch(f.url + "/api/v1/endpoints/" + endpoint.id + "/drafts/" + stage, { method: "PATCH", headers: { ...headers, "if-match": '"' + version + '"' }, body: JSON.stringify({ body }) });
+		// A route is built as a flow: the API saves the flow, and a draft takes no code.
+		const flowUrl = f.url + "/api/v1/endpoints/" + endpoint.id + "/flow";
+		const opened = (await (await fetch(flowUrl, { headers })).json()) as { definition: { nodes: Record<string, unknown>[] }; version: number };
 
-		assert.equal((await save("ingress", 'return {kind:"respondOnly",response:{status:200,body:"first"}};', 1)).status, 200);
-		const published = await post("/api/v1/endpoints/" + endpoint.id + "/publications", { expectedVersion: endpoint.config_version, draftVersions: { ingress: 2, processing: 1 } }, cookie);
+		const answering = (body: string) => ({ ...opened.definition, nodes: opened.definition.nodes.map((node) => (node.type === "webhook" ? { ...node, respond: "immediately", response: { status: 200, body, contentType: "text/plain" } } : node)) });
+
+		const save = async (body: string, version: number) => fetch(flowUrl, { method: "PUT", headers: { ...headers, "if-match": '"' + version + '"' }, body: JSON.stringify({ definition: answering(body) }) });
+
+		const coded = await fetch(f.url + "/api/v1/endpoints/" + endpoint.id + "/drafts/ingress", { method: "PATCH", headers: { ...headers, "if-match": '"1"' }, body: JSON.stringify({ body: "return ctx.complete();" }) });
+		assert.equal(coded.status, 400);
+		const unsaved = await post("/api/v1/endpoints/" + endpoint.id + "/publications", { expectedVersion: endpoint.config_version, draftVersions: { ingress: 1, processing: 1 } }, cookie);
+		assert.equal(unsaved.status, 422);
+		assert.equal((await unsaved.json()).error.code, "flow_required");
+
+		const firstSave = await save("first", opened.version);
+		assert.equal(firstSave.status, 200);
+		const drafts = ((await firstSave.json()) as { drafts: Record<string, { version: number }> }).drafts;
+		const published = await post("/api/v1/endpoints/" + endpoint.id + "/publications", { expectedVersion: endpoint.config_version, draftVersions: { ingress: drafts.ingress.version, processing: drafts.processing.version } }, cookie);
 		assert.equal(published.status, 200);
 		const first = await published.json();
-		assert.equal((await save("ingress", 'return {kind:"respondOnly",response:{status:200,body:"draft"}};', 2)).status, 200);
+		// Changing the draft leaves the published version as it was.
+		assert.equal((await save("draft", opened.version + 1)).status, 200);
 		const recorded = await (await fetch(f.url + "/api/v1/endpoints/" + endpoint.id + "/publications?id=" + first.id, { headers })).json();
-		const executed = await fetch(f.executorUrl + "/execute", { method: "POST", headers: { authorization: "Bearer fixture-executor-token-32-characters", "content-type": "application/json" }, body: JSON.stringify({ stage: "ingress", bundle: recorded.ingress_bundle, input: {} }) });
-		assert.equal(executed.status, 200);
-		assert.deepEqual((await executed.json()).decision, { kind: "respondOnly", response: { status: 200, body: "first" } });
-		assert.equal((await (await fetch(f.url + "/api/v1/endpoints/" + endpoint.id, { headers })).json()).activePublicationId, first.id);
-		assert.equal((await save("ingress", "return ctx.respondOnly({status:200,body:;", 3)).status, 200);
-		const invalid = await post("/api/v1/endpoints/" + endpoint.id + "/publications", { expectedVersion: endpoint.config_version + 1, draftVersions: { ingress: 4, processing: 1 } }, cookie);
-		assert.equal(invalid.status, 422);
-		const error = await invalid.json();
-		assert.equal(error.error.code, "compilation_failed");
-		assert.equal(error.error.diagnostics[0].line, 1);
+		assert.equal(JSON.stringify(recorded.flow_definition).includes('"body":"first"'), true);
 		assert.equal((await (await fetch(f.url + "/api/v1/endpoints/" + endpoint.id, { headers })).json()).activePublicationId, first.id);
 	});
 });
@@ -445,12 +451,11 @@ test("U290 real API manages scoped shared code and versioned middleware", async 
 	});
 });
 
-test("U298 real API executes synthetic draft and denies missing test permission", async () => {
+test("U298 real API tests a flow and denies missing test permission", async () => {
 	await nextFixture(async (f) => {
 		const { seedScope } = await import("../helpers/domain-fixtures.ts");
 		const { permissions } = await import("../../packages/contracts/src/permissions.ts");
 		const { createToken } = await import("../../packages/domain/src/tokens.ts");
-		const { unpackWire } = await import("../../packages/contracts/src/wire.ts");
 		const scope = await seedScope(f.db);
 		await f.db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
 		await f.db.query('INSERT INTO auth."user"(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$1,$2,true,now(),now())', ["fixture-owner", "fixture-owner@example.test"]);
@@ -469,14 +474,36 @@ test("U298 real API executes synthetic draft and denies missing test permission"
 			);
 
 		const token = await mint(["code.read", "code.test"]);
-		const body = JSON.stringify({ stage: "processing", body: "return ctx.complete({ event: { body: ctx.event.body, contentType: ctx.event.contentType } });", fixture: { body: "synthetic" } });
-		const response = await fetch(f.url + "/api/v1/endpoints/" + scope.endpoint + "/test", { method: "POST", headers: { authorization: "Bearer " + token.secret, "content-type": "application/json" }, body });
-		assert.equal(response.status, 200, "Synthetic test API must be available");
-		const result = unpackWire(await response.json()) as { mode: string; decision: { kind: string } };
-		assert.equal(result.mode, "dry");
-		assert.equal(result.decision.kind, "complete");
+
+		const auth = (secret: string) => ({ authorization: "Bearer " + secret, "content-type": "application/json" });
+
+		const definition = {
+			version: 1,
+			nodes: [
+				{
+					id: "webhook",
+					type: "webhook",
+					methods: ["POST"],
+					respond: "immediately",
+					response: { status: 202, body: "ok", contentType: "text/plain" },
+				},
+			],
+			edges: [],
+		};
+		const body = JSON.stringify({
+			definition,
+			example: {
+				method: "POST",
+				contentType: "text/plain",
+				headers: {},
+				body: "synthetic",
+			},
+		});
+		const response = await fetch(f.url + "/api/v1/endpoints/" + scope.endpoint + "/flow/test", { method: "POST", headers: auth(token.secret), body });
+		assert.equal(response.status, 200, "Flow test API must be available");
+		assert.equal(((await response.json()) as { answer: { status: number } | null }).answer?.status, 202);
 		const denied = await mint(["code.read"]);
-		assert.equal((await fetch(f.url + "/api/v1/endpoints/" + scope.endpoint + "/test", { method: "POST", headers: { authorization: "Bearer " + denied.secret, "content-type": "application/json" }, body })).status, 403);
+		assert.equal((await fetch(f.url + "/api/v1/endpoints/" + scope.endpoint + "/flow/test", { method: "POST", headers: auth(denied.secret), body })).status, 403);
 		assert.equal((await f.db.query("SELECT count(*)::int AS n FROM payloadbay.delivery_attempt")).rows[0].n, 0);
 	});
 });
