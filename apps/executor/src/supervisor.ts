@@ -3,7 +3,7 @@ import { packWire, unpackWire, wireRuntimeSource } from "../../../packages/contr
 import { workerdConfig } from "./workerd-config.ts";
 import { spawn, type ChildProcess } from "node:child_process";
 import { mkdtemp, writeFile, rm, readFile } from "node:fs/promises";
-import { createServer as createHttpServer } from "node:http";
+import { createServer as createHttpServer, request as httpRequest, type IncomingMessage } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
@@ -33,6 +33,29 @@ export type ExecutionResult = {
 	peakRssBytes: number;
 	durationMs: number;
 };
+
+/**
+ * Every run listens on its own port, and the built-in fetch keeps connection state for every port it
+ * has ever contacted. In this long-lived process that grows until it runs out of memory, so calls to
+ * a run's runtime use a connection of their own that closes with the response.
+ */
+function runtimeRequest(port: number, path: string, signal: AbortSignal, body?: string) {
+	return new Promise<IncomingMessage>((resolve, reject) => {
+		const request = httpRequest(
+			{
+				host: "127.0.0.1",
+				port,
+				path,
+				method: body === undefined ? "GET" : "POST",
+				agent: false,
+				signal,
+			},
+			resolve,
+		);
+		request.on("error", reject);
+		request.end(body);
+	});
+}
 
 export async function execute(options: ExecuteOptions): Promise<ExecutionResult> {
 	const dir = await mkdtemp(join(tmpdir(), "payloadbay-run-"));
@@ -222,7 +245,7 @@ export async function execute(options: ExecuteOptions): Promise<ExecutionResult>
 			}
 
 			try {
-				await fetch(`http://127.0.0.1:${socketPort}/health`, { signal: AbortSignal.any([runAbort.signal, AbortSignal.timeout(100)]) });
+				(await runtimeRequest(socketPort, "/health", AbortSignal.any([runAbort.signal, AbortSignal.timeout(100)]))).destroy();
 				ready = true;
 				break;
 			} catch {
@@ -230,16 +253,15 @@ export async function execute(options: ExecuteOptions): Promise<ExecutionResult>
 			}
 		}
 
-		if (!ready) throw new ExecutionError("runtime_startup_failed");
-		const response = await fetch(`http://127.0.0.1:${socketPort}/execute`, { method: "POST", body: JSON.stringify(packWire(options.input)), signal: runAbort.signal });
+		if (!ready || socketPort === undefined) throw new ExecutionError("runtime_startup_failed");
+		const response = await runtimeRequest(socketPort, "/execute", runAbort.signal, JSON.stringify(packWire(options.input)));
 		const chunks: Buffer[] = [];
 		let resultBytes = 0;
-		if (response.body)
-			for await (const chunk of response.body) {
-				resultBytes += chunk.byteLength;
-				if (resultBytes > 16777216) throw new ExecutionError("result_limit_exceeded");
-				chunks.push(Buffer.from(chunk));
-			}
+		for await (const chunk of response) {
+			resultBytes += chunk.byteLength;
+			if (resultBytes > 16777216) throw new ExecutionError("result_limit_exceeded");
+			chunks.push(chunk);
+		}
 
 		const raw = JSON.parse(Buffer.concat(chunks).toString("utf8"));
 		const result = (Array.isArray(raw) ? unpackWire(raw) : raw) as { error?: string; decision: unknown; logs: ExecutionResult["logs"] };

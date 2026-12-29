@@ -416,3 +416,23 @@ test("queued executions cancel and expire without consuming the released lane", 
 		await active;
 	}
 });
+
+test("a finished run leaves no connection state behind for its port", async () => {
+	const { subscribe, unsubscribe } = await import("node:diagnostics_channel");
+	const { globalAgent } = await import("node:http");
+	const script = await compile({ stage: "processing", body: "return ctx.complete();" });
+	// The built-in fetch announces every pool it opens here, and it keeps one per port for the life of the process.
+	const pools: string[] = [];
+
+	const record = (message: unknown) => pools.push((message as { connectParams: { host: string } }).connectParams.host);
+
+	subscribe("undici:client:beforeConnect", record);
+	try {
+		for (let run = 0; run < 3; run++) assert.deepEqual((await execute({ stage: "processing", bundle: script.bundle, input: {} })).decision, { kind: "complete" });
+	} finally {
+		unsubscribe("undici:client:beforeConnect", record);
+	}
+
+	assert.deepEqual(pools, [], "calls to a run's runtime must not go through the built-in fetch");
+	assert.deepEqual(Object.keys(globalAgent.freeSockets), [], "calls to a run's runtime must not leave pooled sockets");
+});
