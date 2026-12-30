@@ -1,4 +1,5 @@
 import type { CompilationDiagnostic } from "./compilation.ts";
+import type { Edition } from "./editions.ts";
 
 export class AppError extends Error {
 	constructor(
@@ -12,6 +13,8 @@ export class AppError extends Error {
 			reason?: string;
 			/** The permission a `missing_permission` rejection needed. */
 			permission?: string;
+			/** The edition an `edition_required` rejection needed. */
+			edition?: Edition;
 			/** The scope a permission was checked in. */
 			scope?: { type: string; id: string };
 			/** What is wrong with a route's flow, each attributed to a step where possible (`invalid_flow`, `flow_invalid`). */
@@ -32,6 +35,7 @@ export function publicError(error: unknown, correlationId: string) {
 			...(error instanceof AppError && error.details?.fieldErrors ? { fieldErrors: error.details.fieldErrors } : {}),
 			...(error instanceof AppError && error.details?.reason ? { reason: error.details.reason } : {}),
 			...(error instanceof AppError && error.details?.permission ? { permission: error.details.permission } : {}),
+			...(error instanceof AppError && error.details?.edition ? { edition: error.details.edition } : {}),
 			...(error instanceof AppError && error.details?.scope ? { scope: error.details.scope } : {}),
 			...(error instanceof AppError && error.details?.problems ? { problems: error.details.problems } : {}),
 		},

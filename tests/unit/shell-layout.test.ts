@@ -10,6 +10,7 @@ const data: DashboardData = {
 		instanceId: "i",
 		permissions: all,
 		roles: {},
+		edition: "enterprise",
 	},
 	organizations: [
 		{

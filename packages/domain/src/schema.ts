@@ -22,6 +22,7 @@ export const installation = domain.table(
 		configVersion: integer("config_version").notNull().default(1),
 		deploymentMode: text("deployment_mode").notNull().default("self_hosted"),
 		workerSeenAt: time("worker_seen_at"),
+		licenseKey: text("license_key"),
 		createdAt: time("created_at").notNull().defaultNow(),
 	},
 	(t) => [check("installation_deployment_mode", sql`${t.deploymentMode} IN ('self_hosted','hosted')`), unique("installation_singleton").on(t.singleton), check("installation_singleton_true", sql`${t.singleton}`), check("installation_bootstrap_state", sql`${t.bootstrapState} IN ('pending','complete')`)],

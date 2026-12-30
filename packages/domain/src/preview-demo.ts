@@ -18,6 +18,7 @@ import { provisionCustomerOrganization } from "./onboarding.ts";
 import type { Actor } from "./authorization.ts";
 import { rolePermissions } from "./authorization.ts";
 import { setGrant } from "./membership.ts";
+import { developmentLicenses } from "./ee/development-licenses.ts";
 
 /** Synthetic demo provisioning, intentionally unavailable in operator production mode. */
 export async function seedPreviewDemo(pool: Pool, config: ServerConfig, identity: ReturnType<typeof createAuth>, env: Record<string, string | undefined> = process.env) {
@@ -38,6 +39,7 @@ export async function seedPreviewDemo(pool: Pool, config: ServerConfig, identity
 		const instance = installation?.bootstrap_state === "complete" ? installation : await bootstrapOwner(pool, { userId: user.id, providedSecret: config.bootstrapSecret, expectedSecret: config.bootstrapSecret });
 		const installationId = instance.id ?? instance.installationId;
 		const actor = { userId: user.id };
+		await db.query("UPDATE payloadbay.installation SET license_key=COALESCE(license_key,$2) WHERE id=$1", [installationId, developmentLicenses.enterprise]);
 		let workspace = (await db.query("SELECT id FROM payloadbay.workspace WHERE installation_id=$1 AND slug='preview-demo'", [installationId])).rows[0];
 		if (!workspace) workspace = (await db.query("UPDATE payloadbay.workspace w SET name='Preview Demo',slug='preview-demo' FROM payloadbay.organization o WHERE w.organization_id=o.id AND w.installation_id=$1 AND o.slug='default' AND w.slug='default' RETURNING w.id", [installationId])).rows[0];
 		if (!workspace)

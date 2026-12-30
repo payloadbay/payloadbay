@@ -1,14 +1,15 @@
 "use client";
 
-import { APP_LOCALE, formatNumber, pluralize } from "@lib/format";
+import { APP_LOCALE, formatDate, formatNumber, pluralize } from "@lib/format";
 
 import { oauthProviderNames, type OAuthProvider, type OAuthClient } from "@contracts/oauth";
+import { editionNames, type LicenseState } from "@contracts/editions";
 import { useUnsavedChanges } from "@components/unsaved-changes";
 import { installationPolicySettings, type InstallationPolicy } from "@contracts/installation";
 import { useEffect, useState, type ReactNode } from "react";
 import { Button, Card, Chip, Link, Modal, TextField, Input, Label, Select, ListBox, NumberField, Description, FieldError } from "@heroui/react";
-import { PlainInput, plainFieldProps } from "@components/ui/plain-input";
-import { IconAdjustments, IconCode, IconDatabase, IconHeartbeat, IconLogin, IconMail, IconPencil, IconPlus, IconSend, IconShieldLock } from "@tabler/icons-react";
+import { PlainInput, PlainTextArea, plainFieldProps } from "@components/ui/plain-input";
+import { IconAdjustments, IconCode, IconDatabase, IconHeartbeat, IconKey, IconLogin, IconMail, IconPencil, IconPlus, IconSend, IconShieldLock } from "@tabler/icons-react";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { DialogFooter } from "@components/ui/dialog-form";
 import { Page } from "@components/ui/page-header";
@@ -186,6 +187,138 @@ function SettingRow({ label, detail, trailing }: SettingRowProps) {
 			</div>
 			{trailing}
 		</div>
+	);
+}
+
+const EDITIONS_DOCS_URL = "https://github.com/payloadbay/payloadbay/blob/master/docs/editions.md";
+
+/** The last valid day as written in the license, whatever the time zone of the browser. */
+const licenseDay = (expiresAt: string) => formatDate(expiresAt.slice(0, 10) + "T12:00:00");
+
+/** The active edition and its license. Everyone with access to this page sees it; only instance owners can change it. */
+function LicenseCard() {
+	const { me, reload } = useDashboard();
+
+	const resource = useApiResource<LicenseState>("/installation/license");
+
+	const [entering, setEntering] = useState(false);
+	const [removing, setRemoving] = useState(false);
+	const [key, setKey] = useState("");
+	const [keyError, setKeyError] = useState("");
+	const [saving, setSaving] = useState(false);
+
+	const state = resource.data;
+	const license = state?.license;
+	const canChange = me.permissions.includes("ownership.transfer");
+
+	function close() {
+		if (saving) return;
+		setEntering(false);
+		setKey("");
+		setKeyError("");
+	}
+
+	async function activate() {
+		if (!key.trim()) {
+			setKeyError("Enter a license key.");
+
+			return;
+		}
+
+		setSaving(true);
+		try {
+			const next = await api<LicenseState>("/installation/license", { method: "PUT", json: { key } });
+			resource.mutate(next);
+			setEntering(false);
+			setKey("");
+			notify.done(`${editionNames[next.edition]} is active`);
+			await reload();
+		} catch (cause) {
+			setKeyError(cause instanceof Error ? cause.message : "The license could not be activated. Try again.");
+		} finally {
+			setSaving(false);
+		}
+	}
+
+	async function remove() {
+		try {
+			resource.mutate(await api<LicenseState>("/installation/license", { method: "DELETE" }));
+			await reload();
+		} catch (cause) {
+			notify.failed("Couldn't remove the license", { description: cause instanceof Error ? cause.message : undefined });
+			throw cause;
+		}
+	}
+
+	const detail = !license ? "No license. All events, routes and projects are included." : license.expired ? `The ${editionNames[license.edition]} license for ${license.holder} expired on ${licenseDay(license.expiresAt)}. Existing access stays.` : `Licensed to ${license.holder} until ${licenseDay(license.expiresAt)}`;
+
+	return (
+		<InfoCard
+			title='License'
+			icon={<IconKey aria-hidden='true' />}
+			className={license?.expired ? "border-warning border" : undefined}
+			action={
+				state &&
+				canChange && (
+					<div className='flex items-center gap-1'>
+						<Button size='sm' variant='secondary' onPress={() => setEntering(true)}>
+							{license ? "Replace license" : "Enter license"}
+						</Button>
+						{license && (
+							<RowMenu
+								label='License actions'
+								items={[
+									{
+										id: "remove",
+										label: "Remove license",
+										danger: true,
+										onAction: () => setRemoving(true),
+									},
+								]}
+							/>
+						)}
+					</div>
+				)
+			}
+		>
+			{state ? (
+				<div className='flex min-w-0 flex-col gap-1'>
+					<span className='text-xl font-semibold'>{editionNames[state.edition]}</span>
+					<span className={cn("text-sm wrap-anywhere", license?.expired ? "text-warning" : "text-muted")}>{detail}</span>
+					<Link href={EDITIONS_DOCS_URL} target='_blank' rel='noreferrer' className='mt-1 self-start text-sm'>
+						Compare editions
+						<Link.Icon />
+					</Link>
+				</div>
+			) : resource.error ? (
+				<ErrorState title='The license could not be loaded.' description={resource.error.message} onRetry={() => void resource.refresh()} />
+			) : (
+				<LoadingState label='Loading license' />
+			)}
+
+			<Modal.Backdrop isOpen={entering} onOpenChange={(open) => !open && close()}>
+				<Modal.Container placement='auto'>
+					<Modal.Dialog className='w-full sm:max-w-lg'>
+						<Modal.CloseTrigger />
+						<Modal.Header>
+							<Modal.Heading>{license ? "Replace license" : "Enter license"}</Modal.Heading>
+						</Modal.Header>
+						<Modal.Body>
+							<TextField value={key} isInvalid={Boolean(keyError)} isDisabled={saving} onChange={(value) => (setKey(value), setKeyError(""))}>
+								<Label>License key</Label>
+								<PlainTextArea mono variant='secondary' rows={5} />
+								{keyError ? <FieldError>{keyError}</FieldError> : <Description>Paste the whole key you received.</Description>}
+							</TextField>
+						</Modal.Body>
+						<DialogFooter busy={saving} submitLabel='Activate' onCancel={close} onSubmit={() => void activate()} />
+					</Modal.Dialog>
+				</Modal.Container>
+			</Modal.Backdrop>
+
+			<ConfirmDialog isOpen={removing} onClose={() => setRemoving(false)} title='Remove the license?' confirmLabel='Remove license' onConfirm={remove}>
+				Everyone keeps their access and events keep flowing. Giving new roles and viewing the audit log stop until you enter a license again.
+			</ConfirmDialog>
+		</InfoCard>
 	);
 }
 
@@ -651,6 +784,10 @@ export default function InstallationPage() {
 								/>
 							</div>
 						</InfoCard>
+					</BentoGrid.Item>
+
+					<BentoGrid.Item span={12}>
+						<LicenseCard />
 					</BentoGrid.Item>
 				</BentoGrid>
 			)}

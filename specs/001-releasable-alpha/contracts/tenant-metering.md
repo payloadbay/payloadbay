@@ -110,7 +110,7 @@ Only operator-authorized server code may modify organization entitlements. A
 customer cannot post a plan name to get more capacity. Future verified enterprise
 licenses and hosted billing adapters update this same local policy boundary;
 no payment or license-server call belongs in the webhook request path.
-No license issuer, activation SDK, pricing catalog or checkout is implemented now.
+Edition licenses (FDN-009) are verified locally in `packages/domain/src/ee`; no pricing catalog or checkout is implemented now.
 
 Enforce organization workspace/project ceilings at the shared creation command.
 The limit check and insert/ownership grant commit together under a database lock

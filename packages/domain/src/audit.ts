@@ -3,6 +3,7 @@ import { z } from "zod";
 import type { Actor, ScopeRef } from "./authorization.ts";
 import { instanceCascades, requirePermission } from "./membership.ts";
 import { transaction } from "./db.ts";
+import { requireEdition } from "./ee/licensing.ts";
 import { recordedName } from "../../contracts/src/account.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import { auditPageSchema, auditQuery } from "../../contracts/src/audit.ts";
@@ -37,6 +38,7 @@ export async function listAudit(pool: Pool, actor: Actor, target: string | Scope
 	return transaction(pool, async (db) => {
 		const scope: ScopeRef = typeof target === "string" ? { type: "instance", id: target } : target;
 		await requirePermission(db, actor, scope, "audit.read");
+		await requireEdition(db, "business", "Viewing the audit log");
 		const parsed = auditQuery.safeParse(input);
 		if (!parsed.success) throw new AppError("invalid_input", 400, "Check the audit filters", { fieldErrors: Object.fromEntries(parsed.error.issues.map((issue) => [issue.path.join("."), [issue.message]])) });
 		const page = parsed.data;

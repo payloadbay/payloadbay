@@ -23,6 +23,8 @@ import { notify } from "@lib/feedback";
 import { pluralize } from "@lib/format";
 import { RelativeTime } from "@components/ui/relative-time";
 import { StatusChip } from "@components/ui/status-chip";
+import { EditionLink } from "@components/edition-link";
+import { includesEdition, roleEdition, type Edition } from "@contracts/editions";
 import type { Permission } from "@contracts/permissions";
 import type { ScopeRef } from "@domain/authorization";
 
@@ -81,9 +83,21 @@ const rolesGuideUrl = "https://github.com/payloadbay/payloadbay/blob/master/docs
 
 const inlineRoles = ["admin", "operator", "viewer"];
 
-/** The roles this person may hand out: Owner only with ownership transfer, and always last. */
-function roleOptions(held: readonly Permission[], { custom = true }: { custom?: boolean } = {}) {
-	return ["admin", "operator", "viewer", ...(custom ? ["custom"] : []), ...(held.includes("ownership.transfer") ? ["owner"] : [])];
+/** The roles this person may hand out: only what the edition includes, Owner only with ownership transfer and always last. */
+function roleOptions(held: readonly Permission[], edition: Edition) {
+	return [...["admin", "operator", "viewer", "custom"].filter((role) => includesEdition(edition, roleEdition(role))), ...(held.includes("ownership.transfer") ? ["owner"] : [])];
+}
+
+/** Says which roles are missing and why, so a short list does not look broken. */
+function EditionNote({ edition, canGive }: { edition: Edition; canGive: boolean }) {
+	if (includesEdition(edition, "enterprise")) return null;
+	const missing = includesEdition(edition, "business") ? "Custom permissions need an Enterprise license." : canGive ? "Admin, Operator and Viewer need a Business license." : "Without a Business license, only owners can give access.";
+
+	return (
+		<p className='text-muted text-xs'>
+			{missing} <EditionLink className='text-xs' />
+		</p>
+	);
 }
 
 function article(role: string) {
@@ -226,10 +240,12 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 			});
 			await refresh();
 			notify.done(`${member.name} is now ${article(role)} ${roleLabels[role]}`, {
-				undo: () =>
-					void applyRole(member.user_id, previous.role, previous.permissions).catch((cause) => {
-						notify.failed("Couldn't undo the role change", { description: message(cause, "Try again.") });
-					}),
+				undo: !includesEdition(me.edition, roleEdition(previous.role))
+					? undefined
+					: () =>
+							void applyRole(member.user_id, previous.role, previous.permissions).catch((cause) => {
+								notify.failed("Couldn't undo the role change", { description: message(cause, "Try again.") });
+							}),
 			});
 		} catch (cause) {
 			notify.failed("Couldn't change the role", { description: message(cause, "Try again."), retry: () => void changeRole(member, role) });
@@ -279,10 +295,12 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 
 		// Confirm at once; the list refreshes behind the toast, so a slow reload can't delay or swallow it.
 		notify.done(`${member.name} was removed from ${scopeName}`, {
-			undo: () =>
-				void applyRole(member.user_id, member.role_preset, member.permissions).catch((cause) => {
-					notify.failed("Couldn't restore the access", { description: message(cause, "Try again.") });
-				}),
+			undo: !includesEdition(me.edition, roleEdition(member.role_preset))
+				? undefined
+				: () =>
+						void applyRole(member.user_id, member.role_preset, member.permissions).catch((cause) => {
+							notify.failed("Couldn't restore the access", { description: message(cause, "Try again.") });
+						}),
 		});
 		void refresh();
 	}
@@ -316,7 +334,7 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 			);
 
 		// Your own role and read-only lists show the role as text; changing your own role goes through the row menu.
-		if (member.role_preset === "owner" || !canManage || member.user_id === me.user.id) return <span className='truncate'>{roleLabels[member.role_preset] ?? member.role_preset}</span>;
+		if (member.role_preset === "owner" || !canManage || member.user_id === me.user.id || !includesEdition(me.edition, "business")) return <span className='truncate'>{roleLabels[member.role_preset] ?? member.role_preset}</span>;
 
 		return <RoleSelect member={member} isDisabled={savingRole === member.user_id} onChange={(role) => void changeRole(member, role)} />;
 	}
@@ -620,12 +638,19 @@ function InviteDialog({ isOpen, onClose, scope, scopeName, held, onSent }: Invit
 	const [emails, setEmails] = useState<string[]>([]);
 	const [draft, setDraft] = useState("");
 	const [emailError, setEmailError] = useState("");
-	const [role, setRole] = useState("viewer");
-	const [selected, setSelected] = useState<Permission[]>(me.roles.viewer ?? []);
+
+	const roles = roleOptions(held, me.edition);
+	const defaultRole = roles.includes("viewer") ? "viewer" : (roles[0] ?? "");
+
+	const [chosenRole, setRole] = useState(defaultRole);
+	const [selected, setSelected] = useState<Permission[]>(me.roles[defaultRole] ?? []);
 	const [access, setAccess] = useState<"scope" | "projects">(scope.type === "instance" ? "projects" : "scope");
 	const [projectIds, setProjectIds] = useState<string[]>([]);
 	const [projectError, setProjectError] = useState("");
 	const [busy, setBusy] = useState(false);
+
+	// The edition can change while this page is open; fall back to a role that can still be given.
+	const role = roles.includes(chosenRole) ? chosenRole : defaultRole;
 
 	const assignable = projects.filter((project) => project.permissions.includes("members.manage") && (scope.type === "instance" || (scope.type === "organization" && project.organization_id === scope.id) || (scope.type === "workspace" && project.workspace_id === scope.id)));
 	const byWorkspace = [...new Set(assignable.map((project) => project.workspace_id))].map((id) => ({ id, name: workspaces.find((workspace) => workspace.id === id)?.name ?? "Workspace", projects: assignable.filter((project) => project.workspace_id === id) }));
@@ -634,8 +659,8 @@ function InviteDialog({ isOpen, onClose, scope, scopeName, held, onSent }: Invit
 		setEmails([]);
 		setDraft("");
 		setEmailError("");
-		setRole("viewer");
-		setSelected(me.roles.viewer ?? []);
+		setRole(defaultRole);
+		setSelected(me.roles[defaultRole] ?? []);
 		setAccess(scope.type === "instance" ? "projects" : "scope");
 		setProjectIds([]);
 		setProjectError("");
@@ -717,7 +742,6 @@ function InviteDialog({ isOpen, onClose, scope, scopeName, held, onSent }: Invit
 	}
 
 	const count = pending.length;
-	const roles = roleOptions(held);
 
 	return (
 		<Modal
@@ -826,22 +850,25 @@ function InviteDialog({ isOpen, onClose, scope, scopeName, held, onSent }: Invit
 								)}
 
 								<div className='flex min-w-0 flex-col gap-1.5'>
-									<OptionCards
-										label='Role'
-										value={role}
-										onChange={(next) => {
-											setRole(next);
-											if (next !== "custom") setSelected(me.roles[next] ?? []);
-										}}
-										options={roles.map((id) => ({ id, title: roleLabels[id], description: roleDescriptions[id] }))}
-									/>
+									{roles.length > 0 && (
+										<OptionCards
+											label='Role'
+											value={role}
+											onChange={(next) => {
+												setRole(next);
+												if (next !== "custom") setSelected(me.roles[next] ?? []);
+											}}
+											options={roles.map((id) => ({ id, title: roleLabels[id], description: roleDescriptions[id] }))}
+										/>
+									)}
+									<EditionNote edition={me.edition} canGive={roles.length > 0} />
 									<CompareRolesLink />
 								</div>
 
 								{role === "custom" && <PermissionChecklist label='Permissions' scopeType={scope.type} available={held} selected={selected} onChange={(permission, checked) => setSelected((previous) => (checked ? [...new Set([...previous, permission])] : previous.filter((item) => item !== permission)))} />}
 							</Form>
 						</Modal.Body>
-						<DialogFooter form='invite-members' busy={busy} submitLabel={count > 1 ? `Send ${count} invitations` : "Send invitation"} onCancel={close} />
+						<DialogFooter form='invite-members' busy={busy} isDisabled={roles.length === 0} submitLabel={count > 1 ? `Send ${count} invitations` : "Send invitation"} onCancel={close} />
 					</Modal.Dialog>
 				</Modal.Container>
 			</Modal.Backdrop>
@@ -868,10 +895,20 @@ function PermissionsDialog({ member, scope, held, isSelf, onClose, onSaved }: Pe
 	const [busy, setBusy] = useState(false);
 	const [shown, setShown] = useState<string | null>(null);
 
+	const roles = roleOptions(held, me.edition);
+	const canCustomize = includesEdition(me.edition, "enterprise");
+
 	if (member && shown !== member.user_id) {
 		setShown(member.user_id);
-		setRole(["owner", "admin", "operator", "viewer", "custom"].includes(member.role_preset) ? member.role_preset : "custom");
-		setSelected(member.permissions);
+		if (member.role_preset in roleDescriptions) {
+			setRole(member.role_preset);
+			setSelected(member.permissions);
+		} else {
+			// No direct role yet: start from the smallest one that can be given here.
+			const first = canCustomize ? "custom" : roles.includes("viewer") ? "viewer" : (roles[0] ?? "");
+			setRole(first);
+			setSelected(first === "custom" ? member.permissions : (me.roles[first] ?? []));
+		}
 	}
 
 	function close() {
@@ -881,8 +918,9 @@ function PermissionsDialog({ member, scope, held, isSelf, onClose, onSaved }: Pe
 	}
 
 	const losesManage = isSelf && !selected.includes("members.manage") && !(member?.inherited_permissions ?? []).includes("members.manage");
-	const roles = roleOptions(held);
-	if (member?.role_preset === "owner" && !roles.includes("owner")) roles.push("owner");
+	const givable = roles.length > 0;
+	// The current role stays selectable even if it could not be given again.
+	if (member && member.role_preset in roleDescriptions && !roles.includes(member.role_preset)) roles.push(member.role_preset);
 
 	async function save(event: FormEvent<HTMLFormElement>) {
 		event.preventDefault();
@@ -934,6 +972,8 @@ function PermissionsDialog({ member, scope, held, isSelf, onClose, onSaved }: Pe
 										const next = String(key ?? "");
 										setRole(next);
 										if (next !== "custom") setSelected(me.roles[next] ?? []);
+										// Going back to existing custom permissions that can't be edited here has to restore them unchanged.
+										else if (!canCustomize) setSelected(member?.permissions ?? []);
 									}}
 								>
 									<Label>Role preset</Label>
@@ -956,6 +996,7 @@ function PermissionsDialog({ member, scope, held, isSelf, onClose, onSaved }: Pe
 									</Select.Popover>
 								</Select>
 								<CompareRolesLink />
+								<EditionNote edition={me.edition} canGive={givable} />
 								{losesManage && <p className='text-warning text-sm'>You will lose access to members in this place. Another admin will have to restore it.</p>}
 								<PermissionChecklist
 									label='Permissions'
@@ -963,7 +1004,7 @@ function PermissionsDialog({ member, scope, held, isSelf, onClose, onSaved }: Pe
 									available={held}
 									locked={member?.inherited_permissions ?? []}
 									selected={selected}
-									isDisabled={role === "owner"}
+									isDisabled={role === "owner" || !canCustomize}
 									onChange={(permission, checked) => {
 										setRole("custom");
 										setSelected((previous) => (checked ? [...new Set([...previous, permission])] : previous.filter((item) => item !== permission)));
@@ -971,7 +1012,7 @@ function PermissionsDialog({ member, scope, held, isSelf, onClose, onSaved }: Pe
 								/>
 							</Form>
 						</Modal.Body>
-						<DialogFooter form='member-permissions' busy={busy} variant={losesManage ? "danger" : "primary"} submitLabel={losesManage ? "Save and lose access" : "Save permissions"} onCancel={close} />
+						<DialogFooter form='member-permissions' busy={busy} isDisabled={roles.length === 0} variant={losesManage ? "danger" : "primary"} submitLabel={losesManage ? "Save and lose access" : "Save permissions"} onCancel={close} />
 					</Modal.Dialog>
 				</Modal.Container>
 			</Modal.Backdrop>

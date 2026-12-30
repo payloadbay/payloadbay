@@ -1,4 +1,5 @@
 import { ingressPolicyUpdate, protectionTestInput } from "./ingress-policy.ts";
+import { licenseInput } from "./editions.ts";
 import { installationUpdateInput } from "./installation.ts";
 import { snoozeNotificationInput } from "./notifications.ts";
 import { z } from "zod";
@@ -28,6 +29,7 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"post /api/v1/endpoints/{endpointId}/protection/test": protectionTestInput,
 	"post /api/v1/bootstrap": bootstrapInput,
 	"put /api/v1/endpoints/{endpointId}/protection": ingressPolicyUpdate,
+	"put /api/v1/installation/license": licenseInput,
 	"put /api/v1/installation/settings": installationUpdateInput,
 	"post /api/v1/notifications/{incidentId}/snooze": snoozeNotificationInput,
 	"post /api/v1/email-settings/preview": emailPreviewInput,

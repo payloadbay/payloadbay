@@ -77,13 +77,12 @@ product limit. Hobby projects, independent developers, small teams, and small
 businesses should be able to use the core platform without paying to remove
 constraints deliberately placed in their way.
 
-Payload Bay is planned in three self-hosted editions: Free, Business and
+Payload Bay comes in three self-hosted editions: Free, Business and
 Enterprise. Free is the Community product described above, with full access for
 everyone on the instance. Business adds graded roles and the audit log.
 Enterprise adds custom permissions, company sign-in and white-labeling. Paid
-licenses help finance development. The editions are not active yet, and existing
-features keep working without a license until then. See
-[Editions](docs/editions.md).
+licenses help finance development. Receiving, delivering and replaying events
+never depends on a license. See [Editions](docs/editions.md).
 
 Donations and sponsorship are optional ways to support the project.
 
@@ -95,7 +94,7 @@ Payload Bay is in public alpha. The [releases page](https://github.com/payloadba
 - **Hosted:** [app.payloadbay.dev](https://app.payloadbay.dev) is open by invitation.
 - **Private receivers:** [Crane](https://github.com/payloadbay/crane) delivers to applications without a public address and has its own releases.
 
-Self-hosted usage is measured locally without default commercial quotas. Payments and [edition licenses](docs/editions.md) are later work.
+Self-hosted usage is measured locally without default commercial quotas. [Edition licenses](docs/editions.md) are checked locally; payments are later work.
 
 ## Development workflow
 
@@ -176,5 +175,10 @@ modified network-served version must offer its corresponding source to remote
 users as required by section 13. Independently developed applications that only
 exchange webhooks with Payload Bay are not automatically covered by its license.
 
-The license text is unchanged. Dependency, font and vendored-skill notices retain
-their original licenses. Donations are optional; no payment requirement is added.
+The one exception is the code for the paid editions in
+[`packages/domain/src/ee`](packages/domain/src/ee), which has its
+[own license](packages/domain/src/ee/LICENSE): you can read it, but using the paid
+features needs a license key.
+
+The AGPL text is unchanged. Dependency, font and vendored-skill notices retain
+their original licenses. Donations are optional.

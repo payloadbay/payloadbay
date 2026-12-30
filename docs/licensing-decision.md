@@ -130,7 +130,9 @@ accepts leaving the open-source positioning.
   server.
 - Outside contributions need the [CLA](../CLA.md), so that they can also be used
   in the paid editions. Contributors keep their copyright.
-- Nothing is sold yet. The directory, its license text, the key check and prices
-  follow with the paid editions.
+- The directory is [`packages/domain/src/ee`](../packages/domain/src/ee) with its
+  own [license text](../packages/domain/src/ee/LICENSE). It holds the key check and
+  the edition rules, which apply from v0.2.0. Nothing is sold yet and prices are
+  open.
 - The option B evaluation for Crane, `script-sdk` and `contracts`, and
   a trademark policy remain open follow-ups. The CLA replaces the DCO sign-off.

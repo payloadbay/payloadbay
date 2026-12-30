@@ -1,5 +1,6 @@
 import { requiresPasskey } from "./organization-security.ts";
 import { transaction } from "./db.ts";
+import { requireGrantEdition } from "./ee/licensing.ts";
 import type { Pool, PoolClient } from "pg";
 import { previewReviewerEmail } from "./preview.ts";
 import { AppError } from "../../contracts/src/errors.ts";
@@ -109,8 +110,10 @@ export async function setGrant(
 		// The lock keeps the person from deleting their account between this check and the new grant.
 		const admitted = await db.query("SELECT 1 FROM payloadbay.admission WHERE installation_id=$1 AND user_id=$2 AND active FOR SHARE", [ancestry[0].id, input.userId]);
 		if (!admitted.rowCount) throw new AppError("member_not_admitted", 400, "Member must first be admitted to the instance");
-		const existing = (await db.query("SELECT id,role_preset,version FROM payloadbay.grant_record WHERE user_id=$1 AND scope_type=$2 AND scope_id=$3 FOR UPDATE", [input.userId, input.scope.type, input.scope.id])).rows[0];
+		const existing = (await db.query("SELECT id,role_preset,permissions,version FROM payloadbay.grant_record WHERE user_id=$1 AND scope_type=$2 AND scope_id=$3 FOR UPDATE", [input.userId, input.scope.type, input.scope.id])).rows[0];
 		if ((existing?.version ?? null) !== input.expectedVersion) throw new AppError("version_conflict", 409, "Membership changed; reload and try again");
+		// Saving a grant exactly as it is adds nothing, so it needs no license.
+		if (existing?.role_preset !== input.role || [...existing.permissions].sort().join() !== [...input.permissions].sort().join()) await requireGrantEdition(db, input);
 		if (existing?.role_preset === "owner" && input.role !== "owner") {
 			await requirePermission(db, actor, input.scope, "ownership.transfer");
 			const owners = await db.query("SELECT g.user_id FROM payloadbay.grant_record g JOIN payloadbay.admission a ON a.user_id=g.user_id AND a.installation_id=$3 AND a.active WHERE g.scope_type=$1 AND g.scope_id=$2 AND g.role_preset='owner'", [input.scope.type, input.scope.id, ancestry[0].id]);

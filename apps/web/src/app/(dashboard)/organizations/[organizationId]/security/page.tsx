@@ -11,6 +11,8 @@ import { useApiResource } from "@lib/use-api-resource";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { notify } from "@lib/feedback";
 import { pluralize } from "@lib/format";
+import { EditionLink } from "@components/edition-link";
+import { includesEdition } from "@contracts/editions";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
 
 type SecurityPolicy = {
@@ -23,7 +25,7 @@ type SecurityPolicy = {
 export default function OrganizationSecurityPage({ params }: { params: Promise<{ organizationId: string }> }) {
 	const { organizationId } = use(params);
 
-	const { organizations, reload } = useDashboard();
+	const { me, organizations, reload } = useDashboard();
 
 	const organization = organizations.find((item) => item.id === organizationId);
 	const name = organization?.name ?? "this organization";
@@ -35,6 +37,8 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 
 	const policy = resource.data ?? null;
 	const setPolicy = resource.mutate;
+	// An active requirement stays, and can always be turned off; only turning it on needs a license.
+	const locked = Boolean(policy && !policy.requirePasskey && !includesEdition(me.edition, "business"));
 
 	/** Saves the switch at once; Undo stores the previous value against the new version. */
 	async function apply(current: SecurityPolicy, requirePasskey: boolean, undoable = true) {
@@ -44,7 +48,7 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 			const next = { ...current, ...(await api<SecurityPolicy>("/organizations/" + organizationId + "/security", { method: "PUT", json: { version: current.version, requirePasskey } })) };
 			setPolicy(next);
 			await reload();
-			if (undoable) notify.done(requirePasskey ? "Passkeys are now required" : "Passkeys are no longer required", { undo: () => void apply(next, !requirePasskey, false) });
+			if (undoable) notify.done(requirePasskey ? "Passkeys are now required" : "Passkeys are no longer required", { undo: requirePasskey || includesEdition(me.edition, "business") ? () => void apply(next, !requirePasskey, false) : undefined });
 		} catch (cause) {
 			setPolicy(current);
 			notify.failed("Couldn't change the passkey requirement", { description: cause instanceof Error ? cause.message : "Try again.", retry: () => void apply(current, requirePasskey, undoable) });
@@ -66,7 +70,7 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 					<span aria-hidden='true' className='bg-surface-secondary text-muted flex size-9 shrink-0 items-center justify-center rounded-xl'>
 						<IconFingerprint size={20} />
 					</span>
-					<Switch className='min-w-0 flex-1' isSelected={policy.requirePasskey} isDisabled={busy} onChange={(selected) => (selected && (policy.withoutPasskey?.count ?? 0) > 0 ? setConfirming(true) : void apply(policy, selected))}>
+					<Switch className='min-w-0 flex-1' isSelected={policy.requirePasskey} isDisabled={busy || locked} onChange={(selected) => (selected && (policy.withoutPasskey?.count ?? 0) > 0 ? setConfirming(true) : void apply(policy, selected))}>
 						<Switch.Content className='w-full justify-between gap-4'>
 							<Label className='text-left font-medium'>Require a passkey</Label>
 							<Switch.Control className='shrink-0'>
@@ -77,6 +81,12 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 						{policy.withoutPasskey && policy.members !== undefined && <p className={`mt-2 text-sm ${policy.withoutPasskey.count > 0 ? "text-warning" : "text-muted"}`}>{coverage(policy)}</p>}
 					</Switch>
 				</Card>
+			)}
+			{/* Outside the switch, so its disabled state neither dims nor blocks the link. */}
+			{locked && (
+				<p className='text-muted text-sm'>
+					Requiring passkeys needs a Business license. <EditionLink className='text-sm' />
+				</p>
 			)}
 			{policy && (
 				<ConfirmDialog isOpen={confirming} onClose={() => setConfirming(false)} status='warning' title={`Lock out ${pluralize(policy.withoutPasskey?.count ?? 0, "member")}?`} confirmLabel='Require a passkey' onConfirm={() => apply(policy, true)}>

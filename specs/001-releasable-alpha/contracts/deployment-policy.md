@@ -9,11 +9,11 @@ Self-hosted, first-party hosted and demo instances use the same codebase,
 dashboard, HTTP/MCP business services, database schema and release lineage.
 Deployments may choose different configuration and capacity without maintaining
 separate product implementations. The self-hosted editions Free, Business
-and Enterprise are defined in FDN-009 of the [specification](../spec.md) and in [Editions](../../../docs/editions.md); they are not enforced yet.
+and Enterprise are defined in FDN-009 of the [specification](../spec.md) and in [Editions](../../../docs/editions.md); `packages/domain/src/ee` enforces them.
 
 | Deployment | Operator/customer boundary | Commercial policy |
 | --- | --- | --- |
-| Self-hosted | Operator owns the instance and its workspaces | Features by edition (FDN-009), not enforced yet; no subscription quotas or required cloud account |
+| Self-hosted | Operator owns the instance and its workspaces | Features by edition (FDN-009), unlocked by a locally verified license key; no subscription quotas or required cloud account |
 | First-party hosted | We own the instance; each customer owns an organization | Future organization plans may limit projects/events or other defined resources |
 | Demo / PR preview | Shared disposable installation with scoped test accounts | Reset and effect restrictions, independently of hosted billing |
 

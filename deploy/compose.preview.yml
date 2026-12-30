@@ -52,9 +52,13 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.app
       target: preview-schema
+      # Same value as the app below, so both share one web build.
+      args:
+        PAYLOADBAY_DEVELOPMENT_LICENSES: "true"
     environment:
       <<: *runtime
       NODE_ENV: development
+      PAYLOADBAY_DEVELOPMENT_LICENSES: "true"
     # The database lives in tmpfs, so a server reboot brings PostgreSQL back empty. Docker
     # restarts containers after a reboot without waiting on depends_on, so this job stays
     # running and restarts with PostgreSQL: each start pushes the schema and reseeds, and a
@@ -105,6 +109,8 @@ services:
       context: ..
       dockerfile: deploy/Dockerfile.app
       target: app
+      args:
+        PAYLOADBAY_DEVELOPMENT_LICENSES: "true"
     environment:
       <<: *runtime
       PAYLOADBAY_LOGIN_HINT: |-

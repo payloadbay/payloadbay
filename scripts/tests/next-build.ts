@@ -26,7 +26,7 @@ export function ensureNextBuild(sourceCoverage = process.env.PAB_TEST_SOURCE_COV
 	if (failedBuild?.hash === hash) throw failedBuild.error;
 	if (existsSync(marker) && readFileSync(marker, "utf8") === hash && existsSync("apps/web/.next/standalone/apps/web/server.js")) return;
 	try {
-		execFileSync("bun", ["run", "web:build"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PAB_TEST_SOURCE_COVERAGE: String(sourceCoverage) } });
+		execFileSync("bun", ["run", "web:build"], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PAB_TEST_SOURCE_COVERAGE: String(sourceCoverage), PAYLOADBAY_DEVELOPMENT_LICENSES: "true" } });
 	} catch (error) {
 		const failed = error as { stdout?: Buffer; stderr?: Buffer };
 		const output = Buffer.concat([failed.stdout ?? Buffer.alloc(0), failed.stderr ?? Buffer.alloc(0)]);
