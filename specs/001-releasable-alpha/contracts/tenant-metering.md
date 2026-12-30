@@ -103,7 +103,8 @@ One server-only organization policy resolver returns capabilities, resource
 ceilings and work-capacity policy. Commercial unlimited is explicit (`null`),
 not a zero sentinel or an omitted usage collector. Self-hosted standard behavior
 is unrestricted by subscription; body/runtime/memory/rate/capacity safeguards
-still apply. No actual alpha standard feature is newly paywalled.
+still apply. This foundation newly paywalls no alpha feature; the later edition
+split is FDN-009 in the [specification](../spec.md).
 
 Only operator-authorized server code may modify organization entitlements. A
 customer cannot post a plan name to get more capacity. Future verified enterprise

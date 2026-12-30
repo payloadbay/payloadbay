@@ -46,6 +46,7 @@ This directory is the single source of truth for Payload Bay documentation. The 
 
 ## Project
 
+- [Editions](editions.md): what belongs to Free, Business and Enterprise
 - [Licensing decision record](licensing-decision.md)
 - [Brand usage](brand-usage.md)
 - [Contributing](../CONTRIBUTING.md)

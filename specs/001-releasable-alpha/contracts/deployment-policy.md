@@ -8,12 +8,12 @@ an implemented billing system or a change to the repository license.
 Self-hosted, first-party hosted and demo instances use the same codebase,
 dashboard, HTTP/MCP business services, database schema and release lineage.
 Deployments may choose different configuration and capacity without maintaining
-separate product implementations. Optional enterprise capabilities may later be
-licensed; their feature list and license mechanism are not selected.
+separate product implementations. The self-hosted editions Free, Business
+and Enterprise are defined in FDN-009 of the [specification](../spec.md) and in [Editions](../../../docs/editions.md); they are not enforced yet.
 
 | Deployment | Operator/customer boundary | Commercial policy |
 | --- | --- | --- |
-| Self-hosted | Operator owns the instance and its workspaces | Standard features enabled; no subscription quotas or required cloud account |
+| Self-hosted | Operator owns the instance and its workspaces | Features by edition (FDN-009), not enforced yet; no subscription quotas or required cloud account |
 | First-party hosted | We own the instance; each customer owns an organization | Future organization plans may limit projects/events or other defined resources |
 | Demo / PR preview | Shared disposable installation with scoped test accounts | Reset and effect restrictions, independently of hosted billing |
 
@@ -33,9 +33,9 @@ A larger plan does not grant administrator permissions. Workspace owners never
 become instance administrators merely by signing up or paying. Client controls
 are explanatory; domain services enforce policy for all entry points.
 
-Self-hosted entitlement resolution must remain local, with the full standard
-feature set and no billing-provider availability dependency. A future hosted
-billing adapter updates local organization entitlements; event handling does not
+Self-hosted entitlement resolution must remain local, with the full feature
+set of the active edition and no billing-provider availability dependency. A
+future hosted billing adapter updates local organization entitlements; event handling does not
 perform synchronous subscription-provider lookups. Enterprise capability checks
 reuse this boundary once those capabilities are actually defined.
 

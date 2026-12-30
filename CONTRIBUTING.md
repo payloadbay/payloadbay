@@ -2,7 +2,15 @@
 
 Follow the organization [contribution guidelines](https://github.com/payloadbay/.github/blob/master/CONTRIBUTING.md)
 for issues, branches, pull requests, review and AI disclosure. This repository
-adds the following preview testing guidance.
+adds the contributor license agreement and the following preview testing guidance.
+
+## Contributor license agreement
+
+Before your first contribution is merged, accept the [contributor license agreement](CLA.md).
+The CLA assistant adds a comment with a link to your pull request; sign in there with your
+GitHub account. You do this only once. You keep your copyright. The agreement allows the
+project to use your contribution in the open-source code and in the paid
+[editions](docs/editions.md).
 
 ## Local push checks
 
