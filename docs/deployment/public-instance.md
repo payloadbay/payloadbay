@@ -67,8 +67,9 @@ way when someone leaves.
   and refuses scripts otherwise; install and verify gVisor on the host first, see
   [executor modes](executor.md#hosted-stack-with-gvisor-published-images). Do not
   offer scripts on ordinary Docker to people you do not trust.
-- **Alpha status.** State it to your invitees. Expect rough edges, no uptime
-  guarantee, and breaking changes between alpha versions.
+- **Beta status.** State it to your invitees. Expect rough edges, no uptime
+  guarantee, and breaking changes in releases such as 0.2.0, see
+  [Support and deprecation](../releases/support.md).
 
 ## Browser security headers
 

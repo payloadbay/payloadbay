@@ -1,4 +1,4 @@
-# Single-container alpha deployment from the published, version-pinned images: the same services, volumes and
+# Single-container deployment from the published, version-pinned images: the same services, volumes and
 # environment as compose.single.yml, but nothing is built from source. Use it on a host that should run a released
 # version (for example the hosted instance on Coolify). No repository checkout is needed beyond this file.
 #

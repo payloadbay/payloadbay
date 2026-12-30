@@ -27,7 +27,7 @@ certified. A database restore uses the original deployment secrets and performs
 the same initialization before serving authentication.
 
 OTP requests retain the existing per-email cooldown and five-minute quota.
-Protective alpha defaults also limit new quota identities to 1,000 per five
+Protective defaults also limit new quota identities to 1,000 per five
 minutes and total quota state to 10,000 rows. Repeated requests for an existing
 identity do not consume the new-identity allocation budget. Expired address
 state is removed in bounded batches after ten minutes, both during requests and

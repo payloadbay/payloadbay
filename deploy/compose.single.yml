@@ -1,7 +1,7 @@
-# Single-container alpha deployment, built from source: one application container (web server and worker, no script
+# Single-container deployment, built from source: one application container (web server and worker, no script
 # executor) plus PostgreSQL. Suitable for Coolify or any Docker host.
 #
-# This is an alpha path. The application container applies the reviewed release migrations itself on every start, before
+# The application container applies the reviewed release migrations itself on every start, before
 # it serves anything: fresh databases are created, existing ones are upgraded in order, and a database that is newer
 # than the image or has an inconsistent history is refused, which stops the container with a non-zero exit. Back up the
 # volume before upgrading; see docs/deployment/upgrades.md.

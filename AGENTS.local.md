@@ -5,7 +5,7 @@ Core product guidance.
 
 ## Current repository state
 
-Payload Bay is in public alpha. The README distinguishes
+Payload Bay is in public beta. The README distinguishes
 product direction from current behavior; use the preflight and test ledger for
 verified evidence. Complete coverage remains an independent
 release gate.
