@@ -88,7 +88,7 @@ Donations and sponsorship are optional ways to support the project.
 
 ## Project status
 
-Payload Bay is in public alpha. The [releases page](https://github.com/payloadbay/payloadbay/releases) has the current version, its changes and known limitations. APIs, configuration and the database schema can still change between alpha versions, so read the release notes and take a backup before upgrading.
+Payload Bay is in public beta. The [releases page](https://github.com/payloadbay/payloadbay/releases) has the current version, its changes and known limitations. Patch releases such as 0.1.1 do not break anything. APIs, configuration and the database schema can still change in a release such as 0.2.0, so read the release notes and take a backup before upgrading. See [Support and deprecation](docs/releases/support.md).
 
 - **Self-hosted:** the [self-hosting guide](https://docs.payloadbay.dev/self-hosting) covers installation from the published container images.
 - **Hosted:** [app.payloadbay.dev](https://app.payloadbay.dev) is open by invitation.

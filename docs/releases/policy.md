@@ -4,17 +4,19 @@ Payload Bay publishes two container images from one GitHub Release, at the same 
 
 ## Versions and support
 
-Use Semantic Versioning with Git tags, for example `v0.1.0-alpha.1`. Increment the alpha suffix for another candidate in the same
-release series. Publish alpha versions as GitHub **prereleases**, never as a
-stable release or an unqualified `latest` image. Release notes must identify
-breaking changes even before 1.0; alpha APIs, configuration and schemas can change.
-
-During alpha, fixes target the current `master` and the newest published alpha.
-Superseded alphas receive no separate maintenance or promised security backports.
-Operators should upgrade using the documented path and keep recovery backups.
-There is no alpha uptime SLA or guaranteed response deadline. From 0.1.0 on,
-[Support and deprecation](support.md) says what counts as breaking, which
+Payload Bay is in public beta. Use Semantic Versioning with Git tags, for example
+`v0.1.1`. Release notes must identify breaking changes even before 1.0. From 0.1.0
+on, [Support and deprecation](support.md) says what counts as breaking, which
 releases get fixes and how a feature is retired.
+
+A version with an `alpha`, `beta` or `rc` suffix, for example `v0.2.0-beta.1`, is a
+candidate. Increment the suffix for another candidate in the same release series.
+Publish candidates as GitHub **prereleases**, never as a stable release or an
+unqualified `latest` image. Their APIs, configuration and schemas can change, and a
+superseded candidate receives no separate maintenance or security backports.
+
+Operators should upgrade using the documented path and keep recovery backups.
+There is no uptime SLA or guaranteed response deadline during the beta.
 
 ## Source and validation
 
@@ -66,7 +68,7 @@ database into a separate target with its matching configuration and encryption
 key. HTTP effects cannot be undone by database restore. At-least-once delivery
 requires receiver deduplication, including after retry, replay and recovery.
 
-## Hosted alpha
+## Hosted beta
 
 Start invitation-only with trusted script publishers and operational backups.
 Platform administration must not grant access to customer project contents;
@@ -90,7 +92,7 @@ line; coordinate disclosure and describe operator action once safe. Do not place
 undisclosed exploits or credentials in public release notes.
 
 Document removals and configuration changes in release notes with the exact
-replacement and operator action. During alpha, notice may arrive with the next
-prerelease; no compatibility or long-term support promise is implied. Stable
-releases follow [Support and deprecation](support.md); changing it requires an
-explicit maintainer decision.
+replacement and operator action. For prereleases, notice may arrive with the next
+one; no compatibility or long-term support promise is implied. Stable releases
+follow [Support and deprecation](support.md); changing it requires an explicit
+maintainer decision.
