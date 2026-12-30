@@ -73,9 +73,9 @@ If You accept this Agreement for an organization, You confirm that You have the 
 
 You confirm that You are legally entitled to grant the licenses in this Agreement. If You learn of anything that makes a statement in this Agreement incorrect, You will tell the Maintainer promptly, for example in the pull request or through the contact options in the repository.
 
-## 11. No obligation and no payment
+## 11. Voluntary contributions
 
-You do not have to provide support for Your Contributions. The Maintainer does not have to accept, use or keep a Contribution. You receive no payment for Your Contributions, even if they are used in a paid product.
+Thank You for helping to build Payload Bay. Contributing is voluntary: You do not have to provide support for Your Contributions, and the Maintainer does not have to accept, use or keep them. You grant the licenses in this Agreement free of charge. Income from the paid editions is meant to help finance the development of the Project.
 
 ## 12. No warranty
 
