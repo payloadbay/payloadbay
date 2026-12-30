@@ -12,7 +12,7 @@ Pick a role when you invite someone or change their access. Each role is a prese
 - **Viewer**: sees routes, events and alerts, but not payloads or code.
 - **Custom**: exactly the permissions you tick.
 
-All roles work without a license today. Admin, Operator and Viewer are planned for the Business edition and Custom for Enterprise; access that people already have will stay as it is. See [Editions](editions.md).
+Owner works in every edition. Giving someone Admin, Operator or Viewer needs a Business license, Custom needs Enterprise. Access that people already have stays as it is, also after a license expires. See [Editions](editions.md).
 
 Access flows down: a role in an organization applies to all its workspaces and projects, and a role in a workspace applies to all its projects. For example, a Viewer of the Acme organization is a Viewer in every Acme project. To give someone a single project, invite them from that project's Members page, or choose "Selected projects" when inviting from a workspace or organization.
 

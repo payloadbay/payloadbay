@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { withFixtures } from "../../scripts/tests/fixtures.ts";
 import { prepareDevelopmentDatabase as migrate } from "../../packages/domain/src/development.ts";
 import { database } from "../../packages/domain/src/db.ts";
+import { licenseByDefault } from "../helpers/auth-fixtures.ts";
 import { seedScope, seedEvent } from "../helpers/domain-fixtures.ts";
 import { claimExecution, type Authority } from "../../packages/domain/src/execution-lease.ts";
 import type { Pool, PoolClient } from "pg";
@@ -19,6 +20,7 @@ async function deliveryFixture(run: (f: DeliveryFixtureData) => Promise<void>) {
 	await withFixtures(async (f) => {
 		await migrate(f.databaseUrl);
 		const pool = database(f.databaseUrl);
+		await licenseByDefault(pool);
 		const db = await pool.connect();
 		try {
 			const scope = await seedScope(db);

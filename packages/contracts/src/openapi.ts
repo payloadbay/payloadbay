@@ -4,6 +4,7 @@ import { errorEnvelope } from "./api.ts";
 import { apiOperations, deprecatedOperations, internalOperations } from "./api-operations.ts";
 import { apiSummaries } from "./api-summaries.ts";
 import { configuredInstallationSettingsSchema, installationHealthSchema, installationReadinessSchema } from "./installation.ts";
+import { licenseStateSchema } from "./editions.ts";
 import { accountDeletionCheckSchema } from "./account.ts";
 import { auditPageSchema } from "./audit.ts";
 import { jobAdministrationSchema } from "./jobs.ts";
@@ -140,6 +141,7 @@ export function openApiDocument({ includeInternal = false }: { includeInternal?:
 				},
 			});
 
+		if (path === "/api/v1/installation/license") operation.responses["200"] = { description: "Reading requires instance settings.manage, changing it requires instance ownership.transfer. The active edition and the license details; the key itself is never returned.", content: { "application/json": { schema: z.toJSONSchema(licenseStateSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/installation/settings") operation.responses["200"] = { description: "Instance settings.manage required. Configuration projection with editable OAuth client metadata; stored client secrets are excluded. SMTP remains deployment-managed.", content: { "application/json": { schema: z.toJSONSchema(configuredInstallationSettingsSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/health") operation.responses["200"] = { description: "Instance settings.manage required. Database/schema and bounded executor probe; worker/SMTP delivery and host isolation are not attested.", content: { "application/json": { schema: z.toJSONSchema(installationHealthSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/health/ready") {

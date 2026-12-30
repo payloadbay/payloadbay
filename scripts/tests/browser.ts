@@ -1,4 +1,5 @@
 import { executorFixture } from "../../tests/helpers/executor-fixture.ts";
+import { licenseByDefault } from "../../tests/helpers/auth-fixtures.ts";
 import { fixtureEnvironment } from "../../tests/helpers/fixture-environment.ts";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -18,6 +19,7 @@ try {
 	await withFixtures(async (fixture) => {
 		await migrate(fixture.databaseUrl);
 		const pool = database(fixture.databaseUrl);
+		await licenseByDefault(pool);
 		const executor = await executorFixture({ runtime: "runsc" });
 		const env = fixtureEnvironment(fixture, "http://localhost:" + process.env.PAB_TEST_PORT);
 		env.EXECUTOR_URL = executor.url;

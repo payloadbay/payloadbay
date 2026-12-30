@@ -4,6 +4,7 @@ import { requirePermission } from "./membership.ts";
 import { organizationSecurityInput } from "../../contracts/src/organization-policy.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import { transaction } from "./db.ts";
+import { requireEdition } from "./ee/licensing.ts";
 
 export async function requiresPasskey(db: Pool | PoolClient, userId: string, organizationId: string) {
 	return Boolean((await db.query('SELECT 1 FROM payloadbay.organization_security s WHERE s.organization_id=$1 AND s.require_passkey AND NOT EXISTS(SELECT 1 FROM auth.passkey k WHERE k."userId"=$2)', [organizationId, userId])).rowCount);
@@ -54,8 +55,9 @@ export async function saveOrganizationSecurity(pool: Pool, actor: Actor, id: str
 	return transaction(pool, async (db) => {
 		await requirePermission(db, actor, { type: "organization", id }, "members.manage");
 		await db.query("SELECT id FROM payloadbay.organization WHERE id=$1 FOR UPDATE", [id]);
-		const prior = (await db.query("SELECT version FROM payloadbay.organization_security WHERE organization_id=$1", [id])).rows[0];
+		const prior = (await db.query("SELECT version,require_passkey FROM payloadbay.organization_security WHERE organization_id=$1", [id])).rows[0];
 		if ((prior?.version ?? 0) !== parsed.data.version) throw new AppError("version_conflict", 409, "Security settings changed; reload before saving");
+		if (parsed.data.requirePasskey && !prior?.require_passkey) await requireEdition(db, "business", "Requiring passkeys");
 		if (parsed.data.requirePasskey && !(await db.query('SELECT 1 FROM auth.passkey WHERE "userId"=$1', [actor.userId])).rowCount) throw new AppError("passkey_required", 409, "Add a passkey to your account before enabling this policy");
 		await db.query("INSERT INTO payloadbay.organization_security(organization_id,require_passkey,version) VALUES($1,$2,1) ON CONFLICT(organization_id) DO UPDATE SET require_passkey=EXCLUDED.require_passkey,version=payloadbay.organization_security.version+1", [id, parsed.data.requirePasskey]);
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'organization',$2::uuid,'organization.security_updated',($2::uuid)::text,$3)", [actor.userId, id, JSON.stringify({ requirePasskey: parsed.data.requirePasskey, version: parsed.data.version + 1 })]);

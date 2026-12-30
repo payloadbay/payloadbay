@@ -142,9 +142,26 @@ on request, rather than claiming a live feed. Job payloads and raw upstream
 errors are excluded. This read-only view does not cancel, rerun or delete jobs;
 event replay/pause remain in their existing event/route flows.
 
+### Editions
+
+Some actions belong to a paid [edition](editions.md). Without a matching license they return `403 edition_required` and `edition` names the one that is needed (`business` or `enterprise`):
+
+- giving or inviting with a role other than `owner` (Business), or with `custom` permissions (Enterprise). A preset role sent with other permissions than its own counts as custom. Sending a pending invitation again follows the same rule. Saving a membership unchanged, removing one and accepting an invitation always work.
+- `GET /api/v1/audit` (Business)
+- turning on `requirePasskey` for an organization (Business)
+
+Permissions are checked first, so a caller without access gets the usual `403 forbidden`. `GET /api/v1/me` returns the active `edition`. API keys keep selectable permissions in every edition.
+
+### License
+
+`GET /api/v1/installation/license` needs instance-level `settings.manage` and returns `{ "edition", "license" }`. `edition` is what works right now; `license` holds `edition`, `holder`, `expiresAt` and `expired`, or is `null`. The key itself is never returned.
+
+`PUT` with `{ "key" }` activates a license and `DELETE` removes it. Both need instance-level `ownership.transfer`. An unreadable or foreign key returns `400 invalid_license`, an expired one `400 license_expired`; the current license then stays. Changes are recorded as `license.activated` and `license.removed`.
+
 ### Instance audit history
 
-`GET /api/v1/audit` requires current instance-level `audit.read`. It returns
+`GET /api/v1/audit` requires current instance-level `audit.read` and a
+Business license. It returns
 newest-first action metadata (actor identifier, operation, scope, resource
 identifier and timestamp), never stored diffs or secret values. Project or
 workspace audit rights do not grant instance administration. Use `limit` (1–200,
@@ -591,7 +608,8 @@ encryption key outside the database and include it in the operator backup plan.
 
 `GET`/`PUT /api/v1/organizations/{organizationId}/security` require that
 organization's `members.manage` permission. Updates carry `{version,
-requirePasskey}`. An administrator must register their own passkey before
+requirePasskey}`. Enabling it needs a Business license; an enabled policy
+stays without one and can always be disabled. An administrator must register their own passkey before
 enabling the policy. Members without one receive no permissions in that
 organization or its descendant workspaces/projects, but can still reach account
 settings to enroll. Instance administration does not bypass the policy or grant

@@ -1,6 +1,7 @@
 import { randomBytes, createHash } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { transaction } from "./db.ts";
+import { requireGrantEdition } from "./ee/licensing.ts";
 import { instanceCascades, requirePermission, scopeAncestry } from "./membership.ts";
 import { assertGrantSubset, type Actor, type ScopeRef } from "./authorization.ts";
 import { permissions as allPermissions, type Permission } from "../../contracts/src/permissions.ts";
@@ -86,6 +87,8 @@ export async function createInvitation(pool: Pool, actor: Actor, input: { scope:
 			await requirePermission(pool, actor, grant.scope, "ownership.transfer");
 			if (allPermissions.some((permission) => !grant.permissions.includes(permission))) throw new AppError("owner_permissions", 400, "Owner requires all permissions");
 		}
+
+		await requireGrantEdition(pool, grant);
 	}
 
 	let user = (await pool.query('SELECT id FROM auth."user" WHERE lower(email)=$1', [email])).rows[0];
@@ -235,7 +238,11 @@ export async function resendInvitation(pool: Pool, actor: Actor, id: string, enc
 		const scope: ScopeRef = { type: row.scope_type, id: row.scope_id };
 		await requirePermission(db, actor, scope, "members.manage");
 		if (row.state !== "pending") throw new AppError("invitation_closed", 409, "Invitation is no longer pending");
-		for (const grant of row.grants as InvitationGrant[]) assertGrantSubset(await requirePermission(db, actor, grant.scope, "members.manage"), grant.permissions);
+		for (const grant of row.grants as InvitationGrant[]) {
+			assertGrantSubset(await requirePermission(db, actor, grant.scope, "members.manage"), grant.permissions);
+			await requireGrantEdition(db, grant);
+		}
+
 		const token = randomBytes(32).toString("base64url");
 		const updated = (await db.query("UPDATE payloadbay.invitation SET token_digest=$2,expires_at=clock_timestamp()+interval '7 days' WHERE id=$1 RETURNING expires_at", [id, digest(token)])).rows[0];
 		const url = await queueInvitationMail(db, {

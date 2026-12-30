@@ -3,6 +3,7 @@ import type { Pool, PoolClient } from "pg";
 import { database } from "../../packages/domain/src/db.ts";
 import { prepareDevelopmentDatabase as migrate } from "../../packages/domain/src/development.ts";
 import { readServerConfig } from "../../packages/domain/src/config.ts";
+import { developmentLicenses } from "../../packages/domain/src/ee/development-licenses.ts";
 import { withFixtures } from "../../scripts/tests/fixtures.ts";
 
 export const setupSecret = "fixture-bootstrap-secret-32-characters";
@@ -18,10 +19,16 @@ type AuthFixtureData = {
 	containerDatabaseUrl: string;
 };
 
+/** Every installation created in this database starts with an Enterprise license; edition tests take it away again. */
+export async function licenseByDefault(pool: Pool) {
+	await pool.query(`ALTER TABLE payloadbay.installation ALTER COLUMN license_key SET DEFAULT '${developmentLicenses.enterprise}'`);
+}
+
 export async function authFixture(run: (f: AuthFixtureData) => Promise<void>) {
 	await withFixtures(async (f) => {
 		await migrate(f.databaseUrl);
 		const pool = database(f.databaseUrl);
+		await licenseByDefault(pool);
 		const db = await pool.connect();
 		try {
 			await run({ ...f, pool, db });

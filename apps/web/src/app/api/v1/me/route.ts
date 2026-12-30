@@ -4,6 +4,7 @@ import { actorPermissions } from "@domain/membership";
 import { rolePermissions } from "@domain/authorization";
 import { scriptsAvailable } from "@domain/executor-client";
 import { deleteAccount } from "@domain/account-deletion";
+import { currentLicense } from "@domain/ee/licensing";
 import { currentSignIn } from "@api/session";
 
 export const runtime = "nodejs";
@@ -22,6 +23,8 @@ export async function GET(request: Request) {
 			instanceId: installation.id,
 			permissions: [...(await actorPermissions(pool, actor, { type: "instance", id: installation.id }))],
 			roles: rolePermissions,
+			// What the instance is licensed for, so every page can say it before someone tries.
+			edition: (await currentLicense(pool)).edition,
 			// Lets every member see before writing a script whether this installation can run it.
 			scripts: scriptsAvailable(config),
 		};

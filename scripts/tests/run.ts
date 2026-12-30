@@ -123,6 +123,7 @@ for (const lane of lanes) {
 		TZ: "UTC",
 		// Test receivers listen on loopback.
 		PAYLOADBAY_ALLOW_PRIVATE_TARGETS: "true",
+		PAYLOADBAY_DEVELOPMENT_LICENSES: "true",
 		TSX_TSCONFIG_PATH: resolve(lane === "component" ? "tests/config/tsconfig.component.json" : "tests/config/tsconfig.json"),
 		PAB_TEST_ARTIFACT_DIR: `${reports}/${lane}`,
 	};

@@ -1,0 +1,9 @@
+// Fixed licenses for tests and disposable previews. Only builds made with PAYLOADBAY_DEVELOPMENT_LICENSES accept them;
+// published images are built without it. The code that signs licenses is not part of this repository.
+export const developmentPublicKey = "MCowBQYDK2VwAyEAK5jya7QBHu1aYpLuIwm1eDfld0olEaaL+CB1u9EskdA=";
+
+export const developmentLicenses = {
+	business: "payloadbay1.eyJlZGl0aW9uIjoiYnVzaW5lc3MiLCJob2xkZXIiOiJFeGFtcGxlIEdtYkgiLCJleHBpcmVzQXQiOiIyMDkwLTA2LTMwVDIzOjU5OjU5WiJ9.NkZDuAeBSDNYTtZ8g1p_eDwUqrKFKXcbgsnqh8cO775YYsT2ZNIRzTICSNJ_1H1XIJaidPZYyi44K7LMw9stAw",
+	enterprise: "payloadbay1.eyJlZGl0aW9uIjoiZW50ZXJwcmlzZSIsImhvbGRlciI6IkV4YW1wbGUgR21iSCIsImV4cGlyZXNBdCI6IjIwOTAtMDYtMzBUMjM6NTk6NTlaIn0.eDg2MHqH6K83XAFiSs1F96DjduwssXeeICtedRTE4upYx9-TleceiXCYEv0-lAZGEVmor--9_T3FXvFNI9WeAg",
+	expired: "payloadbay1.eyJlZGl0aW9uIjoiZW50ZXJwcmlzZSIsImhvbGRlciI6IkV4YW1wbGUgR21iSCIsImV4cGlyZXNBdCI6IjIwMjAtMDEtMDFUMDA6MDA6MDBaIn0.rPKx0hqNG-QB9GI6Hxq0bDKzW8j6clPaTrS2d-66k-Qk10tIHPNJmplJPt-WvVScBA6gPcOVfOEbXgCY9snfAg",
+};

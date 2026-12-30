@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import type { Edition } from "@contracts/editions";
 import type { Permission } from "@contracts/permissions";
 
 export type AppLayoutProps = Readonly<{ children: ReactNode }>;
@@ -10,6 +11,8 @@ export type MeProfile = {
 	instanceId: string;
 	permissions: Permission[];
 	roles: Record<string, Permission[]>;
+	/** The active edition of this instance. */
+	edition: Edition;
 	/** Whether this installation can run scripts; older servers leave it out. */
 	scripts?: "enabled" | "disabled";
 };

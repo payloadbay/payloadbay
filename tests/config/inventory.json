@@ -111,7 +111,10 @@
 		"tests/unit/flow-convert.test.ts": "unit",
 		"tests/component/flow-expression.test.ts": "component",
 		"tests/executor/flow.test.ts": "executor",
-		"tests/integration/flow.test.ts": "node"
+		"tests/integration/flow.test.ts": "node",
+		"tests/unit/license-key.test.ts": "unit",
+		"tests/integration/editions.test.ts": "node",
+		"tests/acceptance/editions.spec.ts": "browser"
 	},
 	"coverageSources": ["scripts/tests/policy.ts", "scripts/tests/runtime.ts", "scripts/tests/docker-resources.ts", "packages/domain/src/config.ts", "apps/executor/src/compiler.ts", "packages/contracts/src/config.ts", "packages/contracts/src/api.ts", "packages/contracts/src/errors.ts", "packages/contracts/src/lifecycle.ts", "packages/domain/src/authorization.ts", "apps/web/src/security-headers.ts"],
 	"plannedProductSuites": [],

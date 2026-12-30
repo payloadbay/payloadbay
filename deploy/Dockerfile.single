@@ -37,6 +37,7 @@ COPY --from=build --chown=node:node /out/migrate.mjs /opt/payloadbay/apps/worker
 COPY --chown=node:node packages/domain/drizzle/ /opt/payloadbay/migrations/
 COPY --chown=node:node deploy/single/run.mjs /opt/payloadbay/run.mjs
 COPY --chown=node:node LICENSE /usr/share/licenses/payloadbay/LICENSE
+COPY --chown=node:node packages/domain/src/ee/LICENSE /usr/share/licenses/payloadbay/LICENSE.ee
 USER node
 EXPOSE 3000
 CMD ["node", "/opt/payloadbay/run.mjs"]

@@ -16,9 +16,11 @@ import { timeRanges } from "@components/events/use-event-filters";
 import { api } from "@lib/api-client";
 import { notify, useFeedbackToast } from "@lib/feedback";
 import { useApiResource } from "@lib/use-api-resource";
+import { EditionLink } from "@components/edition-link";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { formatDateTime, pluralize } from "@lib/format";
 import { deletedUserName } from "@contracts/account";
+import { includesEdition } from "@contracts/editions";
 import type { AuditPage } from "@contracts/audit";
 import type { ScopeRef } from "@domain/authorization";
 
@@ -109,6 +111,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 
 	const held = scope.type === "instance" ? dashboard.me.permissions : ((scope.type === "organization" ? dashboard.organizations : scope.type === "workspace" ? dashboard.workspaces : dashboard.projects).find((resource) => resource.id === scope.id)?.permissions ?? []);
 	const authorized = held.includes("audit.read");
+	const licensed = includesEdition(dashboard.me.edition, "business");
 	const scopeQuery = "&scopeType=" + scope.type + "&scopeId=" + scope.id;
 
 	const lineage = useScopeLineage(scope.type === "instance" ? "instance" : scope.type, scope.id);
@@ -144,7 +147,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 		return query ? "&" + query : "";
 	}, [search, filters.actor, filters.operation, filters.scope, from]);
 
-	const firstPage = useApiResource<AuditPage>(authorized ? "/audit?limit=50&facets=true" + scopeQuery + filterQuery : null);
+	const firstPage = useApiResource<AuditPage>(authorized && licensed ? "/audit?limit=50&facets=true" + scopeQuery + filterQuery : null);
 
 	// Older pages ("Load more") belong to the first page they were loaded after; a refresh starts over.
 	const [older, setOlder] = useState<{ after: AuditPage; items: Entry[]; nextCursor: AuditPage["nextCursor"] } | null>(null);
@@ -248,6 +251,13 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 		return (
 			<Page title='Audit log'>
 				<NoAccessState title='Audit access is restricted' />
+			</Page>
+		);
+
+	if (!licensed)
+		return (
+			<Page title='Audit log'>
+				<EmptyState title='The audit log needs a Business license' description='Every action is still recorded. The whole history shows here once a license is active.' icon={<IconClipboardList aria-hidden='true' />} action={<EditionLink />} />
 			</Page>
 		);
 

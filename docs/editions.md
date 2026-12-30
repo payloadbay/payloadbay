@@ -1,9 +1,6 @@
 # Editions
 
-Payload Bay is planned in three self-hosted editions, Free, Business and Enterprise, and this page shows what belongs to each.
-
-> [!NOTE]
-> The editions are decided but not active yet. There is no license to buy and no license check today. Existing features that are listed under Business or Enterprise still work without a license. The release notes will announce when that changes.
+Payload Bay comes in three self-hosted editions, Free, Business and Enterprise. This page shows what belongs to each and how a license works. The editions apply from v0.2.0; earlier versions have no license check.
 
 ## Which edition fits
 
@@ -36,24 +33,44 @@ Your own OIDC provider, SAML, SCIM, audit export and streaming, external secret 
 - Receiving, delivering and replaying events never depends on a license.
 - Payload Bay needs no account with us and contacts no license server.
 
-## When the editions become active
+## Upgrading to v0.2.0
 
-- Access that people already have stays exactly as it is. Only adding new roles that belong to a paid edition will need a license.
-- The audit log is recorded in every edition, so its history is there once you can view it.
+These features worked without a license before v0.2.0 and now need one:
 
-## How a license will work
+| Feature                                                             | Needs      |
+| ------------------------------------------------------------------- | ---------- |
+| Giving someone the role Admin, Operator or Viewer, or inviting them | Business   |
+| Viewing the audit log, in the dashboard and through the API         | Business   |
+| Turning on the passkey requirement of an organization               | Business   |
+| Giving someone custom permissions                                   | Enterprise |
 
-- You receive a signed license key that contains the edition, the name of the license holder and the expiry date.
-- An instance owner enters the key in the instance settings. Payload Bay verifies it on your server, without an internet connection.
-- All editions use the same container image. Upgrading needs a key, not a new installation.
-- When a license expires, events keep flowing and every member keeps their role and permissions. An active passkey requirement stays active. Adding roles from a paid edition and viewing the audit log pause until you enter a valid key.
+What you already have stays:
+
+- Everyone keeps exactly the role and permissions they have. Invitations that were already sent can still be accepted; sending one again needs the license for its role.
+- A passkey requirement that is on stays on, and you can always turn it off.
+- The audit log is recorded in every edition, so its whole history is there once you can view it.
+- Removing someone, or making them an Owner, never needs a license.
+
+## Activate a license
+
+1. Copy the whole license key you received.
+2. As an instance owner, open **Administration → Installation** and choose **Enter license** on the License card.
+3. Paste the key and choose **Activate**. It works immediately, without a restart.
+
+The card then shows the edition, the license holder and the expiry date. To renew or upgrade, choose **Replace license**. Admins can see the license but not change it. The [API](api.md#license) offers the same actions.
+
+Payload Bay checks the key on your server, without an internet connection. All editions use the same container image. The key is stored in your database and is part of your backup.
+
+## When a license expires
+
+Events keep flowing and every member keeps their role and permissions. An active passkey requirement stays active. Giving new roles from a paid edition and viewing the audit log pause until you enter a valid key. The same happens when you remove the license.
 
 ## Hosted service
 
-These editions describe self-hosted installations. Plans and prices for the hosted service are not decided.
+These editions describe self-hosted installations. Plans and prices for the hosted service are not decided. An instance in hosted mode follows the same rule: its license applies to every organization on it.
 
 ## License of the source code
 
-Payload Bay is licensed under AGPL-3.0-only. Code that is written for the paid editions will be kept in its own directory with its own license: you can read it, but using it needs a license key. Everything outside that directory stays under AGPL-3.0-only, and versions that are already released keep their license.
+Payload Bay is licensed under AGPL-3.0-only. Code that is written for the paid editions is in [`packages/domain/src/ee`](../packages/domain/src/ee) with its [own license](../packages/domain/src/ee/LICENSE): you can read it, but using the paid features needs a license key. Everything outside that directory stays under AGPL-3.0-only, and versions that are already released keep their license.
 
 See the [licensing decision record](licensing-decision.md).
