@@ -90,6 +90,7 @@ Contributions are public. You agree that Your Contributions, and the information
 - **Transfer.** The Maintainer may transfer this Agreement, together with its rights and duties, to a person or organization that takes over the Project. Sections 3 and 5 continue to apply.
 - **Changes.** A new version of this Agreement applies only to Contributions that You Submit after You accept the new version.
 - **Entire agreement.** This Agreement is the complete agreement about the licensing of Your Contributions to the Maintainer. The open-source license of the repository also applies to Your Contributions.
+- **Governing law.** The law of the Federal Republic of Germany applies to this Agreement, without its conflict-of-laws rules and without the UN Convention on Contracts for the International Sale of Goods. If You are a consumer, You keep the protection of the mandatory laws of the country where You live.
 - **Invalid parts.** If a part of this Agreement is invalid, the other parts stay in effect.
 
 ## 15. How to accept
