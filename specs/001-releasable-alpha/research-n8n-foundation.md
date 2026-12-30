@@ -28,8 +28,8 @@ concurrency and execution allowances are distinct policy choices.
 Source: [current plans and quota FAQ](https://n8n.io/pricing/).
 Payload Bay deliberately differs: standard self-hosting has no commercial quota;
 no artificial resource ceiling or central account is required to use standard
-features. Enterprise capabilities remain undefined and do not justify gating
-existing alpha features now.
+features. This research did not define paid capabilities. The maintainer
+defined them later, on 2026-12-24, in FDN-009 of the [specification](spec.md).
 
 ### Activation and renewal
 

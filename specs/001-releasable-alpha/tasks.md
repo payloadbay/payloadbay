@@ -439,8 +439,9 @@ do not establish it. Retain the independent alpha release gates.
 
 - [ ] H01 Add checkout/subscriptions, verified enterprise activation, commercial
   plan catalog and production hosted operations/security certification after the
-  foundation is implemented and proven. No billing provider, price list or paid
-  feature catalog is chosen by this research. Independently validate hostile-code
+  foundation is implemented and proven. No billing provider or price list is
+  chosen by this research. The self-hosted edition split is FDN-009, tracked in
+  GitHub #181. Independently validate hostile-code
   execution/egress before enabling unrelated public tenants.
 
 

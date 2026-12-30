@@ -1,9 +1,8 @@
 # Licensing decision record
 
-**Status: decided. AGPL-3.0-only stays; payment and commercial licensing are
-deferred.** This document keeps the options and trade-offs behind the decision.
-It is not legal advice; get a lawyer's review before changing the license of
-published code.
+**Status: decided. AGPL-3.0-only stays for the core; code for the paid editions
+gets its own license.** This document keeps the options and trade-offs behind the
+decision. It is not legal advice.
 
 ## Current state
 
@@ -11,8 +10,8 @@ published code.
   unmodified license text.
 - Independent applications that only exchange webhooks with Payload Bay are not
   covered by the license (see the README license section).
-- Contributions are accepted under the same license (inbound equals outbound).
-  There is no contributor license agreement (CLA) and no relicensing grant.
+- Contributions are accepted under the same license and under the
+  [contributor license agreement](../CLA.md) (CLA).
 - The brand assets and name have no separate trademark policy.
 - Dependency, font and vendored-skill notices keep their original licenses.
 
@@ -120,9 +119,18 @@ accepts leaving the open-source positioning.
 ## Decision
 
 - Payload Bay, the website and Crane stay under `AGPL-3.0-only` (option A).
-- Payment and commercial licensing come later. There is no commercial license,
-  paid tier, license server or payment flow today, and no CLA. Option C and any
-  CLA are revisited when there is a concrete commercial plan, before external
-  contributions need relicensing rights.
-- The option B evaluation for Crane, `script-sdk` and `contracts`, DCO
-  sign-off and a trademark policy remain open follow-ups.
+- Self-hosted installations get three [editions](editions.md): Free, Business and
+  Enterprise. Features separate them, not the number of users or the size of the
+  company.
+- Code written for the paid editions goes into its own directory with its own
+  license: readable, but using it needs a license key. Under AGPL anyone could
+  remove the license check and share the result. The rest of the repository stays
+  AGPL, and released versions keep the license they were released under.
+- Licenses are signed keys that Payload Bay verifies locally. There is no license
+  server.
+- Outside contributions need the [CLA](../CLA.md), so that they can also be used
+  in the paid editions. Contributors keep their copyright.
+- Nothing is sold yet. The directory, its license text, the key check and prices
+  follow with the paid editions.
+- The option B evaluation for Crane, `script-sdk` and `contracts`, and
+  a trademark policy remain open follow-ups. The CLA replaces the DCO sign-off.

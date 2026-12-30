@@ -77,6 +77,14 @@ product limit. Hobby projects, independent developers, small teams, and small
 businesses should be able to use the core platform without paying to remove
 constraints deliberately placed in their way.
 
+Payload Bay is planned in three self-hosted editions: Free, Business and
+Enterprise. Free is the Community product described above, with full access for
+everyone on the instance. Business adds graded roles and the audit log.
+Enterprise adds custom permissions, company sign-in and white-labeling. Paid
+licenses help finance development. The editions are not active yet, and existing
+features keep working without a license until then. See
+[Editions](docs/editions.md).
+
 Donations and sponsorship are optional ways to support the project.
 
 ## Project status
@@ -87,7 +95,7 @@ Payload Bay is in public alpha. The [releases page](https://github.com/payloadba
 - **Hosted:** [app.payloadbay.dev](https://app.payloadbay.dev) is open by invitation.
 - **Private receivers:** [Crane](https://github.com/payloadbay/crane) delivers to applications without a public address and has its own releases.
 
-Self-hosted usage is measured locally without default commercial quotas. Payments and enterprise activation are later work.
+Self-hosted usage is measured locally without default commercial quotas. Payments and [edition licenses](docs/editions.md) are later work.
 
 ## Development workflow
 

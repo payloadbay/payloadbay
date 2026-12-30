@@ -12,6 +12,8 @@ Pick a role when you invite someone or change their access. Each role is a prese
 - **Viewer**: sees routes, events and alerts, but not payloads or code.
 - **Custom**: exactly the permissions you tick.
 
+All roles work without a license today. Admin, Operator and Viewer are planned for the Business edition and Custom for Enterprise; access that people already have will stay as it is. See [Editions](editions.md).
+
 Access flows down: a role in an organization applies to all its workspaces and projects, and a role in a workspace applies to all its projects. For example, a Viewer of the Acme organization is a Viewer in every Acme project. To give someone a single project, invite them from that project's Members page, or choose "Selected projects" when inviting from a workspace or organization.
 
 Members pages list everyone with access to a place, with their role and where it is set ("Viewer, set in Acme"). Anyone who can see a place can see its members; only people with Manage members can invite, change roles or remove someone. Removing a person takes away their direct access to that place only; access inherited from a parent stays and is changed where it is set. Anyone can leave a place where they have direct access. The last owner of a place cannot be removed or leave; make someone else an owner first. Removing an owner needs Transfer ownership. Every removal is recorded in the audit log as `membership.removed`. At the instance level, removing a member takes away their instance role only; their access to organizations, workspaces and projects stays.
