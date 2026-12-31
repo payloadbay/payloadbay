@@ -8,7 +8,7 @@ import type { Actor } from "./authorization.ts";
 import { endpointFor } from "./endpoints.ts";
 import { dataAncestry, requirePermission } from "./membership.ts";
 import { decryptPrivate } from "./private-crypto.ts";
-import { deliveryErrorCode, isBlockedTarget, logBlockedTarget, targetFetch, type TargetFetchOptions } from "./target-fetch.ts";
+import { deliveryErrorCode, isBlockedTarget, logBlockedTarget, targetFetch, type TargetFetchOptions, readLimited } from "./target-fetch.ts";
 
 /**
  * Connections are the project's (or its workspace's) chat channels: the same stored incoming webhooks that alerts use.
@@ -78,7 +78,7 @@ export async function postMessage(url: string, body: string | Buffer, options: T
 			},
 			options,
 		);
-		const text = Buffer.from(await response.arrayBuffer()).subarray(0, 65536);
+		const text = await readLimited(response, 65536);
 
 		return { status: response.status, response: text };
 	} catch (failure) {
@@ -126,9 +126,7 @@ export async function checkConnectionUrl(pool: Pool, actor: Actor, projectId: st
 	await limitTests(pool, actor, scope);
 	try {
 		const response = await targetFetch(input.url, { method: "GET", headers: { accept: "application/json", "user-agent": "PayloadBay" }, signal: AbortSignal.timeout(8000) }, options);
-		const text = Buffer.from(await response.arrayBuffer())
-			.subarray(0, 65536)
-			.toString("utf8");
+		const text = (await readLimited(response, 65536)).toString("utf8");
 		if ([401, 403, 404].includes(response.status)) return { state: "failed", name: null, message: "Discord doesn't know this webhook. Copy the URL again." };
 		if (response.status !== 200) return { state: "unchecked", name: null, message: null };
 		const name = (JSON.parse(text) as { name?: unknown }).name;

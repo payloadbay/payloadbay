@@ -94,6 +94,7 @@ export async function executeSource(config: ExecutorTarget, options: ExecuteOpti
 			stage: options.stage,
 			bundle: options.bundle,
 			input: packWire(options.input),
+			group: options.group,
 			deadlineMs: options.deadlineMs,
 			maxFetches: options.maxFetches,
 			dryRun: options.dryRun,

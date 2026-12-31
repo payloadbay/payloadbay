@@ -461,3 +461,46 @@ test("every run reports its CPU, memory and wall time, a timed out one included"
 		},
 	);
 });
+
+test("U188 one group cannot take every ingress slot or fill the queue", async () => {
+	const busy = await compile({ stage: "ingress", body: "while(true){}" });
+	const quick = await compile({ stage: "ingress", body: 'return {kind:"respondOnly",response:{status:200,body:"ready"}};' });
+	const executor = createExecutor({ ingressConcurrency: 3, processingConcurrency: 1 });
+	const codes: string[] = [];
+	const flood = Array.from({ length: 12 }, () =>
+		executor
+			.run({
+				stage: "ingress",
+				bundle: busy.bundle,
+				input: {},
+				deadlineMs: 1500,
+				group: "loud",
+			})
+			.catch((error) => codes.push(error.code)),
+	);
+	const started = performance.now();
+	const answer = await executor.run({
+		stage: "ingress",
+		bundle: quick.bundle,
+		input: {},
+		deadlineMs: 1500,
+		group: "quiet",
+	});
+	assert.deepEqual(answer.decision, { kind: "respondOnly", response: { status: 200, body: "ready" } });
+	assert.ok(performance.now() - started < 1400, "the other group did not wait for the flood to end");
+	await Promise.all(flood);
+	assert.equal(codes.filter((code) => code === "executor_busy").length, 2, "two run, eight wait, the rest is refused at once");
+	assert.deepEqual(
+		(
+			await executor.run({
+				stage: "ingress",
+				bundle: quick.bundle,
+				input: {},
+				deadlineMs: 1500,
+				group: "loud",
+			})
+		).decision,
+		answer.decision,
+		"every slot is free again",
+	);
+});

@@ -1,3 +1,4 @@
+import { limitRequests } from "./request-limits.ts";
 import type { Pool } from "pg";
 import type { AlertDetails } from "../../contracts/src/alerts.ts";
 import type { AlertPreset } from "../../contracts/src/alert-channels.ts";
@@ -29,13 +30,7 @@ const testsPerMinute = { user: 5, scope: 15 };
 
 /** Counts tests per person and per place in fixed one minute windows, so samples cannot flood a channel or a mailbox. */
 export async function limitTests(pool: Pool, actor: Actor, scope: Scope) {
-	for (const [key, limit] of [
-		["alert-test:user:" + actor.userId, testsPerMinute.user],
-		["alert-test:" + scope.type + ":" + scope.id, testsPerMinute.scope],
-	] as const) {
-		const row = (await pool.query("INSERT INTO payloadbay.auth_request_window AS quota(key,window_started_at,count) VALUES($1,clock_timestamp(),1) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN quota.window_started_at<=clock_timestamp()-interval '1 minute' THEN 1 ELSE least(quota.count+1,$2::integer+1) END,window_started_at=CASE WHEN quota.window_started_at<=clock_timestamp()-interval '1 minute' THEN clock_timestamp() ELSE quota.window_started_at END RETURNING count", [key, limit])).rows[0];
-		if (row.count > limit) throw new AppError("test_limit", 429, "Wait a minute before sending more test alerts");
-	}
+	await limitRequests(pool, { ["alert-test:user:" + actor.userId]: testsPerMinute.user, ["alert-test:" + scope.type + ":" + scope.id]: testsPerMinute.scope }, "Wait a minute before sending more test alerts", "test_limit");
 }
 
 async function scopeName(pool: Pool, scope: Scope) {

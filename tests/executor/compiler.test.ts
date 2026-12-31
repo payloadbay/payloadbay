@@ -306,3 +306,32 @@ test("processing scripts have no destinations client: the route's target group d
 	await assert.rejects(compile({ stage: "processing", body: 'await ctx.destinations.send({body:"payload"}); return ctx.complete();' }), (error) => error instanceof CompilationError);
 	await compile({ stage: "processing", body: 'ctx.setTarget("primary"); return ctx.complete({event:{body:"payload",contentType:"text/plain"}});' });
 });
+
+test("U243 no spelling of require or import reads a file of the compiler's container", async () => {
+	const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+	const { tmpdir } = await import("node:os");
+	const { basename, join } = await import("node:path");
+	const { compile, CompilationError } = await import("../../apps/executor/src/compiler.ts");
+	const dir = await mkdtemp(join(tmpdir(), "payloadbay-canary-"));
+
+	const refused = (error: unknown) => error instanceof CompilationError && error.diagnostics.some((diagnostic) => diagnostic.code === "unregistered_import") && !JSON.stringify(error.diagnostics).includes("PRIVATE_BUNDLE_CANARY");
+
+	try {
+		await writeFile(join(dir, "bundle.js"), 'module.exports="PRIVATE_BUNDLE_CANARY";');
+		const path = `"../${basename(tmpdir())}/" + name + "/bundle.js"`;
+		const sources = [
+			`declare const require: any; const name = "x"; const found = require(${path}); return ctx.complete();`,
+			`declare const require: any; const name = "x"; const found = (require as any)(${path}); return ctx.complete();`,
+			`declare const require: any; const name = "x"; const found = r\\u0065quire(${path}); return ctx.complete();`,
+			`declare const require: any; const load = require; return ctx.complete();`,
+			`const name = "x"; const found = await import(${path}); return ctx.complete();`,
+		];
+		for (const body of sources) await assert.rejects(compile({ stage: "processing", body }), refused, body);
+		await assert.rejects(compile({ stage: "processing", body: "return ctx.complete();", sharedModules: { helper: { revisionId: "fixture", source: `declare const require: any; export const read = (name: string) => require(${path});` } } }), refused);
+	} finally {
+		await rm(dir, { recursive: true, force: true });
+	}
+
+	const allowed = await compile({ stage: "processing", body: "const settings = { require: true }; if (settings.require) return ctx.complete(); return ctx.complete();" });
+	assert.match(allowed.bundle, /require: true/);
+});

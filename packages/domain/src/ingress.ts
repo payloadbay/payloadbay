@@ -3,7 +3,7 @@ import { checkIngressPolicy, type ProtectionBlock } from "./ingress-policy.ts";
 import { assertExecutionDependencies } from "./execution-dependencies.ts";
 import { validateProviderResponse } from "../../contracts/src/provider-response.ts";
 import { executePipeline } from "./pipeline.ts";
-import { admissionRefusal, type AdmissionRefusal } from "./organization-policy.ts";
+import { admissionRefusal, admissionUsedUp, type AdmissionRefusal } from "./organization-policy.ts";
 import { recordEndpointUsage } from "./usage.ts";
 import { computeMeter, recordComputeUsage } from "./compute-usage.ts";
 import { appendChange } from "./changes.ts";
@@ -34,6 +34,8 @@ export type IngressOptions = {
 	run: (options: ExecuteOptions) => Promise<ExecutionResult>;
 };
 
+const refusedAdmission: ReturnType<typeof ingressDecision.parse> = { kind: "reject", response: { status: 429, body: "Event acceptance is temporarily unavailable for this organization", headers: { "content-type": "text/plain" } } };
+
 export async function receiveIngress(pool: Pool, input: IngressInput, options: IngressOptions) {
 	if (input.body.byteLength > (options.bodyLimit ?? 1048576)) throw new AppError("body_too_large", 413, "Request body exceeds the configured limit");
 	const headerBytes = Object.entries(input.headers).reduce((sum, [name, value]) => sum + Buffer.byteLength(name) + Buffer.byteLength(value) + 4, 0);
@@ -58,6 +60,7 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 	if (!route) throw new AppError("ingress_unavailable", 404, "Ingress route unavailable");
 	let decision: ReturnType<typeof ingressDecision.parse>;
 	let protectionReason: ProtectionBlock["reason"] | undefined;
+	let refusal: AdmissionRefusal | null = null;
 	const meter = computeMeter(options.run);
 	try {
 		const protection = await checkIngressPolicy(
@@ -81,6 +84,8 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 				event: { body: input.body, contentType: headers["content-type"] ?? "application/octet-stream" },
 				response: { status: 200, body: "ok", headers: { "content-type": "text/plain" } },
 			});
+		} else if ((refusal = await admissionUsedUp(pool, route.organization_id))) {
+			decision = refusedAdmission;
 		} else {
 			await assertExecutionDependencies(pool, route.project_id, "ingress", route.shared_versions.ingress ?? {}, route.effective_bindings ?? []);
 			const receivedAt = new Date().toISOString();
@@ -93,6 +98,7 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 					run: meter.run,
 					resolveSecrets,
 					stage: "ingress",
+					group: route.organization_id,
 					bundle: route.bundle,
 					deadlineMs,
 					input: {
@@ -145,10 +151,9 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 	}
 
 	const accepted = decision.kind === "accept" ? Buffer.from(decision.event.body) : Buffer.alloc(0);
-	let refusal: AdmissionRefusal | null = null;
 	await transaction(pool, async (db) => {
-		if (decision.kind === "accept") refusal = await admissionRefusal(db, route.organization_id);
-		if (refusal) decision = { kind: "reject", response: { status: 429, body: "Event acceptance is temporarily unavailable for this organization", headers: { "content-type": "text/plain" } } };
+		if (decision.kind === "accept") refusal = await admissionRefusal(db, route.organization_id, input.body.byteLength + accepted.byteLength);
+		if (refusal) decision = refusedAdmission;
 
 		const metadata = decision.kind === "accept" ? (decision.event.metadata ?? {}) : refusal ? { platform: { reason: refusal } } : protectionReason ? { platform: { protection: protectionReason } } : {};
 		if (decision.kind !== "accept" && !(await reserveIngressDiagnostic(db, route.organization_id, input.body.byteLength, headers, metadata))) return recordComputeUsage(db, { source: "ingress", endpointId: route.id }, meter.total());

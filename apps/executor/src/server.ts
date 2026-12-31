@@ -15,7 +15,7 @@ const configuredMode = executorRuntimeSchema.parse(process.env.PAYLOADBAY_EXECUT
 if (process.env.PAYLOADBAY_DEPLOYMENT_MODE === "hosted" && !hardenedExecutorRuntimes.includes(configuredMode)) throw Error("A hosted deployment requires PAYLOADBAY_EXECUTOR_RUNTIME=runsc or kata");
 // A hosted deployment that selected runsc must prove it from inside: a platform that ignored the runtime setting would otherwise report itself hardened.
 const observedRuntime = await requireIsolation({ deploymentMode: process.env.PAYLOADBAY_DEPLOYMENT_MODE, configured: configuredMode });
-const executor = createExecutor({ ingressConcurrency: 2, processingConcurrency: 2 });
+const executor = createExecutor({ ingressConcurrency: 3, processingConcurrency: 2 });
 let ready = false;
 await execute({
 	stage: "processing",
@@ -97,6 +97,7 @@ const server = createServer(async (request, response) => {
 			bundle: payload.bundle,
 			stage: payload.stage,
 			input: payload.input,
+			group: typeof payload.group === "string" ? payload.group.slice(0, 64) : undefined,
 			deadlineMs: typeof payload.deadlineMs === "number" && payload.deadlineMs >= 100 && payload.deadlineMs <= 60000 ? payload.deadlineMs : undefined,
 			signal: controller.signal,
 			maxFetches: payload.dryRun === true ? 0 : payload.maxFetches === undefined ? undefined : payload.maxFetches,

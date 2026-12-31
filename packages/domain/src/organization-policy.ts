@@ -125,13 +125,73 @@ async function admittedInWindow(db: PoolClient, organizationId: string, window: 
 	return BigInt((await read())!);
 }
 
-export type AdmissionRefusal = "organization_admission_limit" | "organization_plan_limit";
+/** What an organization on a plan can use besides events. Far above normal use; it keeps one organization from filling or blocking a shared instance. */
+const sharedLimits = { bytesPerEvent: 65536, targets: 200, replaysPerHour: 10000 };
+
+export async function assertTargetCapacity(db: PoolClient, projectId: string) {
+	const organizationId = (await db.query("SELECT w.organization_id FROM payloadbay.project p JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE p.id=$1", [projectId])).rows[0].organization_id as string;
+	if (!(await resolveOrganizationPolicy(db, organizationId)).plan) return;
+	await db.query("SELECT id FROM payloadbay.organization WHERE id=$1 FOR UPDATE", [organizationId]);
+	const count = (await db.query("SELECT count(*)::int AS n FROM payloadbay.target t JOIN payloadbay.target_group g ON g.id=t.group_id JOIN payloadbay.project p ON p.id=g.project_id JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE w.organization_id=$1", [organizationId])).rows[0].n;
+	if (count >= sharedLimits.targets) throw new AppError("organization_limit_reached", 409, "Target limit reached for this organization");
+}
+
+/** Replays do not count as events, but each one is delivery work, so an organization on a plan has an hourly limit. */
+export async function assertReplayCapacity(db: PoolClient, projectId: string) {
+	const organizationId = (await db.query("SELECT w.organization_id FROM payloadbay.project p JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE p.id=$1", [projectId])).rows[0].organization_id as string;
+	if (!(await resolveOrganizationPolicy(db, organizationId)).plan) return;
+	const used = (await db.query("SELECT COALESCE(sum(quantity),0)::int AS n FROM payloadbay.usage_hour WHERE organization_id=$1 AND metric='execution.replayed' AND window_start>=date_trunc('hour',clock_timestamp() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'", [organizationId])).rows[0].n;
+	if (used >= sharedLimits.replaysPerHour) throw new AppError("replay_limit", 429, "This organization replayed a lot of events. Try again in an hour");
+}
+
+/** Bytes stored per organization. Measuring reads all of its events, so it happens in the background and new events are counted on in between. */
+const storedBytes = new Map<string, { bytes: number; until: number; measuring: boolean }>();
+
+export async function measureStorage(db: Pool, organizationId: string) {
+	const known = storedBytes.get(organizationId);
+	if (known && (known.measuring || known.until > Date.now())) return;
+	storedBytes.delete(organizationId);
+	storedBytes.set(organizationId, { bytes: known?.bytes ?? 0, until: 0, measuring: true });
+	if (storedBytes.size > 1000) storedBytes.delete(storedBytes.keys().next().value!);
+	try {
+		const row = (await db.query("SELECT COALESCE(sum(octet_length(e.original_body)::bigint+octet_length(e.accepted_body)),0)::text AS bytes FROM payloadbay.event e JOIN payloadbay.endpoint ep ON ep.id=e.endpoint_id JOIN payloadbay.project p ON p.id=ep.project_id JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE w.organization_id=$1", [organizationId])).rows[0];
+		storedBytes.set(organizationId, { bytes: Number(row.bytes), until: Date.now() + 5 * 60000, measuring: false });
+	} catch {
+		// The last known size stays in use; the next event tries again.
+		storedBytes.set(organizationId, { bytes: known?.bytes ?? 0, until: 0, measuring: false });
+	}
+}
+
+function storageUsedUp(organizationId: string, monthlyEvents: number, incoming: number) {
+	const stored = storedBytes.get(organizationId);
+	if (!stored) return false;
+	if (stored.bytes + incoming > monthlyEvents * sharedLimits.bytesPerEvent) return true;
+	stored.bytes += incoming;
+
+	return false;
+}
+
+export type AdmissionRefusal = "organization_admission_limit" | "organization_plan_limit" | "organization_storage_limit";
+
+/**
+ * Whether the organization already used up its events, read without a lock. It only saves running a script for an event
+ * that would be refused; `admissionRefusal` decides.
+ */
+export async function admissionUsedUp(db: Pool, organizationId: string): Promise<AdmissionRefusal | null> {
+	const monthlyEvents = (await resolveOrganizationPolicy(db, organizationId)).plan?.monthlyEvents ?? null;
+	if (monthlyEvents === null) return null;
+	void measureStorage(db, organizationId);
+	const { from, to } = planMonth(new Date());
+	const used = (await db.query("SELECT quantity::text FROM payloadbay.admission_window_counter WHERE organization_id=$1 AND window_start=$2 AND window_end=$3", [organizationId, from, to])).rows[0]?.quantity ?? "0";
+
+	return BigInt(used) >= BigInt(monthlyEvents) ? "organization_plan_limit" : null;
+}
 
 /**
  * Null when one more event fits, otherwise the limit that is used up. A configured window never resets implicitly; the
  * events of a plan start again with every UTC calendar month.
  */
-export async function admissionRefusal(db: PoolClient, organizationId: string): Promise<AdmissionRefusal | null> {
+export async function admissionRefusal(db: PoolClient, organizationId: string, incomingBytes = 0): Promise<AdmissionRefusal | null> {
 	await db.query("SELECT id FROM payloadbay.organization WHERE id=$1 FOR UPDATE", [organizationId]);
 	const policy = await resolveOrganizationPolicy(db, organizationId);
 	const window = policy.limits.admission;
@@ -143,7 +203,10 @@ export async function admissionRefusal(db: PoolClient, organizationId: string): 
 		if ((await admittedInWindow(db, organizationId, window)) >= BigInt(window.limit)) return "organization_admission_limit";
 	}
 
-	if (monthlyEvents !== null && (await admittedInWindow(db, organizationId, planMonth(now))) >= BigInt(monthlyEvents)) return "organization_plan_limit";
+	if (monthlyEvents !== null) {
+		if ((await admittedInWindow(db, organizationId, planMonth(now))) >= BigInt(monthlyEvents)) return "organization_plan_limit";
+		if (storageUsedUp(organizationId, monthlyEvents, incomingBytes)) return "organization_storage_limit";
+	}
 
 	return null;
 }

@@ -1,4 +1,5 @@
 import { computeMeter, saveComputeUsage } from "./compute-usage.ts";
+import { limitRequests } from "./request-limits.ts";
 import type { Pool } from "pg";
 import { AppError } from "../../contracts/src/errors.ts";
 import { CompilationError } from "../../contracts/src/compilation.ts";
@@ -153,6 +154,7 @@ export async function testFlowRun(pool: Pool, actor: Actor, endpointId: string, 
 async function runFlowTest(pool: Pool, actor: Actor, endpointId: string, input: FlowTestInput, encryptionKey: string, engine: Engine): Promise<FlowTestResult> {
 	const endpoint = await requireTestAuthority(pool, actor, endpointId, false);
 	const scope = { type: "project" as const, id: endpoint.project_id as string };
+	await limitRequests(pool, { ["flow-test:user:" + actor.userId]: 30, ["flow-test:project:" + scope.id]: 60 }, "Wait a minute before running more tests");
 	const flow = await testFlow(pool, endpoint.id, input);
 	const broken = flowProblems(flow).filter((problem) => !problem.setup);
 	if (broken.length) throw new AppError("flow_invalid", 422, broken[0].message, { problems: broken });
