@@ -14,11 +14,23 @@ type Remote = {
 	metadata: Record<string, string>;
 };
 
-/** A stand-in for the payment provider that keeps subscriptions in memory and records what it was asked to do. */
+type License = {
+	id: string;
+	key: string;
+	product_id: string;
+	status: string;
+	limit: number;
+	instances: { id: string; status: string }[];
+};
+
+/** A stand-in for the payment provider that keeps subscriptions and licenses in memory and records what it was asked to do. */
 export async function fakeCreem(
 	run: (creem: {
 		billing: BillingConfig;
 		subscriptions: Map<string, Remote>;
+		/** By key. */
+		licenses: Map<string, License>;
+		addLicense: (key: string, product: string, change?: Partial<License>) => License;
 		calls: { path: string; body: Record<string, unknown> }[];
 		add: (
 			id: string,
@@ -35,10 +47,19 @@ export async function fakeCreem(
 	}) => Promise<void>,
 ) {
 	const subscriptions = new Map<string, Remote>();
+	const licenses = new Map<string, License>();
 	const calls: { path: string; body: Record<string, unknown> }[] = [];
 	const products = { starter: "prod_starter", business: "prod_business" };
 	let clock = Date.parse("2026-01-01T00:00:00Z");
 	let unreachable = false;
+	let instances = 0;
+
+	const describe = ({ instances: used, limit, ...license }: License, instance?: License["instances"][number]) => ({
+		...license,
+		activation: used.filter((item) => item.status === "active").length,
+		activation_limit: limit,
+		instance,
+	});
 
 	const touch = (remote: Remote, change: Partial<Remote>) => {
 		Object.assign(remote, change, { updated_at: new Date((clock += 1000)).toISOString() });
@@ -54,10 +75,31 @@ export async function fakeCreem(
 		};
 
 		if (unreachable) return reply(500, {});
-		if (request.headers["x-api-key"] !== "creem_test_fixture") return reply(403, {});
 		const url = new URL(request.url!, "http://creem.test");
 		const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : {};
 		if (request.method === "POST") calls.push({ path: url.pathname, body });
+		// Applications check their key without an API key.
+		const licenseAction = url.pathname.match(/^\/v1\/client\/licenses\/(\w+)$/)?.[1];
+		if (licenseAction) {
+			const license = licenses.get(body.key);
+			if (!license) return reply(404, { message: ["License key not found"] });
+			if (licenseAction === "activate") {
+				if (license.status !== "active") return reply(400, { message: ["License key is " + license.status] });
+				if (license.instances.filter((item) => item.status === "active").length >= license.limit) return reply(400, { message: ["License key activation limit reached"] });
+				const added = { id: "lki_" + ++instances, status: "active" };
+				license.instances.push(added);
+
+				return reply(200, describe(license, added));
+			}
+
+			const instance = license.instances.find((item) => item.id === body.instance_id);
+			if (!instance) return reply(404, { message: ["License key instance not found"] });
+			if (licenseAction === "deactivate") instance.status = "deactivated";
+
+			return reply(200, describe(license, instance));
+		}
+
+		if (request.headers["x-api-key"] !== "creem_test_fixture") return reply(403, {});
 		if (url.pathname.startsWith("/v1/products/")) return reply(200, { price: url.pathname.endsWith("starter") ? 1900 : 7900, currency: "EUR", tax_mode: "exclusive" });
 		if (url.pathname === "/v1/checkouts") return reply(200, { id: "ch_1", checkout_url: "https://checkout.creem.test/ch_1" });
 		if (url.pathname === "/v1/customers/billing") return reply(200, { customer_portal_link: "https://portal.creem.test/" + body.customer_id });
@@ -84,10 +126,25 @@ export async function fakeCreem(
 		await run({
 			billing,
 			subscriptions,
+			licenses,
 			calls,
 			touch,
 			down: (value) => {
 				unreachable = value;
+			},
+			addLicense(key, product, change) {
+				const license: License = {
+					id: "lk_" + key.slice(0, 5),
+					key,
+					product_id: product,
+					status: "active",
+					limit: 2,
+					instances: [],
+					...change,
+				};
+				licenses.set(key, license);
+
+				return license;
 			},
 			add(id, { organizationId, plan = "starter", email = "owner@example.test", periodEnd = new Date(Date.now() + 20 * 86400000) }) {
 				const remote: Remote = {

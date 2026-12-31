@@ -144,24 +144,24 @@ event replay/pause remain in their existing event/route flows.
 
 ### Editions
 
-Some actions belong to a paid [edition](editions.md). Without a matching license they return `403 edition_required` and `edition` names the one that is needed (`business` or `enterprise`):
+Some actions belong to an [edition](editions.md) other than Free. Without a matching license they return `403 edition_required` and `edition` names the one that is needed (`registered`, `business` or `enterprise`):
 
 - giving or inviting with a role other than `owner` (Business), or with `custom` permissions (Enterprise). A preset role sent with other permissions than its own counts as custom. Sending a pending invitation again follows the same rule. Saving a membership unchanged, removing one and accepting an invitation always work.
-- `GET /api/v1/audit` (Business)
-- turning on `requirePasskey` for an organization (Business)
+- `GET /api/v1/audit` (Registered for the last 7 days, Business for the whole history)
+- turning on `requirePasskey` for an organization (Registered)
 
 Permissions are checked first, so a caller without access gets the usual `403 forbidden`. `GET /api/v1/me` returns the active `edition`. API keys keep selectable permissions in every edition.
 
 ### License
 
-`GET /api/v1/installation/license` needs instance-level `settings.manage` and returns `{ "edition", "license" }`. `edition` is what works right now; `license` holds `edition`, `holder`, `expiresAt` and `expired`, or is `null`. The key itself is never returned.
+`GET /api/v1/installation/license` needs instance-level `settings.manage` and returns `{ "edition", "license" }`. `edition` is what works right now; `license` is `null` or holds `edition`, `expired`, `holder` and `expiresAt` (both only for an offline license, otherwise `null`) and `online`. For a license that is [checked online](editions.md#how-a-license-is-checked), `online` holds `checkedAt`, `worksUntil` and `ended`; otherwise it is `null`. The key itself is never returned.
 
-`PUT` with `{ "key" }` activates a license and `DELETE` removes it. Both need instance-level `ownership.transfer`. An unreadable or foreign key returns `400 invalid_license`, an expired one `400 license_expired`; the current license then stays. Changes are recorded as `license.activated` and `license.removed`.
+`PUT` with `{ "key" }` activates a license and `DELETE` removes it. Both need instance-level `ownership.transfer`. An unreadable or foreign key returns `400 invalid_license`, an expired or ended one `400 license_expired`, a key that is already used on as many installations as it allows `409 license_in_use`, and `503 license_unavailable` means that the license service could not be reached; the current license then stays. Changes are recorded as `license.activated` and `license.removed`.
 
 ### Instance audit history
 
-`GET /api/v1/audit` requires current instance-level `audit.read` and a
-Business license. It returns
+`GET /api/v1/audit` requires current instance-level `audit.read` and at least
+the Registered edition, which shows the last 7 days. It returns
 newest-first action metadata (actor identifier, operation, scope, resource
 identifier and timestamp), never stored diffs or secret values. Project or
 workspace audit rights do not grant instance administration. Use `limit` (1–200,
@@ -608,7 +608,7 @@ encryption key outside the database and include it in the operator backup plan.
 
 `GET`/`PUT /api/v1/organizations/{organizationId}/security` require that
 organization's `members.manage` permission. Updates carry `{version,
-requirePasskey}`. Enabling it needs a Business license; an enabled policy
+requirePasskey}`. Enabling it needs at least the Registered edition; an enabled policy
 stays without one and can always be disabled. An administrator must register their own passkey before
 enabling the policy. Members without one receive no permissions in that
 organization or its descendant workspaces/projects, but can still reach account

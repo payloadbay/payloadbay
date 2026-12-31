@@ -24,7 +24,7 @@ import { pluralize } from "@lib/format";
 import { RelativeTime } from "@components/ui/relative-time";
 import { StatusChip } from "@components/ui/status-chip";
 import { EditionLink } from "@components/edition-link";
-import { includesEdition, roleEdition, type Edition } from "@contracts/editions";
+import { includesEdition, neededEdition, roleEdition, type Edition } from "@contracts/editions";
 import type { Permission } from "@contracts/permissions";
 import type { ScopeRef } from "@domain/authorization";
 
@@ -98,8 +98,8 @@ type EditionNoteProps = {
 /** Says which roles are missing and why, so a short list does not look broken. */
 function EditionNote({ edition, basis, billingHref, canGive }: EditionNoteProps) {
 	if (includesEdition(edition, "enterprise")) return null;
-	const needed = basis === "plan" ? "the Business plan" : "a Business license";
-	const missing = includesEdition(edition, "business") ? `Custom permissions need ${basis === "plan" ? "the Enterprise plan" : "an Enterprise license"}.` : canGive ? `Admin, Operator and Viewer need ${needed}.` : `Without ${needed}, only owners can give access.`;
+	const needed = neededEdition("business", basis);
+	const missing = includesEdition(edition, "business") ? `Custom permissions need ${neededEdition("enterprise", basis)}.` : canGive ? `Admin, Operator and Viewer need ${needed}.` : `Without ${needed}, only owners can give access.`;
 
 	return (
 		<p className='text-muted text-xs'>

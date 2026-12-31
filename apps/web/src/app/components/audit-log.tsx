@@ -20,7 +20,7 @@ import { EditionLink } from "@components/edition-link";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { formatDateTime, pluralize } from "@lib/format";
 import { deletedUserName } from "@contracts/account";
-import { includesEdition } from "@contracts/editions";
+import { includesEdition, neededEdition, registeredAuditDays } from "@contracts/editions";
 import type { AuditPage } from "@contracts/audit";
 import type { ScopeRef } from "@domain/authorization";
 
@@ -114,7 +114,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 
 	const { edition, basis, billingHref } = useEdition(scope);
 
-	const licensed = includesEdition(edition, "business");
+	const licensed = includesEdition(edition, "registered");
 	const scopeQuery = "&scopeType=" + scope.type + "&scopeId=" + scope.id;
 
 	const lineage = useScopeLineage(scope.type === "instance" ? "instance" : scope.type, scope.id);
@@ -260,7 +260,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 	if (!licensed)
 		return (
 			<Page title='Audit log'>
-				<EmptyState title={basis === "plan" ? "The audit log needs the Business plan" : "The audit log needs a Business license"} description={`Every action is still recorded. The whole history shows here once ${basis === "plan" ? "the plan includes it" : "a license is active"}.`} icon={<IconClipboardList aria-hidden='true' />} action={<EditionLink basis={basis} billingHref={billingHref} />} />
+				<EmptyState title={`The audit log needs ${neededEdition("registered", basis)}`} description={`Every action is still recorded. It shows here once ${basis === "plan" ? "the plan includes it" : "a license is active"}.`} icon={<IconClipboardList aria-hidden='true' />} action={<EditionLink basis={basis} billingHref={billingHref} />} />
 			</Page>
 		);
 
@@ -278,6 +278,11 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 				</>
 			}
 		>
+			{edition === "registered" && (
+				<p className='text-muted text-sm'>
+					Shows the last {registeredAuditDays} days. The whole history needs {neededEdition("business", basis)}. <EditionLink basis={basis} billingHref={billingHref} className='text-sm' />
+				</p>
+			)}
 			{!data ? (
 				error ? (
 					<ErrorState title='Audit history is unavailable.' description={error} onRetry={() => void refresh()} />
@@ -321,7 +326,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 						empty={
 							<EmptyState
 								title='No matching actions'
-								description={anyFilter ? "Nothing in the whole log matches these filters." : "Nothing recorded yet."}
+								description={anyFilter ? "Nothing in the log matches these filters." : "Nothing recorded yet."}
 								action={
 									<Button variant='secondary' onPress={clearFilters}>
 										Clear all filters

@@ -69,11 +69,12 @@ Prefer not to run it yourself? The hosted app at [app.payloadbay.dev](https://ap
 
 Receiving, delivering and replaying events is free, without limits on events, projects or users, and never depends on a license.
 
-| Edition        | For                                                                                                      |
-| -------------- | -------------------------------------------------------------------------------------------------------- |
-| **Free**       | Everyone who trusts the people on their instance with full access                                        |
-| **Business**   | Companies that need graded roles, the audit log and required passkeys                                    |
-| **Enterprise** | Companies that need custom permissions. Company sign-in and own branding are planned, but not built yet   |
+| Edition        | For                                                                                                     |
+| -------------- | ------------------------------------------------------------------------------------------------------- |
+| **Free**       | Everyone who trusts the people on their instance with full access                                       |
+| **Registered** | Free as well, plus the last 7 days of the audit log and required passkeys, for your email address       |
+| **Business**   | Companies that need graded roles and the whole audit log                                                |
+| **Enterprise** | Companies that need custom permissions. Company sign-in and own branding are planned, but not built yet |
 
 Paid licenses help finance development. [Editions](docs/editions.md) has the full comparison.
 

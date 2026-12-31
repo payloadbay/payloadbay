@@ -119,20 +119,22 @@ accepts leaving the open-source positioning.
 ## Decision
 
 - Payload Bay, the website and Crane stay under `AGPL-3.0-only` (option A).
-- Self-hosted installations get three [editions](editions.md): Free, Business and
-  Enterprise. Features separate them, not the number of users or the size of the
+- Self-hosted installations get four [editions](editions.md): Free, Registered,
+  Business and Enterprise. Registered costs nothing and only needs an email address. Features separate them, not the number of users or the size of the
   company.
 - Code written for the paid editions goes into its own directory with its own
   license: readable, but using it needs a license key. Under AGPL anyone could
   remove the license check and share the result. The rest of the repository stays
   AGPL, and released versions keep the license they were released under.
-- Licenses are signed keys that Payload Bay verifies locally. There is no license
-  server.
+- Licenses are sold through Creem. An installation checks its key every hour at
+  `licenses.payloadbay.dev`, a small server of ours that asks Creem. Creem alone
+  keeps a key valid after its subscription ended. Without an answer it keeps working for 14 days. Events never depend on it.
+  Signed keys that Payload Bay verifies locally stay supported, but they are not
+  offered. Free without a license contacts no one.
 - Outside contributions need the [CLA](../CLA.md), so that they can also be used
   in the paid editions. Contributors keep their copyright.
 - The directory is [`packages/domain/src/ee`](../packages/domain/src/ee) with its
   own [license text](../packages/domain/src/ee/LICENSE). It holds the key check and
-  the edition rules, which apply from v0.2.0. Nothing is sold yet and prices are
-  open.
+  the edition rules, which apply from v0.2.0.
 - The option B evaluation for Crane, `script-sdk` and `contracts`, and
   a trademark policy remain open follow-ups. The CLA replaces the DCO sign-off.

@@ -195,6 +195,25 @@ const EDITIONS_DOCS_URL = "https://github.com/payloadbay/payloadbay/blob/master/
 /** The last valid day as written in the license, whatever the time zone of the browser. */
 const licenseDay = (expiresAt: string) => formatDate(expiresAt.slice(0, 10) + "T12:00:00");
 
+/** What the license is good for right now, and whether someone has to do something. */
+function licenseDetail(license: LicenseState["license"]) {
+	if (!license) return { text: "No license. All events, routes and projects are included.", warning: false };
+	const name = editionNames[license.edition];
+	if (license.online) {
+		const { checkedAt, worksUntil, ended } = license.online;
+		if (ended) return { text: `The ${name} license has ended. Existing access stays.`, warning: true };
+		if (license.expired) return { text: `The ${name} license couldn't be confirmed since ${formatDate(checkedAt)}. It comes back once this server can reach licenses.payloadbay.dev. Existing access stays.`, warning: true };
+		// Checked every hour, so a gap of a whole day means that this server can't get through.
+		if (Date.now() - Date.parse(checkedAt) > 86_400_000) return { text: `The license couldn't be confirmed since ${formatDate(checkedAt)}. It works until ${formatDate(worksUntil)}. Make sure this server can reach licenses.payloadbay.dev.`, warning: true };
+
+		return { text: `${license.edition === "registered" ? "Free registration" : "Active while the subscription is paid"}. Last confirmed ${formatDate(checkedAt)}.`, warning: false };
+	}
+
+	const day = license.expiresAt ? licenseDay(license.expiresAt) : "";
+
+	return license.expired ? { text: `The ${name} license for ${license.holder} expired on ${day}. Existing access stays.`, warning: true } : { text: `Licensed to ${license.holder} until ${day}`, warning: false };
+}
+
 /** The active edition and its license. Everyone with access to this page sees it; only instance owners can change it. */
 function LicenseCard() {
 	const { me, reload } = useDashboard();
@@ -250,13 +269,13 @@ function LicenseCard() {
 		}
 	}
 
-	const detail = !license ? "No license. All events, routes and projects are included." : license.expired ? `The ${editionNames[license.edition]} license for ${license.holder} expired on ${licenseDay(license.expiresAt)}. Existing access stays.` : `Licensed to ${license.holder} until ${licenseDay(license.expiresAt)}`;
+	const detail = licenseDetail(license ?? null);
 
 	return (
 		<InfoCard
 			title='License'
 			icon={<IconKey aria-hidden='true' />}
-			className={license?.expired ? "border-warning border" : undefined}
+			className={detail.warning ? "border-warning border" : undefined}
 			action={
 				state &&
 				canChange && (
@@ -284,7 +303,7 @@ function LicenseCard() {
 			{state ? (
 				<div className='flex min-w-0 flex-col gap-1'>
 					<span className='text-xl font-semibold'>{editionNames[state.edition]}</span>
-					<span className={cn("text-sm wrap-anywhere", license?.expired ? "text-warning" : "text-muted")}>{detail}</span>
+					<span className={cn("text-sm wrap-anywhere", detail.warning ? "text-warning" : "text-muted")}>{detail.text}</span>
 					<Link href={EDITIONS_DOCS_URL} target='_blank' rel='noreferrer' className='mt-1 self-start text-sm'>
 						Compare editions
 						<Link.Icon />

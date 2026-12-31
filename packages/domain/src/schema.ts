@@ -2,6 +2,7 @@
 import { pgSchema, uuid, text, integer, boolean, timestamp, jsonb, bigint, customType, smallint } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import { primaryKey, foreignKey, unique, uniqueIndex, index, check, type AnyPgColumn } from "drizzle-orm/pg-core";
+import type { LicenseActivation } from "./ee/online-license.ts";
 
 const domain = pgSchema("payloadbay");
 const bytes = customType<{
@@ -23,6 +24,8 @@ export const installation = domain.table(
 		deploymentMode: text("deployment_mode").notNull().default("self_hosted"),
 		workerSeenAt: time("worker_seen_at"),
 		licenseKey: text("license_key"),
+		/** What the license service last said about an online license; null for an offline one. */
+		licenseActivation: jsonb("license_activation").$type<LicenseActivation>(),
 		createdAt: time("created_at").notNull().defaultNow(),
 	},
 	(t) => [check("installation_deployment_mode", sql`${t.deploymentMode} IN ('self_hosted','hosted')`), unique("installation_singleton").on(t.singleton), check("installation_singleton_true", sql`${t.singleton}`), check("installation_bootstrap_state", sql`${t.bootstrapState} IN ('pending','complete')`)],
