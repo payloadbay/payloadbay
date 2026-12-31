@@ -1,6 +1,6 @@
 # Editions
 
-Payload Bay comes in four self-hosted editions: Free, Registered, Business and Enterprise. This page shows what belongs to each and how a license works. The editions apply from v0.2.0; earlier versions have no license check.
+Payload Bay comes in four self-hosted editions: Free, Registered, Business and Enterprise. This page shows what belongs to each and how a license works. Free, Business and Enterprise apply from v0.2.0, Registered from v0.3.0. Earlier versions have no license check.
 
 ## Which edition fits
 
@@ -38,12 +38,12 @@ Your own OIDC provider, SAML, SCIM, audit export and streaming, external secret 
 
 These features worked without a license before v0.2.0 and now need one:
 
-| Feature                                                             | Needs                                                  |
-| ------------------------------------------------------------------- | ------------------------------------------------------ |
-| Giving someone the role Admin, Operator or Viewer, or inviting them | Business                                               |
-| Viewing the audit log, in the dashboard and through the API         | Registered for the last 7 days, Business for all of it |
-| Turning on the passkey requirement of an organization               | Registered                                             |
-| Giving someone custom permissions                                   | Enterprise                                             |
+| Feature                                                             | Needs                                                                |
+| ------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Giving someone the role Admin, Operator or Viewer, or inviting them | Business                                                             |
+| Viewing the audit log, in the dashboard and through the API         | Registered (from v0.3.0) for the last 7 days, Business for all of it |
+| Turning on the passkey requirement of an organization               | Registered (from v0.3.0), Business in v0.2.0                         |
+| Giving someone custom permissions                                   | Enterprise                                                           |
 
 What you already have stays:
 
@@ -54,7 +54,7 @@ What you already have stays:
 
 ## Get a license
 
-The [pricing page](https://payloadbay.dev/pricing/) has the current prices and leads to the checkout. Creem, our seller, takes the payment and shows the license key right after it, also for the free Registered license.
+The [pricing page](https://payloadbay.dev/pricing/) has the current prices and leads to the checkout. Creem, our seller, takes the payment and shows the license key right after it, also for the free Registered license. These keys need v0.3.0 or newer, so update first.
 
 | License    | Installations per key | Ends                       |
 | ---------- | --------------------- | -------------------------- |

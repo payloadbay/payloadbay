@@ -4,8 +4,8 @@ A service that hosts Payload Bay for others can sell the Starter and Business pl
 Creem is the seller: it takes the payment, handles the tax and sends the invoices. Payload Bay only learns which plan an
 organization has paid for. Card details never reach your server.
 
-This is off by default. A self-hosted installation that sells nothing needs none of these settings. It contacts Creem only to
-check a [license](../editions.md#how-a-license-is-checked), if it has one.
+This is off by default. A self-hosted installation that sells nothing needs none of these settings. If it has a
+[license](../editions.md#how-a-license-is-checked), it checks that at `licenses.payloadbay.dev`, not at Creem.
 
 ## Set it up
 
