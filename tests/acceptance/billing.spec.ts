@@ -3,7 +3,7 @@ import type { BillingCommand, BillingState } from "../../packages/contracts/src/
 import { planPresets } from "../../packages/contracts/src/plans.ts";
 import { browserOrganization, commandHeaders, ensureBrowserOwner } from "../helpers/browser-auth.ts";
 import { resetBrowserData } from "../helpers/browser-data.ts";
-import { expect, test } from "../helpers/browser-test.ts";
+import { captureBrowserCoverage, expect, test } from "../helpers/browser-test.ts";
 
 test.beforeEach(resetBrowserData);
 
@@ -43,7 +43,13 @@ async function sell(page: Page, organization: string, initial: BillingState, ans
 		commands.push(command);
 		const next = answer(command);
 		if (!next) return route.fulfill({ status: 409, json: { error: { code: "billing_rejected", message: "The payment wasn't accepted. Check the payment method and try again.", correlationId: "fixture" } } });
-		if ("url" in next) return route.fulfill({ json: next });
+		if ("url" in next) {
+			// The page leaves for this address on its own, so what ran until then is recorded first.
+			await captureBrowserCoverage(page);
+
+			return route.fulfill({ json: next });
+		}
+
 		state = next;
 
 		return route.fulfill({ json: {} });
@@ -216,7 +222,7 @@ test("BI23 an owner opens invoices, keeps a canceled subscription, and sees cont
 	await expect(page.getByRole("button", { name: /^Buy/ })).toHaveCount(0);
 });
 
-test("BI22 an owner picks how many extra events to buy and sees them after the payment", async ({ page }) => {
+test("BI24 an owner picks how many extra events to buy and sees them after the payment", async ({ page }) => {
 	await ensureBrowserOwner(page);
 	const organization = await browserOrganization(page);
 	const checkout = "https://checkout.example.test/";
