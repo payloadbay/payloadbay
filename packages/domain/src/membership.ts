@@ -114,6 +114,7 @@ export async function setGrant(
 		if ((existing?.version ?? null) !== input.expectedVersion) throw new AppError("version_conflict", 409, "Membership changed; reload and try again");
 		// Saving a grant exactly as it is adds nothing, so it needs no license.
 		if (existing?.role_preset !== input.role || [...existing.permissions].sort().join() !== [...input.permissions].sort().join()) await requireGrantEdition(db, input);
+		if (!existing) await requireKnownMember(db, actor, ancestry, input);
 		if (existing?.role_preset === "owner" && input.role !== "owner") {
 			await requirePermission(db, actor, input.scope, "ownership.transfer");
 			const owners = await db.query("SELECT g.user_id FROM payloadbay.grant_record g JOIN payloadbay.admission a ON a.user_id=g.user_id AND a.installation_id=$3 AND a.active WHERE g.scope_type=$1 AND g.scope_id=$2 AND g.role_preset='owner'", [input.scope.type, input.scope.id, ancestry[0].id]);
@@ -129,6 +130,26 @@ export async function setGrant(
 
 		return result.rows[0] as { id: string; version: number };
 	});
+}
+
+/**
+ * On a hosted instance organizations are strangers to each other, so nobody is added to one without accepting an invitation.
+ * Someone who already has access inside the organization can get more, and whoever removed a person can undo that for a while.
+ */
+async function requireKnownMember(db: PoolClient, actor: Actor, ancestry: ScopeRef[], input: { scope: ScopeRef; userId: string }) {
+	const organization = ancestry.find((scope) => scope.type === "organization");
+	if (!organization || instanceCascades() || input.userId === actor.userId) return;
+	const known = await db.query(
+		`SELECT 1 FROM payloadbay.grant_record g
+LEFT JOIN payloadbay.project p ON g.scope_type='project' AND p.id=g.scope_id
+LEFT JOIN payloadbay.workspace w ON w.id=COALESCE(p.workspace_id,CASE WHEN g.scope_type='workspace' THEN g.scope_id END)
+WHERE g.user_id=$1 AND ((g.scope_type='organization' AND g.scope_id=$2) OR w.organization_id=$2)
+UNION ALL
+SELECT 1 FROM payloadbay.audit WHERE operation='membership.removed' AND actor=$3 AND scope_type=$4 AND scope_id=$5 AND redacted_diff->>'userId'=$1 AND created_at>clock_timestamp()-interval '15 minutes'
+LIMIT 1`,
+		[input.userId, organization.id, actor.userId, input.scope.type, input.scope.id],
+	);
+	if (!known.rowCount) throw new AppError("invitation_required", 409, "Invite this person first. They join when they accept.");
 }
 
 const roleRank: Record<string, number> = {

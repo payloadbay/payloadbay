@@ -2750,23 +2750,11 @@ test("removing a member confirms with a toast that offers Undo", async ({ page }
 	try {
 		await pool.query('INSERT INTO auth."user"(id,name,email,"emailVerified","createdAt","updatedAt") VALUES($1,$2,$3,true,clock_timestamp(),clock_timestamp()) ON CONFLICT DO NOTHING', ["removal-reviewer", "Removal reviewer", "removal-reviewer@example.test"]);
 		await pool.query("INSERT INTO payloadbay.admission(installation_id,user_id,active) SELECT installation_id,$1,true FROM payloadbay.admission LIMIT 1 ON CONFLICT DO NOTHING", ["removal-reviewer"]);
+		await pool.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES($1,'project',$2,'custom',ARRAY['metadata.read'])", ["removal-reviewer", project.id]);
 	} finally {
 		await pool.end();
 	}
 
-	expect(
-		(
-			await page.request.put("/api/v1/members", {
-				headers,
-				data: {
-					scope: { type: "project", id: project.id },
-					userId: "removal-reviewer",
-					role: "custom",
-					permissions: ["metadata.read"],
-				},
-			})
-		).status(),
-	).toBe(200);
 	await page.goto("/projects/" + project.id + "/members");
 	await rowAction(page, "Actions for Removal reviewer", "Remove from Member removal");
 	const removed = page.waitForResponse((response) => response.request().method() === "DELETE" && response.url().endsWith("/api/v1/members"));
@@ -2777,7 +2765,10 @@ test("removing a member confirms with a toast that offers Undo", async ({ page }
 		.getByRole("alertdialog")
 		.filter({ hasText: "Removal reviewer was removed from Member removal" });
 	await expect(toast).toBeVisible();
-	await expect(toast.getByRole("button", { name: "Undo", exact: true })).toBeVisible();
+	const restored = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().endsWith("/api/v1/members"));
+	await toast.getByRole("button", { name: "Undo", exact: true }).click();
+	expect((await restored).status()).toBe(200);
+	await expect(page.getByRole("main")).toContainText("Removal reviewer");
 });
 
 /** The workspace and three projects the number-shortcut tests pick between. */

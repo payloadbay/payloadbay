@@ -42,8 +42,16 @@ test subscriptions are unknown in live mode.
 | Cancel         | No further charge                             | Stays until the paid period ends, then Free                    |
 | Payment failed | Creem tries again                             | Stays while Creem tries. Free once Creem ends the subscription |
 
+While the payment for an upgrade is still open, the organization keeps the smaller plan it already paid for.
+
 The smaller limits of a plan apply when it starts. [Retention](retention.md) then removes completed events that are older
 than the plan keeps them.
+
+### Refunds and chargebacks
+
+A refund or a chargeback doesn't end a subscription by itself: the organization keeps its plan and Creem charges it again
+next month. If it should end, cancel the subscription in Creem as well. The organization is on Free as soon as Creem reports
+the cancellation.
 
 Invoices and the payment method are in Creem's customer portal. It shows every purchase of one email address, so only the
 person who paid can open it from Payload Bay.

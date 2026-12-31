@@ -619,3 +619,38 @@ test("LS01 cancelling a live response releases the per-user connection slot with
 		}
 	});
 });
+
+test("LS02 a full instance takes a live connection from whoever holds the most", async () => {
+	const { authFixture, identity } = await import("../helpers/auth-fixtures.ts");
+	const { seedScope } = await import("../helpers/domain-fixtures.ts");
+	const { streamChanges } = await import("../../packages/domain/src/live.ts");
+	await authFixture(async ({ pool, db }) => {
+		const scope = await seedScope(db);
+		await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		const people = Array.from({ length: 33 }, (_, index) => "person-" + index);
+		for (const person of people) {
+			await identity(db, person);
+			await db.query("INSERT INTO payloadbay.admission(installation_id,user_id) SELECT id,$1 FROM payloadbay.installation ON CONFLICT DO NOTHING", [person]);
+			await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES($1,'project',$2,'custom',ARRAY['metadata.read'])", [person, scope.project]);
+		}
+
+		const open: { person: string; reader: ReadableStreamDefaultReader<Uint8Array> }[] = [];
+
+		const connect = async (person: string) => {
+			const response = await streamChanges(pool, { userId: person }, { type: "project", id: scope.project }, "0", new AbortController().signal, { pollMs: 3_600_000 });
+			open.push({ person, reader: response.body!.getReader() });
+		};
+
+		try {
+			for (const person of people.slice(0, 32)) for (let index = 0; index < 8; index++) await connect(person);
+			await connect("person-32");
+			const oldest = open[0].reader;
+			await oldest.read();
+			assert.equal((await oldest.read()).done, true, "the oldest connection of the first person with eight is closed");
+			for (let index = 1; index < 7; index++) await connect("person-32");
+			await assert.rejects(connect("person-32"), { code: "live_capacity", status: 429 });
+		} finally {
+			await Promise.all(open.map(({ reader }) => reader.cancel()));
+		}
+	});
+});

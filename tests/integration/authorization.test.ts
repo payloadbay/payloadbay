@@ -104,6 +104,7 @@ test("U232 membership rejects escalation and stale writes", async () => {
 		await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
 		await db.query("INSERT INTO payloadbay.admission(installation_id,user_id) VALUES($1,'target')", [scope.installation]);
 		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner','project',$1,'custom',ARRAY['members.manage','metadata.read'])", [scope.project]);
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('target','workspace',$1,'custom','{}')", [scope.workspace]);
 		const base = {
 			scope: { type: "project" as const, id: scope.project },
 			userId: "target",
