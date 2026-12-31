@@ -731,6 +731,50 @@ test("U292a shared helpers preserve immutable revisions when edited and copied",
 	expect((await (await page.request.get("/api/v1/shared-code/" + newestHelper.id)).json()).source).toBe(newestHelper.source);
 });
 
+test("saving in the same moment as the last change keeps that change", async ({ page }) => {
+	const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
+	await ensureBrowserOwner(page);
+	const workspace = (await (await page.request.get("/api/v1/workspaces")).json())[0];
+	const project = await (await page.request.post("/api/v1/projects", { headers: commandHeaders(), data: { parentId: workspace.id, name: "Quick save", slug: "quick-save" } })).json();
+	await page.goto("/code/project/" + project.id);
+	await page.getByRole("button", { name: "New", exact: true }).click();
+	await page.getByRole("menuitem", { name: "New helper", exact: true }).click();
+	await page.getByLabel("Helper name", { exact: true }).fill("Quick");
+	await page.getByRole("textbox", { name: "Shared helper code", exact: true }).focus();
+	await page.keyboard.press("ControlOrMeta+Home");
+	const mac = await page.evaluate(() => /mac/i.test(navigator.platform));
+	// One task for both, so the page has no chance to render in between.
+	await page.evaluate((meta) => {
+		const target = document.activeElement as HTMLElement & { editContext: EventTarget & { selectionStart: number } };
+		const at = target.editContext.selectionStart;
+		const text = "// quick\n";
+		const { TextUpdateEvent } = window as unknown as { TextUpdateEvent: new (type: string, init: object) => Event };
+		target.editContext.dispatchEvent(
+			new TextUpdateEvent("textupdate", {
+				text,
+				updateRangeStart: at,
+				updateRangeEnd: at,
+				selectionStart: at + text.length,
+				selectionEnd: at + text.length,
+			}),
+		);
+		target.dispatchEvent(
+			new KeyboardEvent("keydown", {
+				key: "s",
+				code: "KeyS",
+				keyCode: 83,
+				ctrlKey: !meta,
+				metaKey: meta,
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	}, mac);
+	await expect(page.getByText("Saved as v1", { exact: true })).toBeVisible();
+	const versions = await (await page.request.get("/api/v1/shared-code?scopeType=project&scopeId=" + project.id)).json();
+	expect((await (await page.request.get("/api/v1/shared-code/" + versions[0].id)).json()).source).toContain("// quick");
+});
+
 test("U292b middleware editing and ordering preserve their saved configuration", async ({ page }) => {
 	const { ensureBrowserOwner, commandHeaders } = await import("../helpers/browser-auth.ts");
 	await ensureBrowserOwner(page);

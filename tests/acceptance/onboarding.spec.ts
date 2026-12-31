@@ -44,6 +44,8 @@ test("FT06b a verified new customer creates an organization through the mobile s
 		await page.getByLabel("Sign-in code").fill(otp!);
 		await page.getByRole("button", { name: "Sign in", exact: true }).click();
 		await expect(page).toHaveURL(f.url + "/onboarding");
+		// Signing in still navigates while the address already matches; leaving then would cancel one of the two.
+		await expect(page.getByLabel("Organization name")).toBeVisible();
 		// Somebody who was invited but has no access yet can still start an organization of their own.
 		await f.db.query("INSERT INTO payloadbay.admission(installation_id,user_id) SELECT $1,id FROM auth.\"user\" WHERE email='customer-browser@example.test'", [installation.id]);
 		await page.goto(f.url + "/");

@@ -186,7 +186,7 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 		}
 	}
 
-	async function publish() {
+	async function publish(script = source) {
 		if (!name.trim()) {
 			setNameError("Enter a name.");
 			setTab("settings");
@@ -196,7 +196,7 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 
 		setNameError("");
 		await act("Couldn't publish " + name, async () => {
-			const formatted = await formatScript(source);
+			const formatted = await formatScript(script);
 			const saved = await api<ChannelSummary>("/notification-channels", {
 				method: "POST",
 				json: {
@@ -384,8 +384,8 @@ export default function NotificationModulePage({ params }: { params: Promise<{ c
 				}}
 				readOnly={readOnly || !canPublish}
 				helperScope={scope}
-				onSave={() => {
-					if (!readOnly && canPublish && !busy) void publish();
+				onSave={(script) => {
+					if (!readOnly && canPublish && !busy) void publish(script);
 				}}
 				heightClassName='h-[min(32rem,60dvh)]'
 				status={status}

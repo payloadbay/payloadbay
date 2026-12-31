@@ -290,7 +290,7 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 		}
 	}
 
-	async function save() {
+	async function save(source = body) {
 		if (!open || busy) return;
 		const fileName = open.kind === "helper" ? name.trim() : draft.name.trim();
 		if (!fileName) {
@@ -310,7 +310,7 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 		setDiagnostics([]);
 		try {
 			if (open.kind === "helper") {
-				const formatted = await formatScript(body);
+				const formatted = await formatScript(source);
 				setBody(formatted);
 				await api("/shared-code", {
 					method: "POST",
@@ -328,7 +328,7 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 					setSavedLabel("Saved as v" + saved.versions);
 				}
 			} else {
-				const formatted = await formatScript(scriptDocument(body, draft.stage === "ingress" ? "ingress_middleware" : "processing_middleware", sharedBindings));
+				const formatted = await formatScript(scriptDocument(source, draft.stage === "ingress" ? "ingress_middleware" : "processing_middleware", sharedBindings));
 				setBody(formatted);
 				const editing = open.binding && open.binding.editable && !forking ? open.binding : null;
 				const value = {
@@ -362,7 +362,7 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 				}
 			}
 		} catch (cause) {
-			failed("Couldn't save " + fileName, cause, () => void save());
+			failed("Couldn't save " + fileName, cause, () => void save(source));
 		} finally {
 			setBusy(false);
 		}
@@ -544,7 +544,7 @@ export default function CodePage({ params }: { params: Promise<{ scopeType: stri
 				diagnostics={diagnostics}
 				bindings={open.kind === "middleware" ? sharedBindings : undefined}
 				helperScope={open.kind === "middleware" ? helperScope : undefined}
-				onSave={!readOnly && !busy ? () => void save() : undefined}
+				onSave={!readOnly && !busy ? (source) => void save(source) : undefined}
 				onChange={(next) => {
 					setBody(next);
 					setSavedLabel("");
