@@ -202,9 +202,9 @@ function licenseDetail(license: LicenseState["license"]) {
 	if (license.online) {
 		const { checkedAt, worksUntil, ended } = license.online;
 		if (ended) return { text: `The ${name} license has ended. Existing access stays.`, warning: true };
-		if (license.expired) return { text: `The ${name} license couldn't be confirmed since ${formatDate(checkedAt)}. It comes back once this server can reach api.creem.io. Existing access stays.`, warning: true };
+		if (license.expired) return { text: `The ${name} license couldn't be confirmed since ${formatDate(checkedAt)}. It comes back once this server can reach licenses.payloadbay.dev. Existing access stays.`, warning: true };
 		// Checked every hour, so a gap of a whole day means that this server can't get through.
-		if (Date.now() - Date.parse(checkedAt) > 86_400_000) return { text: `The license couldn't be confirmed since ${formatDate(checkedAt)}. It works until ${formatDate(worksUntil)}. Make sure this server can reach api.creem.io.`, warning: true };
+		if (Date.now() - Date.parse(checkedAt) > 86_400_000) return { text: `The license couldn't be confirmed since ${formatDate(checkedAt)}. It works until ${formatDate(worksUntil)}. Make sure this server can reach licenses.payloadbay.dev.`, warning: true };
 
 		return { text: `${license.edition === "registered" ? "Free registration" : "Active while the subscription is paid"}. Last confirmed ${formatDate(checkedAt)}.`, warning: false };
 	}

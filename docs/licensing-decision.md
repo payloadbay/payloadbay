@@ -126,8 +126,9 @@ accepts leaving the open-source positioning.
   license: readable, but using it needs a license key. Under AGPL anyone could
   remove the license check and share the result. The rest of the repository stays
   AGPL, and released versions keep the license they were released under.
-- Licenses are sold through Creem, and an installation checks its key there every
-  hour. Without an answer it keeps working for 14 days. Events never depend on it.
+- Licenses are sold through Creem. An installation checks its key every hour at
+  `licenses.payloadbay.dev`, a small server of ours that asks Creem. Creem alone
+  keeps a key valid after its subscription ended. Without an answer it keeps working for 14 days. Events never depend on it.
   Signed keys that Payload Bay verifies locally stay supported, but they are not
   offered. Free without a license contacts no one.
 - Outside contributions need the [CLA](../CLA.md), so that they can also be used

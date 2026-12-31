@@ -78,15 +78,15 @@ To move to another server, restore your backup there and nothing else is needed.
 
 ## How a license is checked
 
-Your server sends the license key and the ID of your installation to `api.creem.io` over HTTPS: when you activate the license, every hour after that, and when you remove it. It sends no events, no names and no usage numbers. Allow this connection if your server filters outgoing traffic.
+Your server sends the license key and the ID of your installation to `licenses.payloadbay.dev` over HTTPS: when you activate the license, every hour after that, and when you remove it. It sends no events, no names and no usage numbers. Our server asks Creem whether the key is valid and the subscription is paid, and stores nothing. Allow this connection if your server filters outgoing traffic.
 
-If Creem can't be reached, the license keeps working for 14 days after the last confirmed check, and the server asks again every ten minutes. After that, the features of the edition pause until a check succeeds. You don't need to enter the key again.
+If the check can't be completed, the license keeps working for 14 days after the last confirmed check, and the server asks again every ten minutes. After that, the features of the edition pause until a check succeeds. You don't need to enter the key again.
 
 Licenses issued before this, which start with `payloadbay1.`, keep working. They are checked on your server only, without an internet connection.
 
 ## When a license ends
 
-A Business license ends with the paid period after you cancel the subscription. Its key then stops working, and the installation notices at its next hourly check.
+A Business license ends with the paid period after you cancel the subscription. Its key then stops working and can't be activated again. The installation notices at its next hourly check.
 
 Events keep flowing and every member keeps their role and permissions. An active passkey requirement stays active. Giving new roles from a paid edition and viewing the audit log pause until you enter a valid key. The same happens when you remove the license.
 

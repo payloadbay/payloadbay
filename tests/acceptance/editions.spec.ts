@@ -104,7 +104,7 @@ test("ED12 the License card says what an online license is worth right now, and 
 	for (const [name, next, text] of [
 		["registered", online("registered", 0), /^Free registration\. Last confirmed /],
 		["paid", online("business", 0), /^Active while the subscription is paid\. Last confirmed /],
-		["unconfirmed", online("business", 5), /^The license couldn't be confirmed since .* It works until .*api\.creem\.io\.$/],
+		["unconfirmed", online("business", 5), /^The license couldn't be confirmed since .* It works until .*licenses\.payloadbay\.dev\.$/],
 		["paused", online("business", 20), /^The Business license couldn't be confirmed since .* It comes back once /],
 		["ended", online("business", 0, true), /^The Business license has ended\. Existing access stays\.$/],
 	] as const) {

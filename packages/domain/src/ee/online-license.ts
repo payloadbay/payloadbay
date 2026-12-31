@@ -12,9 +12,9 @@ export type LicenseActivation = {
 
 type Service = { url: string; products: Record<string, LicenseActivation["edition"]> };
 
-/** Creem sells the licenses and answers for them. Test keys only work in development builds, live keys only in published ones. */
+/** Creem sells the licenses. Our license server checks them there and also knows which subscriptions ended. Test keys only work in development builds, live keys only in published ones. */
 const live: Service = {
-	url: "https://api.creem.io",
+	url: "https://licenses.payloadbay.dev",
 	products: {
 		prod_7ABVaMMRGAm1Vmn0HPgWCh: "registered",
 		prod_1okxSKdOAslml4uVNSBMb9: "business",
@@ -73,7 +73,7 @@ async function ask(action: "activate" | "validate" | "deactivate", body: Record<
 /** Uses up one of the installations the key allows. */
 export async function activateOnline(key: string, installationId: string): Promise<LicenseActivation> {
 	const answer = await ask("activate", { key, instance_name: "Payload Bay " + installationId });
-	if (!answer) throw new AppError("license_unavailable", 503, "The license couldn't be checked. Make sure this server can reach api.creem.io, then try again");
+	if (!answer) throw new AppError("license_unavailable", 503, "The license couldn't be checked. Make sure this server can reach licenses.payloadbay.dev, then try again");
 	if (answer.status === 404) throw invalidKey();
 	const license = licenseSchema.safeParse(answer.body);
 	if (answer.status !== 200 || !license.success) {
