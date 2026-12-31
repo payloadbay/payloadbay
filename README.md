@@ -63,7 +63,7 @@ You need Docker with Compose and an email service for sign-in codes. This starts
 
 Next: [send your first webhook](docs/get-started.md#send-your-first-webhook), and read the [checklist for public instances](docs/deployment/public-instance.md) before you invite others. The [self-hosting guide](docs/self-hosting.md) covers backups and upgrades.
 
-Prefer not to run it yourself? The hosted app at [app.payloadbay.dev](https://app.payloadbay.dev) is in beta and open by invitation.
+Prefer not to run it yourself? The hosted app at [app.payloadbay.dev](https://app.payloadbay.dev) is in beta and open to everyone. You can start for free.
 
 ## Editions
 
