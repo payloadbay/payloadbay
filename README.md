@@ -1,4 +1,8 @@
 <p align="center">
+  <a href="https://donate.thedannicraft.de/top/payload-bay/visit"><img src="https://donate.thedannicraft.de/readme/top.svg?project=payload-bay" alt="Sponsor of Payload Bay"></a>
+</p>
+
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/payloadbay/brand/master/dist/logo/payloadbay-logo-dark-rounded.svg">
     <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/payloadbay/brand/master/dist/logo/payloadbay-logo-light-rounded.svg">
@@ -85,6 +89,12 @@ licenses help finance development. Receiving, delivering and replaying events
 never depends on a license. See [Editions](docs/editions.md).
 
 Donations and sponsorship are optional ways to support the project.
+
+## Sponsors
+
+<p align="center">
+  <a href="https://donate.thedannicraft.de/#sponsors"><img src="https://donate.thedannicraft.de/readme/wall.svg?who=sponsors" alt="Sponsors"></a>
+</p>
 
 ## Project status
 
