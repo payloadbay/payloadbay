@@ -219,7 +219,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ci-${{ matrix.lane }}${{ matrix.slug && format('-{0}', matrix.slug) || '' }}-${{ github.run_id }}-${{ github.run_attempt }}
+          # A passing job owns one name for the whole run, so "Re-run failed jobs" merges it with the lanes that passed earlier.
+          # A failing job adds its attempt, which keeps its traces and stays out of the coverage merge.
+          name: ci-${{ matrix.lane }}${{ matrix.slug && format('-{0}', matrix.slug) || '' }}-${{ github.run_id }}${{ job.status != 'success' && format('-failed-{0}', github.run_attempt) || '' }}
+          overwrite: true
           path: test-results/
           if-no-files-found: warn
           retention-days: 7
@@ -248,7 +251,7 @@ jobs:
       - name: Download this run's owning reports
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: ci-*-${{ github.run_id }}-${{ github.run_attempt }}
+          pattern: ci-*-${{ github.run_id }}
           path: test-results/owners
 
       - name: Require source-mapped per-file line and function coverage
