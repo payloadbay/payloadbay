@@ -90,6 +90,9 @@ export const apiOperations = [
 	["get", "/api/v1/organizations/{organizationId}/policy"],
 	["put", "/api/v1/organizations/{organizationId}/policy"],
 	["get", "/api/v1/organizations/{organizationId}/usage"],
+	["get", "/api/v1/organizations/{organizationId}/billing"],
+	["post", "/api/v1/organizations/{organizationId}/billing"],
+	["post", "/api/v1/billing/webhook"],
 	["get", "/api/v1/organizations"],
 	["post", "/api/v1/organizations"],
 	["get", "/api/v1/overview"],
@@ -166,4 +169,20 @@ export const apiOperations = [
 /** Operations kept for existing clients; the OpenAPI document marks them deprecated. */
 export const deprecatedOperations: ReadonlySet<string> = new Set(["post /api/v1/projects/{projectId}/forward-endpoints"]);
 
-export const internalOperations: ReadonlySet<string> = new Set(["get /api/v1/bootstrap", "post /api/v1/bootstrap", "get /api/v1/onboarding", "post /api/v1/onboarding", "get /api/v1/invitations/token/{token}", "post /api/v1/invitations/accept", "post /api/v1/email-settings/preview", "post /api/v1/notification-channels/preview", "get /api/v1/overview", "delete /api/v1/me", "get /api/v1/me/access", "get /api/v1/me/deletion"]);
+export const internalOperations: ReadonlySet<string> = new Set([
+	"get /api/v1/bootstrap",
+	"post /api/v1/bootstrap",
+	"get /api/v1/onboarding",
+	"post /api/v1/onboarding",
+	"get /api/v1/invitations/token/{token}",
+	"post /api/v1/invitations/accept",
+	"post /api/v1/email-settings/preview",
+	"post /api/v1/notification-channels/preview",
+	"get /api/v1/overview",
+	"delete /api/v1/me",
+	"get /api/v1/me/access",
+	"get /api/v1/me/deletion",
+	"get /api/v1/organizations/{organizationId}/billing",
+	"post /api/v1/organizations/{organizationId}/billing",
+	"post /api/v1/billing/webhook",
+]);

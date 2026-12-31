@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
-import { organizationPlan, planMonth } from "../../contracts/src/plans.ts";
-import { organizationLimits, organizationPolicyInput, type OrganizationPolicy } from "../../contracts/src/organization-policy.ts";
+import { organizationPlan, planMonth, planPresets, type OrganizationPlan, type PlanId } from "../../contracts/src/plans.ts";
+import { organizationLimits, organizationPolicyInput, type OrganizationLimits, type OrganizationPolicy } from "../../contracts/src/organization-policy.ts";
 import { transaction } from "./db.ts";
 import { requirePermission } from "./membership.ts";
 import type { Actor } from "./authorization.ts";
@@ -38,21 +38,58 @@ export async function setOrganizationPolicy(pool: Pool, actor: Actor, input: z.i
 		const prior = (await db.query("SELECT version,plan FROM payloadbay.organization_policy WHERE organization_id=$1", [value.organizationId])).rows[0];
 		if ((prior?.version ?? 0) !== value.expectedVersion) throw new AppError("version_conflict", 409, "Policy changed; reload before saving");
 		if (value.limits.admission) await ensureAdmissionWindow(db, value.organizationId, value.limits.admission);
-		const version = value.expectedVersion + 1;
-		const plan = value.plan === undefined ? (prior?.plan ?? null) : value.plan;
-		await db.query("INSERT INTO payloadbay.organization_policy(organization_id,version,limits,processing_concurrency,updated_by,plan) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(organization_id) DO UPDATE SET version=EXCLUDED.version,limits=EXCLUDED.limits,processing_concurrency=EXCLUDED.processing_concurrency,updated_by=EXCLUDED.updated_by,plan=EXCLUDED.plan,updated_at=clock_timestamp()", [
-			value.organizationId,
-			version,
-			JSON.stringify(value.limits),
-			value.processingConcurrency,
-			actor.userId,
-			plan ? JSON.stringify(plan) : null,
-		]);
-		const policy = await resolveOrganizationPolicy(db, value.organizationId);
-		await db.query("INSERT INTO payloadbay.organization_policy_revision(organization_id,version,snapshot,created_by) VALUES($1,$2,$3,$4)", [value.organizationId, version, JSON.stringify(policy), actor.userId]);
-		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'organization',$2::uuid,'organization.policy.updated',($2::uuid)::text,$3)", [actor.userId, value.organizationId, JSON.stringify({ version, plan: plan?.id ?? null })]);
 
-		return policy;
+		return writePolicy(db, value.organizationId, {
+			version: value.expectedVersion + 1,
+			limits: value.limits,
+			processingConcurrency: value.processingConcurrency,
+			plan: value.plan === undefined ? (prior?.plan ?? null) : value.plan,
+			updatedBy: actor.userId,
+		});
+	});
+}
+
+/** The caller holds the organization's row lock and has checked the version. */
+async function writePolicy(
+	db: PoolClient,
+	organizationId: string,
+	value: {
+		version: number;
+		limits: OrganizationLimits;
+		processingConcurrency: number;
+		plan: OrganizationPlan | null;
+		updatedBy: string;
+	},
+) {
+	await db.query("INSERT INTO payloadbay.organization_policy(organization_id,version,limits,processing_concurrency,updated_by,plan) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(organization_id) DO UPDATE SET version=EXCLUDED.version,limits=EXCLUDED.limits,processing_concurrency=EXCLUDED.processing_concurrency,updated_by=EXCLUDED.updated_by,plan=EXCLUDED.plan,updated_at=clock_timestamp()", [
+		organizationId,
+		value.version,
+		JSON.stringify(value.limits),
+		value.processingConcurrency,
+		value.updatedBy,
+		value.plan ? JSON.stringify(value.plan) : null,
+	]);
+	const policy = await resolveOrganizationPolicy(db, organizationId);
+	await db.query("INSERT INTO payloadbay.organization_policy_revision(organization_id,version,snapshot,created_by) VALUES($1,$2,$3,$4)", [organizationId, value.version, JSON.stringify(policy), value.updatedBy]);
+	await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'organization',$2::uuid,'organization.policy.updated',($2::uuid)::text,$3)", [value.updatedBy, organizationId, JSON.stringify({ version: value.version, plan: value.plan?.id ?? null })]);
+
+	return policy;
+}
+
+/**
+ * Gives an organization the preset of a plan and leaves its other limits alone. The same plan keeps its stored numbers,
+ * and an Enterprise contract is never replaced by what was or wasn't paid online.
+ */
+export async function assignPlan(db: PoolClient, organizationId: string, plan: PlanId) {
+	await db.query("SELECT id FROM payloadbay.organization WHERE id=$1 FOR UPDATE", [organizationId]);
+	const prior = (await db.query("SELECT version,limits,processing_concurrency,plan FROM payloadbay.organization_policy WHERE organization_id=$1", [organizationId])).rows[0];
+	if (prior?.plan?.id === plan || prior?.plan?.id === "enterprise") return;
+	await writePolicy(db, organizationId, {
+		version: (prior?.version ?? 0) + 1,
+		limits: prior?.limits ?? { workspaces: null, projects: null, admission: null },
+		processingConcurrency: prior?.processing_concurrency ?? 4,
+		plan: planPresets[plan],
+		updatedBy: "system:billing",
 	});
 }
 

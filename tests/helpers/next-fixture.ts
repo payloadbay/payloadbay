@@ -14,6 +14,7 @@ export async function nextFixture(
 		preview?: boolean;
 		loginHint?: string;
 		runtimePasswords?: { app: string; worker: string };
+		environment?: Record<string, string>;
 	} = {},
 ) {
 	await authFixture(async (f) => {
@@ -47,6 +48,7 @@ export async function nextFixture(
 				PORT: String(port),
 				HOSTNAME: "127.0.0.1",
 				EXECUTOR_URL: executor.url,
+				...options.environment,
 			},
 			stdio: ["ignore", "pipe", "pipe"],
 		});

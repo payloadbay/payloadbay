@@ -45,7 +45,10 @@ export function useEdition(scope: { type: string; id: string }) {
 
 	const place = scope.type === "organization" ? organizations.find((item) => item.id === scope.id) : scope.type === "workspace" ? workspaces.find((item) => item.id === scope.id) : scope.type === "project" ? projects.find((item) => item.id === scope.id) : undefined;
 
-	return { edition: place?.edition ?? me.edition, basis: place?.plan ? ("plan" as const) : ("license" as const) };
+	const organizationId = place && "organization_id" in place ? place.organization_id : place?.id;
+	const owned = organizations.find((item) => item.id === organizationId)?.permissions.includes("ownership.transfer");
+
+	return { edition: place?.edition ?? me.edition, basis: place?.plan ? ("plan" as const) : ("license" as const), billingHref: me.billing && owned ? `/organizations/${organizationId}/billing` : undefined };
 }
 
 async function fetchData() {

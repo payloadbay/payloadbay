@@ -49,6 +49,14 @@ export const runStatus = {
 	interrupted: entry("Failed", "danger"),
 } satisfies Record<string, StatusEntry>;
 
+/** What an organization pays for on a hosted instance. */
+export const subscriptionStatus = {
+	active: entry("Active", "success"),
+	trialing: entry("Trial", "accent"),
+	past_due: entry("Payment failed", "danger", "The payment is tried again. The plan stays until then."),
+	scheduled_cancel: entry("Canceled", "warning", "The plan stays until the end of the paid period."),
+} satisfies Record<string, StatusEntry>;
+
 /** A background job in instance administration. */
 export const jobStatus = {
 	queued: entry("Queued", "default"),
@@ -151,6 +159,7 @@ export const statusDictionary = {
 	target: targetHealth,
 	service: serviceStatus,
 	live: liveStatus,
+	subscription: subscriptionStatus,
 	publication: publicationStatus,
 	access: accessStatus,
 	toggle: toggleStatus,

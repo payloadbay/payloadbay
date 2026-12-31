@@ -88,15 +88,22 @@ function roleOptions(held: readonly Permission[], edition: Edition) {
 	return [...["admin", "operator", "viewer", "custom"].filter((role) => includesEdition(edition, roleEdition(role))), ...(held.includes("ownership.transfer") ? ["owner"] : [])];
 }
 
+type EditionNoteProps = {
+	edition: Edition;
+	basis: "plan" | "license";
+	billingHref?: string;
+	canGive: boolean;
+};
+
 /** Says which roles are missing and why, so a short list does not look broken. */
-function EditionNote({ edition, basis, canGive }: { edition: Edition; basis: "plan" | "license"; canGive: boolean }) {
+function EditionNote({ edition, basis, billingHref, canGive }: EditionNoteProps) {
 	if (includesEdition(edition, "enterprise")) return null;
 	const needed = basis === "plan" ? "the Business plan" : "a Business license";
 	const missing = includesEdition(edition, "business") ? `Custom permissions need ${basis === "plan" ? "the Enterprise plan" : "an Enterprise license"}.` : canGive ? `Admin, Operator and Viewer need ${needed}.` : `Without ${needed}, only owners can give access.`;
 
 	return (
 		<p className='text-muted text-xs'>
-			{missing} <EditionLink basis={basis} className='text-xs' />
+			{missing} <EditionLink basis={basis} billingHref={billingHref} className='text-xs' />
 		</p>
 	);
 }
@@ -637,7 +644,7 @@ type InviteDialogProps = {
 
 function InviteDialog({ isOpen, onClose, scope, scopeName, held, onSent }: InviteDialogProps) {
 	const { me, projects, workspaces } = useDashboard();
-	const { edition, basis } = useEdition(scope);
+	const { edition, basis, billingHref } = useEdition(scope);
 
 	const [emails, setEmails] = useState<string[]>([]);
 	const [draft, setDraft] = useState("");
@@ -865,7 +872,7 @@ function InviteDialog({ isOpen, onClose, scope, scopeName, held, onSent }: Invit
 											options={roles.map((id) => ({ id, title: roleLabels[id], description: roleDescriptions[id] }))}
 										/>
 									)}
-									<EditionNote edition={edition} basis={basis} canGive={roles.length > 0} />
+									<EditionNote edition={edition} basis={basis} billingHref={billingHref} canGive={roles.length > 0} />
 									<CompareRolesLink />
 								</div>
 
@@ -893,7 +900,7 @@ type PermissionsDialogProps = {
 
 function PermissionsDialog({ member, scope, held, isSelf, onClose, onSaved }: PermissionsDialogProps) {
 	const { me } = useDashboard();
-	const { edition, basis } = useEdition(scope);
+	const { edition, basis, billingHref } = useEdition(scope);
 
 	const [role, setRole] = useState("viewer");
 	const [selected, setSelected] = useState<Permission[]>([]);
@@ -1001,7 +1008,7 @@ function PermissionsDialog({ member, scope, held, isSelf, onClose, onSaved }: Pe
 									</Select.Popover>
 								</Select>
 								<CompareRolesLink />
-								<EditionNote edition={edition} basis={basis} canGive={givable} />
+								<EditionNote edition={edition} basis={basis} billingHref={billingHref} canGive={givable} />
 								{losesManage && <p className='text-warning text-sm'>You will lose access to members in this place. Another admin will have to restore it.</p>}
 								<PermissionChecklist
 									label='Permissions'

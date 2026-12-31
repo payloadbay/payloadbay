@@ -12,5 +12,5 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-	return protectedRoute(request, async ({ pool }, actor) => createResource(pool, actor, { ...(await readJson(request, resourceInput)), type: "organization" }));
+	return protectedRoute(request, async ({ pool, config }, actor) => createResource(pool, actor, { ...(await readJson(request, resourceInput)), type: "organization", freePlan: Boolean(config.billing) }));
 }

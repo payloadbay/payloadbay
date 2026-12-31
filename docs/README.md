@@ -18,6 +18,7 @@ This directory is the single source of truth for Payload Bay documentation. The 
 - [Backup and database recovery](deployment/backup.md)
 - [Upgrading an existing installation](deployment/upgrades.md)
 - [Event retention](deployment/retention.md)
+- [Selling plans](deployment/billing.md)
 - [Executor](deployment/executor.md)
 - [Diagnostic recording](deployment/diagnostic-recording.md)
 

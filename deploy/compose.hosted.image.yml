@@ -36,6 +36,12 @@ x-runtime: &runtime
   PAYLOADBAY_DEPLOYMENT_MODE: hosted
   # Only for a database that an earlier build initialized without migration history; see docs/deployment/upgrades.md.
   PAYLOADBAY_MIGRATION_BASELINE: ${PAYLOADBAY_MIGRATION_BASELINE:-}
+  # Only for a service that sells plans: everything here is off without CREEM_API_KEY. See docs/deployment/billing.md.
+  CREEM_API_KEY: ${CREEM_API_KEY:-}
+  CREEM_WEBHOOK_SECRET: ${CREEM_WEBHOOK_SECRET:-}
+  CREEM_PRODUCT_STARTER: ${CREEM_PRODUCT_STARTER:-}
+  CREEM_PRODUCT_BUSINESS: ${CREEM_PRODUCT_BUSINESS:-}
+  PAYLOADBAY_SUPPORT_EMAIL: ${PAYLOADBAY_SUPPORT_EMAIL:-}
   # Mail goes through the useSend API when USESEND_API_KEY is set, otherwise through SMTP. Set one of the two.
   EMAIL_FROM: ${EMAIL_FROM:-}
   USESEND_BASE_URL: ${USESEND_BASE_URL:-}

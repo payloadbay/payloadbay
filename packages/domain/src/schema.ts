@@ -107,6 +107,27 @@ export const organizationPolicyRevision = domain.table(
 	(t) => [primaryKey({ columns: [t.organizationId, t.version] })],
 );
 
+/** What the payment provider last said about each subscription. It is only a copy: the provider stays the source. */
+export const organizationSubscription = domain.table(
+	"organization_subscription",
+	{
+		subscriptionId: text("subscription_id").primaryKey(),
+		organizationId: uuid("organization_id")
+			.notNull()
+			.references((): AnyPgColumn => organization.id),
+		customerId: text("customer_id").notNull(),
+		plan: text("plan").notNull(),
+		status: text("status").notNull(),
+		currentPeriodEnd: time("current_period_end"),
+		/** A higher plan that is paid until `keptUntil`, after the customer chose a smaller one. */
+		keptPlan: text("kept_plan"),
+		keptUntil: time("kept_until"),
+		remoteUpdatedAt: time("remote_updated_at").notNull(),
+		syncedAt: time("synced_at").notNull().defaultNow(),
+	},
+	(t) => [index("organization_subscription_organization").on(t.organizationId), check("organization_subscription_kept", sql`(${t.keptPlan} IS NULL) = (${t.keptUntil} IS NULL)`)],
+);
+
 export const workspace = domain.table(
 	"workspace",
 	{

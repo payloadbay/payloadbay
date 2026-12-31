@@ -128,6 +128,34 @@ export function readAllowedTargetHosts(env: Record<string, string | undefined>) 
 	return parsedHosts.entries;
 }
 
+const billingSchema = z.object({
+	apiKey: z.string().min(1),
+	webhookSecret: z.string().min(16),
+	apiUrl: httpUrl,
+	products: z.object({ starter: z.string().min(1), business: z.string().min(1) }).refine((products) => products.starter !== products.business),
+	/** Shown to customers next to their subscription. */
+	supportEmail: z.email(),
+});
+
+export type BillingConfig = z.infer<typeof billingSchema>;
+
+/** Selling hosted plans is off unless an API key is set. A half configured shop is an error, so no customer pays without getting a plan. */
+export function readBillingConfig(env: Record<string, string | undefined>): BillingConfig | undefined {
+	const apiKey = env.CREEM_API_KEY?.trim();
+	if (!apiKey) return undefined;
+	const parsed = billingSchema.safeParse({
+		apiKey,
+		webhookSecret: env.CREEM_WEBHOOK_SECRET?.trim(),
+		// Test keys only work on the test host, so the key alone decides whether real money moves.
+		apiUrl: env.CREEM_API_URL?.trim().replace(/\/+$/, "") || (apiKey.startsWith("creem_test_") ? "https://test-api.creem.io" : "https://api.creem.io"),
+		products: { starter: env.CREEM_PRODUCT_STARTER?.trim(), business: env.CREEM_PRODUCT_BUSINESS?.trim() },
+		supportEmail: env.PAYLOADBAY_SUPPORT_EMAIL?.trim(),
+	});
+	if (!parsed.success) throw new AppError("configuration_required", 503, "CREEM_API_KEY is set, so CREEM_WEBHOOK_SECRET, CREEM_PRODUCT_STARTER, CREEM_PRODUCT_BUSINESS and PAYLOADBAY_SUPPORT_EMAIL are required too");
+
+	return parsed.data;
+}
+
 export function readServerConfig(env: Record<string, string | undefined>) {
 	let publicUrl: string;
 	try {
@@ -153,7 +181,7 @@ export function readServerConfig(env: Record<string, string | undefined>) {
 	});
 	if (!parsed.success) throw new AppError("configuration_required", 503, "Server configuration requires attention");
 
-	return { ...parsed.data, ...readConfig(env) };
+	return { ...parsed.data, ...readConfig(env), billing: readBillingConfig(env) };
 }
 
 export type ServerConfig = ReturnType<typeof readServerConfig>;

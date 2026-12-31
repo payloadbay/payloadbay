@@ -26,7 +26,7 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 	const { organizationId } = use(params);
 
 	const { organizations, reload } = useDashboard();
-	const { edition, basis } = useEdition({ type: "organization", id: organizationId });
+	const { edition, basis, billingHref } = useEdition({ type: "organization", id: organizationId });
 
 	const organization = organizations.find((item) => item.id === organizationId);
 	const name = organization?.name ?? "this organization";
@@ -86,7 +86,7 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 			{/* Outside the switch, so its disabled state neither dims nor blocks the link. */}
 			{locked && (
 				<p className='text-muted text-sm'>
-					Requiring passkeys needs {basis === "plan" ? "the Business plan" : "a Business license"}. <EditionLink basis={basis} className='text-sm' />
+					Requiring passkeys needs {basis === "plan" ? "the Business plan" : "a Business license"}. <EditionLink basis={basis} billingHref={billingHref} className='text-sm' />
 				</p>
 			)}
 			{policy && (
