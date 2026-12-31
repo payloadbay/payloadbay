@@ -148,6 +148,13 @@
       "when": 1798606993054,
       "tag": "0020_bent_energizer",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798695921274,
+      "tag": "0021_tranquil_mac_gargan",
+      "breakpoints": true
     }
   ]
 }
