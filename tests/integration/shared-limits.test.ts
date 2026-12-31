@@ -149,3 +149,36 @@ test("requests are counted per key and minute, and delivery jobs name their orga
 		assert.deepEqual((await db.query("SELECT flags FROM graphile_worker.jobs WHERE key='shared-limits'")).rows[0].flags, { ["organization:" + scope.organization]: true });
 	});
 });
+
+test("the delivery lane holds back an organization that uses its share while others wait", async () => {
+	const { workerLanes } = await import("../../apps/worker/src/runner-lanes.ts");
+	await authFixture(async ({ pool, db }) => {
+		await seedScope(db);
+		await db.query("INSERT INTO payloadbay.organization(installation_id,name,slug,owner_user_id) SELECT id,'Waiting','waiting','fixture-owner' FROM payloadbay.installation LIMIT 1");
+		let release!: () => void;
+
+		const blocked = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+
+		const lanes = workerLanes(
+			pool,
+			{
+				process_event: async () => {},
+				forward_event: () => blocked,
+				platform_job: async () => {},
+			},
+			4,
+		);
+		for (const { forbiddenFlags } of lanes.slice(0, 2)) assert.ok(Array.isArray(typeof forbiddenFlags === "function" ? await forbiddenFlags() : forbiddenFlags));
+		const lane = lanes[2]!;
+		const forward = (lane.taskList as Record<string, (payload: unknown, helpers: unknown) => Promise<void>>).forward_event!;
+		const heldBack = lane.forbiddenFlags as () => Promise<string[]>;
+		const helpers = { job: { flags: { "organization:busy": true } } };
+		const running = Array.from({ length: 3 }, () => forward({}, helpers));
+		assert.deepEqual(await heldBack(), ["organization:busy"]);
+		release();
+		await Promise.all(running);
+		assert.deepEqual(await heldBack(), []);
+	});
+});
