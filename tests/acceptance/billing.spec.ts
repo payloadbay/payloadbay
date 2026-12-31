@@ -71,7 +71,17 @@ test("BI20 an owner sees the plans, goes to the checkout and comes back to the n
 	const organization = await browserOrganization(page);
 	const checkout = "https://checkout.example.test/";
 	await page.route(checkout, (route) => route.fulfill({ contentType: "text/html", body: "<h1>Checkout</h1>" }));
-	const commands = await sell(page, organization, free, (command) => (command.action === "checkout" ? { url: checkout } : starter));
+	const refusedOnce = new Set<string>();
+
+	const commands = await sell(page, organization, free, (command) => {
+		if (!refusedOnce.has(command.action)) {
+			refusedOnce.add(command.action);
+
+			return undefined;
+		}
+
+		return command.action === "checkout" ? { url: checkout } : starter;
+	});
 
 	await page.goto(`/organizations/${organization}/usage`);
 	await page.getByRole("link", { name: "Plan and billing" }).first().click();
@@ -82,12 +92,16 @@ test("BI20 an owner sees the plans, goes to the checkout and comes back to the n
 	await picture(page, "billing-free");
 
 	await page.getByRole("button", { name: "Buy Starter" }).click();
+	await expect(page.getByText("Couldn't open the checkout")).toBeVisible();
+	await page.getByRole("button", { name: "Buy Starter" }).click();
 	await expect(page.getByRole("heading", { name: "Checkout" })).toBeVisible();
 	await page.goto(`/organizations/${organization}/billing?subscription_id=sub_1&checkout_id=ch_1`);
 	await expect(page.getByRole("heading", { name: "Starter subscription" })).toBeVisible();
 	await expect(page).toHaveURL(new RegExp(`/organizations/${organization}/billing$`));
 	expect(commands).toEqual([
 		{ action: "checkout", plan: "starter" },
+		{ action: "checkout", plan: "starter" },
+		{ action: "refresh", subscriptionId: "sub_1" },
 		{ action: "refresh", subscriptionId: "sub_1" },
 	]);
 	await picture(page, "billing-starter");

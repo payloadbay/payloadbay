@@ -101,19 +101,24 @@ export default function OrganizationBillingPage({ params }: { params: Promise<{ 
 		}
 	}
 
-	const openPortal = (subscription: BillingSubscription) => void run({ action: "portal", subscriptionId: subscription.id }, "Couldn't open invoices and payment").catch(() => undefined);
-
-	const resume = (subscription: BillingSubscription) => void run({ action: "resume", subscriptionId: subscription.id }, "Couldn't keep the subscription").catch(() => undefined);
-
 	const change = (subscription: BillingSubscription, plan: PaidPlanId) => run({ action: "change", subscriptionId: subscription.id, plan }, `Couldn't switch to ${planNames[plan]}`);
+
+	/** For buttons without a dialog: the notice about a failure is all there is to do. */
+	const start = (action: Promise<void>) => void action.catch(() => undefined);
+
+	const openPortal = (subscription: BillingSubscription) => start(run({ action: "portal", subscriptionId: subscription.id }, "Couldn't open invoices and payment"));
+
+	const resume = (subscription: BillingSubscription) => start(run({ action: "resume", subscriptionId: subscription.id }, "Couldn't keep the subscription"));
+
+	const keep = (subscription: BillingSubscription, plan: PaidPlanId) => start(change(subscription, plan));
 
 	function choose(plan: (typeof shownPlans)[number]) {
 		const subscription = state?.subscriptions[0];
 		if (!subscription) {
-			if (plan !== "free") void run({ action: "checkout", plan }, "Couldn't open the checkout").catch(() => undefined);
+			if (plan !== "free") start(run({ action: "checkout", plan }, "Couldn't open the checkout"));
 		} else if (plan === "free") setPending({ kind: "cancel", subscription });
 		// Still paid for, so going back needs no confirmation.
-		else if (subscription.kept?.plan === plan) void change(subscription, plan).catch(() => undefined);
+		else if (subscription.kept?.plan === plan) keep(subscription, plan);
 		else setPending({ kind: "change", subscription, plan });
 	}
 
@@ -127,7 +132,7 @@ export default function OrganizationBillingPage({ params }: { params: Promise<{ 
 				)
 			) : (
 				<>
-					<Alerts state={state} name={name} onPortal={openPortal} onResume={resume} onKeep={(subscription, plan) => void change(subscription, plan).catch(() => undefined)} />
+					<Alerts state={state} name={name} onPortal={openPortal} onResume={resume} onKeep={keep} />
 					{state.subscriptions.map((subscription) => (
 						<SubscriptionCard key={subscription.id} subscription={subscription} price={state.prices[subscription.plan]} busy={busy !== null} onPortal={() => openPortal(subscription)} onCancel={() => setPending({ kind: "cancel", subscription })} />
 					))}
