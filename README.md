@@ -115,7 +115,7 @@ Read the [contribution guidelines](https://github.com/payloadbay/.github/blob/ma
 ## Sponsors
 
 <p align="center">
-  <a href="https://donate.thedannicraft.de/#sponsors"><img src="https://donate.thedannicraft.de/readme/wall.svg?who=sponsors" alt="Sponsors"></a>
+  <a href="https://donate.payloadbay.dev/#sponsors"><img src="https://donate.payloadbay.dev/readme/wall.svg?who=sponsors" alt="Sponsors"></a>
 </p>
 
 ## License
