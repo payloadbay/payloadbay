@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { probeDueTargets, wakeWaitingExecutions } from "@payloadbay/domain/forwarding";
+import { claimDueProbes, wakeWaitingExecutions } from "@payloadbay/domain/forwarding";
 
 /** Health checks are leased in PostgreSQL; this loop only offers due targets, so several workers can run it. */
 export function startTargetProber(pool: Pool, encryptionKey: string, options: { intervalMs?: number } = {}) {
@@ -7,15 +7,31 @@ export function startTargetProber(pool: Pool, encryptionKey: string, options: { 
 	if (!Number.isInteger(interval) || interval < 20) throw Error("Invalid target prober interval");
 	const abort = new AbortController();
 	let stopped = false;
-	let active: Promise<unknown> | undefined;
+	let claiming = false;
+	const active = new Set<Promise<unknown>>();
 
-	const tick = () => {
-		if (stopped || active) return;
-		active = probeDueTargets(pool, encryptionKey, { signal: abort.signal })
+	const track = (work: Promise<unknown>) => {
+		const tracked = work
 			.catch(() => console.error("Target prober database unavailable"))
 			.finally(() => {
-				active = undefined;
+				active.delete(tracked);
 			});
+		active.add(tracked);
+
+		return tracked;
+	};
+
+	// Checks that still wait for an answer do not hold up the next ones.
+	const tick = () => {
+		if (stopped || claiming) return;
+		claiming = true;
+		void track(
+			claimDueProbes(pool, encryptionKey, { signal: abort.signal })
+				.then(({ finished }) => void track(finished))
+				.finally(() => {
+					claiming = false;
+				}),
+		);
 	};
 
 	const timer = setInterval(tick, interval);
@@ -27,7 +43,7 @@ export function startTargetProber(pool: Pool, encryptionKey: string, options: { 
 			stopped = true;
 			clearInterval(timer);
 			abort.abort();
-			await active;
+			while (active.size) await Promise.all(active);
 		},
 	};
 }

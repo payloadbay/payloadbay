@@ -5,6 +5,7 @@ import { transaction } from "./db.ts";
 import { requirePermission } from "./membership.ts";
 import type { Actor } from "./authorization.ts";
 import { createExecutions, decideRouting, type RoutingDecision } from "./routing.ts";
+import { assertReplayCapacity } from "./organization-policy.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 
 export async function replayEvent(
@@ -53,6 +54,8 @@ async function replayInTransaction(db: PoolClient, actor: Actor, input: Paramete
 
 		return { id: prior.execution_id, reused: true };
 	}
+
+	await assertReplayCapacity(db, event.project_id);
 
 	const endpoint = (await db.query("SELECT active_publication_id,priority FROM payloadbay.endpoint WHERE id=$1 FOR SHARE", [event.endpoint_id])).rows[0];
 	const source = (await db.query("SELECT id,max_attempts,routing_decision FROM payloadbay.execution WHERE event_id=$1 AND role='primary' AND ($2::uuid IS NULL OR id=$2) ORDER BY created_at DESC,id DESC LIMIT 1", [event.id, input.sourceExecutionId ?? null])).rows[0];

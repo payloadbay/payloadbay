@@ -24,6 +24,25 @@ export class BlockedTargetError extends Error {
 	}
 }
 
+/** Reads at most `limit` bytes of an answer and closes the connection, so an answer that never ends cannot fill the memory. */
+export async function readLimited(response: Response, limit: number) {
+	const reader = response.body?.getReader();
+	const chunks: Uint8Array[] = [];
+	let size = 0;
+	try {
+		while (reader && size < limit) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			chunks.push(value);
+			size += value.byteLength;
+		}
+	} finally {
+		await reader?.cancel().catch(() => {});
+	}
+
+	return Buffer.concat(chunks).subarray(0, limit);
+}
+
 export const isBlockedTarget = (error: unknown) => error instanceof BlockedTargetError;
 
 const errorCodes: [RegExp, string][] = [

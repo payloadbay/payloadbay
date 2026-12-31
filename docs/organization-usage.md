@@ -141,7 +141,27 @@ The plan also decides which edition's features the organization can use: `free` 
 `starter` have those of Free, the other two those of the edition with their name. It
 never opens more than the license of the instance does.
 
+### Shared instance limits
+
+An organization with a plan also has limits that normal use does not reach. They
+keep one organization from filling or slowing down an instance it shares with
+others. Without a plan none of them applies.
+
+| Limit         | Value                                                        | When it is reached                                                   |
+| ------------- | ------------------------------------------------------------ | -------------------------------------------------------------------- |
+| Stored events | 64 KiB for each event of the plan's month, across all events | New requests get status 429 with reason `organization_storage_limit` |
+| Targets       | 200                                                          | Adding another answers `409 organization_limit_reached`              |
+| Replays       | 10,000 per hour                                              | Replaying answers `429 replay_limit` until the next full hour        |
+
+Stored events are measured about every five minutes, so deleting events or
+retention makes room again after a short while.
+
 ## Processing and destination capacity
+
+Forwarding shares its worker slots between organizations: when an instance has
+more than one, a busy organization leaves a quarter of the slots to the others.
+Health checks run up to 20 at a time per organization, and one organization can
+use at most two of the three slots for request scripts.
 
 New queue offers carry a server-derived organization flag. Critical and bulk
 worker lanes select eligible organizations in durable turn order before asking

@@ -116,6 +116,8 @@
 		"tests/unit/license-key.test.ts": "unit",
 		"tests/integration/editions.test.ts": "node",
 		"tests/integration/billing.test.ts": "node",
+		"tests/integration/shared-limits.test.ts": "node",
+		"tests/unit/delivery-sharing.test.ts": "unit",
 		"tests/integration/online-license.test.ts": "node",
 		"tests/acceptance/billing.spec.ts": "browser",
 		"tests/acceptance/editions.spec.ts": "browser"

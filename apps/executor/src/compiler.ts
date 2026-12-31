@@ -1,6 +1,7 @@
 import { executorCompatibility } from "../../../packages/contracts/src/compatibility.ts";
 import { build } from "esbuild";
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { CompilationError } from "../../../packages/contracts/src/compilation.ts";
 import { sdkDeclarations as sdk } from "../../../packages/script-sdk/src/declarations.generated.ts";
 import ts from "typescript";
@@ -20,6 +21,40 @@ const inputSchema = z
 	.strict();
 
 export { CompilationError } from "../../../packages/contracts/src/compilation.ts";
+
+/** Every way a source could name a module, except an import of a registered shared one. */
+function loadsModule(node: ts.Node, bindings: string[]) {
+	if (ts.isImportEqualsDeclaration(node)) return true;
+	// `import()` and its variants such as `import.defer()`.
+	if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword || (ts.isMetaProperty(node.expression) && node.expression.keywordToken === ts.SyntaxKind.ImportKeyword))) return true;
+	// The bundler resolves `require` by its name alone, whatever surrounds it. A property may still be called that.
+	if (ts.isIdentifier(node) && node.text === "require") return !((ts.isPropertyAccessExpression(node.parent) || ts.isPropertyAssignment(node.parent) || ts.isPropertySignature(node.parent)) && node.parent.name === node);
+	if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) return !ts.isStringLiteral(node.moduleSpecifier) || !bindings.some((name) => (node.moduleSpecifier as ts.StringLiteral).text === "@shared/" + name);
+
+	return false;
+}
+
+function assertRegisteredImports(source: ts.SourceFile, sourceId: string, bindings: string[]) {
+	const visit = (node: ts.Node): void => {
+		if (loadsModule(node, bindings)) {
+			const at = source.getLineAndCharacterOfPosition(node.getStart(source));
+			throw new CompilationError([
+				{
+					sourceId,
+					line: at.line + 1,
+					column: at.character + 1,
+					severity: "error",
+					code: "unregistered_import",
+					message: "Unregistered imports are not supported",
+				},
+			]);
+		}
+
+		ts.forEachChild(node, visit);
+	};
+
+	visit(source);
+}
 
 export async function compile(input: unknown) {
 	const parsed = inputSchema.safeParse(input);
@@ -120,64 +155,8 @@ export default async function __payloadbayIngress(ctx: IngressContext): Promise<
 	const generated = header + body + dispatch + (lifecycleName ? `\nconst __payloadbayContract: (ctx: ${ctxType}) => Promise<${resultType}> = ${lifecycleName};\n` : "");
 	const source = ts.createSourceFile("body.ts", generated, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
 
-	function inspect(node: ts.Node): void {
-		if (ts.isImportEqualsDeclaration(node) || (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword))
-			throw new CompilationError([
-				{
-					sourceId,
-					line: 1,
-					column: 1,
-					severity: "error",
-					code: "unregistered_import",
-					message: "Unregistered imports are not supported",
-				},
-			]);
-		if (ts.isImportDeclaration(node) && (!ts.isStringLiteral(node.moduleSpecifier) || !bindings.some((key) => node.moduleSpecifier.getText(source).slice(1, -1) === "@shared/" + key)))
-			throw new CompilationError([
-				{
-					sourceId,
-					line: 1,
-					column: 1,
-					severity: "error",
-					code: "unregistered_import",
-					message: "Unregistered imports are not supported",
-				},
-			]);
-		ts.forEachChild(node, inspect);
-	}
-
-	inspect(source);
-	for (const [name, module] of Object.entries(sharedModules)) {
-		const shared = ts.createSourceFile(name + ".ts", module.source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
-
-		const visit = (node: ts.Node): void => {
-			if (ts.isImportEqualsDeclaration(node) || (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword))
-				throw new CompilationError([
-					{
-						sourceId: name,
-						line: shared.getLineAndCharacterOfPosition(node.getStart(shared)).line + 1,
-						column: shared.getLineAndCharacterOfPosition(node.getStart(shared)).character + 1,
-						severity: "error",
-						code: "unregistered_import",
-						message: "Unregistered imports are not supported",
-					},
-				]);
-			if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && (!ts.isStringLiteral(node.moduleSpecifier) || !bindings.some((binding) => node.moduleSpecifier!.getText(shared) === '"@shared/' + binding + '"' || node.moduleSpecifier!.getText(shared) === "'@shared/" + binding + "'")))
-				throw new CompilationError([
-					{
-						sourceId: name,
-						line: shared.getLineAndCharacterOfPosition(node.getStart(shared)).line + 1,
-						column: 1,
-						severity: "error",
-						code: "unregistered_import",
-						message: "Unregistered imports are not supported",
-					},
-				]);
-			ts.forEachChild(node, visit);
-		};
-
-		visit(shared);
-	}
+	assertRegisteredImports(source, sourceId, bindings);
+	for (const [name, module] of Object.entries(sharedModules)) assertRegisteredImports(ts.createSourceFile(name + ".ts", module.source, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS), name, bindings);
 
 	const functions = source.statements.filter(ts.isFunctionDeclaration);
 	if (!moduleFile && (functions.length !== 1 || functions[0]?.name?.text !== functionName || source.statements.length !== bindings.length + 1))
@@ -250,6 +229,7 @@ export default async function __payloadbayIngress(ctx: IngressContext): Promise<
 		write: false,
 		sourcemap: "external",
 		outfile: "bundle.js",
+		metafile: true,
 		plugins: [
 			{
 				name: "registered-modules",
@@ -264,6 +244,19 @@ export default async function __payloadbayIngress(ctx: IngressContext): Promise<
 			},
 		],
 	});
+	// Second line of defense: a bundle may hold only the submitted source and its shared modules, never a file of this container.
+	if (Object.keys(output.metafile.inputs).some((name) => resolve(name) !== resolve("/script", sourceId + ".ts") && !(name.startsWith("shared:") && bindings.includes(name.slice(7)))))
+		throw new CompilationError([
+			{
+				sourceId,
+				line: 1,
+				column: 1,
+				severity: "error",
+				code: "unregistered_import",
+				message: "Unregistered imports are not supported",
+			},
+		]);
+
 	const bundle = output.outputFiles!.find((f) => f.path.endsWith(".js"))!.text;
 	const map = JSON.parse(output.outputFiles!.find((f) => f.path.endsWith(".map"))!.text);
 

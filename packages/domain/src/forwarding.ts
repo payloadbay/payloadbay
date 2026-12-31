@@ -8,7 +8,9 @@ import { decryptPrivate, encryptPrivate } from "./private-crypto.ts";
 import { healthSql, craneStateSql, storedDeliveryHeaders, targetKinds, type TargetRecord } from "./target-kinds.ts";
 import { assertAuthority, scheduleDispatch, type Authority } from "./execution-lease.ts";
 import { appendChange } from "./changes.ts";
-import { assertTargetUrl, isBlockedTarget, logBlockedTarget, targetFetch } from "./target-fetch.ts";
+import { assertTargetUrl, isBlockedTarget, logBlockedTarget, targetFetch, readLimited } from "./target-fetch.ts";
+import { limitRequests } from "./request-limits.ts";
+import { assertTargetCapacity } from "./organization-policy.ts";
 import { actionProblem, actionTargets, routingAction, routingRules, type RoutingAction, type RoutingRule } from "../../contracts/src/routing.ts";
 import type { TargetTestInput } from "../../contracts/src/flow-test.ts";
 import { resolveNamed, resolveRandom, type RoutingDecision } from "./routing.ts";
@@ -331,6 +333,7 @@ function targetValues(input: TargetInput) {
 }
 
 async function insertTarget(db: PoolClient, actor: Actor, encryptionKey: string, projectId: string, groupId: string, values: ReturnType<typeof targetValues>, position: number) {
+	await assertTargetCapacity(db, projectId);
 	const row = (
 		await db.query(
 			`INSERT INTO payloadbay.target(group_id,name,kind,position,enabled,delivery_url,delivery_headers,health_url,health_headers,health_interval_seconds,health_timeout_ms,delivery_timeout_ms)
@@ -870,7 +873,6 @@ async function probeTarget(pool: Pool, encryptionKey: string, target: ProbeRow, 
 	);
 }
 
-/** Probe every target whose check is due. Claiming is lease-based so several workers never probe the same target at once. */
 /**
  * The targets a parked execution may be delivered to, as a condition on target `t` for decision `decision`: the pool
  * of an unresolved random pick, the targets a decision names, or any target of the group.
@@ -907,26 +909,64 @@ export async function wakeWaitingExecutions(pool: Pool, options: { limit?: numbe
 	});
 }
 
-export async function probeDueTargets(pool: Pool, encryptionKey: string, options: { limit?: number; signal?: AbortSignal } = {}) {
+/** How many checks run at once, in total and for one organization. Slow targets of one organization must not delay everybody's checks. */
+const probesAtOnce = { total: 100, organization: 20 };
+
+const runningProbes = new Map<string, number>();
+
+/**
+ * Probe targets whose check is due. Claiming is lease-based so several workers never probe the same target at once.
+ * Returns after claiming; `finished` settles when these checks are done.
+ */
+export async function claimDueProbes(pool: Pool, encryptionKey: string, options: { limit?: number; signal?: AbortSignal } = {}) {
+	const free = Math.min(options.limit ?? 20, probesAtOnce.total - [...runningProbes.values()].reduce((sum, count) => sum + count, 0));
+	if (free <= 0) return { claimed: 0, finished: Promise.resolve() };
 	const claimed = (
 		await pool.query(
-			`UPDATE payloadbay.target SET next_check_at=clock_timestamp()+make_interval(secs=>health_timeout_ms/1000.0+5)
- WHERE id IN (SELECT id FROM payloadbay.target WHERE enabled AND kind='http' AND next_check_at<=clock_timestamp() ORDER BY next_check_at LIMIT $1 FOR UPDATE SKIP LOCKED)
- RETURNING ${probeColumns}`,
-			[options.limit ?? 20],
+			`WITH due AS (
+ SELECT t.id,w.organization_id,t.next_check_at,row_number() OVER(PARTITION BY w.organization_id ORDER BY t.next_check_at,t.id) AS place
+ FROM payloadbay.target t JOIN payloadbay.target_group g ON g.id=t.group_id JOIN payloadbay.project p ON p.id=g.project_id JOIN payloadbay.workspace w ON w.id=p.workspace_id
+ WHERE t.enabled AND t.kind='http' AND t.next_check_at<=clock_timestamp()
+), chosen AS (
+ SELECT t.id,due.organization_id FROM payloadbay.target t JOIN due ON due.id=t.id
+ WHERE due.place<=$3-COALESCE(($2::jsonb->>due.organization_id::text)::int,0) AND t.next_check_at<=clock_timestamp()
+ ORDER BY due.place,due.next_check_at LIMIT $1 FOR UPDATE OF t SKIP LOCKED
+)
+ UPDATE payloadbay.target SET next_check_at=clock_timestamp()+make_interval(secs=>health_timeout_ms/1000.0+5) FROM chosen WHERE target.id=chosen.id
+ RETURNING ${probeColumns
+		.split(",")
+		.map((name) => "target." + name)
+		.join(",")},chosen.organization_id`,
+			[free, JSON.stringify(Object.fromEntries(runningProbes)), probesAtOnce.organization],
 		)
-	).rows as ProbeRow[];
+	).rows as (ProbeRow & { organization_id: string })[];
 
-	await Promise.all(claimed.map((target) => probeTarget(pool, encryptionKey, target, options.signal)));
+	const count = (organizationId: string, change: number) => {
+		const next = (runningProbes.get(organizationId) ?? 0) + change;
+		if (next > 0) runningProbes.set(organizationId, next);
+		else runningProbes.delete(organizationId);
+	};
 
-	return claimed.length;
+	for (const target of claimed) count(target.organization_id, 1);
+	const finished = Promise.all(claimed.map((target) => probeTarget(pool, encryptionKey, target, options.signal).finally(() => count(target.organization_id, -1))));
+
+	return { claimed: claimed.length, finished };
+}
+
+/** Claims due checks and waits for their results. */
+export async function probeDueTargets(pool: Pool, encryptionKey: string, options: { limit?: number; signal?: AbortSignal } = {}) {
+	const { claimed, finished } = await claimDueProbes(pool, encryptionKey, options);
+	await finished;
+
+	return claimed;
 }
 
 async function httpTargetFor(pool: Pool, actor: Actor, targetId: string) {
 	const row = (await pool.query("SELECT * FROM payloadbay.target WHERE id=$1", [targetId])).rows[0];
 	if (!row) throw new AppError("not_found", 404, "Target unavailable");
-	await groupFor(pool, actor, row.group_id, "destinations.configure");
+	const group = await groupFor(pool, actor, row.group_id, "destinations.configure");
 	if (row.kind !== "http") throw new AppError("unsupported_target", 409, "Only HTTP targets can be checked or tested from here; a Crane target is healthy while its Crane is connected");
+	await limitRequests(pool, { ["target-test:user:" + actor.userId]: 30, ["target-test:project:" + group.project_id]: 60 }, "Wait a minute before checking more targets");
 
 	return row;
 }
@@ -960,7 +1000,7 @@ export async function sendTestEvent(pool: Pool, actor: Actor, encryptionKey: str
 			body,
 			signal: AbortSignal.timeout(row.delivery_timeout_ms),
 		});
-		const text = (await response.text().catch(() => "")).slice(0, 500);
+		const text = (await readLimited(response, 2000).catch(() => Buffer.alloc(0))).toString("utf8").slice(0, 500);
 
 		return {
 			delivered: response.status >= 200 && response.status < 300,
