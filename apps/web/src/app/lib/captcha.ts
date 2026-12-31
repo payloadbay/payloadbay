@@ -29,7 +29,7 @@ export async function solveCaptcha(endpoint: string) {
 	solver ??= load(endpoint);
 	try {
 		const cap = await solver;
-		const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(Error("The security check took too long")), longestCheck));
+		const timeout = new Promise<never>((_, reject) => setTimeout(reject, longestCheck, Error("The security check took too long")));
 		const { token } = await Promise.race([cap.solve(), timeout]);
 		// A token works once, so the next request must not get the same one again.
 		cap.reset();
@@ -38,7 +38,8 @@ export async function solveCaptcha(endpoint: string) {
 	} catch (error) {
 		const failed = solver;
 		solver = undefined;
-		void failed.then((cap) => cap.widget.remove()).catch(() => {});
+		const [loaded] = await Promise.allSettled([failed]);
+		if (loaded.status === "fulfilled") loaded.value?.widget.remove();
 		throw error;
 	}
 }
