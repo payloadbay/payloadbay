@@ -162,6 +162,13 @@
       "when": 1798697634633,
       "tag": "0022_yielding_xorn",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798701698561,
+      "tag": "0023_cynical_blink",
+      "breakpoints": true
     }
   ]
 }
