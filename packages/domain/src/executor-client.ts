@@ -65,6 +65,22 @@ export async function compileSource(config: ExecutorTarget, input: unknown, sign
 import { packWire, unpackWire } from "../../contracts/src/wire.ts";
 import type { ExecuteOptions, ExecutionResult } from "../../../apps/executor/src/supervisor.ts";
 import { validateDecision } from "../../contracts/src/lifecycle.ts";
+import { scriptUsageSchema, type ScriptUsage } from "../../contracts/src/usage.ts";
+
+/** A script that ran and failed still used compute; `usage` hands it to the meter and never reaches an API response. */
+export class ScriptRunError extends AppError {
+	constructor(
+		code: string,
+		message: string,
+		readonly usage: ScriptUsage | undefined,
+	) {
+		super(code, 502, message);
+	}
+}
+
+function reportedUsage(value: unknown) {
+	return scriptUsageSchema.safeParse((value as { usage?: unknown } | null)?.usage).data;
+}
 
 export async function executeSource(config: ExecutorTarget, options: ExecuteOptions & { dryRun?: boolean }): Promise<ExecutionResult> {
 	requireExecutor(config);
@@ -106,14 +122,16 @@ export async function executeSource(config: ExecutorTarget, options: ExecuteOpti
 		throw new AppError("executor_response_invalid", 502, "Script execution returned an invalid response");
 	}
 
-	if (!response.ok) throw new AppError("execution_failed", 502, "Script execution failed");
+	if (!response.ok) throw new ScriptRunError("execution_failed", "Script execution failed", reportedUsage(raw));
+	let usage: ScriptUsage | undefined;
 	try {
 		const result = unpackWire(raw) as ExecutionResult;
+		usage = reportedUsage(result);
 		validateDecision(options.stage, result.decision);
 		if (!Array.isArray(result.logs) || !Number.isFinite(result.durationMs)) throw Error("invalid result");
 
-		return result;
+		return { ...result, usage };
 	} catch {
-		throw new AppError("executor_response_invalid", 502, "Script execution returned an invalid response");
+		throw new ScriptRunError("executor_response_invalid", "Script execution returned an invalid response", usage);
 	}
 }

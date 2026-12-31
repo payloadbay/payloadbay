@@ -7,7 +7,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { api, ApiFailure } from "@lib/api-client";
 import { notify } from "@lib/feedback";
-import { formatBytes, formatDateTime, formatElapsed, formatNumber, formatRelative, formatTime, pluralize } from "@lib/format";
+import { formatBytes, formatDateTime, formatElapsed, formatMemoryTime, formatNumber, formatRelative, formatTime, pluralize } from "@lib/format";
 import { httpStatusOf } from "@lib/status";
 import { routingSummary } from "@lib/routing";
 import { cn } from "@lib/cn";
@@ -22,7 +22,7 @@ import { StatusChip } from "@components/ui/status-chip";
 import { useSingleKeyShortcut } from "@components/ui/use-shortcuts";
 import { BodyViewer, HeadersTable } from "@components/events/body-viewer";
 import { EventReplayDialog } from "@components/events/event-replay";
-import { attemptHint, attemptOutcome, attemptResult, attentionStage, curlCommand, decode, deliveryFailureOf, detailStatus, failureReasonHint, failureReasonLabel, isFailureCode, extensionFor, ingressSummary, latestRunAttempts, nextTryText, outgoingSummary, primaryExecutions, processingSummary, stageLabels, stages, type Attempt, type AttemptDetail, type EventDetailData, type EventPayload, type Publication, type Stage, type StageSummary } from "@components/events/event-model";
+import { attemptHint, attemptOutcome, attemptResult, attentionStage, curlCommand, decode, deliveryFailureOf, detailStatus, failureReasonHint, failureReasonLabel, isFailureCode, extensionFor, ingressSummary, latestRunAttempts, nextTryText, outgoingSummary, primaryExecutions, processingSummary, stageLabels, stages, type Attempt, type AttemptDetail, type ComputeEntry, type EventDetailData, type EventPayload, type Publication, type Stage, type StageSummary } from "@components/events/event-model";
 
 type EventDetailProps = {
 	eventId: string;
@@ -489,6 +489,18 @@ type IngressPanelProps = {
 	onCopy: (text: string, title: string) => Promise<void>;
 };
 
+/** What the scripts of one request or attempt used; nothing for a route without a script. */
+function computeFacts(entry: ComputeEntry | undefined) {
+	if (!entry) return [];
+
+	return [
+		{ label: "CPU time", value: formatElapsed(entry.cpuMs) },
+		{ label: "Memory time", value: formatMemoryTime(entry.memoryMibMs) },
+		{ label: "Script runtime", value: formatElapsed(entry.wallMs) },
+		{ label: "Executor", value: entry.executor === "built-in" ? "Built-in" : entry.executor },
+	];
+}
+
 function IngressPanel({ detail, payload, canReadPayload, curl, onCopy }: IngressPanelProps) {
 	const [view, setView] = useState<"body" | "headers" | "accepted">("body");
 
@@ -573,6 +585,7 @@ function IngressPanel({ detail, payload, canReadPayload, curl, onCopy }: Ingress
 									),
 								},
 								{ label: "Received", value: <RelativeTime value={detail.receivedAt} absolute seconds /> },
+								...computeFacts(detail.compute?.find((entry) => entry.source === "ingress")),
 							]}
 						/>
 						{curl && (
@@ -663,6 +676,7 @@ function ProcessingPanel({ detail, versionOf, activeId }: { detail: EventDetailD
 										},
 										{ label: "Started", value: formatDateTime(selected.started_at, { seconds: true }) },
 										{ label: "Duration", value: selected.ended_at ? formatElapsed(new Date(selected.ended_at).getTime() - new Date(selected.started_at).getTime()) : "Still running" },
+										...computeFacts(detail.compute?.find((entry) => entry.source === "processing" && entry.executionId === selected.execution_id && entry.attempt === selected.attempt_number)),
 										...(execution ? [{ label: "Execution ID", value: <CopyableValue value={execution.id} label='Execution ID' tail={8} /> }] : []),
 									]}
 								/>

@@ -203,6 +203,43 @@ export const usageCounter = domain.table(
 	(t) => [primaryKey({ columns: [t.organizationId, t.metric] }), check("usage_counter_nonnegative", sql`${t.quantity} >= 0`)],
 );
 
+/**
+ * Measured compute of the scripts one request, one processing attempt or one flow test ran; `runs` counts them. Like a
+ * usage fact it outlives the event it belongs to, so route, event and execution are plain references without a key.
+ */
+export const computeUsage = domain.table(
+	"compute_usage",
+	{
+		id: id(),
+		organizationId: uuid("organization_id")
+			.notNull()
+			.references((): AnyPgColumn => organization.id),
+		workspaceId: uuid("workspace_id").notNull(),
+		projectId: uuid("project_id").notNull(),
+		endpointId: uuid("endpoint_id").notNull(),
+		eventId: uuid("event_id"),
+		executionId: uuid("execution_id"),
+		attempt: integer("attempt"),
+		source: text("source").notNull(),
+		executor: text("executor").notNull().default("built-in"),
+		runs: integer("runs").notNull(),
+		cpuMs: bigint("cpu_ms", { mode: "bigint" }).notNull(),
+		wallMs: bigint("wall_ms", { mode: "bigint" }).notNull(),
+		memoryMibMs: bigint("memory_mib_ms", { mode: "bigint" }).notNull(),
+		occurredAt: time("occurred_at")
+			.notNull()
+			.default(sql`clock_timestamp()`),
+	},
+	(t) => [
+		foreignKey({ name: "compute_usage_workspace_organization", columns: [t.workspaceId, t.organizationId], foreignColumns: [workspace.id, workspace.organizationId] }),
+		foreignKey({ name: "compute_usage_project_workspace", columns: [t.projectId, t.workspaceId], foreignColumns: [project.id, project.workspaceId] }),
+		check("compute_usage_source", sql`${t.source} IN ('ingress','processing','test')`),
+		check("compute_usage_amounts", sql`${t.runs} > 0 AND ${t.cpuMs} >= 0 AND ${t.wallMs} >= 0 AND ${t.memoryMibMs} >= 0`),
+		index("compute_usage_by_organization_time").on(t.organizationId, t.occurredAt),
+		index("compute_usage_by_event").on(t.eventId),
+	],
+);
+
 export const admissionWindowCounter = domain.table(
 	"admission_window_counter",
 	{

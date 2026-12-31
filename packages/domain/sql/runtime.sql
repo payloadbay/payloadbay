@@ -74,6 +74,8 @@ DROP TRIGGER IF EXISTS immutable_policy_revision ON payloadbay.organization_poli
 CREATE TRIGGER immutable_policy_revision BEFORE UPDATE OR DELETE ON payloadbay.organization_policy_revision FOR EACH ROW EXECUTE FUNCTION payloadbay.reject_history_mutation();
 DROP TRIGGER IF EXISTS immutable_usage ON payloadbay.usage_fact;
 CREATE TRIGGER immutable_usage BEFORE UPDATE OR DELETE ON payloadbay.usage_fact FOR EACH ROW EXECUTE FUNCTION payloadbay.reject_history_mutation();
+DROP TRIGGER IF EXISTS immutable_compute_usage ON payloadbay.compute_usage;
+CREATE TRIGGER immutable_compute_usage BEFORE UPDATE OR DELETE ON payloadbay.compute_usage FOR EACH ROW EXECUTE FUNCTION payloadbay.reject_history_mutation();
 DROP TRIGGER IF EXISTS immutable_audit ON payloadbay.audit;
 CREATE TRIGGER immutable_audit BEFORE UPDATE OR DELETE ON payloadbay.audit FOR EACH ROW EXECUTE FUNCTION payloadbay.reject_history_mutation();
 

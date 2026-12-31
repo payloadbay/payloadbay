@@ -436,3 +436,28 @@ test("a finished run leaves no connection state behind for its port", async () =
 	assert.deepEqual(pools, [], "calls to a run's runtime must not go through the built-in fetch");
 	assert.deepEqual(Object.keys(globalAgent.freeSockets), [], "calls to a run's runtime must not leave pooled sockets");
 });
+
+test("every run reports its CPU, memory and wall time, a timed out one included", async () => {
+	const quick = await compile({ stage: "processing", body: 'return {kind:"complete"};' });
+	const idle = await execute({ bundle: quick.bundle, stage: "processing", input: {} });
+	assert.ok(idle.usage && idle.usage.wallMs > 0 && idle.usage.memoryMibMs > 0, "a finished run is measured");
+	const busy = await compile({ stage: "processing", body: "while(true){}" });
+	await assert.rejects(
+		execute({
+			bundle: busy.bundle,
+			stage: "processing",
+			input: {},
+			deadlineMs: 1000,
+		}),
+		(error: unknown) => {
+			const { usage } = error as { usage?: { cpuMs: number; wallMs: number; memoryMibMs: number } };
+			assert.ok(usage, "a timed out run is measured");
+			assert.ok(usage.cpuMs >= 300, `a busy loop uses CPU, measured ${usage.cpuMs} ms`);
+			assert.ok(usage.cpuMs > idle.usage!.cpuMs);
+			assert.ok(usage.wallMs <= 2000);
+			assert.ok(usage.memoryMibMs > idle.usage!.memoryMibMs);
+
+			return true;
+		},
+	);
+});

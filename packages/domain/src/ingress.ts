@@ -5,6 +5,7 @@ import { validateProviderResponse } from "../../contracts/src/provider-response.
 import { executePipeline } from "./pipeline.ts";
 import { mayAcceptIngress } from "./organization-policy.ts";
 import { recordEndpointUsage } from "./usage.ts";
+import { computeMeter, recordComputeUsage } from "./compute-usage.ts";
 import { appendChange } from "./changes.ts";
 import type { Pool } from "pg";
 import { createHash } from "node:crypto";
@@ -57,6 +58,7 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 	if (!route) throw new AppError("ingress_unavailable", 404, "Ingress route unavailable");
 	let decision: ReturnType<typeof ingressDecision.parse>;
 	let protectionReason: ProtectionBlock["reason"] | undefined;
+	const meter = computeMeter(options.run);
 	try {
 		const protection = await checkIngressPolicy(
 			pool,
@@ -88,7 +90,7 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 
 				const execution = await executePipeline({
 					bindings: route.effective_bindings ?? [],
-					run: options.run,
+					run: meter.run,
 					resolveSecrets,
 					stage: "ingress",
 					bundle: route.bundle,
@@ -133,10 +135,11 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 		}
 	} catch (cause) {
 		await transaction(pool, async (db) => {
-			if (!(await reserveIngressDiagnostic(db, route.organization_id, input.body.byteLength, headers, {}))) return;
+			if (!(await reserveIngressDiagnostic(db, route.organization_id, input.body.byteLength, headers, {}))) return recordComputeUsage(db, { source: "ingress", endpointId: route.id }, meter.total());
 			const recorded = (await db.query("INSERT INTO payloadbay.event(endpoint_id,publication_id,original_body,headers,content_type,accepted_body,ingress_outcome,request_method,response_status) VALUES($1,$2,$3,$4,$5,$6,'error',$7,$8) RETURNING id", [route.id, route.publication_id, Buffer.from(input.body), JSON.stringify(headers), headers["content-type"] ?? "application/octet-stream", Buffer.alloc(0), input.method, cause instanceof AppError ? cause.status : 500])).rows[0];
 			await recordEndpointUsage(db, route.id, "ingress.recorded", recorded.id);
 			await appendChange(db, { scope: { type: "project", id: route.project_id }, kind: "event.recorded", resourceId: recorded.id });
+			await recordComputeUsage(db, { source: "ingress", endpointId: route.id, eventId: recorded.id }, meter.total());
 		});
 		throw cause;
 	}
@@ -150,7 +153,7 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 		}
 
 		const metadata = decision.kind === "accept" ? (decision.event.metadata ?? {}) : admissionRejected ? { platform: { reason: "organization_admission_limit" } } : protectionReason ? { platform: { protection: protectionReason } } : {};
-		if (decision.kind !== "accept" && !(await reserveIngressDiagnostic(db, route.organization_id, input.body.byteLength, headers, metadata))) return;
+		if (decision.kind !== "accept" && !(await reserveIngressDiagnostic(db, route.organization_id, input.body.byteLength, headers, metadata))) return recordComputeUsage(db, { source: "ingress", endpointId: route.id }, meter.total());
 		// A forwarding route decides once, here, where the event goes; the decision is stored with the event.
 		// The script may name the targets itself; otherwise the group's rules decide, always on the request as received.
 		const routing = decision.kind === "accept" && route.forward_group_id ? (decision.targets ? await scriptDecision(db, route.forward_group_id, decision.targets) : await decideRouting(db, route.forward_group_id, { headers, route: route.slug, body: Buffer.from(input.body) })) : undefined;
@@ -173,7 +176,7 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 		if (decision.kind !== "accept") {
 			await appendChange(db, { scope: { type: "project", id: route.project_id }, kind: "event.recorded", resourceId: event.id });
 
-			return;
+			return recordComputeUsage(db, { source: "ingress", endpointId: route.id, eventId: event.id }, meter.total());
 		}
 
 		const responseBody = typeof decision.response.body === "string" ? Buffer.from(decision.response.body) : Buffer.from(decision.response.body);
@@ -192,6 +195,7 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 			decision: routing ?? null,
 		});
 		await appendChange(db, { scope: { type: "project", id: route.project_id }, kind: "event.accepted", resourceId: event.id });
+		await recordComputeUsage(db, { source: "ingress", endpointId: route.id, eventId: event.id }, meter.total());
 	});
 
 	return decision.response;

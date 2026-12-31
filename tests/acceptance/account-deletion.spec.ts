@@ -112,7 +112,8 @@ test("the dialog recovers from failures and asks for a fresh sign-in", async ({ 
 	await page.route("**/api/auth/sign-out", (route) => (++signOuts === 1 ? route.fulfill({ status: 503, json: { message: "Temporarily unavailable" } }) : route.fallback()));
 	await dialog.getByRole("button", { name: "Sign in again", exact: true }).click();
 	await expect(page.getByText("Couldn't restart sign-in", { exact: true })).toBeVisible();
-	await dialog.getByRole("button", { name: "Sign in again", exact: true }).click();
+	// The error toasts can cover the button, and they stay while the pointer rests on them.
+	await dialog.getByRole("button", { name: "Sign in again", exact: true }).press("Enter");
 	await expect(page).toHaveURL(/\/login\?returnTo=\/account$/);
 	await page.unrouteAll({ behavior: "ignoreErrors" });
 });

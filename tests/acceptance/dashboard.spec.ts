@@ -1586,6 +1586,9 @@ test("FT11b organization usage shows local counts and unlimited self-host defaul
 	await expect(page.getByText("Incoming requests", { exact: true })).toBeVisible();
 	await expect(page.getByText("Lifetime " + BigInt(usage.metrics["ingress.recorded"].lifetime).toLocaleString("en-US"), { exact: true }).first()).toBeVisible();
 	await expect(page.getByText("Unlimited", { exact: true })).toHaveCount(3);
+	await expect(page.getByRole("heading", { name: "Script compute", exact: true })).toBeVisible();
+	if (usage.months.length) await expect(page.getByRole("grid", { name: "Usage by month" }).getByRole("row")).toHaveCount(usage.months.length + 1);
+	else await expect(page.getByText("Months appear here after the first request.", { exact: true })).toBeVisible();
 	await page.getByRole("tablist", { name: "Usage window" }).getByRole("tab", { name: "7 days" }).click();
 	await expect(page.getByRole("tab", { name: "7 days" })).toHaveAttribute("aria-selected", "true");
 	await expect(page.getByRole("heading", { name: "Limits", exact: true })).toBeVisible();
