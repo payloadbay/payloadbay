@@ -1,3 +1,4 @@
+import type { ComputeSource } from "../../contracts/src/usage.ts";
 import type { Pool } from "pg";
 import type { Actor } from "./authorization.ts";
 import { listResources } from "./resources.ts";
@@ -325,6 +326,8 @@ export async function eventDetails(pool: Pool, actor: Actor, id: string) {
 
 	const processingAttempts = (await pool.query("SELECT a.execution_id,a.attempt_number,a.state,a.started_at,a.ended_at,CASE WHEN $2 THEN a.result ELSE NULL END AS result FROM payloadbay.processing_attempt a JOIN payloadbay.execution x ON x.id=a.execution_id WHERE x.event_id=$1 ORDER BY a.started_at DESC,a.execution_id DESC,a.attempt_number DESC LIMIT 200", [id, held.has("payload.read")])).rows;
 
+	const compute = (await pool.query("SELECT source,execution_id,attempt,executor,runs,cpu_ms::float8 AS cpu_ms,wall_ms::float8 AS wall_ms,memory_mib_ms::float8 AS memory_mib_ms FROM payloadbay.compute_usage WHERE event_id=$1 ORDER BY occurred_at DESC,id DESC LIMIT 500", [id])).rows;
+
 	return {
 		id: row.id,
 		projectId: row.project_id,
@@ -348,6 +351,17 @@ export async function eventDetails(pool: Pool, actor: Actor, id: string) {
 				target: ((execution.routing_decision?.targets?.[0] as { id: string; name: string; kind: string } | undefined) ?? null) as { id: string; name: string; kind: string } | null,
 			})),
 		processingAttempts,
+		// Measured script compute, for the request itself and for each processing attempt.
+		compute: compute.map((entry) => ({
+			source: entry.source as ComputeSource,
+			executionId: entry.execution_id as string | null,
+			attempt: entry.attempt as number | null,
+			executor: entry.executor as string,
+			runs: entry.runs as number,
+			cpuMs: entry.cpu_ms as number,
+			wallMs: entry.wall_ms as number,
+			memoryMibMs: entry.memory_mib_ms as number,
+		})),
 		processingScripted: scripted,
 		routePaused: row.route_paused as boolean,
 		destination: row.forward_group_id ? { id: row.forward_group_id as string, name: row.forward_group_name as string } : null,

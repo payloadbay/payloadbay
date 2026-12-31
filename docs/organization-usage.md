@@ -16,8 +16,8 @@ organization's aggregate usage.
 ending in `Z`, and the end must follow the start. The start is included and the
 end is excluded. No implicit billing period is selected by the API.
 
-The response includes `organizationId`, `from`, `to`, `metrics`, `resources` and
-`admission`. Each metric has `window` and `lifetime` decimal strings so
+The response includes `organizationId`, `from`, `to`, `metrics`, `compute`, `months`,
+`resources` and `admission`. Each metric has `window` and `lifetime` decimal strings so
 JavaScript does not lose integer precision. Missing activity is represented by
 zero, not a missing metric. `resources` holds the current number of workspaces
 and projects that are not archived, the same counts that the limits below are
@@ -47,6 +47,38 @@ the acceptance window) is shown as a meter with "used of limit". The meter turns
 to a warning colour from 80% and to an error colour once the limit is reached;
 the text states the same, so colour is never the only signal. A limit that is
 unlimited stays plain text without a meter.
+
+## Script compute
+
+Every script a route runs is measured: its CPU time, its memory time and how long
+it ran. This is information only. No edition limits compute, and nothing is sent
+anywhere.
+
+| Value         | Meaning                                                                                                                 |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `runs`        | Scripts that ran. Middleware counts separately from the route's own script                                              |
+| `cpuMs`       | CPU time in milliseconds, including starting the script runtime. The kernel counts it in steps of 10 ms                  |
+| `wallMs`      | Time from starting the script runtime to the script's answer, in milliseconds. Waiting for a free executor isn't counted |
+| `memoryMibMs` | Memory multiplied by time: 64 MiB held for 100 ms is 6400. The dashboard shows it as GB-seconds or GB-hours               |
+
+Scripts that fail, time out or run again on a retry are measured like any other.
+Testing a flow in the editor counts too, because it runs the same scripts.
+A route without a script or middleware uses no compute.
+
+Not measured: compiling code, notification channel scripts (they belong to the
+instance, not to an organization), and a run whose connection to the executor
+broke before it could report. Usage recorded before this measurement existed isn't
+filled in afterwards.
+
+In the usage response, `compute` holds these values for the requested `window` and
+for the `lifetime`. `months` lists the last twelve calendar months with activity,
+newest first, with all metrics and compute of each month. Months are counted in
+UTC and don't depend on the requested window.
+
+An event shows what its own scripts used, on the Ingress and Processing stages of
+its page and as `compute` in `GET /api/v1/events/{eventId}`. Each entry names the
+`executor` that ran it; today that is always `built-in`. The monthly numbers stay
+when the event itself is removed by retention.
 
 ## Local limits
 

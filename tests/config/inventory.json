@@ -14,6 +14,7 @@
 		"tests/integration/security-boundaries.test.ts": "node",
 		"tests/executor/providers.test.ts": "executor",
 		"tests/unit/tooling.test.ts": "unit",
+		"tests/unit/compute-usage.test.ts": "unit",
 		"tests/unit/readiness.test.ts": "unit",
 		"tests/component/setup-steps.test.tsx": "component",
 		"tests/component/page-state.test.tsx": "component",

@@ -109,7 +109,7 @@ const server = createServer(async (request, response) => {
 			return;
 		}
 
-		if (!response.writableEnded) response.writeHead(error instanceof ExecutionError ? 422 : 400, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: error instanceof ExecutionError ? error.code : "invalid_execution_request" } }));
+		if (!response.writableEnded) response.writeHead(error instanceof ExecutionError ? 422 : 400, { "content-type": "application/json" }).end(JSON.stringify({ error: { code: error instanceof ExecutionError ? error.code : "invalid_execution_request" }, ...(error instanceof ExecutionError && error.usage ? { usage: error.usage } : {}) }));
 	}
 });
 server.listen(Number(process.env.PORT ?? 8080), "0.0.0.0");

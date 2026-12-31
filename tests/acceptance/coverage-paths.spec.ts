@@ -1119,6 +1119,48 @@ test("usage refreshes by itself when new traffic arrives", async ({ page }) => {
 	await refreshed;
 });
 
+test("measured script compute shows per month and on the event it belongs to", async ({ page }) => {
+	const demo = await seedDemo(page);
+	const organization = await browserOrganization(page);
+	const events = await (await page.request.get("/api/v1/events?endpointId=" + demo.route.id)).json();
+	const eventId = events.items[0].id as string;
+	// This lane runs no scripts, so the measurement is recorded the way the ingress records it.
+	const { database } = await import("../../packages/domain/src/db.ts");
+	const { readServerConfig } = await import("../../packages/domain/src/config.ts");
+	const { saveComputeUsage } = await import("../../packages/domain/src/compute-usage.ts");
+	const pool = database(readServerConfig(process.env).databaseUrl);
+	try {
+		await saveComputeUsage(
+			pool,
+			{ source: "ingress", endpointId: demo.route.id, eventId },
+			{
+				runs: 2,
+				cpuMs: 120,
+				wallMs: 340,
+				memoryMibMs: 2_048_000,
+			},
+		);
+	} finally {
+		await pool.end();
+	}
+
+	await page.goto("/organizations/" + organization + "/usage");
+	const month = new Intl.DateTimeFormat("en-US", { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date());
+	const row = page.getByRole("grid", { name: "Usage by month" }).getByRole("row", { name: month });
+	await expect(row).toContainText("120 ms");
+	await expect(row).toContainText("2 GB-s");
+
+	const detail = await (await page.request.get("/api/v1/events/" + eventId)).json();
+	expect(detail.compute).toHaveLength(1);
+	expect(detail.compute[0]).toMatchObject({ source: "ingress", executor: "built-in", runs: 2 });
+	await page.goto("/events?event=" + eventId);
+	const inspector = page.getByRole("region", { name: "Event", exact: true });
+	await inspector.getByRole("tab", { name: "Ingress", exact: true }).click();
+	await expect(inspector.getByText("CPU time", { exact: true })).toBeVisible();
+	await expect(inspector.getByText("120 ms", { exact: true })).toBeVisible();
+	await expect(inspector.getByText("Built-in", { exact: true })).toBeVisible();
+});
+
 test("scope, Crane credential, invitation and target commands answer through the API with their errors", async ({ page }) => {
 	await ensureBrowserOwner(page);
 	const headers = commandHeaders();

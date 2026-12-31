@@ -143,6 +143,15 @@ test("U105 continuous worker handles accepted event and records completion", asy
 				const execution = (await f.db.query("SELECT * FROM payloadbay.execution")).rows[0];
 				assert.equal(execution.attempt_number, 1);
 				assert.deepEqual(execution.final_result, { kind: "complete" });
+				const compute = (await f.db.query("SELECT source,event_id,execution_id,attempt,executor,runs,wall_ms::int AS wall_ms,memory_mib_ms::int AS memory_mib_ms FROM payloadbay.compute_usage ORDER BY source")).rows;
+				assert.deepEqual(
+					compute.map((row) => [row.source, row.event_id, row.execution_id, row.attempt, row.executor, row.runs]),
+					[
+						["ingress", execution.event_id, null, null, "built-in", 1],
+						["processing", execution.event_id, execution.id, 1, "built-in", 1],
+					],
+				);
+				for (const row of compute) assert.ok(row.wall_ms > 0 && row.memory_mib_ms > 0, "both runs are measured, one of them over the executor's HTTP interface");
 			} finally {
 				await worker.stop();
 			}

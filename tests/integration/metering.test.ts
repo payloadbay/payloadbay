@@ -161,3 +161,63 @@ test("FT07f usage report carries current resource counts and the acceptance wind
 		assert.deepEqual((await readOrganizationUsage(pool, { userId: "operator" }, setup.organizationId, range)).resources, { workspaces: 0, projects: 0 });
 	});
 });
+
+test("FT07g measured compute adds up per window, month and lifetime and is never rewritten", async () => {
+	await authFixture(async ({ pool, db }) => {
+		const { seedScope } = await import("../helpers/domain-fixtures.ts");
+		const { recordComputeUsage, saveComputeUsage } = await import("../../packages/domain/src/compute-usage.ts");
+		const { readOrganizationUsage } = await import("../../packages/domain/src/usage.ts");
+		const { usageReportSchema } = await import("../../packages/contracts/src/usage.ts");
+		await identity(db, "operator");
+		const scope = await seedScope(db);
+		const organizationId = scope.organization as string;
+		await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		await db.query("INSERT INTO payloadbay.admission(installation_id,user_id) VALUES($1,'operator')", [scope.installation]);
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('operator','organization',$1,'viewer',ARRAY['metadata.read'])", [organizationId]);
+		const usage = {
+			runs: 2,
+			cpuMs: 30,
+			wallMs: 80,
+			memoryMibMs: 5000,
+		};
+		const origin = { source: "processing" as const, endpointId: scope.endpoint };
+		await Promise.all(Array.from({ length: 8 }, () => transaction(pool, (client) => recordComputeUsage(client, origin, usage))));
+		await saveComputeUsage(pool, origin, {
+			runs: 0,
+			cpuMs: 0,
+			wallMs: 0,
+			memoryMibMs: 0,
+		});
+		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.compute_usage")).rows[0].n, 8, "nothing is stored when no script ran");
+		await assert.rejects(
+			transaction(pool, async (client) => {
+				await recordComputeUsage(client, origin, usage);
+				throw Error("fixture rollback");
+			}),
+			/fixture rollback/,
+		);
+		await db.query("INSERT INTO payloadbay.usage_hour(organization_id,metric,window_start,quantity) VALUES($1,'compute.cpu_ms',date_trunc('month',now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'-interval '1 hour',7),($1,'compute.cpu_ms',now()-interval '2 years',9)", [organizationId]);
+
+		const total = {
+			runs: "16",
+			cpuMs: "240",
+			wallMs: "640",
+			memoryMibMs: "40000",
+		};
+		const report = await readOrganizationUsage(pool, { userId: "operator" }, organizationId, { from: new Date(Date.now() - 3600000).toISOString(), to: new Date(Date.now() + 3600000).toISOString() });
+		assert.deepEqual(report.compute, { lifetime: total, window: total });
+		assert.equal(report.months.length, 2, "months older than a year are left out");
+		assert.deepEqual(report.months[0].compute, total);
+		assert.equal(report.months[1].compute.cpuMs, "7");
+		assert.ok(report.months[0].month > report.months[1].month, "the newest month comes first");
+		assert.ok(usageReportSchema.safeParse(report).success, "the published response contract matches");
+		const earlier = await readOrganizationUsage(pool, { userId: "operator" }, organizationId, { from: "2020-01-01T00:00:00Z", to: "2020-02-01T00:00:00Z" });
+		assert.deepEqual(earlier.compute.window, {
+			runs: "0",
+			cpuMs: "0",
+			wallMs: "0",
+			memoryMibMs: "0",
+		});
+		await assert.rejects(db.query("UPDATE payloadbay.compute_usage SET cpu_ms=0"), /immutable history/);
+	});
+});
