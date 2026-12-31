@@ -457,20 +457,10 @@ test("FT03f organization tokens stay scoped when their owner joins another custo
 	await authFixture(async ({ pool, db }) => {
 		const { a, b, projectA, projectB } = await customerPair(pool, db);
 		const { createToken, authenticateToken } = await import("../../packages/domain/src/tokens.ts");
-		const { setGrant, actorPermissions } = await import("../../packages/domain/src/membership.ts");
+		const { actorPermissions } = await import("../../packages/domain/src/membership.ts");
 		const { listResources } = await import("../../packages/domain/src/resources.ts");
 		const { rolePermissions } = await import("../../packages/domain/src/authorization.ts");
-		await setGrant(
-			pool,
-			{ userId: "customer-b" },
-			{
-				scope: { type: "project", id: projectB.id },
-				userId: "customer-a",
-				role: "viewer",
-				permissions: rolePermissions.viewer,
-				expectedVersion: null,
-			},
-		);
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('customer-a','project',$1,'viewer',$2)", [projectB.id, rolePermissions.viewer]);
 		assert.deepEqual(new Set((await listResources(pool, { userId: "customer-a" }, "project")).map((item) => item.id)), new Set([projectA.id, projectB.id]));
 		assert.deepEqual(
 			(await listResources(pool, { userId: "customer-a" }, "organization")).map((item) => item.id),
@@ -528,21 +518,10 @@ test("FT03g event detail, aggregates and live backfill expose only authorized cu
 		assert.equal((await dashboardOverview(pool, actor)).totals.ingress, 1);
 
 		// The organization and workspace filters narrow the numbers and answer only for places the person can see.
-		const { setGrant } = await import("../../packages/domain/src/membership.ts");
 		const { rolePermissions } = await import("../../packages/domain/src/authorization.ts");
 		const { createResource } = await import("../../packages/domain/src/resources.ts");
 		for (const filter of [{ organizationId: b.organizationId }, { workspaceId: b.workspaceId }]) await assert.rejects(dashboardOverview(pool, actor, filter), { code: "forbidden", status: 403 });
-		await setGrant(
-			pool,
-			{ userId: "customer-b" },
-			{
-				scope: { type: "project", id: projectB.id },
-				userId: "customer-a",
-				role: "viewer",
-				permissions: rolePermissions.viewer,
-				expectedVersion: null,
-			},
-		);
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('customer-a','project',$1,'viewer',$2)", [projectB.id, rolePermissions.viewer]);
 		assert.equal((await dashboardOverview(pool, actor)).totals.ingress, 2);
 		for (const [filter, event] of [
 			[{ organizationId: a.organizationId }, events[0]],
@@ -804,17 +783,7 @@ test("FT02c organization ownership retains an active owner during transfer", asy
 		await identity(db, "replacement-owner");
 		const installationId = (await db.query("SELECT id FROM payloadbay.installation")).rows[0].id;
 		await db.query("INSERT INTO payloadbay.admission(installation_id,user_id) VALUES($1,'replacement-owner')", [installationId]);
-		await setGrant(
-			pool,
-			{ userId: "customer-a" },
-			{
-				scope,
-				userId: "replacement-owner",
-				role: "owner",
-				permissions: rolePermissions.owner,
-				expectedVersion: null,
-			},
-		);
+		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('replacement-owner','organization',$1,'owner',$2)", [a.organizationId, rolePermissions.owner]);
 		await db.query("UPDATE payloadbay.admission SET active=false WHERE user_id='replacement-owner'");
 		await assert.rejects(setGrant(pool, { userId: "customer-a" }, demote), { code: "last_owner" });
 		await db.query("UPDATE payloadbay.admission SET active=true WHERE user_id='replacement-owner'");

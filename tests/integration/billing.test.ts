@@ -330,3 +330,19 @@ test("BI11 the worker keeps checking subscriptions, also after a failed round", 
 		);
 	});
 });
+
+test("BI12 an upgrade counts once its payment went through", async () => {
+	await shop(async ({ pool, db, creem, organizationId, plan }) => {
+		const remote = creem.add("sub_1", { organizationId });
+		await deliver(pool, creem, "sub_1");
+		creem.touch(remote, { product: { id: creem.billing.products.business }, status: "past_due" });
+		await deliver(pool, creem, "sub_1", "subscription.past_due");
+		assert.equal(await plan(), "starter", "the bigger plan isn't paid yet");
+		await deliver(pool, creem, "sub_1", "subscription.update");
+		assert.equal(await plan(), "starter");
+		creem.touch(remote, { status: "active" });
+		await deliver(pool, creem, "sub_1", "subscription.active");
+		assert.equal(await plan(), "business");
+		assert.equal((await db.query("SELECT plan FROM payloadbay.organization_subscription")).rows[0].plan, "business");
+	});
+});

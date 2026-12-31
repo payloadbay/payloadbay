@@ -47,8 +47,10 @@ async function store(pool: Pool, billing: BillingConfig, remote: CreemSubscripti
 	return transaction(pool, async (db) => {
 		const known = (await db.query<{ organization_id: string; plan: PaidPlanId }>("SELECT organization_id,plan FROM payloadbay.organization_subscription WHERE subscription_id=$1", [remote.id])).rows[0];
 		const organizationId = known?.organization_id ?? remote.organizationId;
-		const plan = paidPlanIds.find((id) => billing.products[id] === remote.productId) ?? known?.plan;
-		if (!organizationId || !plan) return false;
+		const reported = paidPlanIds.find((id) => billing.products[id] === remote.productId) ?? known?.plan;
+		if (!organizationId || !reported) return false;
+		// An upgrade counts once it is paid. While its payment is open, the smaller plan that was paid for stays.
+		const plan = remote.status === "past_due" && known && rank(reported) > rank(known.plan) ? known.plan : reported;
 		if (!(await db.query("SELECT id FROM payloadbay.organization WHERE id=$1 FOR UPDATE", [organizationId])).rowCount) return false;
 		// Two answers can arrive in the wrong order; the older one must not win.
 		await db.query(

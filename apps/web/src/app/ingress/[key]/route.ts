@@ -7,9 +7,9 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
 export async function POST(request: Request, { params }: { params: Promise<{ key: string }> }) {
-	const { pool, config } = await getConfiguredServices();
+	const { intakePool, config } = await getConfiguredServices();
 
-	return ingressHttp(pool, request, (await params).key, {
+	return ingressHttp(intakePool, request, (await params).key, {
 		encryptionKey: config.encryptionKey,
 		bodyLimit: config.bodyLimit,
 		headerLimit: config.headerLimit,

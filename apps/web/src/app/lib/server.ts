@@ -10,7 +10,15 @@ function initialize() {
 	const config = readServerConfig(process.env);
 	const pool = database(config.databaseUrl);
 
-	return { config, pool, identity: createAuth(pool, config) };
+	// Incoming webhooks have their own connections, so a busy dashboard can't keep them from being accepted.
+	const intakePool = database(config.databaseUrl, { max: 8 });
+
+	return {
+		config,
+		pool,
+		intakePool,
+		identity: createAuth(pool, config),
+	};
 }
 
 export function getServices() {
@@ -25,12 +33,17 @@ export async function getConfiguredServices() {
 	if (authenticationRefresh) return authenticationRefresh;
 	authenticationRefresh = (async () => {
 		const base = getServices();
-		const { config, version } = await resolveInstallationConfiguration(base.pool, base.config);
+		const { config, version } = await resolveInstallationConfiguration(base.intakePool, base.config);
 		if (!configuredIdentity || configuredIdentity.version !== version) {
 			configuredIdentity = { version, identity: createAuth(base.pool, config, base.identity.databasePool) };
 		}
 
-		return { pool: base.pool, config, identity: configuredIdentity.identity };
+		return {
+			pool: base.pool,
+			intakePool: base.intakePool,
+			config,
+			identity: configuredIdentity.identity,
+		};
 	})();
 	try {
 		return await authenticationRefresh;

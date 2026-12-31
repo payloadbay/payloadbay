@@ -17,7 +17,6 @@ import { previewReviewerEmail, previewProjectAccounts, previewOrganizationAccoun
 import { provisionCustomerOrganization } from "./onboarding.ts";
 import type { Actor } from "./authorization.ts";
 import { rolePermissions } from "./authorization.ts";
-import { setGrant } from "./membership.ts";
 import { developmentLicenses } from "./ee/development-licenses.ts";
 
 /** Synthetic demo provisioning, intentionally unavailable in operator production mode. */
@@ -71,15 +70,8 @@ export async function seedPreviewDemo(pool: Pool, config: ServerConfig, identity
 			if (!member) member = (await identity.api.createUser({ body: { email: account.email, name: account.name } })).user;
 			await db.query('UPDATE auth."user" SET "emailVerified"=true WHERE id=$1', [member.id]);
 			await db.query("INSERT INTO payloadbay.admission(installation_id,user_id) VALUES($1,$2) ON CONFLICT(installation_id,user_id) DO NOTHING", [installationId, member.id]);
-			if (!(await db.query("SELECT 1 FROM payloadbay.grant_record WHERE user_id=$1 AND scope_type='project' AND scope_id=$2", [member.id, project.id])).rowCount) {
-				await setGrant(pool, actor, {
-					scope: { type: "project", id: project.id },
-					userId: member.id,
-					role: account.role,
-					permissions: rolePermissions[account.role],
-					expectedVersion: null,
-				});
-			}
+			// Demo people have nobody to accept an invitation for them.
+			await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES($1,'project',$2,$3,$4) ON CONFLICT(user_id,scope_type,scope_id) DO NOTHING", [member.id, project.id, account.role, rolePermissions[account.role]]);
 		}
 
 		await seedReceiver(pool, config, actor, project.id, "Demo receiver");

@@ -6,7 +6,9 @@ import { createAuth } from "../../packages/domain/src/auth-runtime.ts";
 import { rolePermissions } from "../../packages/domain/src/authorization.ts";
 import { bootstrapOwner } from "../../packages/domain/src/bootstrap.ts";
 import { cancelInvitation, createInvitation, resendInvitation } from "../../packages/domain/src/invitations.ts";
+import { removeMember, setGrant } from "../../packages/domain/src/membership.ts";
 import { needsOrganization, provisionCustomerOrganization } from "../../packages/domain/src/onboarding.ts";
+import { createResource } from "../../packages/domain/src/resources.ts";
 import { authFixture, fixtureConfig, identity, setupSecret } from "../helpers/auth-fixtures.ts";
 
 type Fixture = Parameters<Parameters<typeof authFixture>[0]>[0];
@@ -69,4 +71,39 @@ test("invitations are limited per day only where organizations have a plan", asy
 test("invitation emails leave out names that carry an address to visit", () => {
 	for (const name of ["Acme", "acme.com", "Ada L. Lovelace", "person@example.test", "Müller & Söhne"]) assert.equal(mailName(name), name);
 	for (const name of ["https://evil.test", "You won, visit evil.test", "www.evil.test", "evil.test/claim", "", " ", undefined]) assert.equal(mailName(name), null);
+});
+
+test("on a hosted instance nobody is added to an organization without an invitation", async () => {
+	await invitationFixture(async ({ pool, db, organizationId }) => {
+		const actor = { userId: "operator" };
+		const scope = { type: "organization" as const, id: organizationId };
+		await identity(db, "stranger");
+		await db.query("INSERT INTO payloadbay.admission(installation_id,user_id) SELECT id,'stranger' FROM payloadbay.installation");
+		const grant = {
+			scope,
+			userId: "stranger",
+			role: "owner" as const,
+			permissions: rolePermissions.owner,
+			expectedVersion: null,
+		};
+		await assert.rejects(setGrant(pool, actor, grant), { code: "invitation_required", status: 409 });
+
+		const join = () => db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('stranger','organization',$1,'owner',$2)", [organizationId, rolePermissions.owner]);
+
+		await join();
+		const workspace = await createResource(pool, actor, {
+			type: "workspace",
+			parentId: organizationId,
+			name: "Second",
+			slug: "second",
+		});
+		await setGrant(pool, actor, { ...grant, scope: { type: "workspace", id: workspace.id } });
+		await removeMember(pool, actor, { scope: { type: "workspace", id: workspace.id }, userId: "stranger", expectedVersion: null });
+
+		await removeMember(pool, { userId: "stranger" }, { scope, userId: "stranger", expectedVersion: null });
+		await assert.rejects(setGrant(pool, actor, grant), { code: "invitation_required" }, "somebody who left stays out");
+		await join();
+		await removeMember(pool, actor, { scope, userId: "stranger", expectedVersion: null });
+		await setGrant(pool, actor, grant);
+	});
 });

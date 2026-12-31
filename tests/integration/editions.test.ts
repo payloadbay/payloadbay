@@ -34,6 +34,9 @@ async function freeInstance(f: Fixture) {
 	])
 		await f.db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('fixture-owner',$1,$2,'owner',$3)", [type, id, rolePermissions.owner]);
 
+	// Known in the organization, but without any permission: a stranger could only be invited.
+	await f.db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES('member','workspace',$1,'custom','{}')", [scope.workspace]);
+
 	const project: ScopeRef = { type: "project", id: scope.project };
 
 	const license = (key: string | null) => f.db.query("UPDATE payloadbay.installation SET license_key=$1", [key]);

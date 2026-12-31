@@ -80,17 +80,29 @@ export async function readChanges(pool: Pool, actor: Actor, input: { scope: Live
 	};
 }
 
-const subscribers = new Map<string, number>();
-let subscriberCount = 0;
+const liveLimits = { total: 256, person: 8 };
+
+/** The open connections of each person, oldest first. */
+const subscribers = new Map<string, (() => void)[]>();
+
+/** When the instance is full, whoever holds the most connections gives one up, so a few people can't keep everybody else out. */
+function makeRoom(own: number) {
+	const all = [...subscribers.values()];
+	if (all.reduce((sum, open) => sum + open.length, 0) < liveLimits.total) return true;
+	const largest = all.reduce((most, open) => (open.length > most.length ? open : most));
+	if (largest.length <= own + 1) return false;
+	largest[0]();
+
+	return true;
+}
 
 /** HTTP polling is internal: browsers receive pushed SSE frames, never a polling API. */
 export async function streamChanges(pool: Pool, actor: Actor, scope: LiveScope, after: string, signal: AbortSignal, options: { pollMs?: number; heartbeatMs?: number } = {}) {
 	const initial = await readChanges(pool, actor, { scope, after });
 	if (signal.aborted) throw new AppError("request_aborted", 499, "Request disconnected");
 	const key = actor.userId;
-	if (subscriberCount >= 256 || (subscribers.get(key) ?? 0) >= 8) throw new AppError("live_capacity", 429, "Too many live connections");
-	subscribers.set(key, (subscribers.get(key) ?? 0) + 1);
-	subscriberCount++;
+	const own = subscribers.get(key)?.length ?? 0;
+	if (own >= liveLimits.person || !makeRoom(own)) throw new AppError("live_capacity", 429, "Too many live connections");
 	let cursor = initial.cursor;
 	let stopped = false;
 	let pending = false;
@@ -109,14 +121,15 @@ export async function streamChanges(pool: Pool, actor: Actor, scope: LiveScope, 
 					if (timer) clearInterval(timer);
 					if (heartbeat) clearInterval(heartbeat);
 					signal.removeEventListener("abort", close);
-					subscriberCount--;
-					const left = (subscribers.get(key) ?? 1) - 1;
-					if (left) subscribers.set(key, left);
+					const left = (subscribers.get(key) ?? []).filter((open) => open !== close);
+					if (left.length) subscribers.set(key, left);
 					else subscribers.delete(key);
 					try {
 						controller.close();
 					} catch {}
 				};
+
+				subscribers.set(key, [...(subscribers.get(key) ?? []), close]);
 
 				const emit = (value: string) => {
 					if (stopped) return;

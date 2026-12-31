@@ -50,6 +50,10 @@ Every rejected request returns `{ "error": { "code", "message", "correlationId",
 
 `DELETE /api/v1/members` with `{ "scope", "userId" }` removes a person's direct access to one scope; send `If-Match` with the membership version to avoid removing a grant that changed meanwhile. It needs `members.manage`, or it is your own `userId` (leaving, from a signed-in session only). Removing an owner needs `ownership.transfer`, and the last owner cannot be removed (`409 last_owner`). Access inherited from a parent stays.
 
+`PUT /api/v1/members` changes a person's access to one scope. On the hosted service it can't add somebody who has no access inside the organization yet (`409 invitation_required`): send an invitation, and they join when they accept.
+
+One person can have 5 requests running at the same time. More wait for their turn, and beyond 100 waiting requests the answer is `429 too_many_requests`.
+
 `GET /api/v1/members` is readable with `metadata.read`; inviting, changing and removing still need `members.manage`. Each member carries `inherited_role` and `inherited_from` when a parent scope grants access.
 
 `POST /api/v1/invitations` returns the invitation `url` to the inviter. `POST /api/v1/invitations/{id}/resend` sends a pending or expired invitation again with a new link and a 7 day expiry; the earlier link stops working.
