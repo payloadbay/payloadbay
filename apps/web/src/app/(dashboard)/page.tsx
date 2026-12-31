@@ -206,6 +206,25 @@ function ChartSkeleton() {
 	);
 }
 
+/** Where people may register, somebody without any access can start an organization of their own. */
+function NothingShared() {
+	const { data } = useApiResource<{ needsOrganization: boolean }>("/onboarding");
+
+	return (
+		<EmptyState
+			title='No projects shared with you'
+			icon={<IconFolderPlus aria-hidden='true' />}
+			action={
+				data?.needsOrganization && (
+					<Link href='/onboarding' className='button button--primary'>
+						Create organization
+					</Link>
+				)
+			}
+		/>
+	);
+}
+
 type FirstRunProps = {
 	canCreate: boolean;
 	canWorkspace: boolean;
@@ -229,7 +248,7 @@ function FirstRun({ canCreate, canWorkspace, onCreate, admin }: FirstRunProps) {
 			/>
 		);
 
-	if (!canCreate) return <EmptyState title='No projects shared with you' icon={<IconFolderPlus aria-hidden='true' />} />;
+	if (!canCreate) return <NothingShared />;
 
 	return (
 		<BentoGrid>

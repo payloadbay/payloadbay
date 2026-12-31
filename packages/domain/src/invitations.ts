@@ -42,6 +42,28 @@ async function authorizeAdmission(db: Pool | PoolClient, actor: Actor, ancestry:
 	return false;
 }
 
+/**
+ * Invitations send email to addresses that never asked for it. An organization with a plan shares the sender address with
+ * everybody else on the instance, so it can send only so many a day. Installations without plans have no limit.
+ */
+const invitationsPerDay = { sender: 50, recipient: 5 };
+
+async function limitInvitations(db: PoolClient, actor: Actor, ancestry: ScopeRef[], email: string) {
+	const organization = ancestry.find((scope) => scope.type === "organization");
+	if (!organization || !(await db.query("SELECT 1 FROM payloadbay.organization_policy WHERE organization_id=$1 AND plan IS NOT NULL", [organization.id])).rowCount) return;
+	await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))", ["invitations:" + actor.userId]);
+	const sent = (
+		await db.query(
+			`SELECT count(*) FILTER (WHERE a.actor=$1)::int AS sender,count(*) FILTER (WHERE i.email=$2)::int AS recipient
+			FROM payloadbay.audit a LEFT JOIN payloadbay.invitation i ON i.id::text=a.resource_id
+			WHERE a.operation IN ('invitation.created','invitation.resent') AND a.created_at>clock_timestamp()-interval '1 day'`,
+			[actor.userId, email],
+		)
+	).rows[0];
+	if (sent.sender >= invitationsPerDay.sender) throw new AppError("invitation_limit", 429, "You sent a lot of invitations today. Try again tomorrow");
+	if (sent.recipient >= invitationsPerDay.recipient) throw new AppError("invitation_limit", 429, "This address already got several invitations today. Try again tomorrow");
+}
+
 /** Queues the invitation email and returns the link, which the inviter may also share directly. */
 async function queueInvitationMail(
 	db: PoolClient,
@@ -70,7 +92,7 @@ async function queueInvitationMail(
 		channelSnapshot: await snapshotNotificationChannel(db, "smtp", input.publicUrl),
 	};
 	const job = (await db.query("INSERT INTO payloadbay.platform_job(kind,encrypted_payload,job_key,expiry,claim_deadline_at) VALUES('invitation_mail',$1,$2,$3,clock_timestamp()+interval '30 seconds') RETURNING id,generation", [encryptPrivate(payload, input.encryptionKey), input.resent ? "invitation:" + input.id + ":" + digest(input.token).slice(0, 16) : "invitation:" + input.id, input.expiresAt])).rows[0];
-	await db.query("SELECT payloadbay.enqueue('platform_job',$1::json,clock_timestamp(),$2,10::smallint)", [JSON.stringify({ jobId: job.id, generation: job.generation }), `platform:${job.id}:${job.generation}`]);
+	await db.query("SELECT payloadbay.enqueue('platform_job',$1::json,clock_timestamp(),$2,20::smallint)", [JSON.stringify({ jobId: job.id, generation: job.generation }), `platform:${job.id}:${job.generation}`]);
 
 	return url;
 }
@@ -114,6 +136,7 @@ export async function createInvitation(pool: Pool, actor: Actor, input: { scope:
 
 		const pending = await db.query("SELECT 1 FROM payloadbay.invitation WHERE installation_id=$1 AND email=$2 AND state='pending' AND expires_at>clock_timestamp() AND scope_type=$3 AND scope_id=$4", [ancestry[0].id, email, input.scope.type, input.scope.id]);
 		if (pending.rowCount) throw new AppError("invitation_pending", 409, "An invitation is already pending for this email and scope");
+		await limitInvitations(db, actor, ancestry, email);
 		if (!admitted) {
 			await authorizeAdmission(db, actor, ancestry, user.id);
 			await db.query("INSERT INTO payloadbay.admission(installation_id,user_id,active) VALUES($1,$2,true) ON CONFLICT(installation_id,user_id) DO NOTHING", [ancestry[0].id, user.id]);
@@ -223,7 +246,12 @@ export async function cancelInvitation(pool: Pool, actor: Actor, id: string) {
 		await requirePermission(db, actor, { type: row.scope_type, id: row.scope_id }, "members.manage");
 		if (row.state !== "pending") throw new AppError("invitation_closed", 409, "Invitation is no longer pending");
 		await db.query("UPDATE payloadbay.invitation SET state='cancelled' WHERE id=$1", [id]);
-		if (row.newly_admitted) await db.query("UPDATE payloadbay.admission a SET active=false FROM auth.\"user\" u WHERE a.user_id=u.id AND a.installation_id=$1 AND lower(u.email)=$2 AND NOT EXISTS(SELECT 1 FROM payloadbay.grant_record g WHERE g.user_id=u.id) AND NOT EXISTS(SELECT 1 FROM payloadbay.invitation i WHERE i.email=$2 AND i.state='pending' AND i.expires_at>clock_timestamp())", [row.installation_id, row.email]);
+		// The invitation let this person in, so without it they are back to where they were: not admitted, but not blocked either.
+		if (row.newly_admitted)
+			await db.query(
+				"DELETE FROM payloadbay.admission a USING auth.\"user\" u WHERE a.user_id=u.id AND a.active AND NOT EXISTS(SELECT 1 FROM payloadbay.organization o WHERE o.owner_user_id=u.id) AND NOT EXISTS(SELECT 1 FROM payloadbay.workspace w WHERE w.owner_user_id=u.id) AND NOT EXISTS(SELECT 1 FROM payloadbay.project p WHERE p.owner_user_id=u.id) AND a.installation_id=$1 AND lower(u.email)=$2 AND NOT EXISTS(SELECT 1 FROM payloadbay.grant_record g WHERE g.user_id=u.id) AND NOT EXISTS(SELECT 1 FROM payloadbay.invitation i WHERE i.email=$2 AND i.state='pending' AND i.expires_at>clock_timestamp())",
+				[row.installation_id, row.email],
+			);
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,$2,$3,'invitation.cancelled',$4)", [actor.userId, row.scope_type, row.scope_id, id]);
 
 		return { cancelled: true };
@@ -243,6 +271,7 @@ export async function resendInvitation(pool: Pool, actor: Actor, id: string, enc
 			await requireGrantEdition(db, grant);
 		}
 
+		await limitInvitations(db, actor, await scopeAncestry(db, scope), row.email);
 		const token = randomBytes(32).toString("base64url");
 		const updated = (await db.query("UPDATE payloadbay.invitation SET token_digest=$2,expires_at=clock_timestamp()+interval '7 days' WHERE id=$1 RETURNING expires_at", [id, digest(token)])).rows[0];
 		const url = await queueInvitationMail(db, {

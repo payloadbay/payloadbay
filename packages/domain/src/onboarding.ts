@@ -7,6 +7,18 @@ import { AppError } from "../../contracts/src/errors.ts";
 
 export type RegistrationPolicy = "invite_only" | "organization";
 
+/** Whether this person can create their first organization: verified, not blocked and without access to anything yet. */
+export async function needsOrganization(pool: Pool, userId: string) {
+	return (
+		await pool.query(
+			`SELECT NOT EXISTS(SELECT 1 FROM payloadbay.admission WHERE user_id=$1 AND NOT active)
+			AND NOT EXISTS(SELECT 1 FROM payloadbay.grant_record WHERE user_id=$1)
+			AND NOT EXISTS(SELECT 1 FROM payloadbay.customer_onboarding WHERE user_id=$1) AS needed`,
+			[userId],
+		)
+	).rows[0].needed as boolean;
+}
+
 /** First-customer provisioning is deliberately separate from instance administration. */
 export async function provisionCustomerOrganization(pool: Pool, input: { userId: string; name: string; slug: string }, policy: RegistrationPolicy, options: { freePlan?: boolean } = {}) {
 	if (policy !== "organization") throw new AppError("registration_disabled", 403, "Organization registration is disabled");
