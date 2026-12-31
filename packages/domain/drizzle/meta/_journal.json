@@ -169,6 +169,13 @@
       "when": 1798701698561,
       "tag": "0023_cynical_blink",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798728078705,
+      "tag": "0024_freezing_mantis",
+      "breakpoints": true
     }
   ]
 }
