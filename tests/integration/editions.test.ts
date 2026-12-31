@@ -19,7 +19,7 @@ type Fixture = Parameters<Parameters<typeof authFixture>[0]>[0];
 
 const owner = { userId: "fixture-owner" };
 
-const needs = (edition: "business" | "enterprise") => (error: { code?: string; status?: number; details?: { edition?: string } }) => error.code === "edition_required" && error.status === 403 && error.details?.edition === edition;
+const needs = (edition: "registered" | "business" | "enterprise") => (error: { code?: string; status?: number; details?: { edition?: string } }) => error.code === "edition_required" && error.status === 403 && error.details?.edition === edition;
 
 /** An instance without a license, its owner and one admitted person without any role. */
 async function freeInstance(f: Fixture) {
@@ -129,7 +129,7 @@ test("ED05 the audit log records without a license and shows its whole history w
 	await authFixture(async (f) => {
 		const s = await freeInstance(f);
 		await s.grant("owner", rolePermissions.owner);
-		await assert.rejects(listAudit(f.pool, owner, s.projectScope, { limit: 50 }), needs("business"));
+		await assert.rejects(listAudit(f.pool, owner, s.projectScope, { limit: 50 }), needs("registered"));
 		// Someone without access learns nothing about the license.
 		await assert.rejects(listAudit(f.pool, { userId: "member" }, s.installation, { limit: 50 }), { code: "forbidden" });
 		await s.license(developmentLicenses.business);
@@ -141,14 +141,14 @@ test("ED06 requiring passkeys needs Business, but an active requirement stays an
 	await authFixture(async (f) => {
 		const s = await freeInstance(f);
 		await f.db.query("INSERT INTO auth.passkey(id,\"userId\",name,\"publicKey\",\"credentialID\",counter,\"deviceType\",\"backedUp\") VALUES('p1','fixture-owner','Key','public','credential',0,'singleDevice',false)");
-		await assert.rejects(saveOrganizationSecurity(f.pool, owner, s.organization, { version: 0, requirePasskey: true }), needs("business"));
+		await assert.rejects(saveOrganizationSecurity(f.pool, owner, s.organization, { version: 0, requirePasskey: true }), needs("registered"));
 		await s.license(developmentLicenses.business);
 		await saveOrganizationSecurity(f.pool, owner, s.organization, { version: 0, requirePasskey: true });
 		await s.license(null);
 		await saveOrganizationSecurity(f.pool, owner, s.organization, { version: 1, requirePasskey: true });
 		assert.equal((await f.db.query("SELECT require_passkey FROM payloadbay.organization_security")).rows[0].require_passkey, true);
 		await saveOrganizationSecurity(f.pool, owner, s.organization, { version: 2, requirePasskey: false });
-		await assert.rejects(saveOrganizationSecurity(f.pool, owner, s.organization, { version: 3, requirePasskey: true }), needs("business"));
+		await assert.rejects(saveOrganizationSecurity(f.pool, owner, s.organization, { version: 3, requirePasskey: true }), needs("registered"));
 	});
 });
 
@@ -183,6 +183,7 @@ test("ED08 only instance owners change the license, and neither the API nor the 
 				holder: "Example GmbH",
 				expiresAt: "2090-06-30T23:59:59Z",
 				expired: false,
+				online: null,
 			},
 		});
 		assert.deepEqual(await readLicense(f.pool, admin, s.installation), saved);

@@ -3,6 +3,7 @@ import { startWorkerHealth } from "./health.ts";
 import { probeExecutor } from "@payloadbay/domain/installation";
 import { deliveryConcurrency, workerLanes } from "./runner-lanes.ts";
 import { startBillingProducer } from "./billing.ts";
+import { startLicenseProducer } from "./licenses.ts";
 import { startNotificationProducer } from "./notifications.ts";
 import { run, type Runner } from "graphile-worker";
 import { readServerConfig } from "../../../packages/domain/src/config.ts";
@@ -25,6 +26,7 @@ const currentConfig = async () => (await resolveInstallationConfiguration(pool, 
 const healthServer = createHealthServer(pool);
 let notificationProducer: ReturnType<typeof startNotificationProducer> | undefined;
 let billingProducer: ReturnType<typeof startBillingProducer> | undefined;
+let licenseProducer: ReturnType<typeof startLicenseProducer> | undefined;
 let retentionProducer: ReturnType<typeof startRetentionProducer> | undefined;
 let targetProber: ReturnType<typeof startTargetProber> | undefined;
 let waitingWaker: ReturnType<typeof startWaitingWaker> | undefined;
@@ -41,7 +43,7 @@ async function shutdown(code: number) {
 	await health?.stop();
 	await recovery?.stop();
 	await notificationProducer?.stop();
-	await billingProducer?.stop();
+	await Promise.all([billingProducer?.stop(), licenseProducer?.stop()]);
 	await retentionProducer?.stop();
 	await targetProber?.stop();
 	await waitingWaker?.stop();
@@ -85,6 +87,7 @@ try {
 
 	health = startWorkerHealth(pool);
 	notificationProducer = startNotificationProducer(pool, { encryptionKey: config.encryptionKey, publicUrl: config.publicUrl });
+	licenseProducer = startLicenseProducer(pool);
 	if (config.billing) billingProducer = startBillingProducer(pool, config.billing);
 	retentionProducer = startRetentionProducer(pool, config, { resolveConfig: currentConfig });
 	targetProber = startTargetProber(pool, config.encryptionKey);

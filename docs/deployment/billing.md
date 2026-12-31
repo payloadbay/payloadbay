@@ -4,12 +4,13 @@ A service that hosts Payload Bay for others can sell the Starter and Business pl
 Creem is the seller: it takes the payment, handles the tax and sends the invoices. Payload Bay only learns which plan an
 organization has paid for. Card details never reach your server.
 
-This is off by default. A self-hosted installation that sells nothing needs none of these settings and never contacts Creem.
+This is off by default. A self-hosted installation that sells nothing needs none of these settings. It contacts Creem only to
+check a [license](../editions.md#how-a-license-is-checked), if it has one.
 
 ## Set it up
 
 1. In Creem, create two monthly subscription products, one for Starter and one for Business.
-2. Create an API key.
+2. Create an API key that may read and change checkouts, products, subscriptions and customers.
 3. Create a webhook to `<PUBLIC_URL>/api/v1/billing/webhook` with all `subscription.*` events and `checkout.completed`.
 4. Set these values and recreate the containers:
 

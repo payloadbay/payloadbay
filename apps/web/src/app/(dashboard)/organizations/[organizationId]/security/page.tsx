@@ -12,7 +12,7 @@ import { RefreshHint } from "@components/ui/refresh-hint";
 import { notify } from "@lib/feedback";
 import { pluralize } from "@lib/format";
 import { EditionLink } from "@components/edition-link";
-import { includesEdition } from "@contracts/editions";
+import { includesEdition, neededEdition } from "@contracts/editions";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
 
 type SecurityPolicy = {
@@ -39,7 +39,7 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 	const policy = resource.data ?? null;
 	const setPolicy = resource.mutate;
 	// An active requirement stays, and can always be turned off; only turning it on needs a license.
-	const locked = Boolean(policy && !policy.requirePasskey && !includesEdition(edition, "business"));
+	const locked = Boolean(policy && !policy.requirePasskey && !includesEdition(edition, "registered"));
 
 	/** Saves the switch at once; Undo stores the previous value against the new version. */
 	async function apply(current: SecurityPolicy, requirePasskey: boolean, undoable = true) {
@@ -49,7 +49,7 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 			const next = { ...current, ...(await api<SecurityPolicy>("/organizations/" + organizationId + "/security", { method: "PUT", json: { version: current.version, requirePasskey } })) };
 			setPolicy(next);
 			await reload();
-			if (undoable) notify.done(requirePasskey ? "Passkeys are now required" : "Passkeys are no longer required", { undo: requirePasskey || includesEdition(edition, "business") ? () => void apply(next, !requirePasskey, false) : undefined });
+			if (undoable) notify.done(requirePasskey ? "Passkeys are now required" : "Passkeys are no longer required", { undo: requirePasskey || includesEdition(edition, "registered") ? () => void apply(next, !requirePasskey, false) : undefined });
 		} catch (cause) {
 			setPolicy(current);
 			notify.failed("Couldn't change the passkey requirement", { description: cause instanceof Error ? cause.message : "Try again.", retry: () => void apply(current, requirePasskey, undoable) });
@@ -86,7 +86,7 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 			{/* Outside the switch, so its disabled state neither dims nor blocks the link. */}
 			{locked && (
 				<p className='text-muted text-sm'>
-					Requiring passkeys needs {basis === "plan" ? "the Business plan" : "a Business license"}. <EditionLink basis={basis} billingHref={billingHref} className='text-sm' />
+					Requiring passkeys needs {neededEdition("registered", basis)}. <EditionLink basis={basis} billingHref={billingHref} className='text-sm' />
 				</p>
 			)}
 			{policy && (

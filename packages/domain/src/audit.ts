@@ -5,6 +5,7 @@ import { instanceCascades, requirePermission } from "./membership.ts";
 import { transaction } from "./db.ts";
 import { requireEdition } from "./ee/licensing.ts";
 import { recordedName } from "../../contracts/src/account.ts";
+import { registeredAuditDays } from "../../contracts/src/editions.ts";
 import { AppError } from "../../contracts/src/errors.ts";
 import { auditPageSchema, auditQuery } from "../../contracts/src/audit.ts";
 
@@ -21,14 +22,15 @@ function visible(id: string, type: string, cascade: string) {
  )`;
 }
 
-/** Filters on $7 to $12; a null parameter leaves its filter off. */
+/** Filters on $7 to $13; a null parameter leaves its filter off. */
 const filtered = `($7::text IS NULL OR a.operation ILIKE $7 OR replace(replace(a.operation,'.',' '),'_',' ') ILIKE $7 OR a.redacted_diff->>'resourceName' ILIKE $7 OR a.resource_id::text ILIKE $7
   OR EXISTS(SELECT 1 FROM auth."user" u WHERE u.id=a.actor AND (u.name ILIKE $7 OR u.email ILIKE $7)))
  AND ($8::text IS NULL OR a.actor=$8)
  AND ($9::text IS NULL OR a.operation=$9)
  AND ($10::text IS NULL OR (a.scope_type || ':' || a.scope_id::text)=$10)
  AND ($11::timestamptz IS NULL OR a.created_at>=$11::timestamptz)
- AND ($12::timestamptz IS NULL OR a.created_at<$12::timestamptz)`;
+ AND ($12::timestamptz IS NULL OR a.created_at<$12::timestamptz)
+ AND ($13::timestamptz IS NULL OR a.created_at>=$13::timestamptz)`;
 
 function likePattern(text: string) {
 	return "%" + text.replace(/[\\%_]/g, (match) => "\\" + match) + "%";
@@ -38,11 +40,12 @@ export async function listAudit(pool: Pool, actor: Actor, target: string | Scope
 	return transaction(pool, async (db) => {
 		const scope: ScopeRef = typeof target === "string" ? { type: "instance", id: target } : target;
 		await requirePermission(db, actor, scope, "audit.read");
-		await requireEdition(db, "business", "Viewing the audit log", scope);
+		const edition = await requireEdition(db, "registered", "Viewing the audit log", scope);
+		const since = edition === "registered" ? new Date(Date.now() - registeredAuditDays * 86_400_000).toISOString() : null;
 		const parsed = auditQuery.safeParse(input);
 		if (!parsed.success) throw new AppError("invalid_input", 400, "Check the audit filters", { fieldErrors: Object.fromEntries(parsed.error.issues.map((issue) => [issue.path.join("."), [issue.message]])) });
 		const page = parsed.data;
-		const filters = [page.q ? likePattern(page.q) : null, page.actor || null, page.operation || null, page.scope || null, page.from ?? null, page.to ?? null];
+		const filters = [page.q ? likePattern(page.q) : null, page.actor || null, page.operation || null, page.scope || null, page.from ?? null, page.to ?? null, since];
 		let cursor: z.infer<typeof cursorSchema> | null = null;
 		if (page.cursor) {
 			try {
@@ -113,16 +116,16 @@ export async function listAudit(pool: Pool, actor: Actor, target: string | Scope
 		}));
 		const last = items.at(-1);
 
-		const facets = page.facets ? await auditFacets(db, scope) : undefined;
+		const facets = page.facets ? await auditFacets(db, scope, since) : undefined;
 
 		return auditPageSchema.parse({ items, nextCursor: rows.length > page.limit && last ? Buffer.from(JSON.stringify({ at: last.createdAt, id: last.id })).toString("base64url") : null, facets });
 	});
 }
 
-/** Every actor, action and scope in the visible log, so filter options do not depend on the loaded page. */
-async function auditFacets(db: Pick<Pool, "query">, scope: ScopeRef) {
-	const base = [scope.id, scope.type, instanceCascades()];
-	const where = visible("$1", "$2", "$3");
+/** Every actor, action and scope in the readable log, so filter options do not depend on the loaded page. */
+async function auditFacets(db: Pick<Pool, "query">, scope: ScopeRef, since: string | null) {
+	const base = [scope.id, scope.type, instanceCascades(), since];
+	const where = visible("$1", "$2", "$3") + " AND ($4::timestamptz IS NULL OR a.created_at>=$4::timestamptz)";
 	const actors = (await db.query(`SELECT DISTINCT a.actor AS id,u.name FROM payloadbay.audit a LEFT JOIN auth."user" u ON u.id=a.actor WHERE ${where} ORDER BY u.name NULLS LAST,a.actor LIMIT 500`, base)).rows;
 	const operations = (await db.query(`SELECT DISTINCT a.operation FROM payloadbay.audit a WHERE ${where} ORDER BY a.operation LIMIT 500`, base)).rows.map((row) => row.operation as string);
 	const scopes = (

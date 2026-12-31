@@ -116,6 +116,7 @@
 		"tests/unit/license-key.test.ts": "unit",
 		"tests/integration/editions.test.ts": "node",
 		"tests/integration/billing.test.ts": "node",
+		"tests/integration/online-license.test.ts": "node",
 		"tests/acceptance/billing.spec.ts": "browser",
 		"tests/acceptance/editions.spec.ts": "browser"
 	},

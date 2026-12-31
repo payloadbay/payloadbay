@@ -96,7 +96,9 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.worker
-    environment: *runtime
+    environment:
+      <<: *runtime
+      PAYLOADBAY_DEVELOPMENT_LICENSES: "true"
     depends_on:
       schema: { condition: service_healthy }
       executor: { condition: service_healthy }
