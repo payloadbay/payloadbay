@@ -811,6 +811,12 @@ test("UX93 usage shows used of limit for finite limits only, warns near the limi
 	await ensureBrowserOwner(page);
 	const id = await browserOrganization(page);
 	const metrics = Object.fromEntries(["ingress.recorded", "ingress.accepted", "execution.created", "execution.replayed", "processing.attempt.started", "delivery.attempt.started", "execution.succeeded", "execution.failed"].map((metric) => [metric, { lifetime: "0", window: "0" }]));
+	const compute = {
+		runs: "0",
+		cpuMs: "0",
+		wallMs: "0",
+		memoryMibMs: "0",
+	};
 	const window = { from: "2026-01-01T00:00:00.000Z", to: "2026-02-01T00:00:00.000Z" };
 	let limits: { workspaces: number | null; projects: number | null; admission: unknown } = { workspaces: 5, projects: 2, admission: { limit: 100, ...window } };
 	await page.route("**/api/v1/organizations/" + id + "/usage?*", async (route) => {
@@ -821,6 +827,8 @@ test("UX93 usage shows used of limit for finite limits only, warns near the limi
 				from: window.from,
 				to: window.to,
 				metrics,
+				compute: { lifetime: compute, window: compute },
+				months: [],
 				resources: { workspaces: 4, projects: 2 },
 				admission: { ...window, used: "10" },
 			}),
