@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import { computeMetrics, usageFactInput, usageMetrics, usageWindowInput } from "../../contracts/src/usage.ts";
 import type { ComputeTotals, UsageMetric, UsageReport } from "../../contracts/src/usage.ts";
+import { planMonth } from "../../contracts/src/plans.ts";
 import type { Actor } from "./authorization.ts";
 import { requirePermission } from "./membership.ts";
 import { AppError } from "../../contracts/src/errors.ts";
@@ -122,6 +123,8 @@ export async function readOrganizationUsage(db: Pool, actor: Actor, organization
 				)
 			).rows[0].used
 		: null;
+	const month = planMonth(new Date());
+	const monthUsed = (await db.query("SELECT COALESCE(sum(quantity),0)::text AS used FROM payloadbay.usage_hour WHERE organization_id=$1 AND metric='ingress.accepted' AND window_start>=$2 AND window_start<$3", [organizationId, month.from, month.to])).rows[0].used as string;
 
 	return {
 		organizationId,
@@ -132,5 +135,6 @@ export async function readOrganizationUsage(db: Pool, actor: Actor, organization
 		months: await readMonths(db, organizationId),
 		resources: counts,
 		admission: admissionLimit ? { from: admissionLimit.from, to: admissionLimit.to, used: admissionUsed as string } : null,
+		currentMonth: { ...month, used: monthUsed },
 	};
 }

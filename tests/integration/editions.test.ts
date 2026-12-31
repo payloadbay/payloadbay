@@ -9,6 +9,8 @@ import { developmentLicenses } from "../../packages/domain/src/ee/development-li
 import { acceptInvitation, createInvitation, resendInvitation } from "../../packages/domain/src/invitations.ts";
 import { actorPermissions, removeMember, setGrant } from "../../packages/domain/src/membership.ts";
 import { saveOrganizationSecurity } from "../../packages/domain/src/organization-security.ts";
+import { planPresets } from "../../packages/contracts/src/plans.ts";
+import { listResources } from "../../packages/domain/src/resources.ts";
 import { createToken } from "../../packages/domain/src/tokens.ts";
 import { authFixture, fixtureConfig, identity } from "../helpers/auth-fixtures.ts";
 import { seedScope } from "../helpers/domain-fixtures.ts";
@@ -209,5 +211,32 @@ test("ED09 the development key is refused unless the build allows it", async () 
 		} finally {
 			process.env.PAYLOADBAY_DEVELOPMENT_LICENSES = allowed;
 		}
+	});
+});
+
+test("ED11 a plan decides for its organization and never opens more than the license", async () => {
+	await authFixture(async (f) => {
+		const s = await freeInstance(f);
+		await s.license(developmentLicenses.enterprise);
+
+		const plan = (id: "free" | "starter" | "business") => f.db.query("INSERT INTO payloadbay.organization_policy(organization_id,limits,plan,updated_by) VALUES($1,$2,$3,'fixture-owner') ON CONFLICT(organization_id) DO UPDATE SET plan=EXCLUDED.plan", [s.organization, JSON.stringify({ workspaces: null, projects: null, admission: null }), JSON.stringify(planPresets[id])]);
+
+		for (const id of ["free", "starter"] as const) {
+			await plan(id);
+			await assert.rejects(s.grant("viewer", rolePermissions.viewer), needs("business"));
+			await assert.rejects(listAudit(f.pool, owner, s.projectScope, { limit: 50 }), needs("business"));
+			await assert.rejects(saveOrganizationSecurity(f.pool, owner, s.organization, { version: 0, requirePasskey: true }), needs("business"));
+		}
+
+		// The instance itself has no plan and keeps its license.
+		await listAudit(f.pool, owner, { type: "instance", id: s.installation }, { limit: 50 });
+		await plan("business");
+		await s.grant("viewer", rolePermissions.viewer);
+		await assert.rejects(s.grant("custom", ["metadata.read"], 1), needs("enterprise"));
+		const [project] = await listResources(f.pool, owner, "project");
+		assert.equal(project.edition, "business");
+		assert.equal(project.plan, "business");
+		await s.license(null);
+		await assert.rejects(listAudit(f.pool, owner, s.projectScope, { limit: 50 }), needs("business"));
 	});
 });

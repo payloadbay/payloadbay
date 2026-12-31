@@ -113,7 +113,6 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 
 	// Recent events and Usage share a row; either one alone takes the full width.
 	const showRecent = orgProjects.length > 0 && Boolean(overview || !error);
-	const acceptedThisMonth = monthUsage ? Number(monthUsage.usage.metrics["ingress.accepted"].window) : 0;
 
 	const projectCount = (workspaceId: string) => projects.filter((project) => project.workspace_id === workspaceId).length;
 
@@ -203,7 +202,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 					<BentoGrid.Item span={showRecent ? 5 : 12}>
 						<WidgetCard title='Usage this month' link={{ href: `/organizations/${organizationId}/usage`, label: "Usage and limits" }}>
 							<div className='flex min-w-0 flex-col gap-4'>
-								<UsageRow label='Accepted requests' used={acceptedThisMonth} limit={null} unit='accepted requests' />
+								<UsageRow label='Accepted requests' used={Number(monthUsage.usage.currentMonth.used)} limit={monthUsage.policy.plan?.monthlyEvents ?? null} unit='accepted requests' />
 								<UsageRow label='Projects' used={monthUsage.usage.resources.projects} limit={monthUsage.policy.limits.projects} unit='projects' />
 								<UsageRow label='Workspaces' used={monthUsage.usage.resources.workspaces} limit={monthUsage.policy.limits.workspaces} unit='workspaces' />
 							</div>

@@ -1,5 +1,6 @@
 import type { Pool } from "pg";
 import { queueIncidentNotifications } from "../../../packages/domain/src/notification-dispatch.ts";
+import { queuePlanUsageMails, reconcilePlanUsage } from "../../../packages/domain/src/plan-notices.ts";
 import { evaluateFailureRules } from "../../../packages/domain/src/notification-rules.ts";
 
 /** One bounded producer loop per trusted worker process; incident reconciliation deduplicates peers. */
@@ -15,6 +16,11 @@ export function startNotificationProducer(pool: Pool, options: { intervalMs?: nu
 			.then(async (incidents) => {
 				if (!options.encryptionKey) return;
 				for (const incident of incidents) await queueIncidentNotifications(pool, incident.id, options.encryptionKey, options.publicUrl);
+			})
+			.then(() => reconcilePlanUsage(pool))
+			.then(async (notices) => {
+				if (!options.encryptionKey) return;
+				for (const id of notices) await queuePlanUsageMails(pool, id, options.encryptionKey, options.publicUrl);
 			})
 			.catch(() => console.error("Notification producer database unavailable"))
 			.finally(() => {

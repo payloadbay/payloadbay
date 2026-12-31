@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Avatar, Button, Drawer } from "@heroui/react";
 import { IconClipboardList, IconRefresh, IconRobot } from "@tabler/icons-react";
-import { useDashboard } from "@components/shell/dashboard-context";
+import { useDashboard, useEdition } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
 import { EmptyState, ErrorState, NoAccessState } from "@components/ui/page-state";
 import { ResourceTable, type ResourceColumn } from "@components/ui/resource-table";
@@ -111,7 +111,10 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 
 	const held = scope.type === "instance" ? dashboard.me.permissions : ((scope.type === "organization" ? dashboard.organizations : scope.type === "workspace" ? dashboard.workspaces : dashboard.projects).find((resource) => resource.id === scope.id)?.permissions ?? []);
 	const authorized = held.includes("audit.read");
-	const licensed = includesEdition(dashboard.me.edition, "business");
+
+	const { edition, basis } = useEdition(scope);
+
+	const licensed = includesEdition(edition, "business");
 	const scopeQuery = "&scopeType=" + scope.type + "&scopeId=" + scope.id;
 
 	const lineage = useScopeLineage(scope.type === "instance" ? "instance" : scope.type, scope.id);
@@ -257,7 +260,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 	if (!licensed)
 		return (
 			<Page title='Audit log'>
-				<EmptyState title='The audit log needs a Business license' description='Every action is still recorded. The whole history shows here once a license is active.' icon={<IconClipboardList aria-hidden='true' />} action={<EditionLink />} />
+				<EmptyState title={basis === "plan" ? "The audit log needs the Business plan" : "The audit log needs a Business license"} description={`Every action is still recorded. The whole history shows here once ${basis === "plan" ? "the plan includes it" : "a license is active"}.`} icon={<IconClipboardList aria-hidden='true' />} action={<EditionLink basis={basis} />} />
 			</Page>
 		);
 

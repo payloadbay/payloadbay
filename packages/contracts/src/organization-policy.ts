@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { organizationPlan, type OrganizationPlan } from "./plans.ts";
 
 export const admissionLimit = z
 	.object({ limit: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER), from: z.iso.datetime(), to: z.iso.datetime() })
@@ -15,6 +16,8 @@ export type OrganizationPolicy = {
 	version: number;
 	limits: OrganizationLimits;
 	processingConcurrency: number;
+	/** Null without a plan: only the limits above count. */
+	plan: OrganizationPlan | null;
 };
 
 export const organizationPolicyInput = z
@@ -23,6 +26,8 @@ export const organizationPolicyInput = z
 		expectedVersion: z.number().int().min(0),
 		limits: organizationLimits,
 		processingConcurrency: z.number().int().min(0).max(128),
+		/** Left out keeps the current plan; null removes it. */
+		plan: organizationPlan.nullable().optional(),
 	})
 	.strict();
 

@@ -6,7 +6,7 @@ import { PlainInput } from "@components/ui/plain-input";
 import { IconLock, IconUserPlus, IconUsers } from "@tabler/icons-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useDashboard } from "@components/shell/dashboard-context";
+import { useDashboard, useEdition } from "@components/shell/dashboard-context";
 import { Page } from "@components/ui/page-header";
 import { EmptyState, ErrorState } from "@components/ui/page-state";
 import { DialogFooter } from "@components/ui/dialog-form";
@@ -89,13 +89,14 @@ function roleOptions(held: readonly Permission[], edition: Edition) {
 }
 
 /** Says which roles are missing and why, so a short list does not look broken. */
-function EditionNote({ edition, canGive }: { edition: Edition; canGive: boolean }) {
+function EditionNote({ edition, basis, canGive }: { edition: Edition; basis: "plan" | "license"; canGive: boolean }) {
 	if (includesEdition(edition, "enterprise")) return null;
-	const missing = includesEdition(edition, "business") ? "Custom permissions need an Enterprise license." : canGive ? "Admin, Operator and Viewer need a Business license." : "Without a Business license, only owners can give access.";
+	const needed = basis === "plan" ? "the Business plan" : "a Business license";
+	const missing = includesEdition(edition, "business") ? `Custom permissions need ${basis === "plan" ? "the Enterprise plan" : "an Enterprise license"}.` : canGive ? `Admin, Operator and Viewer need ${needed}.` : `Without ${needed}, only owners can give access.`;
 
 	return (
 		<p className='text-muted text-xs'>
-			{missing} <EditionLink className='text-xs' />
+			{missing} <EditionLink basis={basis} className='text-xs' />
 		</p>
 	);
 }
@@ -128,6 +129,8 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 	}
 
 	const scope = useMemo(() => chosen ?? { type: "instance" as const, id: me.instanceId }, [chosen, me.instanceId]);
+
+	const { edition } = useEdition(scope);
 
 	const held = chosenHeld ?? me.permissions;
 	const canManage = held.includes("members.manage");
@@ -240,7 +243,7 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 			});
 			await refresh();
 			notify.done(`${member.name} is now ${article(role)} ${roleLabels[role]}`, {
-				undo: !includesEdition(me.edition, roleEdition(previous.role))
+				undo: !includesEdition(edition, roleEdition(previous.role))
 					? undefined
 					: () =>
 							void applyRole(member.user_id, previous.role, previous.permissions).catch((cause) => {
@@ -295,7 +298,7 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 
 		// Confirm at once; the list refreshes behind the toast, so a slow reload can't delay or swallow it.
 		notify.done(`${member.name} was removed from ${scopeName}`, {
-			undo: !includesEdition(me.edition, roleEdition(member.role_preset))
+			undo: !includesEdition(edition, roleEdition(member.role_preset))
 				? undefined
 				: () =>
 						void applyRole(member.user_id, member.role_preset, member.permissions).catch((cause) => {
@@ -334,7 +337,7 @@ export function MemberManager({ scope: chosen, held: chosenHeld }: { scope?: Sco
 			);
 
 		// Your own role and read-only lists show the role as text; changing your own role goes through the row menu.
-		if (member.role_preset === "owner" || !canManage || member.user_id === me.user.id || !includesEdition(me.edition, "business")) return <span className='truncate'>{roleLabels[member.role_preset] ?? member.role_preset}</span>;
+		if (member.role_preset === "owner" || !canManage || member.user_id === me.user.id || !includesEdition(edition, "business")) return <span className='truncate'>{roleLabels[member.role_preset] ?? member.role_preset}</span>;
 
 		return <RoleSelect member={member} isDisabled={savingRole === member.user_id} onChange={(role) => void changeRole(member, role)} />;
 	}
@@ -634,12 +637,13 @@ type InviteDialogProps = {
 
 function InviteDialog({ isOpen, onClose, scope, scopeName, held, onSent }: InviteDialogProps) {
 	const { me, projects, workspaces } = useDashboard();
+	const { edition, basis } = useEdition(scope);
 
 	const [emails, setEmails] = useState<string[]>([]);
 	const [draft, setDraft] = useState("");
 	const [emailError, setEmailError] = useState("");
 
-	const roles = roleOptions(held, me.edition);
+	const roles = roleOptions(held, edition);
 	const defaultRole = roles.includes("viewer") ? "viewer" : (roles[0] ?? "");
 
 	const [chosenRole, setRole] = useState(defaultRole);
@@ -861,7 +865,7 @@ function InviteDialog({ isOpen, onClose, scope, scopeName, held, onSent }: Invit
 											options={roles.map((id) => ({ id, title: roleLabels[id], description: roleDescriptions[id] }))}
 										/>
 									)}
-									<EditionNote edition={me.edition} canGive={roles.length > 0} />
+									<EditionNote edition={edition} basis={basis} canGive={roles.length > 0} />
 									<CompareRolesLink />
 								</div>
 
@@ -889,14 +893,15 @@ type PermissionsDialogProps = {
 
 function PermissionsDialog({ member, scope, held, isSelf, onClose, onSaved }: PermissionsDialogProps) {
 	const { me } = useDashboard();
+	const { edition, basis } = useEdition(scope);
 
 	const [role, setRole] = useState("viewer");
 	const [selected, setSelected] = useState<Permission[]>([]);
 	const [busy, setBusy] = useState(false);
 	const [shown, setShown] = useState<string | null>(null);
 
-	const roles = roleOptions(held, me.edition);
-	const canCustomize = includesEdition(me.edition, "enterprise");
+	const roles = roleOptions(held, edition);
+	const canCustomize = includesEdition(edition, "enterprise");
 
 	if (member && shown !== member.user_id) {
 		setShown(member.user_id);
@@ -996,7 +1001,7 @@ function PermissionsDialog({ member, scope, held, isSelf, onClose, onSaved }: Pe
 									</Select.Popover>
 								</Select>
 								<CompareRolesLink />
-								<EditionNote edition={me.edition} canGive={givable} />
+								<EditionNote edition={edition} basis={basis} canGive={givable} />
 								{losesManage && <p className='text-warning text-sm'>You will lose access to members in this place. Another admin will have to restore it.</p>}
 								<PermissionChecklist
 									label='Permissions'

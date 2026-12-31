@@ -13,6 +13,11 @@ export const editionNames: Record<Edition, string> = {
 	enterprise: "Enterprise",
 };
 
+/** The smaller of two editions: a plan never opens more than the instance is licensed for. */
+export function lowerEdition(a: Edition, b: Edition) {
+	return includesEdition(a, b) ? b : a;
+}
+
 export function includesEdition(active: Edition, needed: Edition) {
 	return editions.indexOf(active) >= editions.indexOf(needed);
 }

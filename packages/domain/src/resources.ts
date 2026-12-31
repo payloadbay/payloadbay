@@ -4,6 +4,7 @@ import { transaction } from "./db.ts";
 import { actorPermissions, instanceCascades, requirePermission, scopeAncestry } from "./membership.ts";
 import { rolePermissions, type Actor, type ScopeRef } from "./authorization.ts";
 import { AppError } from "../../contracts/src/errors.ts";
+import { organizationEditions } from "./ee/licensing.ts";
 import { addDefaultProjectRule } from "./notification-rules.ts";
 
 export async function listResources(pool: Pool, actor: Actor, type: "organization" | "workspace" | "project", within: { workspaceId?: string; organizationId?: string } = {}) {
@@ -21,7 +22,7 @@ export async function listResources(pool: Pool, actor: Actor, type: "organizatio
 			if (held.has("metadata.read")) visible.push({ ...row, permissions: [...held] });
 		}
 
-		return visible;
+		return withEditions(pool, visible, (row) => row.id);
 	}
 
 	const project = type === "project";
@@ -40,7 +41,14 @@ export async function listResources(pool: Pool, actor: Actor, type: "organizatio
 		}
 	}
 
-	return visible;
+	return withEditions(pool, visible, (row) => row.organization_id);
+}
+
+/** Says with every place what its organization can use, so a page can tell before someone tries. */
+async function withEditions<Row>(pool: Pool, rows: Row[], organizationOf: (row: Row) => string) {
+	const editionOf = await organizationEditions(pool, [...new Set(rows.map(organizationOf))]);
+
+	return rows.map((row) => ({ ...row, ...editionOf(organizationOf(row)) }));
 }
 
 export async function createResource(

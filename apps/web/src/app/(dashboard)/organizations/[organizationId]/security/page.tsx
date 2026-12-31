@@ -5,7 +5,7 @@ import { Card, Description, Label, Switch } from "@heroui/react";
 import { IconFingerprint } from "@tabler/icons-react";
 import { Page } from "@components/ui/page-header";
 import { ErrorState, LoadingState } from "@components/ui/page-state";
-import { useDashboard } from "@components/shell/dashboard-context";
+import { useDashboard, useEdition } from "@components/shell/dashboard-context";
 import { api } from "@lib/api-client";
 import { useApiResource } from "@lib/use-api-resource";
 import { RefreshHint } from "@components/ui/refresh-hint";
@@ -25,7 +25,8 @@ type SecurityPolicy = {
 export default function OrganizationSecurityPage({ params }: { params: Promise<{ organizationId: string }> }) {
 	const { organizationId } = use(params);
 
-	const { me, organizations, reload } = useDashboard();
+	const { organizations, reload } = useDashboard();
+	const { edition, basis } = useEdition({ type: "organization", id: organizationId });
 
 	const organization = organizations.find((item) => item.id === organizationId);
 	const name = organization?.name ?? "this organization";
@@ -38,7 +39,7 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 	const policy = resource.data ?? null;
 	const setPolicy = resource.mutate;
 	// An active requirement stays, and can always be turned off; only turning it on needs a license.
-	const locked = Boolean(policy && !policy.requirePasskey && !includesEdition(me.edition, "business"));
+	const locked = Boolean(policy && !policy.requirePasskey && !includesEdition(edition, "business"));
 
 	/** Saves the switch at once; Undo stores the previous value against the new version. */
 	async function apply(current: SecurityPolicy, requirePasskey: boolean, undoable = true) {
@@ -48,7 +49,7 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 			const next = { ...current, ...(await api<SecurityPolicy>("/organizations/" + organizationId + "/security", { method: "PUT", json: { version: current.version, requirePasskey } })) };
 			setPolicy(next);
 			await reload();
-			if (undoable) notify.done(requirePasskey ? "Passkeys are now required" : "Passkeys are no longer required", { undo: requirePasskey || includesEdition(me.edition, "business") ? () => void apply(next, !requirePasskey, false) : undefined });
+			if (undoable) notify.done(requirePasskey ? "Passkeys are now required" : "Passkeys are no longer required", { undo: requirePasskey || includesEdition(edition, "business") ? () => void apply(next, !requirePasskey, false) : undefined });
 		} catch (cause) {
 			setPolicy(current);
 			notify.failed("Couldn't change the passkey requirement", { description: cause instanceof Error ? cause.message : "Try again.", retry: () => void apply(current, requirePasskey, undoable) });
@@ -85,7 +86,7 @@ export default function OrganizationSecurityPage({ params }: { params: Promise<{
 			{/* Outside the switch, so its disabled state neither dims nor blocks the link. */}
 			{locked && (
 				<p className='text-muted text-sm'>
-					Requiring passkeys needs a Business license. <EditionLink className='text-sm' />
+					Requiring passkeys needs {basis === "plan" ? "the Business plan" : "a Business license"}. <EditionLink basis={basis} className='text-sm' />
 				</p>
 			)}
 			{policy && (

@@ -17,13 +17,14 @@ ending in `Z`, and the end must follow the start. The start is included and the
 end is excluded. No implicit billing period is selected by the API.
 
 The response includes `organizationId`, `from`, `to`, `metrics`, `compute`, `months`,
-`resources` and `admission`. Each metric has `window` and `lifetime` decimal strings so
+`resources`, `admission` and `currentMonth`. Each metric has `window` and `lifetime` decimal strings so
 JavaScript does not lose integer precision. Missing activity is represented by
 zero, not a missing metric. `resources` holds the current number of workspaces
 and projects that are not archived, the same counts that the limits below are
 checked against. `admission` is `null` without a configured acceptance window;
 otherwise it repeats the window's `from` and `to` and gives `used`, a decimal
-string with the accepted requests counted in that window.
+string with the accepted requests counted in that window. `currentMonth` has the same
+shape and always counts the accepted requests of the current calendar month in UTC.
 
 | Metric                       | Meaning                                                                           |
 | ---------------------------- | --------------------------------------------------------------------------------- |
@@ -43,7 +44,7 @@ destinations and are tracked as managed delivery attempts. Older event history i
 backfilled into a verified usage ledger.
 
 On the **Usage and limits** page, every finite limit (workspaces, projects and
-the acceptance window) is shown as a meter with "used of limit". The meter turns
+the acceptance window, and the monthly events of a plan) is shown as a meter with "used of limit". The meter turns
 to a warning colour from 80% and to an error colour once the limit is reached;
 the text states the same, so colour is never the only signal. A limit that is
 unlimited stays plain text without a meter.
@@ -54,12 +55,12 @@ Every script a route runs is measured: its CPU time, its memory time and how lon
 it ran. This is information only. No edition limits compute, and nothing is sent
 anywhere.
 
-| Value         | Meaning                                                                                                                 |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `runs`        | Scripts that ran. Middleware counts separately from the route's own script                                              |
+| Value         | Meaning                                                                                                                  |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `runs`        | Scripts that ran. Middleware counts separately from the route's own script                                               |
 | `cpuMs`       | CPU time in milliseconds, including starting the script runtime. The kernel counts it in steps of 10 ms                  |
 | `wallMs`      | Time from starting the script runtime to the script's answer, in milliseconds. Waiting for a free executor isn't counted |
-| `memoryMibMs` | Memory multiplied by time: 64 MiB held for 100 ms is 6400. The dashboard shows it as GB-seconds or GB-hours               |
+| `memoryMibMs` | Memory multiplied by time: 64 MiB held for 100 ms is 6400. The dashboard shows it as GB-seconds or GB-hours              |
 
 Scripts that fail, time out or run again on a retry are measured like any other.
 Testing a flow in the editor counts too, because it runs the same scripts.
@@ -110,6 +111,34 @@ This claim gate alone is not a guarantee of scheduling fairness.
 The behavior inventory and cycle log track remaining fairness, destination
 capacity, retention and release verification. Do not treat these controls as
 certification for running mutually hostile public tenants.
+
+## Plans
+
+An instance that hosts other people's organizations can give each one a plan. An
+organization without a plan has only the limits above, which is the default everywhere;
+nothing about a self-hosted installation changes.
+
+`plan` in the policy is `null` or `{id, monthlyEvents, retentionDays}`:
+
+| Field           | Meaning                                                                                        |
+| --------------- | ---------------------------------------------------------------------------------------------- |
+| `id`            | `free`, `starter`, `business` or `enterprise`                                                  |
+| `monthlyEvents` | Accepted requests per calendar month in UTC; `null` is unlimited                               |
+| `retentionDays` | Days completed events are kept, whatever the instance setting says; `null` follows the setting |
+
+A write that leaves `plan` out keeps the current one; `null` removes it.
+
+The count starts again on the first day of every month. Once it is used up, new
+requests are answered with status 429 and stay visible with the reason
+`organization_plan_limit`; events that were already accepted are still delivered. A
+bigger plan takes effect with the next request.
+
+At 80% and again at 100% the organization gets a notification in the inbox, and every
+owner of the organization gets an email.
+
+The plan also decides which edition's features the organization can use: `free` and
+`starter` have those of Free, the other two those of the edition with their name. It
+never opens more than the license of the instance does.
 
 ## Processing and destination capacity
 

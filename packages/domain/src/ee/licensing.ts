@@ -1,10 +1,11 @@
 import type { Pool, PoolClient } from "pg";
-import { editionNames, includesEdition, licenseInput, roleEdition, type Edition, type LicenseState } from "../../../contracts/src/editions.ts";
+import { planEditions, type PlanId } from "../../../contracts/src/plans.ts";
+import { editionNames, includesEdition, licenseInput, lowerEdition, roleEdition, type Edition, type LicenseState } from "../../../contracts/src/editions.ts";
 import { AppError } from "../../../contracts/src/errors.ts";
 import { permissionAppliesAt, type Permission } from "../../../contracts/src/permissions.ts";
 import { rolePermissions, type Actor, type ScopeRef } from "../authorization.ts";
 import { transaction } from "../db.ts";
-import { requirePermission } from "../membership.ts";
+import { requirePermission, scopeAncestry } from "../membership.ts";
 import { developmentPublicKey } from "./development-licenses.ts";
 import { readLicenseKey } from "./license-key.ts";
 
@@ -28,10 +29,28 @@ export async function currentLicense(db: Pool | PoolClient): Promise<LicenseStat
 	return describeLicense((await db.query("SELECT license_key FROM payloadbay.installation WHERE singleton")).rows[0]?.license_key);
 }
 
-export async function requireEdition(db: Pool | PoolClient, needed: Edition, feature: string) {
-	if (needed === "free" || includesEdition((await currentLicense(db)).edition, needed)) return;
+export type OrganizationEdition = { edition: Edition; plan: PlanId | null };
 
-	throw new AppError("edition_required", 403, `${feature} needs a ${editionNames[needed]} license`, { edition: needed });
+/** What each organization can use: its plan where it has one, never more than the instance is licensed for. */
+export async function organizationEditions(db: Pool | PoolClient, organizationIds: readonly string[]): Promise<(organizationId: string) => OrganizationEdition> {
+	const licensed = (await currentLicense(db)).edition;
+	const rows = (await db.query("SELECT organization_id,plan->>'id' AS plan FROM payloadbay.organization_policy WHERE organization_id=ANY($1::uuid[]) AND plan IS NOT NULL", [organizationIds])).rows as { organization_id: string; plan: PlanId }[];
+	const plans = new Map(rows.map((row) => [row.organization_id, row.plan]));
+
+	return (organizationId) => {
+		const plan = plans.get(organizationId) ?? null;
+
+		return { edition: plan ? lowerEdition(licensed, planEditions[plan]) : licensed, plan };
+	};
+}
+
+export async function requireEdition(db: Pool | PoolClient, needed: Edition, feature: string, scope: ScopeRef) {
+	if (needed === "free") return;
+	const organization = scope.type === "instance" ? undefined : (await scopeAncestry(db, scope)).find((parent) => parent.type === "organization");
+	const { edition, plan } = organization ? (await organizationEditions(db, [organization.id]))(organization.id) : { edition: (await currentLicense(db)).edition, plan: null };
+	if (includesEdition(edition, needed)) return;
+
+	throw new AppError("edition_required", 403, plan ? `${feature} needs the ${editionNames[needed]} plan` : `${feature} needs a ${editionNames[needed]} license`, { edition: needed });
 }
 
 /** A preset sent with other permissions than its own is a custom grant, whatever it is called. */
@@ -41,7 +60,7 @@ export async function requireGrantEdition(db: Pool | PoolClient, grant: { scope:
 	const effective = (values: readonly Permission[]) => [...new Set(values)].filter((permission) => permissionAppliesAt(permission, grant.scope.type)).sort();
 
 	const custom = grant.role === "custom" || effective(grant.permissions).join() !== effective(rolePermissions[grant.role]).join();
-	await requireEdition(db, roleEdition(custom ? "custom" : grant.role), custom ? "Giving custom permissions" : "Giving a role other than Owner");
+	await requireEdition(db, roleEdition(custom ? "custom" : grant.role), custom ? "Giving custom permissions" : "Giving a role other than Owner", grant.scope);
 }
 
 export async function readLicense(pool: Pool, actor: Actor, installationId: string) {

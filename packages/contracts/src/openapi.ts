@@ -151,7 +151,10 @@ export function openApiDocument({ includeInternal = false }: { includeInternal?:
 		}
 
 		if (method === "get" && path === "/api/v1/organizations/{organizationId}/usage")
-			operation.responses["200"] = { description: "metadata.read on the organization required. Window and lifetime counts, measured script compute, totals of the last twelve UTC calendar months with activity, the current number of workspaces and projects, and accepted requests in the configured acceptance window (null when none).", content: { "application/json": { schema: z.toJSONSchema(usageReportSchema, { target: "draft-2020-12" }) } } };
+			operation.responses["200"] = {
+				description: "metadata.read on the organization required. Window and lifetime counts, measured script compute, totals of the last twelve UTC calendar months with activity, the current number of workspaces and projects, and accepted requests in the configured acceptance window (null when none), and accepted requests in the current UTC calendar month.",
+				content: { "application/json": { schema: z.toJSONSchema(usageReportSchema, { target: "draft-2020-12" }) } },
+			};
 		if (method === "get" && path === "/api/v1/audit") operation.responses["200"] = { description: "audit.read required on the requested scope. Instance audit contains only platform actions; customer scope audit includes its descendants. Stored diffs are excluded.", content: { "application/json": { schema: z.toJSONSchema(auditPageSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/jobs") operation.responses["200"] = { description: "Instance jobs.read required. Bounded platform-job metadata and currently due, unpaused processing backlog by priority. Queue ages are not provider acknowledgement latency.", content: { "application/json": { schema: z.toJSONSchema(jobAdministrationSchema, { target: "draft-2020-12" }) } } };
 		if (method === "get" && path === "/api/v1/changes") operation.responses["200"] = { description: "Authorized durable change references and heartbeat comments. Reconnect with Last-Event-ID; an expired cursor requests an HTTP resync. Private payload bytes are never broadcast.", content: { "text/event-stream": { schema: { type: "string" } } } };
