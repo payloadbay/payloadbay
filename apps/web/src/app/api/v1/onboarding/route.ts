@@ -1,7 +1,7 @@
 import { onboardingInput } from "@contracts/http-inputs";
 import { getConfiguredServices } from "@lib/server";
 import { handle, readJson } from "@api/handler";
-import { provisionCustomerOrganization } from "@domain/onboarding";
+import { needsOrganization, provisionCustomerOrganization } from "@domain/onboarding";
 import { AppError, publicError } from "@contracts/errors";
 
 export const runtime = "nodejs";
@@ -22,7 +22,7 @@ export async function GET(request: Request) {
 				registrationEnabled: config.registrationPolicy === "organization",
 				oauthProviders: Object.keys(config.oauth),
 				authenticated: Boolean(session?.user.emailVerified),
-				needsOrganization: Boolean(session?.user.emailVerified && !admission && config.registrationPolicy === "organization"),
+				needsOrganization: Boolean(session?.user.emailVerified && config.registrationPolicy === "organization" && (await needsOrganization(pool, session.user.id))),
 				blocked: admission?.active === false,
 			},
 			{ headers },

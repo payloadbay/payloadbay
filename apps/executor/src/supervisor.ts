@@ -29,6 +29,8 @@ export type ExecuteOptions = {
 	memoryBytes?: number;
 	logBytes?: number;
 	maxFetches?: number;
+	/** Whose run this is. Runs of one group cannot take every ingress slot or fill the queue. */
+	group?: string;
 	signal?: AbortSignal;
 };
 
@@ -305,20 +307,42 @@ export async function execute(options: ExecuteOptions): Promise<ExecutionResult>
 	}
 }
 
+type Lane = "ingress" | "processing" | "notification";
+
+type WaitingRun = { group: string | undefined; start: () => void };
+
 export function createExecutor(limits: { ingressConcurrency: number; processingConcurrency: number; notificationConcurrency?: number }) {
-	const active = { ingress: 0, processing: 0, notification: 0 };
-	const waiting: Record<keyof typeof active, { resolve: () => void; reject: (error: Error) => void }[]> = { ingress: [], processing: [], notification: [] };
+	const maximum: Record<Lane, number> = { ingress: limits.ingressConcurrency, processing: limits.processingConcurrency, notification: limits.notificationConcurrency ?? 1 };
+	const running: Record<Lane, (string | undefined)[]> = { ingress: [], processing: [], notification: [] };
+	const waiting: Record<Lane, WaitingRun[]> = { ingress: [], processing: [], notification: [] };
+
+	/** One ingress slot always stays free for the others. Processing is shared out by the worker before it gets here. */
+	const mayStart = (lane: Lane, group: string | undefined) => {
+		if (running[lane].length >= maximum[lane]) return false;
+		if (lane !== "ingress" || group === undefined || maximum.ingress < 2) return true;
+
+		return running.ingress.filter((other) => other === group).length < maximum.ingress - 1;
+	};
+
+	const startNext = (lane: Lane) => {
+		const next = waiting[lane].findIndex((entry) => mayStart(lane, entry.group));
+		if (next < 0) return;
+		const [entry] = waiting[lane].splice(next, 1);
+		running[lane].push(entry.group);
+		entry.start();
+	};
 
 	return {
 		async run(options: ExecuteOptions): Promise<ExecutionResult> {
-			const lane = options.stage === "notification" ? "notification" : options.stage.startsWith("ingress") ? "ingress" : "processing";
-			const maximum = lane === "notification" ? (limits.notificationConcurrency ?? 1) : lane === "ingress" ? limits.ingressConcurrency : limits.processingConcurrency;
+			const lane: Lane = options.stage === "notification" ? "notification" : options.stage.startsWith("ingress") ? "ingress" : "processing";
+			const { group } = options;
 			const started = performance.now();
 			const deadline = options.deadlineMs ?? (lane === "ingress" ? 2000 : 30000);
-			if (active[lane] >= maximum) {
-				if (waiting[lane].length >= 16) throw new ExecutionError("executor_busy");
+			if (mayStart(lane, group)) running[lane].push(group);
+			else {
+				if (waiting[lane].length >= 16 || (group !== undefined && waiting[lane].filter((entry) => entry.group === group).length >= 8)) throw new ExecutionError("executor_busy");
 				await new Promise<void>((resolve, reject) => {
-					const remove = () => {
+					const settle = () => {
 						const index = waiting[lane].indexOf(entry);
 						if (index >= 0) waiting[lane].splice(index, 1);
 						clearTimeout(timer);
@@ -326,32 +350,32 @@ export function createExecutor(limits: { ingressConcurrency: number; processingC
 					};
 
 					const cancel = () => {
-						remove();
+						settle();
 						reject(new ExecutionError("cancelled"));
 					};
 
-					const entry = {
-						resolve: () => {
-							remove();
+					const entry: WaitingRun = {
+						group,
+						start: () => {
+							settle();
 							resolve();
 						},
-						reject,
 					};
 					waiting[lane].push(entry);
 					const timer = setTimeout(() => {
-						remove();
+						settle();
 						reject(new ExecutionError("deadline_exceeded"));
 					}, deadline);
 					options.signal?.addEventListener("abort", cancel, { once: true });
 					if (options.signal?.aborted) cancel();
 				});
-			} else active[lane]++;
+			}
+
 			try {
 				return await execute({ ...options, deadlineMs: Math.max(1, deadline - (performance.now() - started)) });
 			} finally {
-				const next = waiting[lane].shift();
-				if (next) next.resolve();
-				else active[lane]--;
+				running[lane].splice(running[lane].indexOf(group), 1);
+				startNext(lane);
 			}
 		},
 	};

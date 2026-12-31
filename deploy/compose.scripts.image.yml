@@ -83,6 +83,8 @@ services:
     <<: *restricted
     image: ${PAYLOADBAY_EXECUTOR_IMAGE:?Set the published executor image of the same release}
     runtime: ${PAYLOADBAY_EXECUTOR_RUNTIME:-runc}
+    # Six scripts may run at once, each with up to 256 MiB.
+    mem_limit: 2g
     environment:
       PAYLOADBAY_EXECUTOR_TOKEN: ${PAYLOADBAY_EXECUTOR_TOKEN:?}
       PAYLOADBAY_EXECUTOR_RUNTIME: ${PAYLOADBAY_EXECUTOR_RUNTIME:-runc}

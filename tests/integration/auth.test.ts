@@ -763,7 +763,7 @@ test("invitations keep project access pending until verified acceptance and supp
 			const resent = await resendInvitation(f.pool, actor, cancelled.id, config.encryptionKey, config.publicUrl);
 			assert.equal((await invitationDetails(f.pool, cancelledToken).catch(() => ({ state: "gone" }))).state, "gone", "the old link stops working");
 			assert.equal((await invitationDetails(f.pool, new URL(resent.url).pathname.split("/").at(-1)!)).state, "pending");
-			assert.equal((await f.db.query('SELECT a.active FROM payloadbay.admission a JOIN auth."user" u ON u.id=a.user_id WHERE u.email=$1', [cancelled.email])).rows[0].active, false);
+			assert.equal((await f.db.query('SELECT 1 FROM payloadbay.admission a JOIN auth."user" u ON u.id=a.user_id WHERE u.email=$1', [cancelled.email])).rowCount, 0, "a cancelled invitation takes the access back without blocking the person");
 		} finally {
 			await service.close();
 		}

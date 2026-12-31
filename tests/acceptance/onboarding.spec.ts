@@ -44,6 +44,12 @@ test("FT06b a verified new customer creates an organization through the mobile s
 		await page.getByLabel("Sign-in code").fill(otp!);
 		await page.getByRole("button", { name: "Sign in", exact: true }).click();
 		await expect(page).toHaveURL(f.url + "/onboarding");
+		// Somebody who was invited but has no access yet can still start an organization of their own.
+		await f.db.query("INSERT INTO payloadbay.admission(installation_id,user_id) SELECT $1,id FROM auth.\"user\" WHERE email='customer-browser@example.test'", [installation.id]);
+		await page.goto(f.url + "/");
+		await expect(page.getByText("No projects shared with you", { exact: true })).toBeVisible();
+		await page.getByRole("link", { name: "Create organization", exact: true }).click();
+		await expect(page).toHaveURL(f.url + "/onboarding");
 		let onboardingUnavailable = true;
 		await page.route("**/api/v1/onboarding", async (route) => {
 			if (onboardingUnavailable && route.request().method() === "GET") await route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Temporary setup outage" } } });

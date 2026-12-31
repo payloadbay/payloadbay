@@ -95,7 +95,14 @@ what [open sign-up](deployment/public-instance.md#open-sign-up) needs.
 Organization administrators with `members.admit` can invite a new identity to
 their authorized scope. Existing inactive instance admission cannot be restored
 by invitation. Invitations grant no resource access until verified acceptance;
-project-only invitees are not forced to create another organization.
+project-only invitees are not forced to create another organization. With open
+registration, somebody who has no access to anything yet can create one from the
+start page. Cancelling an invitation takes back only the access it gave: the
+person is not blocked and can be invited again or register.
+
+In an organization with a plan one person can send 50 invitations a day, and one
+address gets at most 5 a day. More answer `429 invitation_limit`. Names that
+contain a web address are left out of the email.
 
 An invitation link shows the places it opens, the roles and who sent it while it is pending; once it is expired, cancelled or accepted it says which, and only an accepted link names its places again so the person can open them. Expired invitations stay on the Members page for 30 days marked Expired. "Resend invitation" sends a new link that works for 7 days; the earlier link stops working. After sending an invitation, the inviter can copy its link to share it directly.
 

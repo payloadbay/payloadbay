@@ -77,8 +77,8 @@ async function resolveMessage(pool: Pool, job: PlatformJob, data: MailPayload, c
 		email = data.email;
 		kind = "auth.invitation";
 		// Older queued jobs carry no names; they keep the generic wording.
-		const place = typeof data.scopeName === "string" && data.scopeName ? data.scopeName : null;
-		const inviter = typeof data.inviterName === "string" && data.inviterName ? data.inviterName : null;
+		const place = mailName(data.scopeName);
+		const inviter = mailName(data.inviterName);
 		const role = typeof data.role === "string" && data.role !== "custom" ? data.role : null;
 		const subject = inviter && place ? `${inviter} invited you to ${place} on Payload Bay` : place ? `You're invited to ${place} on Payload Bay` : "You're invited to Payload Bay";
 		message = {
@@ -109,6 +109,14 @@ async function resolveMessage(pool: Pool, job: PlatformJob, data: MailPayload, c
 		kind,
 		snapshot,
 	};
+}
+
+/** A name somebody chose, for an email to a stranger. One that carries an address to visit is left out, not sent as our words. */
+export function mailName(value: unknown) {
+	if (typeof value !== "string" || !value.trim()) return null;
+	if (/:\/\/|\bwww\.|\.[a-z]{2,}\//i.test(value) || (/\s/.test(value.trim()) && /[^\s.]\.[a-z]{2,}(?![\w])/i.test(value))) return null;
+
+	return value;
 }
 
 export function platformJobTask(pool: Pool, config: ServerConfig) {

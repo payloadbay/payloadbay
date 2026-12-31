@@ -120,6 +120,9 @@
 		"tests/unit/captcha.test.ts": "unit",
 		"tests/unit/client-address.test.ts": "unit",
 		"tests/unit/sign-up-config.test.ts": "unit",
+		"tests/integration/shared-limits.test.ts": "node",
+		"tests/unit/delivery-sharing.test.ts": "unit",
+		"tests/integration/invitation-limits.test.ts": "node",
 		"tests/integration/online-license.test.ts": "node",
 		"tests/acceptance/billing.spec.ts": "browser",
 		"tests/acceptance/editions.spec.ts": "browser"

@@ -2,6 +2,8 @@ import type { Pool } from "pg";
 import { receiveIngress, type IngressOptions } from "./ingress.ts";
 import { AppError, publicError } from "../../contracts/src/errors.ts";
 
+const hostHeaders = ["clear-site-data", "strict-transport-security", "public-key-pins", "service-worker-allowed", "refresh", "nel", "report-to", "reporting-endpoints", "alt-svc", "access-control-allow-credentials"];
+
 export async function ingressHttp(pool: Pool, request: Request, key: string, options: IngressOptions) {
 	const correlationId = crypto.randomUUID();
 	const safeHeaders = {
@@ -48,6 +50,10 @@ export async function ingressHttp(pool: Pool, request: Request, key: string, opt
 			options,
 		);
 		const responseHeaders = new Headers(response.headers);
+		// A script answers on the dashboard's own host, so it must not change how browsers treat that host.
+		for (const name of hostHeaders) responseHeaders.delete(name);
+		// A redirect is meant for the calling service. Opened in a browser it would lend this host's name to any address.
+		if (request.headers.get("sec-fetch-mode") === "navigate") responseHeaders.delete("location");
 		for (const [name, value] of Object.entries(safeHeaders)) responseHeaders.set(name, value);
 		const value = typeof response.body === "string" ? response.body : new Uint8Array(response.body).buffer;
 		if ([204, 205, 304].includes(response.status)) {

@@ -133,9 +133,9 @@ CREATE OR REPLACE FUNCTION payloadbay.enqueue(identifier text,payload json,run_a
 DECLARE job_id bigint;job_flags text[];job_organization uuid;
 BEGIN
  IF identifier NOT IN ('process_event','forward_event','deliver','platform_job') THEN RAISE EXCEPTION 'unsupported job type'; END IF;
- -- Deliveries and forwarding run in their own wide lane and carry no flags; the organization lanes only see process_event.
+ -- Forwarding runs in its own wide lane; its organization flag lets that lane keep one organization from taking every slot.
  job_flags:=CASE WHEN identifier IN ('forward_event','deliver') THEN ARRAY[]::text[] WHEN identifier='platform_job' AND priority>=1000 THEN ARRAY['maintenance'] WHEN identifier='platform_job' THEN ARRAY['platform'] WHEN priority<=0 THEN ARRAY['critical'] ELSE ARRAY['bulk'] END;
- IF identifier='process_event' THEN
+ IF identifier IN ('process_event','forward_event') THEN
   SELECT w.organization_id INTO job_organization FROM payloadbay.execution x JOIN payloadbay.endpoint e ON e.id=x.endpoint_id JOIN payloadbay.project p ON p.id=e.project_id JOIN payloadbay.workspace w ON w.id=p.workspace_id WHERE x.id=(payload->>'executionId')::uuid;
   IF job_organization IS NOT NULL THEN job_flags:=array_append(job_flags,'organization:'||job_organization::text); END IF;
  END IF;
@@ -348,4 +348,4 @@ INSERT INTO payloadbay.runner_credential_target(credential_id,target_id,project_
 UPDATE payloadbay.runner_credential SET target_id=NULL WHERE target_id IS NOT NULL AND project_id IS NOT NULL;
 GRANT DELETE ON payloadbay.runner_credential_target TO payloadbay_app;
 -- Leaving a place and deleting an account remove the person's own rows; the history they wrote stays.
-GRANT DELETE ON payloadbay.grant_record,payloadbay.notification_recipient_state,payloadbay.customer_onboarding TO payloadbay_app;
+GRANT DELETE ON payloadbay.grant_record,payloadbay.notification_recipient_state,payloadbay.customer_onboarding,payloadbay.admission TO payloadbay_app;
