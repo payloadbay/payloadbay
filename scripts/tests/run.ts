@@ -201,7 +201,8 @@ for (const lane of lanes) {
 			"tsx",
 			"--test",
 			lane === "performance" ? "--test-concurrency=1" : "--test-concurrency=2",
-			"--test-timeout=" + (lane === "node" || lane === "performance" ? 150_000 : 300_000),
+			// The performance test builds images and then measures for a minute, which takes a slow runner more than 150 s.
+			"--test-timeout=" + (lane === "node" ? 150_000 : 300_000),
 			"--test-reporter=tap",
 			"--test-reporter-destination=stdout",
 			"--test-reporter=./scripts/tests/progress-reporter.mjs",
