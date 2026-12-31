@@ -1,5 +1,6 @@
 import { assertExecutionDependencies } from "@payloadbay/domain/execution-dependencies";
 import { executePipeline } from "../../../../packages/domain/src/pipeline.ts";
+import { computeMeter, saveComputeUsage } from "../../../../packages/domain/src/compute-usage.ts";
 import type { Pool } from "pg";
 import { randomUUID } from "node:crypto";
 import { executionReference as reference } from "../../../../packages/contracts/src/executor.ts";
@@ -60,14 +61,30 @@ export function processEventTask(pool: Pool, config: ServerConfig, run?: (option
 					secrets,
 				},
 			};
-			const result = await executePipeline({
-				...options,
-				bindings: row.effective_bindings ?? [],
-				resolveSecrets: (refs) => resolvePinnedSecrets(pool, row.project_id, refs, config.encryptionKey),
-				run: run ?? ((next) => executeSource(config, next)),
-			});
+			const meter = computeMeter(run ?? ((next) => executeSource(config, next)));
+			try {
+				const result = await executePipeline({
+					...options,
+					bindings: row.effective_bindings ?? [],
+					resolveSecrets: (refs) => resolvePinnedSecrets(pool, row.project_id, refs, config.encryptionKey),
+					run: meter.run,
+				});
 
-			return processingDecision.parse(result.decision);
+				return processingDecision.parse(result.decision);
+			} finally {
+				// Recorded on its own: the compute was used even when the script failed or this worker lost the execution.
+				await saveComputeUsage(
+					pool,
+					{
+						source: "processing",
+						endpointId: claimed.endpoint_id,
+						eventId: claimed.event_id,
+						executionId: claimed.id,
+						attempt: claimed.attempt_number,
+					},
+					meter.total(),
+				);
+			}
 		}
 
 		try {

@@ -110,6 +110,14 @@ export function formatDateTimeRange(from: DateInput, to: DateInput, now: DateInp
 	return format.formatRange(start, end);
 }
 
+/** Memory held over time, from mebibyte-milliseconds: GB-seconds while small, GB-hours from one hour on. */
+export function formatMemoryTime(memoryMibMs: number) {
+	const seconds = memoryMibMs / 1024 / 1000;
+	const [value, unit] = seconds < 3600 ? [seconds, "GB-s"] : [seconds / 3600, "GB-h"];
+
+	return `${new Intl.NumberFormat(APP_LOCALE, value > 0 && value < 1 ? { maximumSignificantDigits: 2 } : { maximumFractionDigits: 1 }).format(value)} ${unit}`;
+}
+
 /** "41 ms", "1.2 s", "4 min 12 s", "4 hr 48 min" */
 export function formatElapsed(milliseconds: number) {
 	if (milliseconds < 1000) return `${Math.round(milliseconds)} ms`;

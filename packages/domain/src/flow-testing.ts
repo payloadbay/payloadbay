@@ -1,3 +1,4 @@
+import { computeMeter, saveComputeUsage } from "./compute-usage.ts";
 import type { Pool } from "pg";
 import { AppError } from "../../contracts/src/errors.ts";
 import { CompilationError } from "../../contracts/src/compilation.ts";
@@ -141,6 +142,15 @@ function compileStep(error: unknown, stage: StageCompilation): FlowTestStep | un
  * code runs with secrets needs the right to publish, which gives the same access.
  */
 export async function testFlowRun(pool: Pool, actor: Actor, endpointId: string, input: FlowTestInput, encryptionKey: string, engine: Engine): Promise<FlowTestResult> {
+	const meter = computeMeter(engine.run);
+	try {
+		return await runFlowTest(pool, actor, endpointId, input, encryptionKey, { ...engine, run: meter.run });
+	} finally {
+		await saveComputeUsage(pool, { source: "test", endpointId }, meter.total());
+	}
+}
+
+async function runFlowTest(pool: Pool, actor: Actor, endpointId: string, input: FlowTestInput, encryptionKey: string, engine: Engine): Promise<FlowTestResult> {
 	const endpoint = await requireTestAuthority(pool, actor, endpointId, false);
 	const scope = { type: "project" as const, id: endpoint.project_id as string };
 	const flow = await testFlow(pool, endpoint.id, input);

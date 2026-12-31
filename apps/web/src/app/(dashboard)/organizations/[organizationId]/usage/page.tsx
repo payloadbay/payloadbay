@@ -1,7 +1,7 @@
 "use client";
 
 import { use, useEffect, useState } from "react";
-import { Card, Label, Meter, Skeleton, Tabs } from "@heroui/react";
+import { Card, Label, Meter, Skeleton, Table, Tabs } from "@heroui/react";
 import { Page } from "@components/ui/page-header";
 import { ErrorState } from "@components/ui/page-state";
 import { BentoGrid } from "@components/ui/bento-grid";
@@ -10,8 +10,8 @@ import { StatusChip } from "@components/ui/status-chip";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { useLiveSubscription } from "@components/live-subscription";
 import { api } from "@lib/api-client";
-import { formatDateTimeRange, formatNumber, formatPercent } from "@lib/format";
-import type { UsageMetric, UsageReport } from "@contracts/usage";
+import { APP_LOCALE, formatDateTimeRange, formatElapsed, formatMemoryTime, formatNumber, formatPercent } from "@lib/format";
+import type { ComputeTotals, UsageMetric, UsageReport } from "@contracts/usage";
 import type { OrganizationPolicy } from "@contracts/organization-policy";
 
 const windows = [
@@ -234,7 +234,81 @@ function UsageView({ usage, policy }: { usage: UsageReport; policy: Organization
 					</dl>
 				</Card>
 			</BentoGrid.Item>
+
+			<BentoGrid.Item span={4}>
+				<Card className='gap-4 p-5'>
+					<h2 className='font-semibold'>Script compute</h2>
+					<dl className='flex min-w-0 flex-col'>
+						{computeRows(usage.compute.window).map((item) => (
+							<div key={item.label} className='border-separator flex min-w-0 items-baseline justify-between gap-3 border-b py-2 text-sm last:border-b-0'>
+								<dt className='text-muted truncate'>{item.label}</dt>
+								<dd className='font-medium tabular-nums'>{item.value}</dd>
+							</div>
+						))}
+					</dl>
+					<p className='text-muted text-xs'>Measured for information. There is no limit on compute.</p>
+				</Card>
+			</BentoGrid.Item>
+
+			<BentoGrid.Item span={8}>
+				<MonthsCard months={usage.months} />
+			</BentoGrid.Item>
 		</BentoGrid>
+	);
+}
+
+function computeRows(compute: ComputeTotals) {
+	return [
+		{ label: "Script runs", value: formatNumber(Number(compute.runs)) },
+		{ label: "CPU time", value: formatElapsed(Number(compute.cpuMs)) },
+		{ label: "Memory time", value: formatMemoryTime(Number(compute.memoryMibMs)) },
+		{ label: "Script runtime", value: formatElapsed(Number(compute.wallMs)) },
+	];
+}
+
+function monthLabel(month: string) {
+	return new Intl.DateTimeFormat(APP_LOCALE, { month: "long", year: "numeric", timeZone: "UTC" }).format(new Date(`${month}-01T00:00:00Z`));
+}
+
+/** Calendar months, so a month can be compared with the one before; months count in UTC on every device. */
+function MonthsCard({ months }: { months: UsageReport["months"] }) {
+	return (
+		<Card className='gap-4 p-5'>
+			<div className='flex min-w-0 items-center justify-between gap-3'>
+				<h2 className='font-semibold'>By month</h2>
+				<span className='text-muted text-xs'>Calendar months in UTC</span>
+			</div>
+			{months.length === 0 ? (
+				<p className='text-muted text-sm'>Months appear here after the first request.</p>
+			) : (
+				<Table variant='secondary'>
+					<Table.ScrollContainer>
+						<Table.Content aria-label='Usage by month'>
+							<Table.Header>
+								<Table.Column isRowHeader>Month</Table.Column>
+								<Table.Column>Accepted requests</Table.Column>
+								<Table.Column>Executions</Table.Column>
+								<Table.Column>Outgoing attempts</Table.Column>
+								<Table.Column>CPU time</Table.Column>
+								<Table.Column>Memory time</Table.Column>
+							</Table.Header>
+							<Table.Body>
+								{months.map((item) => (
+									<Table.Row key={item.month} id={item.month}>
+										<Table.Cell className='font-medium whitespace-nowrap'>{monthLabel(item.month)}</Table.Cell>
+										<Table.Cell className='tabular-nums'>{formatNumber(Number(item.metrics["ingress.accepted"]))}</Table.Cell>
+										<Table.Cell className='tabular-nums'>{formatNumber(Number(item.metrics["execution.created"]))}</Table.Cell>
+										<Table.Cell className='tabular-nums'>{formatNumber(Number(item.metrics["delivery.attempt.started"]))}</Table.Cell>
+										<Table.Cell className='tabular-nums whitespace-nowrap'>{formatElapsed(Number(item.compute.cpuMs))}</Table.Cell>
+										<Table.Cell className='tabular-nums whitespace-nowrap'>{formatMemoryTime(Number(item.compute.memoryMibMs))}</Table.Cell>
+									</Table.Row>
+								))}
+							</Table.Body>
+						</Table.Content>
+					</Table.ScrollContainer>
+				</Table>
+			)}
+		</Card>
 	);
 }
 

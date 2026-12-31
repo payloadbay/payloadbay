@@ -106,6 +106,18 @@ export type ProcessingAttempt = {
 	result: { kind: string; reason?: string } | null;
 };
 
+/** Measured compute of the scripts one request or one processing attempt ran. */
+export type ComputeEntry = {
+	source: "ingress" | "processing" | "test";
+	executionId: string | null;
+	attempt: number | null;
+	executor: string;
+	runs: number;
+	cpuMs: number;
+	wallMs: number;
+	memoryMibMs: number;
+};
+
 export type EventDetailData = {
 	protection?: { kind: "filter" | "rate_limit" | "work_limit"; scope: { type: string; id: string }; rule: { id: string; name: string } | null } | null;
 	id: string;
@@ -121,6 +133,7 @@ export type EventDetailData = {
 	bodyBytes: number;
 	executions: Execution[];
 	processingAttempts: ProcessingAttempt[];
+	compute?: ComputeEntry[];
 	attempts: Attempt[];
 	deliveryTargets?: DeliveryTarget[];
 	routing?: RoutingDecision | null;

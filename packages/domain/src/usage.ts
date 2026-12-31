@@ -1,6 +1,6 @@
 import type { Pool, PoolClient } from "pg";
-import { usageFactInput, usageMetrics, usageWindowInput } from "../../contracts/src/usage.ts";
-import type { UsageMetric } from "../../contracts/src/usage.ts";
+import { computeMetrics, usageFactInput, usageMetrics, usageWindowInput } from "../../contracts/src/usage.ts";
+import type { ComputeTotals, UsageMetric, UsageReport } from "../../contracts/src/usage.ts";
 import type { Actor } from "./authorization.ts";
 import { requirePermission } from "./membership.ts";
 import { AppError } from "../../contracts/src/errors.ts";
@@ -58,8 +58,40 @@ export async function recordEndpointUsage(db: PoolClient, endpointId: string, me
 	});
 }
 
+/** Pick the compute totals out of a metric lookup; anything never measured is zero. */
+function computeTotals(value: (metric: string) => string | undefined) {
+	return Object.fromEntries(Object.entries(computeMetrics).map(([name, metric]) => [name, value(metric) ?? "0"])) as ComputeTotals;
+}
+
+async function readCompute(db: Pool, organizationId: string, from: string, to: string): Promise<UsageReport["compute"]> {
+	const counters = new Map((await db.query("SELECT metric,quantity::text FROM payloadbay.usage_counter WHERE organization_id=$1 AND metric=ANY($2::text[])", [organizationId, Object.values(computeMetrics)])).rows.map((row) => [row.metric as string, row.quantity as string]));
+	const window = (await db.query('SELECT COALESCE(sum(runs),0)::text AS runs,COALESCE(sum(cpu_ms),0)::text AS "cpuMs",COALESCE(sum(wall_ms),0)::text AS "wallMs",COALESCE(sum(memory_mib_ms),0)::text AS "memoryMibMs" FROM payloadbay.compute_usage WHERE organization_id=$1 AND occurred_at>=$2 AND occurred_at<$3', [organizationId, from, to])).rows[0] as ComputeTotals;
+
+	return { lifetime: computeTotals((metric) => counters.get(metric)), window };
+}
+
+/** Calendar months in UTC, added up from the hourly totals so a year stays cheap to read. */
+async function readMonths(db: Pool, organizationId: string): Promise<UsageReport["months"]> {
+	const rows = (
+		await db.query(
+			`SELECT to_char(date_trunc('month',window_start AT TIME ZONE 'UTC'),'YYYY-MM') AS month,metric,sum(quantity)::text AS quantity
+ FROM payloadbay.usage_hour WHERE organization_id=$1 AND window_start>=(date_trunc('month',now() AT TIME ZONE 'UTC')-interval '11 months') AT TIME ZONE 'UTC'
+ GROUP BY 1,2 ORDER BY 1 DESC`,
+			[organizationId],
+		)
+	).rows as { month: string; metric: string; quantity: string }[];
+	const months = new Map<string, Map<string, string>>();
+	for (const row of rows) months.set(row.month, (months.get(row.month) ?? new Map<string, string>()).set(row.metric, row.quantity));
+
+	return [...months].map(([month, totals]) => ({
+		month,
+		metrics: Object.fromEntries(usageMetrics.map((metric) => [metric, totals.get(metric) ?? "0"])) as Record<UsageMetric, string>,
+		compute: computeTotals((metric) => totals.get(metric)),
+	}));
+}
+
 /** Payload-free counts use retained facts for exact boundaries and durable lifetime counters. */
-export async function readOrganizationUsage(db: Pool, actor: Actor, organizationId: string, window: { from: string; to: string }) {
+export async function readOrganizationUsage(db: Pool, actor: Actor, organizationId: string, window: { from: string; to: string }): Promise<UsageReport> {
 	await requirePermission(db, actor, { type: "organization", id: organizationId }, "metadata.read");
 	const parsed = usageWindowInput.safeParse(window);
 	if (!parsed.success || Date.parse(parsed.data.from) >= Date.parse(parsed.data.to)) throw new AppError("invalid_usage_window", 400, "Choose an increasing UTC usage window");
@@ -96,6 +128,8 @@ export async function readOrganizationUsage(db: Pool, actor: Actor, organization
 		from: parsed.data.from,
 		to: parsed.data.to,
 		metrics: Object.fromEntries(rows.map((row) => [row.metric, { lifetime: row.lifetime, window: row.window }])) as Record<UsageMetric, { lifetime: string; window: string }>,
+		compute: await readCompute(db, organizationId, parsed.data.from, parsed.data.to),
+		months: await readMonths(db, organizationId),
 		resources: counts,
 		admission: admissionLimit ? { from: admissionLimit.from, to: admissionLimit.to, used: admissionUsed as string } : null,
 	};

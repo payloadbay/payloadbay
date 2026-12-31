@@ -1,8 +1,10 @@
 import { notificationFetch } from "./notification-fetch.ts";
 import { packWire, unpackWire, wireRuntimeSource } from "../../../packages/contracts/src/wire.ts";
 import { workerdConfig } from "./workerd-config.ts";
+import { measureProcess, type ProcessMeasurement } from "./measure.ts";
+import type { ScriptUsage } from "../../../packages/contracts/src/usage.ts";
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtemp, writeFile, rm, readFile } from "node:fs/promises";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { createServer as createHttpServer, request as httpRequest, type IncomingMessage } from "node:http";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
@@ -11,6 +13,9 @@ import { join } from "node:path";
 import { createRequire } from "node:module";
 
 export class ExecutionError extends Error {
+	/** What the run used before it failed; absent when no runtime was started. */
+	usage?: ScriptUsage;
+
 	constructor(public readonly code: string) {
 		super(code);
 	}
@@ -32,6 +37,8 @@ export type ExecutionResult = {
 	logs: { level: string; message: string; data?: unknown }[];
 	peakRssBytes: number;
 	durationMs: number;
+	/** Measured compute of this run. A pipeline result carries none, because its caller meters every run. */
+	usage?: ScriptUsage;
 };
 
 /**
@@ -61,8 +68,7 @@ export async function execute(options: ExecuteOptions): Promise<ExecutionResult>
 	const dir = await mkdtemp(join(tmpdir(), "payloadbay-run-"));
 	let child: ChildProcess | undefined;
 	let output = "";
-	let peakRssBytes = 0;
-	let rssTimer: ReturnType<typeof setInterval> | undefined;
+	let measurement: ProcessMeasurement | undefined;
 	const started = performance.now();
 	const token = randomBytes(32).toString("hex");
 	let fetches = 0;
@@ -209,18 +215,12 @@ export async function execute(options: ExecuteOptions): Promise<ExecutionResult>
 				} catch {}
 			}
 		});
-		rssTimer = setInterval(async () => {
-			if (!child?.pid) return;
-			try {
-				const status = await readFile(`/proc/${child.pid}/status`, "utf8");
-				const kb = Number(status.match(/^VmRSS:\s+(\d+)/m)?.[1] ?? 0);
-				peakRssBytes = Math.max(peakRssBytes, kb * 1024);
-				if (kb * 1024 > (options.memoryBytes ?? 268435456)) {
-					stoppedCode = "memory_limit_exceeded";
-					runAbort.abort();
-				}
-			} catch {}
-		}, 10);
+		if (child.pid)
+			measurement = measureProcess(child.pid, (rssBytes) => {
+				if (rssBytes <= (options.memoryBytes ?? 268435456)) return;
+				stoppedCode = "memory_limit_exceeded";
+				runAbort.abort();
+			});
 
 		const capture = (data: Buffer) => {
 			if (Buffer.byteLength(output) + data.length > (options.logBytes ?? 16384)) {
@@ -271,18 +271,23 @@ export async function execute(options: ExecuteOptions): Promise<ExecutionResult>
 			if ((typeof body === "string" ? Buffer.byteLength(body) : body instanceof Uint8Array ? body.byteLength : 0) > 1048576) throw new ExecutionError("result_limit_exceeded");
 		}
 
+		const usage = await measurement?.finish();
+
 		return {
 			decision: result.decision,
 			logs: result.logs,
-			peakRssBytes,
+			peakRssBytes: measurement?.peakRssBytes ?? 0,
 			durationMs: performance.now() - started,
+			usage,
 		};
 	} catch (error) {
-		if (runAbort.signal.aborted) throw new ExecutionError(stoppedCode);
-		throw error;
+		const failure = runAbort.signal.aborted ? new ExecutionError(stoppedCode) : error;
+		// The runtime is still alive here, so a run that failed or timed out is measured like any other.
+		if (failure instanceof ExecutionError) failure.usage = await measurement?.finish();
+		throw failure;
 	} finally {
 		clearTimeout(deadlineTimer);
-		if (rssTimer) clearInterval(rssTimer);
+		await measurement?.finish();
 		options.signal?.removeEventListener("abort", cancel);
 		if (child && child.exitCode === null && child.signalCode === null) {
 			const exited = once(child, "exit");
