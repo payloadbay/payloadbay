@@ -14,6 +14,8 @@ export type MeProfile = {
 	roles: Record<string, Permission[]>;
 	/** The active edition of this instance. */
 	edition: Edition;
+	/** Whether plans can be bought on this instance; older servers leave it out. */
+	billing?: boolean;
 	/** Whether this installation can run scripts; older servers leave it out. */
 	scripts?: "enabled" | "disabled";
 };

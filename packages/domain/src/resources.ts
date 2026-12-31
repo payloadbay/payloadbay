@@ -1,9 +1,10 @@
 import type { Pool } from "pg";
-import { assertResourceCapacity } from "./organization-policy.ts";
+import { assignPlan, assertResourceCapacity } from "./organization-policy.ts";
 import { transaction } from "./db.ts";
 import { actorPermissions, instanceCascades, requirePermission, scopeAncestry } from "./membership.ts";
 import { rolePermissions, type Actor, type ScopeRef } from "./authorization.ts";
 import { AppError } from "../../contracts/src/errors.ts";
+import { assertNotCharged } from "./billing.ts";
 import { organizationEditions } from "./ee/licensing.ts";
 import { addDefaultProjectRule } from "./notification-rules.ts";
 
@@ -59,6 +60,8 @@ export async function createResource(
 		parentId: string;
 		name: string;
 		slug: string;
+		/** Starts a new organization on the Free plan, on an instance that sells plans. */
+		freePlan?: boolean;
 	},
 ) {
 	if (!input.name.trim() || input.name.length > 100 || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(input.slug)) throw new AppError("invalid_input", 400, "Provide a name and lowercase slug");
@@ -83,6 +86,7 @@ export async function createResource(
 					: (await db.query("INSERT INTO payloadbay.project(workspace_id,name,slug,owner_user_id) VALUES($1,$2,$3,$4) RETURNING id,name,slug,workspace_id", [input.parentId, input.name.trim(), input.slug, actor.userId])).rows[0];
 		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES($1,$2,$3,'owner',$4)", [actor.userId, input.type, row.id, rolePermissions.owner]);
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,$2,$3::uuid,'scope.created',$3::text)", [actor.userId, input.type, row.id]);
+		if (input.type === "organization" && input.freePlan) await assignPlan(db, row.id, "free");
 		if (input.type === "project") await addDefaultProjectRule(db, row.id, actor.userId);
 
 		return row;
@@ -117,6 +121,7 @@ export async function renameResource(pool: Pool, actor: Actor, input: { type: Sc
 export async function archiveResource(pool: Pool, actor: Actor, input: { type: ScopeResource; id: string }) {
 	return transaction(pool, async (db) => {
 		await requirePermission(db, actor, { type: input.type, id: input.id }, "ownership.transfer");
+		if (input.type === "organization") await assertNotCharged(db, input.id);
 		const row = (await db.query(`UPDATE payloadbay.${input.type} SET archived_at=clock_timestamp() WHERE id=$1 AND archived_at IS NULL RETURNING id`, [input.id])).rows[0];
 		if (!row) throw new AppError("not_found", 404, "Resource unavailable");
 		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id) VALUES($1,$2,$3::uuid,'scope.archived',$3::text)", [actor.userId, input.type, input.id]);

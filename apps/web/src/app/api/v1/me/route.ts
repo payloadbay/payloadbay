@@ -25,6 +25,8 @@ export async function GET(request: Request) {
 			roles: rolePermissions,
 			// What the instance is licensed for, so every page can say it before someone tries.
 			edition: (await currentLicense(pool)).edition,
+			// Whether plans can be bought here, so owners find the page.
+			billing: Boolean(config.billing),
 			// Lets every member see before writing a script whether this installation can run it.
 			scripts: scriptsAvailable(config),
 		};

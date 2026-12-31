@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { assertResourceCapacity } from "./organization-policy.ts";
+import { assignPlan, assertResourceCapacity } from "./organization-policy.ts";
 import { transaction } from "./db.ts";
 import { rolePermissions } from "./authorization.ts";
 import { resourceInput } from "../../contracts/src/resources.ts";
@@ -8,7 +8,7 @@ import { AppError } from "../../contracts/src/errors.ts";
 export type RegistrationPolicy = "invite_only" | "organization";
 
 /** First-customer provisioning is deliberately separate from instance administration. */
-export async function provisionCustomerOrganization(pool: Pool, input: { userId: string; name: string; slug: string }, policy: RegistrationPolicy) {
+export async function provisionCustomerOrganization(pool: Pool, input: { userId: string; name: string; slug: string }, policy: RegistrationPolicy, options: { freePlan?: boolean } = {}) {
 	if (policy !== "organization") throw new AppError("registration_disabled", 403, "Organization registration is disabled");
 
 	return transaction(pool, async (db) => {
@@ -25,6 +25,7 @@ export async function provisionCustomerOrganization(pool: Pool, input: { userId:
 		if (!parsed.success) throw new AppError("invalid_input", 400, "Provide an organization name and lowercase slug");
 		await db.query("INSERT INTO payloadbay.admission(installation_id,user_id,active) VALUES($1,$2,true) ON CONFLICT DO NOTHING", [installation.id, input.userId]);
 		const organization = (await db.query("INSERT INTO payloadbay.organization(installation_id,name,slug,owner_user_id) VALUES($1,$2,$3,$4) RETURNING id", [installation.id, parsed.data.name, parsed.data.slug, input.userId])).rows[0];
+		if (options.freePlan) await assignPlan(db, organization.id, "free");
 		await assertResourceCapacity(db, organization.id, "workspace");
 		const workspace = (await db.query("INSERT INTO payloadbay.workspace(installation_id,organization_id,name,slug,owner_user_id) VALUES($1,$2,'Default workspace','default',$3) RETURNING id", [installation.id, organization.id, input.userId])).rows[0];
 		await db.query("INSERT INTO payloadbay.grant_record(user_id,scope_type,scope_id,role_preset,permissions) VALUES($1,'organization',$2,'owner',$3)", [input.userId, organization.id, rolePermissions.owner]);

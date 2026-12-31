@@ -1,4 +1,4 @@
-import { IconActivity, IconArrowsExchange, IconBellBolt, IconBellCog, IconBuildingCommunity, IconClipboardList, IconClockCog, IconCode, IconFingerprint, IconFolder, IconFolderShare, IconFolders, IconGauge, IconKey, IconLayoutDashboard, IconLockPassword, IconPlayerPlay, IconPlugConnected, IconRoute, IconServer2, IconServerCog, IconShieldCheck, IconSitemap, IconStack2, IconUserCircle, IconUsers } from "@tabler/icons-react";
+import { IconActivity, IconArrowsExchange, IconBellBolt, IconBellCog, IconBuildingCommunity, IconClipboardList, IconClockCog, IconCode, IconCreditCard, IconFingerprint, IconFolder, IconFolderShare, IconFolders, IconGauge, IconKey, IconLayoutDashboard, IconLockPassword, IconPlayerPlay, IconPlugConnected, IconRoute, IconServer2, IconServerCog, IconShieldCheck, IconSitemap, IconStack2, IconUserCircle, IconUsers } from "@tabler/icons-react";
 import type { Permission } from "@contracts/permissions";
 import type { MeProfile, OrganizationSummary, WorkspaceSummary, ProjectSummary } from "@types";
 import { extraPageLabel } from "./route-labels";
@@ -145,7 +145,7 @@ function link(id: string, label: string, href: string, icon: NavigationIcon, vis
 }
 
 /** The same skeleton at every scope: primary items, then Configure, then Access. Absent items are simply left out. */
-function organizationGroups(organization: OrganizationSummary): NavigationGroup[] {
+function organizationGroups(organization: OrganizationSummary, billing = false): NavigationGroup[] {
 	const base = "/organizations/" + organization.id;
 	const can = organization.permissions;
 
@@ -153,7 +153,14 @@ function organizationGroups(organization: OrganizationSummary): NavigationGroup[
 		{
 			id: "primary",
 			label: "",
-			items: [link("organization-overview", "Overview", base, IconLayoutDashboard, true, { matches: ["/"] }), link("projects", "Projects", "/projects", IconFolders), link("organization", "Workspaces", "/workspaces", IconStack2), link("events", "Events", "/events", IconActivity), link("organization-usage", "Usage and limits", base + "/usage", IconGauge, has(can, "metadata.read"))],
+			items: [
+				link("organization-overview", "Overview", base, IconLayoutDashboard, true, { matches: ["/"] }),
+				link("projects", "Projects", "/projects", IconFolders),
+				link("organization", "Workspaces", "/workspaces", IconStack2),
+				link("events", "Events", "/events", IconActivity),
+				link("organization-usage", "Usage and limits", base + "/usage", IconGauge, has(can, "metadata.read")),
+				link("organization-billing", "Plan and billing", base + "/billing", IconCreditCard, billing && has(can, "ownership.transfer")),
+			],
 		},
 		{
 			id: "configure",
@@ -308,7 +315,7 @@ export function buildNavigationModel({ data, pathname, search, routeName, prefer
 					: kind === "workspace" && currentWorkspace
 						? workspaceGroups(currentWorkspace)
 						: kind === "organization" && currentOrganization
-							? organizationGroups(currentOrganization)
+							? organizationGroups(currentOrganization, data.me.billing)
 							: kind === "shared" || (personal && !instancePage)
 								? personalGroups(Boolean(organizationScope?.workspaces.length))
 								: instanceGroups(data.me)
@@ -434,7 +441,7 @@ function buildSearchLinks(data: DashboardData, organization: OrganizationSummary
 			scopeIds: [item.id],
 		});
 		// The organization's Overview is the place itself. Projects, Workspaces and Events have one address for every organization; list them once, for the organization in view.
-		pages(organizationGroups(item), item.name, [item.id], item.id === organization?.id ? ["organization-overview"] : ["organization", "organization-overview", "projects", "events"]);
+		pages(organizationGroups(item, data.me.billing), item.name, [item.id], item.id === organization?.id ? ["organization-overview"] : ["organization", "organization-overview", "projects", "events"]);
 	}
 
 	for (const item of data.workspaces) {

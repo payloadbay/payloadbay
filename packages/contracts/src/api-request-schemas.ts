@@ -1,4 +1,5 @@
 import { ingressPolicyUpdate, protectionTestInput } from "./ingress-policy.ts";
+import { billingCommand } from "./billing.ts";
 import { licenseInput } from "./editions.ts";
 import { installationUpdateInput } from "./installation.ts";
 import { snoozeNotificationInput } from "./notifications.ts";
@@ -64,6 +65,7 @@ export const apiRequestSchemas: Record<string, z.ZodType> = {
 	"post /api/v1/onboarding": onboardingInput,
 	"post /api/v1/organizations": resourceInput,
 	"put /api/v1/organizations/{organizationId}/security": organizationSecurityInput,
+	"post /api/v1/organizations/{organizationId}/billing": billingCommand,
 	"put /api/v1/organizations/{organizationId}/policy": organizationPolicyInput.omit({ organizationId: true }),
 	"post /api/v1/projects/{projectId}/target-groups": targetGroupInput,
 	"post /api/v1/projects/{projectId}/forward-endpoints": forwardEndpointInput,

@@ -2,6 +2,7 @@
 
 Usage is collected locally in self-hosted installations as well as future hosted
 installations. No external billing, licensing or telemetry service is required.
+Only a service that [sells plans](deployment/billing.md) connects to a payment provider.
 These operational metrics are not a price list or a definition of billable work.
 
 ## Reading usage

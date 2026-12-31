@@ -47,6 +47,6 @@ export async function POST(request: Request) {
 				return session?.user.emailVerified ? { userId: session.user.id, active: true, transport: "cookie" as const } : null;
 			},
 		},
-		async ({ actor }) => provisionCustomerOrganization(pool, { ...(await readJson(request, onboardingInput, 16384)), userId: actor.userId }, config.registrationPolicy),
+		async ({ actor }) => provisionCustomerOrganization(pool, { ...(await readJson(request, onboardingInput, 16384)), userId: actor.userId }, config.registrationPolicy, { freePlan: Boolean(config.billing) }),
 	);
 }

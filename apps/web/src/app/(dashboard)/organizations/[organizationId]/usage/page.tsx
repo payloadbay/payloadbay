@@ -1,13 +1,14 @@
 "use client";
 
 import { use, useEffect, useState } from "react";
+import Link from "next/link";
 import { Card, Label, Meter, Skeleton, Table, Tabs } from "@heroui/react";
 import { Page } from "@components/ui/page-header";
 import { ErrorState } from "@components/ui/page-state";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { KPI } from "@components/ui/display";
 import { StatusChip } from "@components/ui/status-chip";
-import { useDashboard } from "@components/shell/dashboard-context";
+import { useDashboard, useEdition } from "@components/shell/dashboard-context";
 import { useLiveSubscription } from "@components/live-subscription";
 import { api } from "@lib/api-client";
 import { APP_LOCALE, pluralize, formatDateTimeRange, formatElapsed, formatMemoryTime, formatNumber, formatPercent } from "@lib/format";
@@ -152,6 +153,8 @@ export default function OrganizationUsagePage({ params }: { params: Promise<{ or
 }
 
 function UsageView({ usage, policy }: { usage: UsageReport; policy: OrganizationPolicy }) {
+	const { billingHref } = useEdition({ type: "organization", id: policy.organizationId });
+
 	const incoming = count(usage, "ingress.recorded");
 	const accepted = count(usage, "ingress.accepted");
 	const executions = count(usage, "execution.created");
@@ -201,7 +204,13 @@ function UsageView({ usage, policy }: { usage: UsageReport; policy: Organization
 				<Card className='gap-4 p-5'>
 					<div className='flex min-w-0 items-center justify-between gap-3'>
 						<h2 className='font-semibold'>Limits</h2>
-						<span className='text-muted text-xs'>{policy.plan ? `${planNames[policy.plan.id]} plan` : "Set by instance admins"}</span>
+						{billingHref && policy.plan ? (
+							<Link href={billingHref} className='link text-xs'>
+								{planNames[policy.plan.id]} plan
+							</Link>
+						) : (
+							<span className='text-muted text-xs'>{policy.plan ? `${planNames[policy.plan.id]} plan` : "Set by instance admins"}</span>
+						)}
 					</div>
 					<div className='flex min-w-0 flex-col gap-4'>
 						{policy.limits.workspaces !== null ? <LimitMeter label='Workspaces' used={usage.resources.workspaces} limit={policy.limits.workspaces} unit='workspaces' /> : <UnlimitedRow label='Workspaces' used={usage.resources.workspaces} />}

@@ -112,7 +112,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 	const held = scope.type === "instance" ? dashboard.me.permissions : ((scope.type === "organization" ? dashboard.organizations : scope.type === "workspace" ? dashboard.workspaces : dashboard.projects).find((resource) => resource.id === scope.id)?.permissions ?? []);
 	const authorized = held.includes("audit.read");
 
-	const { edition, basis } = useEdition(scope);
+	const { edition, basis, billingHref } = useEdition(scope);
 
 	const licensed = includesEdition(edition, "business");
 	const scopeQuery = "&scopeType=" + scope.type + "&scopeId=" + scope.id;
@@ -260,7 +260,7 @@ export function AuditLog({ scope }: { scope: ScopeRef }) {
 	if (!licensed)
 		return (
 			<Page title='Audit log'>
-				<EmptyState title={basis === "plan" ? "The audit log needs the Business plan" : "The audit log needs a Business license"} description={`Every action is still recorded. The whole history shows here once ${basis === "plan" ? "the plan includes it" : "a license is active"}.`} icon={<IconClipboardList aria-hidden='true' />} action={<EditionLink basis={basis} />} />
+				<EmptyState title={basis === "plan" ? "The audit log needs the Business plan" : "The audit log needs a Business license"} description={`Every action is still recorded. The whole history shows here once ${basis === "plan" ? "the plan includes it" : "a license is active"}.`} icon={<IconClipboardList aria-hidden='true' />} action={<EditionLink basis={basis} billingHref={billingHref} />} />
 			</Page>
 		);
 

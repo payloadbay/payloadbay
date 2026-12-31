@@ -34,6 +34,7 @@ const names: Record<string, string> = {
 	crane: "Private delivery Crane",
 	"crane-credentials": "Private delivery Crane",
 	"alert-channels": "Alert channels",
+	billing: "Plans and payments",
 	bootstrap: "Installation setup",
 	changes: "Live updates",
 	"delivery-attempts": "Delivery attempts",
@@ -83,7 +84,7 @@ export function openApiDocument({ includeInternal = false }: { includeInternal?:
 		if (internal && !includeInternal) continue;
 		const resource = path.split("/")[3];
 		const label = names[resource];
-		const publicOperation = path === "/api/v1/bootstrap" || path === "/api/v1/health/ready" || path === "/api/v1/invitations/token/{token}";
+		const publicOperation = path === "/api/v1/bootstrap" || path === "/api/v1/health/ready" || path === "/api/v1/billing/webhook" || path === "/api/v1/invitations/token/{token}";
 		const operation: Operation = {
 			operationId: method + path.replace(/[^a-zA-Z0-9]+(.)?/g, (_, next: string | undefined) => next?.toUpperCase() ?? ""),
 			summary: apiSummaries[`${method} ${path}`] ?? `${method.toUpperCase()} ${path.slice(7)}`,
