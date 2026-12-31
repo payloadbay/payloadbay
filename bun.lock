@@ -69,6 +69,7 @@
         "@tiptap/starter-kit": "3.35.1",
         "@tiptap/suggestion": "3.35.1",
         "better-auth": "1.7.29",
+        "cap-widget": "0.1.71",
         "drizzle-orm": "0.45.4",
         "embla-carousel-react": "8.6.0",
         "monaco-editor": "0.58.0",
@@ -1114,6 +1115,8 @@
     "callsites": ["callsites@3.1.0", "", {}, "sha512-P8BjAsXvZS+VIDUI11hHCQEv74YT67YUi5JJFNWIqL235sBmjX4+qx9Muvls5ivyNENctx46xQLQ3aTuE7ssaQ=="],
 
     "caniuse-lite": ["caniuse-lite@1.0.30001816", "", {}, "sha512-+8Yx7BXCoqk6IF8yTicjfUR6D/ldJzdlsodlEOiOSPmhK844WIgk67/zIQaGAOxNkZyyvBlrRFnLvqKIoqbAFw=="],
+
+    "cap-widget": ["cap-widget@0.1.71", "", {}, "sha512-StvmIhIptz/Pv2jHCKchMdpAGG3n8KRg08p7lx8qVOUbnZTbrnRyiaDo3KHbMC9EPlo/Tu4AVoCLIMIqcu905g=="],
 
     "ccount": ["ccount@2.0.1", "", {}, "sha512-eyrF0jiFpY+3drT6383f1qhkbGsLSifNAjA61IUjZjmLCWjItY6LB9ft9YhoDgwfmclB2zhu51Lc7+95b8NRAg=="],
 

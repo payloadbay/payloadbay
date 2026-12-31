@@ -18,6 +18,8 @@ export type SecurityHeaderOptions = {
 	nonce?: string;
 	/** Allows https images, for the notification email preview, whose sandboxed frame inherits the page policy. */
 	remoteImages?: boolean;
+	/** The Cap server behind the security check at sign-in; pages may connect to it. */
+	captchaUrl?: string;
 };
 
 const frameSources = /^(?:'none'|'self'|https?:\/\/(?:\*\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::\d{1,5})?)$/i;
@@ -37,14 +39,21 @@ function baselinePolicy(ancestors: string[]) {
 	return [`frame-ancestors ${ancestors.join(" ")}`, "base-uri 'self'", "form-action 'self'", "object-src 'none'"];
 }
 
-export function securityHeaders({ publicUrl, frameAncestors, development, nonce, remoteImages }: SecurityHeaderOptions): Record<string, string> {
+export function securityHeaders({ publicUrl, frameAncestors, development, nonce, remoteImages, captchaUrl }: SecurityHeaderOptions): Record<string, string> {
 	const ancestors = resolveFrameAncestors(frameAncestors);
 	const headers: Record<string, string> = {
 		"X-Content-Type-Options": "nosniff",
 		"Referrer-Policy": "strict-origin-when-cross-origin",
 		"Permissions-Policy": permissionsPolicy,
 		"Cross-Origin-Opener-Policy": "same-origin",
-		"Content-Security-Policy": nonce ? pagePolicy(nonce, { frameAncestors, development, remoteImages }) : baselinePolicy(ancestors).join("; "),
+		"Content-Security-Policy": nonce
+			? pagePolicy(nonce, {
+					frameAncestors,
+					development,
+					remoteImages,
+					captchaUrl,
+				})
+			: baselinePolicy(ancestors).join("; "),
 	};
 	if (ancestors.join(" ") === "'none'") headers["X-Frame-Options"] = "DENY";
 	else if (ancestors.join(" ") === "'self'") headers["X-Frame-Options"] = "SAMEORIGIN";
@@ -58,7 +67,7 @@ export function showsEmailPreview(pathname: string) {
 	return pathname === "/admin/notification-channels" || pathname.startsWith("/admin/notification-channels/");
 }
 
-export function pagePolicy(nonce: string, options: Pick<SecurityHeaderOptions, "frameAncestors" | "development" | "remoteImages">) {
+export function pagePolicy(nonce: string, options: Pick<SecurityHeaderOptions, "frameAncestors" | "development" | "remoteImages" | "captchaUrl">) {
 	return [
 		"default-src 'self'",
 		`script-src 'self' 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'${options.development ? " 'unsafe-eval'" : ""}`,
@@ -66,7 +75,7 @@ export function pagePolicy(nonce: string, options: Pick<SecurityHeaderOptions, "
 		"style-src 'self' 'unsafe-inline'",
 		`img-src 'self' data: blob:${options.remoteImages ? " https:" : ""}`,
 		"font-src 'self' data:",
-		"connect-src 'self'",
+		`connect-src 'self'${options.captchaUrl ? ` ${new URL(options.captchaUrl).origin}` : ""}`,
 		"worker-src 'self' blob:",
 		"manifest-src 'self'",
 		...baselinePolicy(resolveFrameAncestors(options.frameAncestors)),

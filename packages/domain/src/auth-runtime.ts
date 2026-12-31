@@ -8,7 +8,10 @@ import { Pool } from "pg";
 import { createHmac, randomUUID } from "node:crypto";
 import { authSchemaOptions } from "./auth-schema.ts";
 import { queueMail } from "./mail-queue.ts";
-import { requestLoginCode, LoginCodeRateLimitError } from "./auth.ts";
+import { pruneUnconfirmedIdentities, requestLoginCode, reserveClientRequest, LoginCodeRateLimitError } from "./auth.ts";
+import { verifyCaptcha } from "./captcha.ts";
+import { clientKey, clientKeyHeader } from "./client-address.ts";
+import { AppError } from "../../contracts/src/errors.ts";
 import type { ServerConfig } from "./config.ts";
 
 export function createAuth(pool: Pool, config: ServerConfig, sharedIdentityPool?: Pool) {
@@ -28,6 +31,14 @@ export function createAuth(pool: Pool, config: ServerConfig, sharedIdentityPool?
 		baseURL: config.publicUrl,
 		basePath: "/api/auth",
 		trustedOrigins: [new URL(config.publicUrl).origin],
+		// Without a client address everyone shares one counter per path, so the limits must fit a whole instance instead of one person.
+		rateLimit: {
+			enabled: true,
+			storage: "database",
+			window: 10,
+			max: config.clientIpHeader ? 100 : 3000,
+			customRules: { "/sign-in/*": { window: 60, max: config.clientIpHeader ? 10 : 600 } },
+		},
 		session: { expiresIn: 30 * 24 * 60 * 60, updateAge: 24 * 60 * 60, cookieCache: { enabled: false } },
 		socialProviders: Object.fromEntries(Object.entries(config.oauth).map(([name, client]) => [name, name === "tiktok" ? { ...client, clientId: undefined, clientKey: client.clientId } : client])),
 		account: {
@@ -55,7 +66,8 @@ export function createAuth(pool: Pool, config: ServerConfig, sharedIdentityPool?
 							}
 						}
 
-						return { data: session };
+						// Limits use a stand-in for the address. It says nothing to anybody, so a session does not keep it.
+						return { data: { ...session, ipAddress: null } };
 					},
 				},
 			},
@@ -133,7 +145,7 @@ export function createAuth(pool: Pool, config: ServerConfig, sharedIdentityPool?
 				}
 			}),
 		},
-		advanced: { useSecureCookies: new URL(config.publicUrl).protocol === "https:", ipAddress: { ipAddressHeaders: [] } },
+		advanced: { useSecureCookies: new URL(config.publicUrl).protocol === "https:", ipAddress: { ipAddressHeaders: [clientKeyHeader] } },
 		logger: { disabled: true },
 	});
 
@@ -143,6 +155,7 @@ export function createAuth(pool: Pool, config: ServerConfig, sharedIdentityPool?
 		api: auth.api,
 		async handler(request: Request) {
 			const pathname = new URL(request.url).pathname;
+			const client = clientKey(request.headers, config.clientIpHeader, config.authSecret);
 			if (pathname.startsWith("/api/auth/admin/")) return Response.json({ error: { code: "not_found", message: "Resource unavailable" } }, { status: 404 });
 			if (pathname === "/api/auth/email-otp/send-verification-otp" && request.method === "POST") {
 				if (request.headers.get("origin") && request.headers.get("origin") !== new URL(config.publicUrl).origin) return Response.json({ error: { code: "invalid_origin", message: "Request origin is not allowed" } }, { status: 403 });
@@ -150,6 +163,9 @@ export function createAuth(pool: Pool, config: ServerConfig, sharedIdentityPool?
 				if (!body || typeof body.email !== "string" || body.email.length > 254 || body.type !== "sign-in") return Response.json({ error: { code: "invalid_input", message: "Check the submitted values" } }, { status: 400 });
 
 				try {
+					if (client) await reserveClientRequest(pool, client);
+					if (config.captcha) await verifyCaptcha(config.captcha, request.headers.get("x-captcha-token"));
+
 					return Response.json(
 						await requestLoginCode(
 							pool,
@@ -160,6 +176,7 @@ export function createAuth(pool: Pool, config: ServerConfig, sharedIdentityPool?
 								? async (email) => {
 										let user = (await pool.query('SELECT id FROM auth."user" WHERE lower(email)=$1', [email])).rows[0];
 										if (!user) {
+											await pruneUnconfirmedIdentities(pool);
 											try {
 												user = (await auth.api.createUser({ body: { email, name: email.split("@")[0] } })).user;
 											} catch (error) {
@@ -175,11 +192,16 @@ export function createAuth(pool: Pool, config: ServerConfig, sharedIdentityPool?
 					);
 				} catch (error) {
 					if (error instanceof LoginCodeRateLimitError) return Response.json({ error: { code: error.code, message: error.publicMessage } }, { status: 429, headers: { "Retry-After": String(error.retryAfterSeconds) } });
+					if (error instanceof AppError) return Response.json({ error: { code: error.code, message: error.publicMessage } }, { status: error.status });
 					throw error;
 				}
 			}
 
-			return auth.handler(request);
+			const headers = new Headers(request.headers);
+			headers.delete(clientKeyHeader);
+			if (client) headers.set(clientKeyHeader, client);
+
+			return auth.handler(new Request(request, { headers }));
 		},
 		async close() {
 			await identityPool.end();

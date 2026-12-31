@@ -1,3 +1,5 @@
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { saveInstallationConfiguration } from "../../packages/domain/src/installation-configuration.ts";
 import { test as base, expect, captureBrowserCoverage, settledClick } from "../helpers/browser-test.ts";
 import type { Page } from "@playwright/test";
@@ -95,5 +97,80 @@ test("FT06b a verified new customer creates an organization through the mobile s
 		});
 	} finally {
 		await page.goto("about:blank");
+	}
+});
+
+/** Answers like a Cap server with the easiest possible puzzle. */
+async function checkServer() {
+	const state = { down: true, verified: [] as unknown[] };
+	const server = createServer((request, response) => {
+		const chunks: Buffer[] = [];
+		request.on("data", (chunk) => chunks.push(chunk));
+		request.on("end", () => {
+			const answer = (status: number, body: unknown) =>
+				response
+					.writeHead(status, {
+						"content-type": "application/json",
+						"access-control-allow-origin": "*",
+						"access-control-allow-headers": "*",
+					})
+					.end(JSON.stringify(body));
+
+			if (request.method === "OPTIONS") return answer(200, {});
+			if (state.down) return answer(500, { error: "down" });
+			if (request.url?.startsWith("/key/challenge")) return answer(200, { challenge: { c: 1, s: 32, d: 1 }, token: "puzzle", expires: Date.now() + 60000 });
+			if (request.url?.startsWith("/key/redeem")) return answer(200, { success: true, token: "solved", expires: Date.now() + 60000 });
+
+			if (request.url?.startsWith("/key/siteverify")) {
+				state.verified.push(JSON.parse(Buffer.concat(chunks).toString()));
+
+				return answer(200, { success: true });
+			}
+
+			answer(404, {});
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+
+	return {
+		state,
+		url: "http://127.0.0.1:" + (server.address() as AddressInfo).port + "/key/",
+		close: () => {
+			server.closeAllConnections();
+			server.close();
+		},
+	};
+}
+
+base("the security check runs before a code is sent and can be tried again when it fails", async ({ page }) => {
+	base.setTimeout(120000);
+	const check = await checkServer();
+	try {
+		await nextFixture(
+			async (f) => {
+				await identity(f.db, "operator");
+				await bootstrapOwner(f.pool, { userId: "operator", providedSecret: setupSecret, expectedSecret: setupSecret });
+				await page.goto(f.url + "/login");
+				await expect(page.getByRole("link", { name: "Terms", exact: true })).toHaveAttribute("href", "https://example.test/terms");
+				await page.getByLabel("Email address").fill("operator@example.test");
+				await page.getByRole("button", { name: "Send sign-in code", exact: true }).click();
+				await expect(page.getByText("The security check didn't finish. Check your connection, then try again.")).toBeVisible({ timeout: 30000 });
+				check.state.down = false;
+				await settledClick(page.getByRole("button", { name: "Send sign-in code", exact: true }));
+				await expect(page.getByLabel("Sign-in code")).toBeVisible({ timeout: 30000 });
+				expect(check.state.verified).toEqual([{ secret: "check-secret", response: "solved" }]);
+				await captureBrowserCoverage(page);
+			},
+			{
+				environment: {
+					PAYLOADBAY_CAPTCHA_URL: check.url,
+					PAYLOADBAY_CAPTCHA_SECRET: "check-secret",
+					PAYLOADBAY_TERMS_URL: "https://example.test/terms",
+					PAYLOADBAY_PRIVACY_URL: "https://example.test/privacy",
+				},
+			},
+		);
+	} finally {
+		check.close();
 	}
 });

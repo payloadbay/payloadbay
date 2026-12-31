@@ -1,7 +1,8 @@
-# Running an invitation-only public instance
+# Running a public instance
 
 This checklist is for operators who expose a Payload Bay instance on the
-internet and want sign-up limited to people they invite. It builds on the
+internet. It starts with sign-up limited to people you invite;
+[Open sign-up](#open-sign-up) covers what to add before anybody may register. It builds on the
 [single-container deployment](single-container.md) or the
 [hosted stack with gVisor](executor.md#hosted-stack-with-gvisor-published-images). Nothing here needs a licence or a cloud
 account.
@@ -50,6 +51,36 @@ from anything you shared it with.
 Invite each person from the project or organization members page. They sign in
 with an emailed code and land in the scope you assigned. Remove access the same
 way when someone leaves.
+
+## Open sign-up
+
+With organization onboarding enabled, anybody can confirm an email address and
+create an organization. Set these before you switch it on:
+
+| Variable                      | What it does                                                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PAYLOADBAY_CLIENT_IP_HEADER` | The header in which your reverse proxy names the visitor's address, such as `x-forwarded-for`. With it, request limits apply per network instead of to everybody together |
+| `PAYLOADBAY_CAPTCHA_URL`      | Address of a site key on your own [Cap](https://trycap.dev) server, such as `https://cap.example.com/<site-key>/`                                                         |
+| `PAYLOADBAY_CAPTCHA_SECRET`   | The secret of that site key. Both have to be set                                                                                                                          |
+| `PAYLOADBAY_TERMS_URL`        | Your terms, linked at sign-in                                                                                                                                             |
+| `PAYLOADBAY_PRIVACY_URL`      | Your privacy policy, linked at sign-in                                                                                                                                    |
+
+- **The address header** must be one your proxy sets itself. Of a list, only the
+  last entry counts, because everything before it can come from the visitor. If
+  another proxy or CDN sits in front, name the header that one sets, and make
+  sure nobody can reach the instance around it. The database never stores the
+  address, only a keyed hash that is deleted again after about ten minutes.
+- **The security check** runs in the background when somebody requests a sign-in
+  code; there is nothing to click. Turn on the widget files on the Cap server, allow
+  the instance's origin for the site key and do not require a click for it.
+  While the Cap server is down nobody can request a code, but passkeys and
+  sign-in through other providers keep working.
+- Without a client address header, everybody shares one generous limit. That is fine for an
+  instance people are invited to, not for one that is open to everybody.
+
+People who already have access keep their own limit for sign-in codes, so a flood
+of requests for other addresses does not keep them out. Addresses that nobody
+confirms are deleted after a day.
 
 ## Operate
 

@@ -44,6 +44,8 @@ test("the page policy is nonce based and allows the editor worker, data images a
 	expect(policy).not.toContain("'unsafe-eval'");
 	for (const directive of ["default-src 'self'", "connect-src 'self'", "worker-src 'self' blob:", "img-src 'self' data: blob:", "frame-ancestors 'none'", "object-src 'none'"]) expect(policy).toContain(directive);
 	expect(pagePolicy(nonce, { development: true })).toContain("'unsafe-eval'");
+	expect(policy).toContain("connect-src 'self';");
+	expect(pagePolicy(nonce, { captchaUrl: "https://cap.example.test/key/" })).toContain("connect-src 'self' https://cap.example.test;");
 	expect(pagePolicy(nonce, { frameAncestors: "'self'" })).toContain("frame-ancestors 'self'");
 	const page = securityHeaders({ publicUrl: "http://localhost", nonce });
 	expect(page["Content-Security-Policy"]).toBe(policy);

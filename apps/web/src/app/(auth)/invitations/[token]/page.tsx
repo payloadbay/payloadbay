@@ -6,6 +6,7 @@ import Link from "next/link";
 import { Alert, Button, Card, Chip, Label, Spinner, TextField, buttonVariants } from "@heroui/react";
 import { IconAlertTriangle, IconCircleCheck, IconClockX, IconLink, IconLogout, IconUserPlus } from "@tabler/icons-react";
 import { api } from "@lib/api-client";
+import { useInstanceLinks } from "@lib/app-providers";
 import { notify } from "@lib/feedback";
 import { formatDate, formatDateTime, pluralize } from "@lib/format";
 import type { MeProfile } from "@types";
@@ -216,6 +217,7 @@ export default function InvitationPage({ params }: { params: Promise<{ token: st
 	const router = useRouter();
 
 	const endSession = useSignOut({ stay: true });
+	const { captchaUrl } = useInstanceLinks();
 
 	const [load, setLoad] = useState<LoadState>({ state: "loading" });
 	const [accepting, setAccepting] = useState(false);
@@ -292,7 +294,7 @@ export default function InvitationPage({ params }: { params: Promise<{ token: st
 		}
 
 		try {
-			await sendSignInCode(invitation.email);
+			await sendSignInCode(invitation.email, captchaUrl);
 			setCodeSentAt(Date.now());
 		} catch (cause) {
 			// Signed out either way; a refused code request leaves the locked sign-in step to retry from.

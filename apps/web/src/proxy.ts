@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { getSessionCookie } from "better-auth/cookies";
-import { readServerConfig } from "@domain/config";
+import { readCaptchaUrl, readServerConfig } from "@domain/config";
 import { resolveBaseUrl } from "@domain/base-url";
 import { database } from "@domain/db";
 import { newNonce, securityHeaders, showsEmailPreview } from "./security-headers";
@@ -65,6 +65,7 @@ export async function proxy(request: NextRequest) {
 		frameAncestors,
 		development,
 		remoteImages: showsEmailPreview(pathname),
+		captchaUrl: readCaptchaUrl(process.env),
 		nonce: isApi(pathname) || target ? undefined : newNonce(),
 	});
 	// The policy goes on the request too, so Next stamps its own inline scripts with the nonce.
