@@ -83,6 +83,9 @@ test("wrong codes from one network do not stop another one from signing in", asy
 			assert.equal((await attempt("203.0.113.7")).status, 429);
 			assert.equal((await attempt("203.0.113.7", { "x-payloadbay-client-key": "fd00::1" })).status, 429, "a visitor cannot choose their own key");
 			assert.notEqual((await attempt("203.0.113.8")).status, 429);
+			for (let i = 1; i <= 10; i++) assert.notEqual((await attempt(`2001:db8:1:2::${i}`)).status, 429);
+			assert.equal((await attempt("2001:0db8:0001:0002:aaaa:bbbb:cccc:dddd")).status, 429, "one IPv6 connection is one visitor, whichever address it uses");
+			assert.notEqual((await attempt("2001:db8::1")).status, 429);
 		} finally {
 			await service.close();
 		}
