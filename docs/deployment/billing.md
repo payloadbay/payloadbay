@@ -47,6 +47,26 @@ While the payment for an upgrade is still open, the organization keeps the small
 The smaller limits of a plan apply when it starts. [Retention](retention.md) then removes completed events that are older
 than the plan keeps them.
 
+## Extra events
+
+Organizations on Starter or Business can buy events on top of their plan, in packs of 100,000. This is optional:
+
+1. In Creem, create two **one-time** products, one for each plan. The price is for one pack.
+2. Set both product IDs and recreate the containers. The webhook and the API key stay the same.
+
+| Setting                         | Value                                                  |
+| ------------------------------- | ------------------------------------------------------ |
+| `CREEM_PRODUCT_EVENTS_STARTER`  | The product ID of a pack for organizations on Starter  |
+| `CREEM_PRODUCT_EVENTS_BUSINESS` | The product ID of a pack for organizations on Business |
+
+An owner picks an amount under **Plan and billing** and pays once. Nothing is bought automatically, so there is never a
+surprise on an invoice. The events are added once the payment is confirmed.
+
+- The events of the month are used first. Extra events are only used after that, the oldest purchase first.
+- Extra events don't expire. They also stay after a change to a smaller plan or to Free.
+- They don't change how long events are kept, and they don't raise the
+  [storage limit](../organization-usage.md#shared-instance-limits).
+
 ### Refunds and chargebacks
 
 A refund or a chargeback doesn't end a subscription by itself: the organization keeps its plan and Creem charges it again
@@ -56,10 +76,12 @@ the cancellation.
 Invoices and the payment method are in Creem's customer portal. It shows every purchase of one email address, so only the
 person who paid can open it from Payload Bay.
 
+Refunding extra events doesn't take them back.
+
 An organization can't be deleted while its subscription would still renew.
 
 ## When something goes wrong
 
-A notification from Creem only says which subscription to look up. Payload Bay then asks Creem for its current state, so
+A notification from Creem only says which subscription or purchase to look up. Payload Bay then asks Creem for its current state, so
 repeated or late notifications do no harm. If one never arrives, the worker notices within a day, or within about an
-hour after a paid period ended. While Creem can't be reached, every organization keeps its plan and events keep running.
+hour after a paid period ended or extra events were paid for. While Creem can't be reached, every organization keeps its plan and events keep running.

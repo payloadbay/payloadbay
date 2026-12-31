@@ -14,6 +14,14 @@ type Remote = {
 	metadata: Record<string, string>;
 };
 
+type Checkout = {
+	id: string;
+	product: string;
+	units: number;
+	status: string;
+	order?: { status: string };
+};
+
 type License = {
 	id: string;
 	key: string;
@@ -28,6 +36,7 @@ export async function fakeCreem(
 	run: (creem: {
 		billing: BillingConfig;
 		subscriptions: Map<string, Remote>;
+		checkouts: Map<string, Checkout>;
 		/** By key. */
 		licenses: Map<string, License>;
 		addLicense: (key: string, product: string, change?: Partial<License>) => License;
@@ -47,6 +56,7 @@ export async function fakeCreem(
 	}) => Promise<void>,
 ) {
 	const subscriptions = new Map<string, Remote>();
+	const checkouts = new Map<string, Checkout>();
 	const licenses = new Map<string, License>();
 	const calls: { path: string; body: Record<string, unknown> }[] = [];
 	const products = { starter: "prod_starter", business: "prod_business" };
@@ -100,8 +110,25 @@ export async function fakeCreem(
 		}
 
 		if (request.headers["x-api-key"] !== "creem_test_fixture") return reply(403, {});
-		if (url.pathname.startsWith("/v1/products/")) return reply(200, { price: url.pathname.endsWith("starter") ? 1900 : 7900, currency: "EUR", tax_mode: "exclusive" });
-		if (url.pathname === "/v1/checkouts") return reply(200, { id: "ch_1", checkout_url: "https://checkout.creem.test/ch_1" });
+		if (url.pathname.startsWith("/v1/products/")) return reply(200, { price: { prod_starter: 1900, prod_events_starter: 300, prod_events_business: 200 }[url.pathname.split("/").at(-1)!] ?? 7900, currency: "EUR", tax_mode: "exclusive" });
+		if (url.pathname === "/v1/checkouts") {
+			if (request.method === "GET") {
+				const checkout = checkouts.get(url.searchParams.get("checkout_id")!);
+
+				return checkout ? reply(200, checkout) : reply(404, {});
+			}
+
+			const id = "ch_" + (checkouts.size + 1);
+			checkouts.set(id, {
+				id,
+				product: body.product_id,
+				units: body.units ?? 1,
+				status: "pending",
+			});
+
+			return reply(200, { id, checkout_url: "https://checkout.creem.test/" + id });
+		}
+
 		if (url.pathname === "/v1/customers/billing") return reply(200, { customer_portal_link: "https://portal.creem.test/" + body.customer_id });
 		const [, id, action] = url.pathname.match(/^\/v1\/subscriptions\/([^/]+)\/(\w+)$/) ?? [];
 		const remote = subscriptions.get(id ?? url.searchParams.get("subscription_id") ?? "");
@@ -119,6 +146,7 @@ export async function fakeCreem(
 		webhookSecret: "fixture-webhook-secret",
 		apiUrl: "http://127.0.0.1:" + (server.address() as AddressInfo).port,
 		products,
+		eventPacks: { starter: "prod_events_starter", business: "prod_events_business" },
 		supportEmail: "support@example.test",
 	};
 
@@ -126,6 +154,7 @@ export async function fakeCreem(
 		await run({
 			billing,
 			subscriptions,
+			checkouts,
 			licenses,
 			calls,
 			touch,
@@ -161,7 +190,7 @@ export async function fakeCreem(
 				return remote;
 			},
 			event(id, type = "subscription.active") {
-				const body = JSON.stringify({ id: "evt_1", eventType: type, object: type.startsWith("subscription.") ? { id } : { id: "ch_1", subscription: { id } } });
+				const body = JSON.stringify({ id: "evt_1", eventType: type, object: type.startsWith("subscription.") || checkouts.has(id) ? { id } : { id: "ch_1", subscription: { id } } });
 
 				return { body, signature: createHmac("sha256", billing.webhookSecret).update(body).digest("hex") };
 			},

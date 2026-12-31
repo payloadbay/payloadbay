@@ -76,21 +76,35 @@ export function readSubscription(billing: BillingConfig, id: string) {
 export async function createCheckout(
 	billing: BillingConfig,
 	input: {
-		plan: PaidPlanId;
+		productId: string;
+		units?: number;
 		organizationId: string;
 		email: string;
 		successUrl: string;
 	},
 ) {
-	const checkout = await request(billing, z.object({ checkout_url: z.url({ protocol: /^https?$/ }) }), "/v1/checkouts", {
-		product_id: billing.products[input.plan],
+	const checkout = await request(billing, z.object({ id: z.string().min(1), checkout_url: z.url({ protocol: /^https?$/ }) }), "/v1/checkouts", {
+		product_id: input.productId,
+		units: input.units,
 		success_url: input.successUrl,
 		customer: { email: input.email },
 		metadata: { organizationId: input.organizationId },
 	});
 	if (!checkout) throw unavailable();
 
-	return checkout.checkout_url;
+	return { id: checkout.id, url: checkout.checkout_url };
+}
+
+const remoteCheckout = z
+	.object({
+		status: z.string(),
+		units: z.number().int().min(1).default(1),
+		order: z.object({ status: z.string() }).nullish(),
+	})
+	.transform(({ status, units, order }) => ({ units, paid: status === "completed" && order?.status === "paid" }));
+
+export function readCheckout(billing: BillingConfig, id: string) {
+	return request(billing, remoteCheckout, "/v1/checkouts?checkout_id=" + encodeURIComponent(id));
 }
 
 /** `charge` collects the difference for the rest of the period at once; without it the new price starts with the next period. */
@@ -114,11 +128,11 @@ const priceLifetimeMs = 600_000;
 const prices = new Map<string, { price: BillingPrice; until: number }>();
 
 /** Prices live at the provider only, so what the page shows is what the checkout charges. */
-export async function readPrice(billing: BillingConfig, plan: PaidPlanId): Promise<BillingPrice | null> {
-	const key = billing.apiUrl + " " + billing.products[plan];
+export async function readPrice(billing: BillingConfig, productId: string): Promise<BillingPrice | null> {
+	const key = billing.apiUrl + " " + productId;
 	const known = prices.get(key);
 	if (known && known.until > Date.now()) return known.price;
-	const product = await request(billing, remoteProduct, "/v1/products/" + encodeURIComponent(billing.products[plan])).catch(() => null);
+	const product = await request(billing, remoteProduct, "/v1/products/" + encodeURIComponent(productId)).catch(() => null);
 	if (!product) return null;
 	const price = { amount: product.price, currency: product.currency, taxIncluded: product.tax_mode === "inclusive" };
 	prices.set(key, { price, until: Date.now() + priceLifetimeMs });

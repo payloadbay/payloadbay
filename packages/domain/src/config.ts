@@ -133,6 +133,8 @@ const billingSchema = z.object({
 	webhookSecret: z.string().min(16),
 	apiUrl: httpUrl,
 	products: z.object({ starter: z.string().min(1), business: z.string().min(1) }).refine((products) => products.starter !== products.business),
+	/** One-time products for extra events, priced per plan. Without them none are sold. */
+	eventPacks: z.object({ starter: z.string().min(1), business: z.string().min(1) }).optional(),
 	/** Shown to customers next to their subscription. */
 	supportEmail: z.email(),
 });
@@ -143,15 +145,17 @@ export type BillingConfig = z.infer<typeof billingSchema>;
 export function readBillingConfig(env: Record<string, string | undefined>): BillingConfig | undefined {
 	const apiKey = env.CREEM_API_KEY?.trim();
 	if (!apiKey) return undefined;
+	const packs = { starter: env.CREEM_PRODUCT_EVENTS_STARTER?.trim() || undefined, business: env.CREEM_PRODUCT_EVENTS_BUSINESS?.trim() || undefined };
 	const parsed = billingSchema.safeParse({
 		apiKey,
 		webhookSecret: env.CREEM_WEBHOOK_SECRET?.trim(),
 		// Test keys only work on the test host, so the key alone decides whether real money moves.
 		apiUrl: env.CREEM_API_URL?.trim().replace(/\/+$/, "") || (apiKey.startsWith("creem_test_") ? "https://test-api.creem.io" : "https://api.creem.io"),
 		products: { starter: env.CREEM_PRODUCT_STARTER?.trim(), business: env.CREEM_PRODUCT_BUSINESS?.trim() },
+		eventPacks: packs.starter || packs.business ? packs : undefined,
 		supportEmail: env.PAYLOADBAY_SUPPORT_EMAIL?.trim(),
 	});
-	if (!parsed.success) throw new AppError("configuration_required", 503, "CREEM_API_KEY is set, so CREEM_WEBHOOK_SECRET, CREEM_PRODUCT_STARTER, CREEM_PRODUCT_BUSINESS and PAYLOADBAY_SUPPORT_EMAIL are required too");
+	if (!parsed.success) throw new AppError("configuration_required", 503, "CREEM_API_KEY is set, so CREEM_WEBHOOK_SECRET, CREEM_PRODUCT_STARTER, CREEM_PRODUCT_BUSINESS and PAYLOADBAY_SUPPORT_EMAIL are required too. CREEM_PRODUCT_EVENTS_STARTER and CREEM_PRODUCT_EVENTS_BUSINESS only work together");
 
 	return parsed.data;
 }

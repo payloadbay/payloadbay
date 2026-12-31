@@ -46,6 +46,11 @@ export const planPresets: Record<PlanId, OrganizationPlan> = {
 /** Share of the monthly events at which the organization is warned before anything is rejected. */
 export const planWarningPercent = 80;
 
+/** Events an organization can use this month. Bought ones only count once the monthly ones are used up. */
+export function eventCapacity(monthlyEvents: number, used: number, extraLeft: number) {
+	return extraLeft > 0 ? Math.max(monthlyEvents, used) + extraLeft : monthlyEvents;
+}
+
 /** The UTC calendar month a moment belongs to: the period a plan counts, and when it starts again. */
 export function planMonth(at: Date) {
 	return { from: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth(), 1)).toISOString(), to: new Date(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 1)).toISOString() };

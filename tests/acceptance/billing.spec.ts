@@ -11,6 +11,7 @@ const free: BillingState = {
 	plan: planPresets.free,
 	subscriptions: [],
 	prices: { starter: { amount: 1900, currency: "EUR", taxIncluded: false }, business: { amount: 7900, currency: "EUR", taxIncluded: false } },
+	extraEvents: { left: 0, offer: null },
 	supportEmail: "support@example.test",
 };
 
@@ -213,4 +214,31 @@ test("BI23 an owner opens invoices, keeps a canceled subscription, and sees cont
 	await page.getByRole("button", { name: /retry|try again/i }).click();
 	await expect(page.getByText("Your limits come from your contract.")).toBeVisible();
 	await expect(page.getByRole("button", { name: /^Buy/ })).toHaveCount(0);
+});
+
+test("BI22 an owner picks how many extra events to buy and sees them after the payment", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const organization = await browserOrganization(page);
+	const checkout = "https://checkout.example.test/";
+	await page.route(checkout, (route) => route.fulfill({ contentType: "text/html", body: "<h1>Checkout</h1>" }));
+	const selling: BillingState = { ...starter, extraEvents: { left: 0, offer: { price: { amount: 300, currency: "EUR", taxIncluded: false } } } };
+	const commands = await sell(page, organization, selling, (command) => (command.action === "buy_events" ? { url: checkout } : { ...selling, extraEvents: { ...selling.extraEvents, left: 300_000 } }));
+	await page.goto(`/organizations/${organization}/billing`);
+
+	await expect(page.getByRole("heading", { name: "Extra events" })).toBeVisible();
+	await expect(page.getByRole("button", { name: "Buy for €3 plus tax" })).toBeVisible();
+	await page.getByRole("button", { name: "Increase extra events" }).click();
+	await page.getByRole("button", { name: "Increase extra events" }).click();
+	await picture(page, "billing-extra-events");
+	await page.getByRole("button", { name: "Buy for €9 plus tax" }).click();
+	await expect(page.getByRole("heading", { name: "Checkout" })).toBeVisible();
+
+	await page.goto(`/organizations/${organization}/billing?checkout_id=ch_1&product_id=prod_1`);
+	await expect(page.getByText("300,000 left.")).toBeVisible();
+	await expect(page).toHaveURL(new RegExp(`/organizations/${organization}/billing$`));
+	expect(commands).toEqual([
+		{ action: "buy_events", packs: 3 },
+		{ action: "confirm_events", checkoutId: "ch_1" },
+	]);
+	await picture(page, "billing-extra-events-left");
 });

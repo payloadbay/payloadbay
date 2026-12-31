@@ -57,6 +57,8 @@ export type UsageReport = {
 	admission: { from: string; to: string; used: string } | null;
 	/** Accepted requests in the current UTC calendar month, which a plan's monthly events are measured against. */
 	currentMonth: { from: string; to: string; used: string };
+	/** Bought events that are left; used once a month's own events are used up. */
+	extraEvents: string;
 };
 
 const quantity = z.string().regex(/^\d+$/);
@@ -81,4 +83,5 @@ export const usageReportSchema = z.object({
 	resources: z.object({ workspaces: z.number().int().min(0), projects: z.number().int().min(0) }).strict(),
 	admission: z.object({ from: z.iso.datetime(), to: z.iso.datetime(), used: quantity }).strict().nullable(),
 	currentMonth: z.object({ from: z.iso.datetime(), to: z.iso.datetime(), used: quantity }).strict(),
+	extraEvents: quantity,
 });

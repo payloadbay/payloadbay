@@ -134,6 +134,10 @@ requests are answered with status 429 and stay visible with the reason
 `organization_plan_limit`; events that were already accepted are still delivered. A
 bigger plan takes effect with the next request.
 
+Where [extra events](deployment/billing.md#extra-events) are sold, an organization that bought some keeps receiving after
+its monthly ones are used up. `extraEvents` in the usage report says how many are left. The meter and the
+notifications below then count them as well.
+
 At 80% and again at 100% the organization gets a notification in the inbox, and every
 owner of the organization gets an email.
 

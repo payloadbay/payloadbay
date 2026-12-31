@@ -131,6 +131,27 @@ export const organizationSubscription = domain.table(
 	(t) => [index("organization_subscription_organization").on(t.organizationId), check("organization_subscription_kept", sql`(${t.keptPlan} IS NULL) = (${t.keptUntil} IS NULL)`)],
 );
 
+/** Events bought on top of a plan. A row starts with the checkout and holds no events until that is paid. */
+export const organizationEventPack = domain.table(
+	"organization_event_pack",
+	{
+		checkoutId: text("checkout_id").primaryKey(),
+		organizationId: uuid("organization_id")
+			.notNull()
+			.references((): AnyPgColumn => organization.id),
+		events: bigint("events", { mode: "bigint" })
+			.notNull()
+			.default(sql`0`),
+		used: bigint("used", { mode: "bigint" })
+			.notNull()
+			.default(sql`0`),
+		startedAt: time("started_at").notNull().defaultNow(),
+		paidAt: time("paid_at"),
+		checkedAt: time("checked_at").notNull().defaultNow(),
+	},
+	(t) => [index("organization_event_pack_organization").on(t.organizationId), check("organization_event_pack_used", sql`${t.used} BETWEEN 0 AND ${t.events}`), check("organization_event_pack_paid", sql`${t.paidAt} IS NOT NULL OR ${t.events} = 0`)],
+);
+
 export const workspace = domain.table(
 	"workspace",
 	{

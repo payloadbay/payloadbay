@@ -161,7 +161,7 @@ function StepperValue({ formatOptions }: { formatOptions?: Intl.NumberFormatOpti
 	const { notation, ...format } = formatOptions ?? {};
 
 	return (
-		<span className='flex h-8 min-w-6 items-center justify-center p-0 text-sm leading-none font-semibold' aria-hidden='true'>
+		<span className='flex h-8 min-w-6 items-center justify-center px-1.5 py-0 text-sm leading-none font-semibold' aria-hidden='true'>
 			{notation && notation !== "standard" && notation !== "compact" ? state?.inputValue : <NumberFlow value={Number.isFinite(state?.numberValue) ? state!.numberValue : 0} locales={locale} format={{ ...format, notation }} />}
 		</span>
 	);

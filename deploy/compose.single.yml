@@ -37,6 +37,8 @@ x-runtime: &runtime
   CREEM_WEBHOOK_SECRET: ${CREEM_WEBHOOK_SECRET:-}
   CREEM_PRODUCT_STARTER: ${CREEM_PRODUCT_STARTER:-}
   CREEM_PRODUCT_BUSINESS: ${CREEM_PRODUCT_BUSINESS:-}
+  CREEM_PRODUCT_EVENTS_STARTER: ${CREEM_PRODUCT_EVENTS_STARTER:-}
+  CREEM_PRODUCT_EVENTS_BUSINESS: ${CREEM_PRODUCT_EVENTS_BUSINESS:-}
   PAYLOADBAY_SUPPORT_EMAIL: ${PAYLOADBAY_SUPPORT_EMAIL:-}
   # Only for an instance that is open to sign-up. See docs/deployment/public-instance.md.
   PAYLOADBAY_CAPTCHA_URL: ${PAYLOADBAY_CAPTCHA_URL:-}
@@ -80,7 +82,7 @@ services:
     environment: *runtime
     expose: ["3000"]
     depends_on:
-      postgres: {condition: service_healthy}
+      postgres: { condition: service_healthy }
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s

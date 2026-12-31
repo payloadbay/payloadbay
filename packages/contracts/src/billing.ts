@@ -28,16 +28,25 @@ export type BillingPrice = {
 	taxIncluded: boolean;
 };
 
+/** Extra events are bought in packs of this many. */
+export const eventPackSize = 100_000;
+
+export const maxEventPacks = 100;
+
 export type BillingState = {
 	/** What the organization has now; null means no plan and no limits. */
 	plan: OrganizationPlan | null;
 	subscriptions: BillingSubscription[];
 	/** Monthly prices; null while the payment provider can't be reached. */
 	prices: Record<PaidPlanId, BillingPrice | null>;
+	/** Events bought on top of the plan. `offer` is null where none are sold; its price is for one pack. */
+	extraEvents: { left: number; offer: { price: BillingPrice | null } | null };
 	supportEmail: string;
 };
 
-const subscriptionId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
+const remoteId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
+
+const subscriptionId = remoteId;
 
 export const billingCommand = z.discriminatedUnion("action", [
 	z.object({ action: z.literal("checkout"), plan: z.enum(paidPlanIds) }).strict(),
@@ -46,6 +55,8 @@ export const billingCommand = z.discriminatedUnion("action", [
 	z.object({ action: z.literal("resume"), subscriptionId }).strict(),
 	z.object({ action: z.literal("portal"), subscriptionId }).strict(),
 	z.object({ action: z.literal("refresh"), subscriptionId }).strict(),
+	z.object({ action: z.literal("buy_events"), packs: z.number().int().min(1).max(maxEventPacks) }).strict(),
+	z.object({ action: z.literal("confirm_events"), checkoutId: remoteId }).strict(),
 ]);
 
 export type BillingCommand = z.infer<typeof billingCommand>;

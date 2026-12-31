@@ -1,5 +1,5 @@
 import type { Pool } from "pg";
-import { planMonth, planWarningPercent } from "../../contracts/src/plans.ts";
+import { eventCapacity, planMonth, planWarningPercent } from "../../contracts/src/plans.ts";
 import { transaction } from "./db.ts";
 import { snapshotNotificationChannel } from "./email-settings.ts";
 import { reconcileCondition } from "./notifications.ts";
@@ -14,6 +14,7 @@ type Usage = {
 	name: string;
 	limit: string | null;
 	used: string;
+	extra: string;
 	revision: string | null;
 };
 
@@ -27,7 +28,7 @@ export async function reconcilePlanUsage(pool: Pool): Promise<string[]> {
 	const rows = (
 		await pool.query<Usage>(
 			`SELECT * FROM (
- SELECT o.id,o.name,CASE WHEN jsonb_typeof(p.plan->'monthlyEvents')='number' THEN (p.plan->>'monthlyEvents')::bigint END AS limit,COALESCE(c.quantity,0) AS used,n.revision
+ SELECT o.id,o.name,CASE WHEN jsonb_typeof(p.plan->'monthlyEvents')='number' THEN (p.plan->>'monthlyEvents')::bigint END AS limit,COALESCE(c.quantity,0) AS used,(SELECT COALESCE(sum(b.events-b.used),0) FROM payloadbay.organization_event_pack b WHERE b.organization_id=o.id) AS extra,n.revision
  FROM payloadbay.organization o
  LEFT JOIN payloadbay.organization_policy p ON p.organization_id=o.id
  LEFT JOIN payloadbay.admission_window_counter c ON c.organization_id=o.id AND c.window_start=$1 AND c.window_end=$2
@@ -39,7 +40,7 @@ export async function reconcilePlanUsage(pool: Pool): Promise<string[]> {
 	).rows;
 	const active: string[] = [];
 	for (const row of rows) {
-		const limit = row.limit === null ? null : BigInt(row.limit);
+		const limit = row.limit === null ? null : BigInt(eventCapacity(Number(row.limit), Number(row.used), Number(row.extra)));
 		const used = BigInt(row.used);
 		const level = limit === null || used * 100n < limit * BigInt(planWarningPercent) ? null : used >= limit ? 100 : planWarningPercent;
 		const revision = `${month.from.slice(0, 7)}:${level}`;

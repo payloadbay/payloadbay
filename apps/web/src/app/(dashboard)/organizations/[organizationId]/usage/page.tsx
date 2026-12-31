@@ -13,7 +13,7 @@ import { useLiveSubscription } from "@components/live-subscription";
 import { api } from "@lib/api-client";
 import { APP_LOCALE, pluralize, formatDateTimeRange, formatElapsed, formatMemoryTime, formatNumber, formatPercent } from "@lib/format";
 import type { ComputeTotals, UsageMetric, UsageReport } from "@contracts/usage";
-import { planNames } from "@contracts/plans";
+import { eventCapacity, planNames } from "@contracts/plans";
 import type { OrganizationPolicy } from "@contracts/organization-policy";
 
 const windows = [
@@ -218,8 +218,11 @@ function UsageView({ usage, policy }: { usage: UsageReport; policy: Organization
 						{policy.plan &&
 							(policy.plan.monthlyEvents !== null ? (
 								<div className='flex min-w-0 flex-col gap-1'>
-									<LimitMeter label='Events this month' used={Number(usage.currentMonth.used)} limit={policy.plan.monthlyEvents} unit='events' />
-									<p className='text-muted text-xs'>Starts again on {resetDay(usage.currentMonth.to)} (UTC)</p>
+									<LimitMeter label='Events this month' used={Number(usage.currentMonth.used)} limit={eventCapacity(policy.plan.monthlyEvents, Number(usage.currentMonth.used), Number(usage.extraEvents))} unit='events' />
+									<p className='text-muted text-xs'>
+										Starts again on {resetDay(usage.currentMonth.to)} (UTC)
+										{Number(usage.extraEvents) > 0 && ` · includes ${formatNumber(Number(usage.extraEvents))} extra events`}
+									</p>
 								</div>
 							) : (
 								<UnlimitedRow label='Events this month' used={Number(usage.currentMonth.used)} />

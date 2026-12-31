@@ -5,7 +5,7 @@ import { planMonth } from "../../contracts/src/plans.ts";
 import type { Actor } from "./authorization.ts";
 import { requirePermission } from "./membership.ts";
 import { AppError } from "../../contracts/src/errors.ts";
-import { resolveOrganizationPolicy } from "./organization-policy.ts";
+import { extraEventsLeft, resolveOrganizationPolicy } from "./organization-policy.ts";
 
 export type UsageFactInput = {
 	organizationId: string;
@@ -136,5 +136,6 @@ export async function readOrganizationUsage(db: Pool, actor: Actor, organization
 		resources: counts,
 		admission: admissionLimit ? { from: admissionLimit.from, to: admissionLimit.to, used: admissionUsed as string } : null,
 		currentMonth: { ...month, used: monthUsed },
+		extraEvents: String(await extraEventsLeft(db, organizationId)),
 	};
 }

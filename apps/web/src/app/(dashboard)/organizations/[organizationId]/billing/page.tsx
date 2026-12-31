@@ -5,7 +5,7 @@ import { Button, Card, Chip, Link } from "@heroui/react";
 import { IconCheck, IconFileInvoice, IconX } from "@tabler/icons-react";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { liveSubscriptionStatuses, paidPlanIds, type BillingCommand, type BillingPrice, type BillingState, type BillingSubscription, type PaidPlanId } from "@contracts/billing";
+import { eventPackSize, liveSubscriptionStatuses, maxEventPacks, paidPlanIds, type BillingCommand, type BillingPrice, type BillingState, type BillingSubscription, type PaidPlanId } from "@contracts/billing";
 import { planNames, planPresets, type OrganizationPlan, type PlanId } from "@contracts/plans";
 import { api } from "@lib/api-client";
 import { notify } from "@lib/feedback";
@@ -13,6 +13,7 @@ import { APP_LOCALE, formatDate, formatNumber, pluralize } from "@lib/format";
 import { useApiResource } from "@lib/use-api-resource";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { BentoGrid } from "@components/ui/bento-grid";
+import { NumberStepper } from "@components/ui/cell-controls";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
 import { Page } from "@components/ui/page-header";
 import { ErrorState, LoadingState, NoAccessState, NotFoundState } from "@components/ui/page-state";
@@ -48,32 +49,39 @@ export default function OrganizationBillingPage({ params }: { params: Promise<{ 
 
 	const router = useRouter();
 
-	const paidSubscription = useSearchParams().get("subscription_id");
+	const query = useSearchParams();
+
+	const paidSubscription = query.get("subscription_id");
+
+	// The checkout names itself after every purchase; without a subscription it was for extra events.
+	const paid = paidSubscription ?? query.get("checkout_id");
 
 	const confirmed = useRef<string | null>(null);
 
 	const [busy, setBusy] = useState<string | null>(null);
 	const [pending, setPending] = useState<Pending | null>(null);
 
-	// Back from the checkout: ask for the new subscription instead of waiting for the provider's own notice.
+	// Back from the checkout: ask for what was bought instead of waiting for the provider's own notice.
 	useEffect(() => {
-		if (!paidSubscription || !me.billing || !allowed || confirmed.current === paidSubscription) return;
-		confirmed.current = paidSubscription;
+		if (!paid || !me.billing || !allowed || confirmed.current === paid) return;
+		confirmed.current = paid;
+		const command: BillingCommand = paidSubscription ? { action: "refresh", subscriptionId: paidSubscription } : { action: "confirm_events", checkoutId: paid };
 
 		void (async () => {
 			for (let attempt = 0; attempt < 5; attempt++) {
 				try {
-					await api(path, { method: "POST", json: { action: "refresh", subscriptionId: paidSubscription } satisfies BillingCommand });
+					await api(path, { method: "POST", json: command });
 					break;
 				} catch {
-					await new Promise((resolve) => setTimeout(resolve, 2000));
+					if (attempt === 4) notify.failed("The payment isn't confirmed yet", { description: "Your purchase appears here as soon as it is." });
+					else await new Promise((resolve) => setTimeout(resolve, 2000));
 				}
 			}
 
 			await Promise.all([refresh(), reload()]);
 			router.replace(path);
 		})();
-	}, [paidSubscription, me.billing, allowed, path, refresh, reload, router]);
+	}, [paid, paidSubscription, me.billing, allowed, path, refresh, reload, router]);
 
 	if (!organization || !me.billing) return <NotFoundState title={organization ? "Plans aren't sold here" : "Organization not found"} backHref={organization ? "/organizations/" + organizationId : "/organizations"} backLabel={organization ? `Back to ${organization.name}` : "Back to organizations"} />;
 	if (!allowed) return <NoAccessState title={`Only owners can manage the plan of ${organization.name}`} description='Ask an owner to change it.' />;
@@ -124,11 +132,11 @@ export default function OrganizationBillingPage({ params }: { params: Promise<{ 
 
 	return (
 		<Page title='Plan and billing' description={name} actions={<RefreshHint isRefreshing={resource.isRefreshing} />}>
-			{!state || paidSubscription ? (
-				resource.error && !paidSubscription ? (
+			{!state || paid ? (
+				resource.error && !paid ? (
 					<ErrorState title='Billing is unavailable.' description={resource.error.message} onRetry={() => void refresh()} />
 				) : (
-					<LoadingState label={paidSubscription ? "Confirming your payment…" : "Loading your plan…"} />
+					<LoadingState label={paid ? "Confirming your payment…" : "Loading your plan…"} />
 				)
 			) : (
 				<>
@@ -136,6 +144,7 @@ export default function OrganizationBillingPage({ params }: { params: Promise<{ 
 					{state.subscriptions.map((subscription) => (
 						<SubscriptionCard key={subscription.id} subscription={subscription} price={state.prices[subscription.plan]} busy={busy !== null} onPortal={() => openPortal(subscription)} onCancel={() => setPending({ kind: "cancel", subscription })} />
 					))}
+					{(state.extraEvents.offer || state.extraEvents.left > 0) && <ExtraEventsCard extra={state.extraEvents} busy={busy !== null} onBuy={(packs) => start(run({ action: "buy_events", packs }, "Couldn't open the checkout"))} />}
 					{state.plan?.id === "enterprise" ? (
 						<Card className='gap-1 p-5'>
 							<h2 className='font-semibold'>Enterprise</h2>
@@ -182,10 +191,14 @@ function periodEnd(subscription: BillingSubscription) {
 	return subscription.currentPeriodEnd ? formatDate(subscription.currentPeriodEnd) : "the end of the paid period";
 }
 
-function formatPrice({ amount, currency, taxIncluded }: BillingPrice) {
+function formatMoney(amount: number, currency: string) {
 	const format = new Intl.NumberFormat(APP_LOCALE, { style: "currency", currency, trailingZeroDisplay: "stripIfInteger" });
 
-	return { amount: format.format(amount / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2)), note: taxIncluded ? "a month, tax included" : "a month plus tax" };
+	return format.format(amount / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
+}
+
+function formatPrice({ amount, currency, taxIncluded }: BillingPrice) {
+	return { amount: formatMoney(amount, currency), note: taxIncluded ? "a month, tax included" : "a month plus tax" };
 }
 
 function volume(plan: OrganizationPlan) {
@@ -278,6 +291,39 @@ function SubscriptionCard({ subscription, price, busy, onPortal, onCancel }: Sub
 							]),
 				]}
 			/>
+		</Card>
+	);
+}
+
+type ExtraEventsCardProps = {
+	extra: BillingState["extraEvents"];
+	busy: boolean;
+	onBuy: (packs: number) => void;
+};
+
+function ExtraEventsCard({ extra: { left, offer }, busy, onBuy }: ExtraEventsCardProps) {
+	const [packs, setPacks] = useState(1);
+
+	const price = offer?.price;
+	const cost = price ? ` for ${formatMoney(price.amount * packs, price.currency)}${price.taxIncluded ? "" : " plus tax"}` : "";
+
+	return (
+		<Card className='gap-4 p-5 sm:flex-row sm:items-center'>
+			<div className='min-w-0 flex-1'>
+				<h2 className='font-semibold'>Extra events</h2>
+				<p className='text-muted mt-1 text-sm'>
+					{left > 0 && <span className='text-foreground font-medium tabular-nums'>{formatNumber(left)} left. </span>}
+					Used when the events of a month run out. They don&apos;t expire.
+				</p>
+			</div>
+			{offer && (
+				<div className='flex min-w-0 flex-wrap items-center gap-3'>
+					<NumberStepper label='extra events' value={packs * eventPackSize} minValue={eventPackSize} maxValue={maxEventPacks * eventPackSize} step={eventPackSize} isDisabled={busy} onChange={(value) => setPacks(Math.round(value / eventPackSize))} />
+					<Button variant='secondary' isDisabled={busy} onPress={() => onBuy(packs)}>
+						Buy{cost}
+					</Button>
+				</div>
+			)}
 		</Card>
 	);
 }

@@ -6,6 +6,7 @@ import type { Actor } from "./authorization.ts";
 import type { BillingConfig } from "./config.ts";
 import { cancelAtPeriodEnd, changeProduct, createCheckout, customerPortal, readPrice, readSubscription, resumeSubscription, type CreemSubscription } from "./creem.ts";
 import { transaction } from "./db.ts";
+import { confirmEventCheckout, readExtraEvents, reconcileEventCheckouts, settleEventCheckout, startEventCheckout } from "./event-packs.ts";
 import { requirePermission } from "./membership.ts";
 import { assignPlan, resolveOrganizationPolicy } from "./organization-policy.ts";
 
@@ -81,7 +82,14 @@ function subscriptionOf(event: unknown) {
 	return typeof id === "string" && id ? id : null;
 }
 
-/** The signature proves the sender. The body only says which subscription to look up, so a repeated or late event does no harm. */
+/** A finished one-time purchase, or null for every other event. */
+function checkoutOf(event: unknown) {
+	const { eventType, object } = (event ?? {}) as { eventType?: unknown; object?: { id?: unknown } | null };
+
+	return eventType === "checkout.completed" && typeof object?.id === "string" && object.id ? object.id : null;
+}
+
+/** The signature proves the sender. The body only says what to look up, so a repeated or late event does no harm. */
 export async function receiveBillingEvent(pool: Pool, billing: BillingConfig, body: Uint8Array, signature: string | null) {
 	const expected = createHmac("sha256", billing.webhookSecret).update(body).digest();
 	const given = Buffer.from(signature ?? "", "hex");
@@ -95,7 +103,10 @@ export async function receiveBillingEvent(pool: Pool, billing: BillingConfig, bo
 
 	const subscriptionId = subscriptionOf(event);
 
-	return { handled: subscriptionId ? await syncSubscription(pool, billing, subscriptionId) : false };
+	if (subscriptionId) return { handled: await syncSubscription(pool, billing, subscriptionId) };
+	const checkoutId = checkoutOf(event);
+
+	return { handled: checkoutId ? await settleEventCheckout(pool, billing, checkoutId) : false };
 }
 
 function required(billing: BillingConfig | undefined) {
@@ -113,7 +124,7 @@ async function requireOwner(pool: Pool, actor: Actor, organizationId: string) {
 export async function readBilling(pool: Pool, config: BillingConfig | undefined, actor: Actor, organizationId: string): Promise<BillingState> {
 	const billing = required(config);
 	await requireOwner(pool, actor, organizationId);
-	const [rows, policy, starter, business] = await Promise.all([subscriptions(pool, organizationId), resolveOrganizationPolicy(pool, organizationId), readPrice(billing, "starter"), readPrice(billing, "business")]);
+	const [rows, policy, starter, business] = await Promise.all([subscriptions(pool, organizationId), resolveOrganizationPolicy(pool, organizationId), readPrice(billing, billing.products.starter), readPrice(billing, billing.products.business)]);
 
 	return {
 		plan: policy.plan,
@@ -131,6 +142,7 @@ export async function readBilling(pool: Pool, config: BillingConfig | undefined,
 				: [],
 		),
 		prices: { starter, business },
+		extraEvents: await readExtraEvents(pool, billing, organizationId, policy.plan),
 		supportEmail: billing.supportEmail,
 	};
 }
@@ -155,8 +167,8 @@ async function exclusively<T>(pool: Pool, organizationId: string, run: () => Pro
 	}
 }
 
-async function record(pool: Pool, actor: Actor, organizationId: string, operation: string, plan?: PaidPlanId) {
-	await pool.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'organization',$2::uuid,$3,($2::uuid)::text,$4)", [actor.userId, organizationId, operation, JSON.stringify(plan ? { plan } : {})]);
+async function record(pool: Pool, actor: Actor, organizationId: string, operation: string, detail: { plan?: PaidPlanId; packs?: number } = {}) {
+	await pool.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'organization',$2::uuid,$3,($2::uuid)::text,$4)", [actor.userId, organizationId, operation, JSON.stringify(detail)]);
 }
 
 async function changePlan(pool: Pool, billing: BillingConfig, row: Row, plan: PaidPlanId) {
@@ -186,15 +198,34 @@ export async function runBillingCommand(pool: Pool, config: BillingConfig | unde
 			const policy = await resolveOrganizationPolicy(pool, organizationId);
 			if (policy.plan?.id === "enterprise") throw new AppError("plan_by_contract", 409, "This organization has an Enterprise contract");
 			if ((await subscriptions(pool, organizationId)).some((row) => isLive(row.status))) throw new AppError("subscription_exists", 409, "This organization already has a subscription. Change its plan instead.");
-			const url = await createCheckout(billing, {
-				plan: command.plan,
+			const { url } = await createCheckout(billing, {
+				productId: billing.products[command.plan],
 				organizationId,
 				email: await emailOf(pool, actor),
 				successUrl: `${publicUrl}/organizations/${organizationId}/billing`,
 			});
-			await record(pool, actor, organizationId, "billing.checkout.started", command.plan);
+			await record(pool, actor, organizationId, "billing.checkout.started", { plan: command.plan });
 
 			return { url };
+		}
+
+		if (command.action === "buy_events") {
+			const url = await startEventCheckout(pool, billing, {
+				plan: (await resolveOrganizationPolicy(pool, organizationId)).plan,
+				packs: command.packs,
+				organizationId,
+				email: await emailOf(pool, actor),
+				successUrl: `${publicUrl}/organizations/${organizationId}/billing`,
+			});
+			await record(pool, actor, organizationId, "billing.events.checkout.started", { packs: command.packs });
+
+			return { url };
+		}
+
+		if (command.action === "confirm_events") {
+			await confirmEventCheckout(pool, billing, organizationId, command.checkoutId);
+
+			return {};
 		}
 
 		const remote = await readSubscription(billing, command.subscriptionId);
@@ -214,7 +245,7 @@ export async function runBillingCommand(pool: Pool, config: BillingConfig | unde
 		else if (command.action === "cancel") {
 			if (row.status !== "scheduled_cancel") await cancelAtPeriodEnd(billing, row.subscription_id);
 		} else if (row.status === "scheduled_cancel") await resumeSubscription(billing, row.subscription_id);
-		await record(pool, actor, organizationId, { change: "billing.plan.changed", cancel: "billing.cancellation.scheduled", resume: "billing.cancellation.withdrawn" }[command.action], command.action === "change" ? command.plan : undefined);
+		await record(pool, actor, organizationId, { change: "billing.plan.changed", cancel: "billing.cancellation.scheduled", resume: "billing.cancellation.withdrawn" }[command.action], command.action === "change" ? { plan: command.plan } : {});
 		await syncSubscription(pool, billing, row.subscription_id).catch((error) => {
 			// The change itself went through; the provider's notification or the worker brings the new state.
 			if (!(error instanceof AppError)) throw error;
@@ -244,6 +275,8 @@ export async function reconcileBilling(pool: Pool, billing: BillingConfig) {
 		// Also counts an unknown one as asked, so it can't keep the others from their turn.
 		await pool.query("UPDATE payloadbay.organization_subscription SET synced_at=clock_timestamp() WHERE subscription_id=$1", [subscriptionId]);
 	}
+
+	await reconcileEventCheckouts(pool, billing);
 }
 
 /** An organization can't disappear while it is still being charged. */

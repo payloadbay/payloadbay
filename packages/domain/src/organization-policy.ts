@@ -125,6 +125,11 @@ async function admittedInWindow(db: PoolClient, organizationId: string, window: 
 	return BigInt((await read())!);
 }
 
+/** Bought events that are left. They have no month and never run out on their own. */
+export async function extraEventsLeft(db: Pool | PoolClient, organizationId: string) {
+	return Number((await db.query("SELECT COALESCE(sum(events-used),0)::text AS n FROM payloadbay.organization_event_pack WHERE organization_id=$1", [organizationId])).rows[0].n);
+}
+
 /** What an organization on a plan can use besides events. Far above normal use; it keeps one organization from filling or blocking a shared instance. */
 const sharedLimits = { bytesPerEvent: 65536, targets: 200, replaysPerHour: 10000 };
 
@@ -184,12 +189,13 @@ export async function admissionUsedUp(db: Pool, organizationId: string): Promise
 	const { from, to } = planMonth(new Date());
 	const used = (await db.query("SELECT quantity::text FROM payloadbay.admission_window_counter WHERE organization_id=$1 AND window_start=$2 AND window_end=$3", [organizationId, from, to])).rows[0]?.quantity ?? "0";
 
-	return BigInt(used) >= BigInt(monthlyEvents) ? "organization_plan_limit" : null;
+	return BigInt(used) >= BigInt(monthlyEvents) && (await extraEventsLeft(db, organizationId)) <= 0 ? "organization_plan_limit" : null;
 }
 
 /**
  * Null when one more event fits, otherwise the limit that is used up. A configured window never resets implicitly; the
- * events of a plan start again with every UTC calendar month.
+ * events of a plan start again with every UTC calendar month. Once those are used up, null takes one bought event, so
+ * the caller has to accept the event or roll back.
  */
 export async function admissionRefusal(db: PoolClient, organizationId: string, incomingBytes = 0): Promise<AdmissionRefusal | null> {
 	await db.query("SELECT id FROM payloadbay.organization WHERE id=$1 FOR UPDATE", [organizationId]);
@@ -204,8 +210,10 @@ export async function admissionRefusal(db: PoolClient, organizationId: string, i
 	}
 
 	if (monthlyEvents !== null) {
-		if ((await admittedInWindow(db, organizationId, planMonth(now))) >= BigInt(monthlyEvents)) return "organization_plan_limit";
+		const extra = (await admittedInWindow(db, organizationId, planMonth(now))) >= BigInt(monthlyEvents);
+		if (extra && (await extraEventsLeft(db, organizationId)) <= 0) return "organization_plan_limit";
 		if (storageUsedUp(organizationId, monthlyEvents, incomingBytes)) return "organization_storage_limit";
+		if (extra) await db.query("UPDATE payloadbay.organization_event_pack SET used=used+1 WHERE checkout_id=(SELECT checkout_id FROM payloadbay.organization_event_pack WHERE organization_id=$1 AND used<events ORDER BY paid_at,checkout_id LIMIT 1)", [organizationId]);
 	}
 
 	return null;

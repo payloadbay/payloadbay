@@ -819,6 +819,7 @@ test("UX93 usage shows used of limit for finite limits only, warns near the limi
 		memoryMibMs: "0",
 	};
 	const window = { from: "2026-01-01T00:00:00.000Z", to: "2026-02-01T00:00:00.000Z" };
+	let extraEvents = "0";
 	let plan: OrganizationPlan | null = null;
 	let limits: { workspaces: number | null; projects: number | null; admission: unknown } = { workspaces: 5, projects: 2, admission: { limit: 100, ...window } };
 	await page.route("**/api/v1/organizations/" + id + "/usage?*", async (route) => {
@@ -834,6 +835,7 @@ test("UX93 usage shows used of limit for finite limits only, warns near the limi
 				resources: { workspaces: 4, projects: 2 },
 				admission: { ...window, used: "10" },
 				currentMonth: { ...window, used: "8500" },
+				extraEvents,
 			}),
 		});
 	});
@@ -875,6 +877,10 @@ test("UX93 usage shows used of limit for finite limits only, warns near the limi
 	await expect(month).toHaveClass(/meter--warning/);
 	await expect(page.getByText("Starts again on February 1 (UTC)", { exact: true })).toBeVisible();
 	await expect(page.getByText("3 days", { exact: true })).toBeVisible();
+	extraEvents = "100000";
+	await page.reload();
+	await expect(month).toHaveAttribute("aria-valuetext", "8,500 of 110,000 events");
+	await expect(page.getByText("includes 100,000 extra events")).toBeVisible();
 });
 
 test("UX94 table loading shows a labelled placeholder that stays still for reduced motion", async ({ page }) => {

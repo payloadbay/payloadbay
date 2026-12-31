@@ -7,8 +7,11 @@ import { readBilling, receiveBillingEvent, reconcileBilling, runBillingCommand }
 import { bootstrapOwner } from "../../packages/domain/src/bootstrap.ts";
 import { readBillingConfig } from "../../packages/domain/src/config.ts";
 import { provisionCustomerOrganization } from "../../packages/domain/src/onboarding.ts";
-import { resolveOrganizationPolicy, setOrganizationPolicy } from "../../packages/domain/src/organization-policy.ts";
+import { admissionRefusal, admissionUsedUp, resolveOrganizationPolicy, setOrganizationPolicy } from "../../packages/domain/src/organization-policy.ts";
+import { reconcilePlanUsage } from "../../packages/domain/src/plan-notices.ts";
 import { archiveResource, createResource } from "../../packages/domain/src/resources.ts";
+import { readOrganizationUsage, recordUsage } from "../../packages/domain/src/usage.ts";
+import { transaction } from "../../packages/domain/src/db.ts";
 import { startBillingProducer } from "../../apps/worker/src/billing.ts";
 import { authFixture, identity, setupSecret } from "../helpers/auth-fixtures.ts";
 import { fakeCreem } from "../helpers/fake-creem.ts";
@@ -65,6 +68,10 @@ test("BI01 billing is off without a key, refuses half a configuration and picks 
 	assert.equal(readBillingConfig(complete)?.apiUrl, "https://test-api.creem.io");
 	assert.equal(readBillingConfig({ ...complete, CREEM_API_KEY: "creem_x" })?.apiUrl, "https://api.creem.io");
 	assert.throws(() => readBillingConfig({ ...complete, CREEM_PRODUCT_BUSINESS: "prod_a" }), { code: "configuration_required" });
+	assert.equal(readBillingConfig({ ...complete, CREEM_PRODUCT_EVENTS_STARTER: "", CREEM_PRODUCT_EVENTS_BUSINESS: "" })?.eventPacks, undefined);
+	assert.throws(() => readBillingConfig({ ...complete, CREEM_PRODUCT_EVENTS_STARTER: "prod_c" }), { code: "configuration_required" });
+	assert.deepEqual(readBillingConfig({ ...complete, CREEM_PRODUCT_EVENTS_STARTER: "prod_c", CREEM_PRODUCT_EVENTS_BUSINESS: "prod_d" })?.eventPacks, { starter: "prod_c", business: "prod_d" });
+	for (const packs of [0, 1.5, 101]) assert.equal(billingCommand.safeParse({ action: "buy_events", packs }).success, false);
 	assert.equal(billingCommand.safeParse({ action: "checkout", plan: "enterprise" }).success, false);
 	assert.equal(billingCommand.safeParse({ action: "cancel", subscriptionId: "../products" }).success, false);
 });
@@ -344,5 +351,129 @@ test("BI12 an upgrade counts once its payment went through", async () => {
 		await deliver(pool, creem, "sub_1", "subscription.active");
 		assert.equal(await plan(), "business");
 		assert.equal((await db.query("SELECT plan FROM payloadbay.organization_subscription")).rows[0].plan, "business");
+	});
+});
+
+const pay = (creem: Creem, id: string) => Object.assign(creem.checkouts.get(id)!, { status: "completed", order: { status: "paid" } });
+
+test("BI13 extra events are priced by plan and added once, only after the provider confirms the payment", async () => {
+	await shop(async ({ pool, db, creem, organizationId, installationId, command }) => {
+		const extra = async () => (await readBilling(pool, creem.billing, owner, organizationId)).extraEvents;
+
+		await assert.rejects(command({ action: "buy_events", packs: 1 }), { code: "events_unavailable" });
+		assert.deepEqual(await extra(), { left: 0, offer: null });
+		creem.add("sub_1", { organizationId });
+		await deliver(pool, creem, "sub_1");
+		assert.deepEqual(await extra(), { left: 0, offer: { price: { amount: 300, currency: "EUR", taxIncluded: false } } });
+
+		assert.deepEqual(await command({ action: "buy_events", packs: 3 }), { url: "https://checkout.creem.test/ch_1" });
+		assert.deepEqual(creem.calls.at(-1)?.body, {
+			product_id: "prod_events_starter",
+			units: 3,
+			success_url: `https://app.example.test/organizations/${organizationId}/billing`,
+			customer: { email: "owner@example.test" },
+			metadata: { organizationId },
+		});
+		assert.deepEqual(await deliver(pool, creem, "ch_1", "checkout.completed"), { handled: false }, "a signed event alone adds nothing");
+		await assert.rejects(command({ action: "confirm_events", checkoutId: "ch_1" }), { code: "payment_pending" });
+		creem.checkouts.get("ch_1")!.status = "completed";
+		await assert.rejects(command({ action: "confirm_events", checkoutId: "ch_1" }), { code: "payment_pending" }, "a finished checkout without a paid order isn't enough");
+		assert.equal((await extra()).left, 0);
+
+		pay(creem, "ch_1");
+		creem.checkouts.set("ch_foreign", {
+			id: "ch_foreign",
+			product: "prod_other",
+			units: 5,
+			status: "completed",
+			order: { status: "paid" },
+		});
+		assert.deepEqual(await deliver(pool, creem, "ch_foreign", "checkout.completed"), { handled: false });
+		await Promise.all([deliver(pool, creem, "ch_1", "checkout.completed"), deliver(pool, creem, "ch_1", "checkout.completed"), command({ action: "confirm_events", checkoutId: "ch_1" })]);
+		assert.equal((await extra()).left, 300_000);
+		assert.deepEqual((await db.query("SELECT redacted_diff FROM payloadbay.audit WHERE operation='billing.events.added'")).rows, [{ redacted_diff: { events: 300_000 } }]);
+
+		const other = await createResource(pool, owner, {
+			type: "organization",
+			parentId: installationId,
+			name: "Other",
+			slug: "other",
+		});
+		await assert.rejects(runBillingCommand(pool, creem.billing, "https://app.example.test", owner, other.id, { action: "confirm_events", checkoutId: "ch_1" }), { code: "not_found" });
+
+		await command({ action: "change", subscriptionId: "sub_1", plan: "business" });
+		assert.equal((await extra()).offer?.price?.amount, 200);
+		creem.billing.eventPacks = undefined;
+		assert.deepEqual(await extra(), { left: 300_000, offer: null }, "bought events stay when no more are sold");
+	});
+});
+
+test("BI14 bought events are used after the monthly ones, exactly once each, and keep the notices away", async () => {
+	await shop(async ({ pool, db, organizationId }) => {
+		await setOrganizationPolicy(pool, owner, {
+			organizationId,
+			expectedVersion: 0,
+			limits: { workspaces: null, projects: null, admission: null },
+			processingConcurrency: 4,
+			plan: { id: "starter", monthlyEvents: 2, retentionDays: 7 },
+		});
+		// The older purchase is used first.
+		await db.query("INSERT INTO payloadbay.organization_event_pack(checkout_id,organization_id,events,paid_at) VALUES('ch_new',$1,2,now()),('ch_old',$1,1,now()-interval '1 day')", [organizationId]);
+
+		const accept = (key: string, fails = false) =>
+			transaction(pool, async (client) => {
+				const refusal = await admissionRefusal(client, organizationId);
+				if (!refusal) await recordUsage(client, { organizationId, metric: "ingress.accepted", sourceKey: key });
+				if (fails) throw new Error("rolled back");
+
+				return refusal;
+			});
+
+		const used = async () => (await db.query("SELECT checkout_id,used::int FROM payloadbay.organization_event_pack ORDER BY checkout_id")).rows.map((row) => row.used);
+
+		const usage = async () => {
+			const { from, to } = { from: new Date(Date.now() - 3600000).toISOString(), to: new Date().toISOString() };
+
+			return readOrganizationUsage(pool, owner, organizationId, { from, to });
+		};
+
+		assert.deepEqual([await accept("a"), await accept("b")], [null, null]);
+		assert.deepEqual(await used(), [0, 0]);
+		assert.equal(await admissionUsedUp(pool, organizationId), null);
+		assert.equal((await reconcilePlanUsage(pool)).length, 0, "two of five events are used");
+		await assert.rejects(accept("lost", true), /rolled back/);
+		assert.deepEqual(await used(), [0, 0]);
+		assert.equal(await accept("c"), null);
+		assert.deepEqual(await used(), [0, 1]);
+		assert.equal((await usage()).extraEvents, "2");
+
+		const raced = await Promise.all(["d", "e", "f", "g"].map((key) => accept(key)));
+		assert.equal(raced.filter((refusal) => refusal === null).length, 2);
+		assert.deepEqual(await used(), [2, 1]);
+		assert.equal(await admissionUsedUp(pool, organizationId), "organization_plan_limit");
+		assert.equal((await usage()).extraEvents, "0");
+		assert.equal((await reconcilePlanUsage(pool)).length, 1);
+	});
+});
+
+test("BI15 a lost payment notice is caught up, and an open checkout is asked about only for a week", async () => {
+	await shop(async ({ pool, db, creem, organizationId, command }) => {
+		creem.add("sub_1", { organizationId });
+		await deliver(pool, creem, "sub_1");
+		for (let index = 0; index < 3; index++) await command({ action: "buy_events", packs: 1 });
+		pay(creem, "ch_1");
+		pay(creem, "ch_3");
+
+		const paid = async () => (await db.query("SELECT checkout_id FROM payloadbay.organization_event_pack WHERE paid_at IS NOT NULL ORDER BY checkout_id")).rows.map((row) => row.checkout_id);
+
+		await reconcileBilling(pool, creem.billing);
+		assert.deepEqual(await paid(), [], "asked only when it is due");
+		await db.query("UPDATE payloadbay.organization_event_pack SET checked_at=clock_timestamp()-interval '2 hours'");
+		await db.query("UPDATE payloadbay.organization_event_pack SET started_at=clock_timestamp()-interval '8 days' WHERE checkout_id='ch_3'");
+		await reconcileBilling(pool, creem.billing);
+		assert.deepEqual(await paid(), ["ch_1"]);
+		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.organization_event_pack WHERE checkout_id='ch_2' AND checked_at>clock_timestamp()-interval '1 hour'")).rows[0].n, 1);
+		await deliver(pool, creem, "ch_3", "checkout.completed");
+		assert.deepEqual(await paid(), ["ch_1", "ch_3"], "a late payment still counts");
 	});
 });

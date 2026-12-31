@@ -9,6 +9,7 @@ import { IconFolderPlus, IconPlus, IconStack2, IconUserPlus } from "@tabler/icon
 import { api } from "@lib/api-client";
 import { formatNumber, pluralize } from "@lib/format";
 import type { OrganizationPolicy } from "@contracts/organization-policy";
+import { eventCapacity } from "@contracts/plans";
 import type { UsageReport } from "@contracts/usage";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { rememberedWorkspaceId } from "@components/shell/dashboard-shell";
@@ -202,7 +203,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 					<BentoGrid.Item span={showRecent ? 5 : 12}>
 						<WidgetCard title='Usage this month' link={{ href: `/organizations/${organizationId}/usage`, label: "Usage and limits" }}>
 							<div className='flex min-w-0 flex-col gap-4'>
-								<UsageRow label='Accepted requests' used={Number(monthUsage.usage.currentMonth.used)} limit={monthUsage.policy.plan?.monthlyEvents ?? null} unit='accepted requests' />
+								<UsageRow label='Accepted requests' used={Number(monthUsage.usage.currentMonth.used)} limit={monthUsage.policy.plan?.monthlyEvents == null ? null : eventCapacity(monthUsage.policy.plan.monthlyEvents, Number(monthUsage.usage.currentMonth.used), Number(monthUsage.usage.extraEvents))} unit='accepted requests' />
 								<UsageRow label='Projects' used={monthUsage.usage.resources.projects} limit={monthUsage.policy.limits.projects} unit='projects' />
 								<UsageRow label='Workspaces' used={monthUsage.usage.resources.workspaces} limit={monthUsage.policy.limits.workspaces} unit='workspaces' />
 							</div>
