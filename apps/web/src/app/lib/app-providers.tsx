@@ -5,7 +5,13 @@ import { createContext, useContext, type ReactNode } from "react";
 import { APP_LOCALE } from "@lib/format";
 
 /** Links that depend on how this instance is deployed. */
-export type InstanceLinks = { statusUrl?: string };
+export type InstanceLinks = {
+	statusUrl?: string;
+	termsUrl?: string;
+	privacyUrl?: string;
+	/** Where the security check before a sign-in code runs, when this instance uses one. */
+	captchaUrl?: string;
+};
 
 const InstanceLinksContext = createContext<InstanceLinks>({});
 

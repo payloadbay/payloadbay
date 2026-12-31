@@ -89,8 +89,8 @@ select `organization` to allow verified customers to create their first
 organization/default workspace. Before provisioning, their verified session can
 use only the narrow onboarding endpoint; ordinary domain APIs require admission.
 Concurrent/repeated provisioning returns the same organization and workspace and
-never grants an instance role. This foundation does not certify a public hosted
-service or implement payments.
+never grants an instance role. Before you open an instance to everybody, set up
+what [open sign-up](deployment/public-instance.md#open-sign-up) needs.
 
 Organization administrators with `members.admit` can invite a new identity to
 their authorized scope. Existing inactive instance admission cannot be restored

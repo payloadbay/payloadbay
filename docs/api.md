@@ -639,6 +639,12 @@ callback registration. SMTP remains environment-only.
 reservation. A blocked request returns HTTP429 with `Retry-After` in seconds and
 a generic `rate_limited` error. Known and unknown addresses follow the same
 response policy. Initial owner-code requests share the quota and cooldown.
+Addresses without access additionally share a budget of 200 per five minutes;
+people who have access are never refused because of it. With a
+[client address header](deployment/public-instance.md#open-sign-up) one network
+can request 20 codes per five minutes. With a security check configured, the
+request needs a solved token in `x-captcha-token`; without one it returns HTTP403
+`captcha_required` or `captcha_failed`, or HTTP503 `captcha_unavailable`.
 The login UI disables code requests/resends until the deadline, retains the
 countdown across same-tab reloads, and still allows verification of a received
 code. Browser countdowns are feedback; server enforcement is authoritative.

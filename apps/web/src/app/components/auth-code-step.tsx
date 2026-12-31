@@ -1,6 +1,7 @@
 "use client";
 
 import { LOGIN_CODE_COOLDOWN_SECONDS } from "@contracts/auth";
+import { solveCaptcha } from "@lib/captcha";
 import { notify } from "@lib/feedback";
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { Button, Card, Form, InputOTP, Label, REGEXP_ONLY_DIGITS, Spinner } from "@heroui/react";
@@ -80,11 +81,18 @@ export class CodeRequestFailure extends Error {
 }
 
 /** Emails a sign-in code through Better Auth and starts the cooldown (the server's Retry-After when it sends one). */
-export async function sendSignInCode(email: string) {
+export async function sendSignInCode(email: string, captchaUrl?: string) {
+	let captcha: string | undefined;
+	try {
+		if (captchaUrl) captcha = await solveCaptcha(captchaUrl);
+	} catch {
+		throw new CodeRequestFailure("The security check didn't finish. Check your connection, then try again.");
+	}
+
 	const response = await fetch("/api/auth/email-otp/send-verification-otp", {
 		method: "POST",
 		credentials: "same-origin",
-		headers: { "content-type": "application/json" },
+		headers: { "content-type": "application/json", ...(captcha && { "x-captcha-token": captcha }) },
 		body: JSON.stringify({ email, type: "sign-in" }),
 	});
 	if (response.status === 429) {
@@ -149,7 +157,7 @@ type CodeStepProps = {
  * itself, inline wrong/expired messages, a quiet resend link with a cooldown and
  * the spam tip in the footer.
  */
-export function CodeStep({ email, sentAt, lead, label = "Sign-in code", submitLabel = "Sign in", pendingLabel = "Signing in…", description = "If this address can sign in here, a 6-digit code is on its way to:", footer = "No email? Check spam. If you haven’t been invited yet, ask an admin of this instance for an invitation.", onChangeEmail, onResend, onVerified }: CodeStepProps) {
+export function CodeStep({ email, sentAt, lead, label = "Sign-in code", submitLabel = "Sign in", pendingLabel = "Signing in…", description = "If this address can sign in here, a 6-digit code is on its way to:", footer = "No email? Check spam. If this instance is by invitation only, ask an admin for one.", onChangeEmail, onResend, onVerified }: CodeStepProps) {
 	const [otp, setOtp] = useState("");
 	const [state, setState] = useState<"idle" | "verifying" | "invalid" | "expired">("idle");
 	const [resending, setResending] = useState(false);

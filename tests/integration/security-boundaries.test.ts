@@ -184,7 +184,7 @@ test("repeated denied requests do not consume new-address capacity or block exis
 		await requestLoginCode(f.pool, auth, "operator@example.test");
 		await requestLoginCode(f.pool, auth, "unknown@example.test");
 		for (let i = 0; i < 30; i++) await assert.rejects(requestLoginCode(f.pool, auth, "unknown@example.test"), LoginCodeRateLimitError);
-		assert.equal((await f.db.query("SELECT count FROM payloadbay.auth_request_window WHERE key='otp-global'")).rows[0].count, 2);
+		assert.equal((await f.db.query("SELECT count FROM payloadbay.auth_request_window WHERE key='otp-global'")).rows[0].count, 1);
 		await f.db.query("UPDATE payloadbay.auth_request_window SET count=1000 WHERE key='otp-global'");
 		await f.db.query("UPDATE payloadbay.auth_request_window SET window_started_at=clock_timestamp()-interval '31 seconds' WHERE key LIKE 'otp-cooldown:%'");
 		await requestLoginCode(f.pool, auth, "operator@example.test");

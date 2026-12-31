@@ -71,12 +71,13 @@ requires receiver deduplication, including after retry, replay and recovery.
 ## Hosted beta
 
 Start invitation-only with trusted script publishers and operational backups.
+Open registration needs the sign-up protection from the
+[public instance checklist](../deployment/public-instance.md#open-sign-up) and a
+completed security review with its findings fixed.
 Platform administration must not grant access to customer project contents;
 customer membership remains explicit. Scripts on the hosted instance run
-under gVisor (`runsc`). Hostile public multi-tenant execution is a separate validation
-gate. Do not advertise unrestricted public
-registration, paid plans, enterprise activation or an enterprise-grade sandbox
-until those systems and operational checks are complete.
+under gVisor (`runsc`). Do not advertise an enterprise-grade sandbox or
+Enterprise features that are not built.
 
 Production SMTP, database credentials and encryption/signing secrets remain in
 operator secret storage. Disposable preview data, accounts, Mailpit and preview

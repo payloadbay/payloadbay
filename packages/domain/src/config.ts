@@ -156,6 +156,42 @@ export function readBillingConfig(env: Record<string, string | undefined>): Bill
 	return parsed.data;
 }
 
+const captchaSchema = z.object({ url: httpUrl, secret: z.string().min(1) });
+
+export type CaptchaConfig = z.infer<typeof captchaSchema>;
+
+/** The Cap site key address, with the trailing slash its widget and check both build on. */
+export function readCaptchaUrl(env: Record<string, string | undefined>) {
+	const url = env.PAYLOADBAY_CAPTCHA_URL?.trim();
+
+	return url && httpUrl.safeParse(url).success ? url.replace(/\/*$/, "/") : undefined;
+}
+
+/** The security check before sign-in codes is off unless it is configured. Half of it would lock everybody out or protect nothing, so that is an error. */
+export function readCaptchaConfig(env: Record<string, string | undefined>): CaptchaConfig | undefined {
+	const secret = env.PAYLOADBAY_CAPTCHA_SECRET?.trim();
+	if (!env.PAYLOADBAY_CAPTCHA_URL?.trim() && !secret) return undefined;
+	const parsed = captchaSchema.safeParse({ url: readCaptchaUrl(env), secret });
+	if (!parsed.success) throw new AppError("configuration_required", 503, "PAYLOADBAY_CAPTCHA_URL and PAYLOADBAY_CAPTCHA_SECRET must be set together");
+
+	return parsed.data;
+}
+
+function readClientIpHeader(env: Record<string, string | undefined>) {
+	const name = env.PAYLOADBAY_CLIENT_IP_HEADER?.trim().toLowerCase();
+	if (!name) return undefined;
+	if (!/^[a-z0-9-]{1,64}$/.test(name)) throw new AppError("configuration_required", 503, "PAYLOADBAY_CLIENT_IP_HEADER must be a header name, such as x-forwarded-for");
+
+	return name;
+}
+
+/** The operator's own terms and privacy policy, shown at sign-in. Nothing is shown unless they are set. */
+export function readLegalLinks(env: Record<string, string | undefined>) {
+	const link = (value: string | undefined) => (value?.trim() && httpUrl.safeParse(value.trim()).success ? value.trim() : undefined);
+
+	return { termsUrl: link(env.PAYLOADBAY_TERMS_URL), privacyUrl: link(env.PAYLOADBAY_PRIVACY_URL) };
+}
+
 export function readServerConfig(env: Record<string, string | undefined>) {
 	let publicUrl: string;
 	try {
@@ -181,7 +217,13 @@ export function readServerConfig(env: Record<string, string | undefined>) {
 	});
 	if (!parsed.success) throw new AppError("configuration_required", 503, "Server configuration requires attention");
 
-	return { ...parsed.data, ...readConfig(env), billing: readBillingConfig(env) };
+	return {
+		...parsed.data,
+		...readConfig(env),
+		billing: readBillingConfig(env),
+		captcha: readCaptchaConfig(env),
+		clientIpHeader: readClientIpHeader(env),
+	};
 }
 
 export type ServerConfig = ReturnType<typeof readServerConfig>;

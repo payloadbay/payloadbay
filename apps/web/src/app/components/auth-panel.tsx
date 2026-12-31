@@ -4,9 +4,10 @@ import { oauthProviderNames, type OAuthProvider } from "@contracts/oauth";
 import { authClient } from "@lib/auth-client";
 import { notify } from "@lib/feedback";
 import { api } from "@lib/api-client";
+import { useInstanceLinks } from "@lib/app-providers";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, type ComponentType, type FormEvent, type ReactNode } from "react";
-import { Alert, Button, Card, FieldError, Form, Input, Label, Spinner, TextField } from "@heroui/react";
+import { Alert, Button, Card, FieldError, Form, Input, Label, Link, Spinner, TextField } from "@heroui/react";
 import { IconBrandApple, IconBrandDiscord, IconBrandDropbox, IconBrandFacebook, IconBrandFigma, IconBrandGithub, IconBrandGitlab, IconBrandGoogle, IconBrandLinkedin, IconBrandNotion, IconBrandPaypal, IconBrandReddit, IconBrandSlack, IconBrandTwitch, IconBrandWindows, IconBrandX, IconFingerprint, IconFingerprintOff, IconInfoCircle, IconLock, IconLogin2 } from "@tabler/icons-react";
 import { AuthHeader, IdentityRow, OrSeparator } from "@components/auth-card";
 import { CodeRequestFailure, CodeStep, sendSignInCode, useCodeCooldown } from "@components/auth-code-step";
@@ -65,6 +66,24 @@ function emailProblem(value: string) {
 	return emailPattern.test(value.trim()) ? "" : "Enter a valid email address.";
 }
 
+/** The operator's terms and privacy policy, named before anybody hands over an address. Nothing shows unless they are set. */
+function LegalNote({ termsUrl, privacyUrl }: { termsUrl?: string; privacyUrl?: string }) {
+	if (!termsUrl && !privacyUrl) return null;
+
+	const link = (href: string, label: string) => (
+		<Link href={href} target='_blank' rel='noreferrer' className='text-foreground text-xs underline underline-offset-2'>
+			{label}
+		</Link>
+	);
+
+	return (
+		<p className='text-muted text-center text-xs leading-5'>
+			{termsUrl && <>By signing in you agree to the {link(termsUrl, "Terms")}. </>}
+			{privacyUrl && <>How we handle your data: {link(privacyUrl, "Privacy Policy")}.</>}
+		</p>
+	);
+}
+
 /**
  * Sign-in in one card that changes in place: identify (email first, then
  * passkey and providers under "or"), then verify with the emailed code.
@@ -88,6 +107,7 @@ export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, intro
 	const passkeyAttempt = useRef(0);
 
 	const cooldown = useCodeCooldown(email);
+	const { captchaUrl, termsUrl, privacyUrl } = useInstanceLinks();
 
 	const busy = sending || Boolean(provider);
 	const destination = safeReturnTo(returnTo);
@@ -168,7 +188,7 @@ export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, intro
 	}
 
 	async function requestCode() {
-		await sendSignInCode(email.trim());
+		await sendSignInCode(email.trim(), captchaUrl);
 		setSentAt(Date.now());
 		setSentTo(email.trim().toLowerCase());
 	}
@@ -298,6 +318,8 @@ export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, intro
 						{sending && <Spinner size='sm' color='current' />}
 						{sending ? "Sending code…" : codeStillValid ? "Enter the code" : cooldown > 0 ? `Send code in ${cooldown}s` : "Send sign-in code"}
 					</Button>
+
+					<LegalNote termsUrl={termsUrl} privacyUrl={privacyUrl} />
 
 					{/* The invitation's address is fixed, so a passkey (which may belong to another account) is not offered there. */}
 					{(!lockedEmail || oauthProviders.length > 0) && <OrSeparator />}
