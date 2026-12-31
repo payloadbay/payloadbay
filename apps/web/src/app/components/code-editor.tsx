@@ -21,7 +21,8 @@ type CodeEditorProps = {
 	language?: "typescript" | "json" | "xml" | "plaintext";
 	stage?: ScriptStage;
 	bindings?: Record<string, string>;
-	onSave?: () => void;
+	/** Gets the text as it is in the editor right now; the page may not have rendered the last change yet. */
+	onSave?: (value: string) => void;
 	helperScope?: { type: "instance" | "organization" | "workspace" | "project"; id: string };
 	/** Shows a status bar under the editor (language, cursor, problems); the node fills its right side, such as the saved version. */
 	status?: ReactNode;
@@ -263,7 +264,10 @@ export function CodeEditor({ value, onChange, label, readOnly = false, language 
 						id: "payloadbay.save",
 						label: "Save draft",
 						keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
-						run: () => save.current?.(),
+						run: () => {
+							const text = instance.getValue();
+							save.current?.(prefix ? text.slice(prefix.length, -suffix.length) : text);
+						},
 					}),
 				);
 				cleanups.push(
