@@ -9,6 +9,7 @@ import { readBillingConfig } from "../../packages/domain/src/config.ts";
 import { provisionCustomerOrganization } from "../../packages/domain/src/onboarding.ts";
 import { resolveOrganizationPolicy, setOrganizationPolicy } from "../../packages/domain/src/organization-policy.ts";
 import { archiveResource, createResource } from "../../packages/domain/src/resources.ts";
+import { startBillingProducer } from "../../apps/worker/src/billing.ts";
 import { authFixture, identity, setupSecret } from "../helpers/auth-fixtures.ts";
 import { fakeCreem } from "../helpers/fake-creem.ts";
 import { nextFixture } from "../helpers/next-fixture.ts";
@@ -295,5 +296,37 @@ test("BI10 the running server takes signed events only and says nothing where no
 			{ environment },
 		);
 		await nextFixture(async ({ url }) => assert.equal((await post(url, { "creem-signature": signature })).status, 404));
+	});
+});
+
+test("BI11 the worker keeps checking subscriptions, also after a failed round", async (context) => {
+	await shop(async ({ pool, db, creem, organizationId, plan }) => {
+		const remote = creem.add("sub_1", { organizationId });
+		await deliver(pool, creem, "sub_1");
+		creem.touch(remote, { status: "canceled" });
+		await db.query("UPDATE payloadbay.organization_subscription SET synced_at=clock_timestamp()-interval '2 days'");
+		const reported = context.mock.method(console, "error", () => undefined);
+		let failures = 1;
+
+		const flaky = new Proxy(pool, {
+			get(target, key) {
+				if (key === "query" && failures-- > 0) return () => Promise.reject(new Error("connection lost"));
+				const value = Reflect.get(target, key);
+
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+		const producer = startBillingProducer(flaky, creem.billing, 20);
+		try {
+			for (let attempt = 0; attempt < 100 && (await plan()) !== "free"; attempt++) await new Promise((resolve) => setTimeout(resolve, 50));
+		} finally {
+			await producer.stop();
+		}
+
+		assert.equal(await plan(), "free");
+		assert.deepEqual(
+			reported.mock.calls.map((call) => call.arguments),
+			[["Subscriptions could not be checked"]],
+		);
 	});
 });

@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 import type { BillingCommand, BillingState } from "../../packages/contracts/src/billing.ts";
 import { planPresets } from "../../packages/contracts/src/plans.ts";
-import { browserOrganization, ensureBrowserOwner } from "../helpers/browser-auth.ts";
+import { browserOrganization, commandHeaders, ensureBrowserOwner } from "../helpers/browser-auth.ts";
 import { resetBrowserData } from "../helpers/browser-data.ts";
 import { expect, test } from "../helpers/browser-test.ts";
 
@@ -137,6 +137,9 @@ test("BI22 a failed payment names the fix, and an instance without plans has no 
 	await page.goto(`/organizations/${organization}/billing`);
 	await expect(page.getByText("Plans aren't sold here")).toBeVisible();
 	await expect(page.getByRole("link", { name: "Plan and billing" })).toHaveCount(0);
+	const endpoint = `/api/v1/organizations/${organization}/billing`;
+	expect((await page.request.get(endpoint)).status()).toBe(404);
+	expect((await page.request.post(endpoint, { headers: commandHeaders(), data: { action: "checkout", plan: "starter" } })).status()).toBe(404);
 
 	await sell(page, organization, { ...starter, prices: { starter: null, business: null }, subscriptions: [{ ...starter.subscriptions[0], status: "past_due" }] }, () => undefined);
 	await page.reload();
@@ -144,4 +147,56 @@ test("BI22 a failed payment names the fix, and an instance without plans has no 
 	await expect(page.getByRole("button", { name: "Update payment" })).toBeVisible();
 	await expect(page.getByRole("button", { name: /^(Buy|Switch to)/ })).toHaveCount(0);
 	await picture(page, "billing-past-due");
+});
+
+test("BI23 an owner opens invoices, keeps a canceled subscription, and sees contracts and double payments explained", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const organization = await browserOrganization(page);
+	const portal = "https://portal.example.test/";
+	await page.route(portal, (route) => route.fulfill({ contentType: "text/html", body: "<h1>Invoices</h1>" }));
+	const [subscription] = starter.subscriptions;
+	const twice: BillingState = {
+		...starter,
+		plan: planPresets.business,
+		subscriptions: [
+			{
+				...subscription,
+				id: "sub_2",
+				plan: "business",
+				status: "scheduled_cancel",
+			},
+			subscription,
+		],
+	};
+	const commands = await sell(page, organization, twice, (command) => (command.action === "portal" ? { url: portal } : { ...starter, subscriptions: [{ ...subscription, status: "past_due" }] }));
+	await page.goto(`/organizations/${organization}/billing`);
+	await expect(page.getByText(/pays for 2 subscriptions$/)).toBeVisible();
+
+	await page.getByRole("button", { name: "Actions for the Starter subscription" }).click();
+	await page.getByRole("menuitem", { name: "Cancel subscription" }).click();
+	const dialog = page.locator("[data-slot=alert-dialog-dialog]");
+	await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+	await expect(dialog).toBeHidden();
+	await page.getByRole("button", { name: "Actions for the Starter subscription" }).click();
+	await page.getByRole("menuitem", { name: "Invoices and payment" }).click();
+	await expect(page.getByRole("heading", { name: "Invoices" })).toBeVisible();
+
+	await page.goto(`/organizations/${organization}/billing`);
+	await page.getByRole("button", { name: "Keep Business" }).click();
+	await page.getByRole("button", { name: "Update payment" }).click();
+	await expect(page.getByRole("heading", { name: "Invoices" })).toBeVisible();
+	expect(commands).toEqual([
+		{ action: "portal", subscriptionId: "sub_1" },
+		{ action: "resume", subscriptionId: "sub_2" },
+		{ action: "portal", subscriptionId: "sub_1" },
+	]);
+
+	let available = false;
+	await page.route(`**/api/v1/organizations/${organization}/billing`, (route) => (available ? route.fulfill({ json: { ...free, plan: planPresets.enterprise } }) : route.fulfill({ status: 503, json: { error: { code: "billing_unavailable", message: "Try again in a moment.", correlationId: "fixture" } } })));
+	await page.goto(`/organizations/${organization}/billing`);
+	await expect(page.getByText("Billing is unavailable.")).toBeVisible();
+	available = true;
+	await page.getByRole("button", { name: /retry|try again/i }).click();
+	await expect(page.getByText("Your limits come from your contract.")).toBeVisible();
+	await expect(page.getByRole("button", { name: /^Buy/ })).toHaveCount(0);
 });
