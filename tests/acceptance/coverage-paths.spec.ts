@@ -967,6 +967,8 @@ test("the scope switcher browses workspaces, searches and survives a failed rout
 
 	await page.route(/\/api\/v1\/projects\/[^/]+\/endpoints$/, (route) => route.fulfill({ status: 503, json: outage }));
 	await page.goto("/projects/" + demo.project.id + "/routes/" + demo.route.id);
+	// The loaded route name is wider than its placeholder and moves the switcher; a click before that lands on the link.
+	await expect(crumbs.getByRole("link", { name: demo.route.name, exact: true })).toBeVisible();
 	await crumbs.getByRole("button", { name: "Switch route", exact: true }).click();
 	await expect(page.getByRole("menu", { name: "Switch route results", exact: true })).toBeVisible();
 	await page.keyboard.press("Escape");

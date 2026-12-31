@@ -5,7 +5,7 @@ import { mkdtemp, writeFile, readFile, access, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
-type Workflow = { jobs: Record<string, { needs?: string | string[]; environment?: string | { name: string; deployment: boolean }; steps?: { run?: string; uses?: string }[] }> };
+type Workflow = { jobs: Record<string, { needs?: string | string[]; environment?: string | { name: string; deployment: boolean }; steps?: { run?: string; uses?: string; with?: Record<string, unknown> }[] }> };
 
 const workflow: Workflow = JSON.parse(execFileSync("bun", ["-e", 'console.log(JSON.stringify(Bun.YAML.parse(await Bun.file(".github/workflows/ci.yml").text())))'], { encoding: "utf8" }));
 const policy = workflow.jobs.policy.steps?.find((step) => step.run)?.run;
@@ -148,4 +148,13 @@ test("CI09 source builds use public dependencies without a UI installer credenti
 	for (const path of paths) assert.doesNotMatch(await readFile(path, "utf8"), /HEROUI_AUTH_TOKEN|heroui_auth_token|bun x heroui-pro/);
 	const web = JSON.parse(await readFile("apps/web/package.json", "utf8"));
 	assert.equal(web.dependencies["@heroui-pro/react"], undefined);
+});
+
+test("CI10 rerunning only the failed jobs still merges the reports of lanes that passed in an earlier attempt", () => {
+	const upload = workflow.jobs.checks.steps?.find((step) => step.uses?.startsWith("actions/upload-artifact@"))?.with;
+	const download = workflow.jobs.coverage.steps?.find((step) => step.uses?.startsWith("actions/download-artifact@"))?.with;
+	assert.equal(download?.pattern, "ci-*-${{ github.run_id }}");
+	// Only a failing job's name carries the attempt, so the pattern above finds one report per passing job.
+	assert.match(String(upload?.name), /-\$\{\{ github\.run_id \}\}\$\{\{ job\.status != 'success' && format\('-failed-\{0\}', github\.run_attempt\) \|\| '' \}\}$/);
+	assert.equal(upload?.overwrite, true);
 });
