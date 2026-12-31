@@ -1,4 +1,5 @@
-import { expect, test } from "bun:test";
+import assert from "node:assert/strict";
+import { test } from "node:test";
 import { takeTurn } from "../../packages/domain/src/request-turns.ts";
 
 const signal = new AbortController().signal;
@@ -15,11 +16,11 @@ test("one person's requests take turns while another person starts at once", asy
 	const busy = heldRequests("busy");
 	const all = Array.from({ length: 7 }, () => busy.open());
 	await settle();
-	expect(busy.release.length).toBe(5);
-	expect(await takeTurn("other", signal, async () => "answer")).toBe("answer");
+	assert.equal(busy.release.length, 5);
+	assert.equal(await takeTurn("other", signal, async () => "answer"), "answer");
 	busy.release[0]();
 	await settle();
-	expect(busy.release.length).toBe(6);
+	assert.equal(busy.release.length, 6);
 	busy.release[1]();
 	await settle();
 	busy.release.forEach((done) => done());
@@ -27,8 +28,12 @@ test("one person's requests take turns while another person starts at once", asy
 });
 
 test("a failed request gives its turn back", async () => {
-	for (let index = 0; index < 6; index++) await expect(takeTurn("failing", signal, () => Promise.reject(Error("failed")))).rejects.toThrow("failed");
-	expect(await takeTurn("failing", signal, async () => "answer")).toBe("answer");
+	for (let index = 0; index < 6; index++)
+		await assert.rejects(
+			takeTurn("failing", signal, () => Promise.reject(Error("failed"))),
+			/failed/,
+		);
+	assert.equal(await takeTurn("failing", signal, async () => "answer"), "answer");
 });
 
 test("somebody who disconnects leaves the queue, and an endless queue is refused", async () => {
@@ -37,10 +42,10 @@ test("somebody who disconnects leaves the queue, and an endless queue is refused
 	const gone = new AbortController();
 	const left = open(gone.signal);
 	gone.abort();
-	await expect(left).rejects.toMatchObject({ code: "request_aborted" });
-	await expect(open(gone.signal)).rejects.toMatchObject({ code: "request_aborted" });
+	await assert.rejects(left, { code: "request_aborted" });
+	await assert.rejects(open(gone.signal), { code: "request_aborted" });
 	const waiting = Array.from({ length: 100 }, () => open());
-	await expect(open()).rejects.toMatchObject({ code: "too_many_requests", status: 429 });
+	await assert.rejects(open(), { code: "too_many_requests", status: 429 });
 	const everybody = Promise.all([...running, ...waiting]);
 	for (let index = 0; index < 105; index++) {
 		await settle();
@@ -48,5 +53,5 @@ test("somebody who disconnects leaves the queue, and an endless queue is refused
 	}
 
 	await everybody;
-	expect(release.length).toBe(105);
+	assert.equal(release.length, 105);
 });
