@@ -114,7 +114,7 @@ export type NotificationDecision = EmailDecision | ProcessingDecision;
 export type NotificationContext = {
 	deliveryId: string;
 	attempt: number;
-	kind: "auth.login-code" | "auth.invitation" | "delivery.failure-threshold" | "channel.test";
+	kind: "auth.login-code" | "auth.invitation" | "delivery.failure-threshold" | "organization.plan-usage" | "channel.test";
 	message: EmailContent;
 	recipient: { email: string; name?: string };
 	secrets: Readonly<Record<string, string>>;

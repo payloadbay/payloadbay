@@ -91,6 +91,7 @@ function summary(item: Notice) {
 /** Where to fix it: the page the notice is about. */
 function source(item: Notice): { label: string; href: string } | null {
 	if (item.kind === "executor.containment-advice") return { label: "Open Installation", href: "/admin/installation" };
+	if (item.kind === "organization.plan-usage" && item.scope) return { label: "Open usage and limits", href: `/organizations/${item.scope.id}/usage` };
 	const failures = item.scope && alertDetails.safeParse(item.data).data;
 	if (item.scope && failures) return { label: "View failed events", href: alertEventsPath(item.scope, failures) };
 	if (item.scope?.type === "project") return { label: "Open events", href: "/projects/" + item.scope.id + "/events" };

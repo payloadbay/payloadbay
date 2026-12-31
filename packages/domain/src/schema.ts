@@ -86,6 +86,7 @@ export const organizationPolicy = domain.table(
 		version: integer("version").notNull().default(1),
 		limits: jsonb("limits").notNull(),
 		processingConcurrency: integer("processing_concurrency").notNull().default(4),
+		plan: jsonb("plan"),
 		updatedBy: text("updated_by").notNull(),
 		updatedAt: time("updated_at").notNull().defaultNow(),
 	},

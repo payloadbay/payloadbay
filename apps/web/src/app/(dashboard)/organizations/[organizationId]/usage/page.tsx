@@ -10,8 +10,9 @@ import { StatusChip } from "@components/ui/status-chip";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { useLiveSubscription } from "@components/live-subscription";
 import { api } from "@lib/api-client";
-import { APP_LOCALE, formatDateTimeRange, formatElapsed, formatMemoryTime, formatNumber, formatPercent } from "@lib/format";
+import { APP_LOCALE, pluralize, formatDateTimeRange, formatElapsed, formatMemoryTime, formatNumber, formatPercent } from "@lib/format";
 import type { ComputeTotals, UsageMetric, UsageReport } from "@contracts/usage";
+import { planNames } from "@contracts/plans";
 import type { OrganizationPolicy } from "@contracts/organization-policy";
 
 const windows = [
@@ -200,18 +201,33 @@ function UsageView({ usage, policy }: { usage: UsageReport; policy: Organization
 				<Card className='gap-4 p-5'>
 					<div className='flex min-w-0 items-center justify-between gap-3'>
 						<h2 className='font-semibold'>Limits</h2>
-						<span className='text-muted text-xs'>Set by instance admins</span>
+						<span className='text-muted text-xs'>{policy.plan ? `${planNames[policy.plan.id]} plan` : "Set by instance admins"}</span>
 					</div>
 					<div className='flex min-w-0 flex-col gap-4'>
 						{policy.limits.workspaces !== null ? <LimitMeter label='Workspaces' used={usage.resources.workspaces} limit={policy.limits.workspaces} unit='workspaces' /> : <UnlimitedRow label='Workspaces' used={usage.resources.workspaces} />}
 						{policy.limits.projects !== null ? <LimitMeter label='Projects' used={usage.resources.projects} limit={policy.limits.projects} unit='projects' /> : <UnlimitedRow label='Projects' used={usage.resources.projects} />}
+						{policy.plan &&
+							(policy.plan.monthlyEvents !== null ? (
+								<div className='flex min-w-0 flex-col gap-1'>
+									<LimitMeter label='Events this month' used={Number(usage.currentMonth.used)} limit={policy.plan.monthlyEvents} unit='events' />
+									<p className='text-muted text-xs'>Starts again on {resetDay(usage.currentMonth.to)} (UTC)</p>
+								</div>
+							) : (
+								<UnlimitedRow label='Events this month' used={Number(usage.currentMonth.used)} />
+							))}
 						{policy.limits.admission && usage.admission ? (
 							<div className='flex min-w-0 flex-col gap-1'>
 								<LimitMeter label='Accepted requests in the configured window' used={Number(usage.admission.used)} limit={policy.limits.admission.limit} unit='accepted requests' />
 								<p className='text-muted text-xs'>{formatDateTimeRange(policy.limits.admission.from, policy.limits.admission.to)} · doesn&apos;t reset on its own</p>
 							</div>
 						) : (
-							<UnlimitedRow label='Accepted requests' used={count(usage, "ingress.accepted")} />
+							!policy.plan && <UnlimitedRow label='Accepted requests' used={count(usage, "ingress.accepted")} />
+						)}
+						{policy.plan?.retentionDays && (
+							<div className='flex min-w-0 items-baseline justify-between gap-3 text-sm'>
+								<span className='truncate font-medium'>Completed events are kept</span>
+								<span className='text-muted shrink-0 tabular-nums'>{pluralize(policy.plan.retentionDays, "day")}</span>
+							</div>
 						)}
 						<div className='flex min-w-0 items-baseline justify-between gap-3 text-sm'>
 							<span className='truncate font-medium'>Concurrent processing</span>
@@ -264,6 +280,10 @@ function computeRows(compute: ComputeTotals) {
 		{ label: "Memory time", value: formatMemoryTime(Number(compute.memoryMibMs)) },
 		{ label: "Script runtime", value: formatElapsed(Number(compute.wallMs)) },
 	];
+}
+
+function resetDay(at: string) {
+	return new Intl.DateTimeFormat(APP_LOCALE, { month: "long", day: "numeric", timeZone: "UTC" }).format(new Date(at));
 }
 
 function monthLabel(month: string) {

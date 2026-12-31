@@ -6,11 +6,11 @@ import { useDashboard } from "@components/shell/dashboard-context";
 
 const EDITIONS_DOCS_URL = "https://github.com/payloadbay/payloadbay/blob/master/docs/editions.md";
 
-/** The next step next to a feature of a paid edition: owners can enter a license, everyone else can read what it is. */
-export function EditionLink({ className }: { className?: string }) {
+/** The next step next to a feature of a paid edition: owners can enter a license, everyone else can read what it is. With a plan there is no license to enter. */
+export function EditionLink({ className, basis = "license" }: { className?: string; basis?: "plan" | "license" }) {
 	const { me } = useDashboard();
 
-	if (me.permissions.includes("ownership.transfer"))
+	if (basis === "license" && me.permissions.includes("ownership.transfer"))
 		return (
 			<Link href='/admin/installation' className={`link ${className ?? ""}`}>
 				Enter a license

@@ -38,7 +38,7 @@ export async function listAudit(pool: Pool, actor: Actor, target: string | Scope
 	return transaction(pool, async (db) => {
 		const scope: ScopeRef = typeof target === "string" ? { type: "instance", id: target } : target;
 		await requirePermission(db, actor, scope, "audit.read");
-		await requireEdition(db, "business", "Viewing the audit log");
+		await requireEdition(db, "business", "Viewing the audit log", scope);
 		const parsed = auditQuery.safeParse(input);
 		if (!parsed.success) throw new AppError("invalid_input", 400, "Check the audit filters", { fieldErrors: Object.fromEntries(parsed.error.issues.map((issue) => [issue.path.join("."), [issue.message]])) });
 		const page = parsed.data;

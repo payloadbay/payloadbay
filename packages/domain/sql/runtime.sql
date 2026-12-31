@@ -175,7 +175,7 @@ GRANT USAGE,CREATE ON SCHEMA payloadbay TO payloadbay_retention;
 GRANT SELECT ON payloadbay.event,payloadbay.receipt,payloadbay.execution,
  payloadbay.endpoint,payloadbay.project,payloadbay.workspace,payloadbay.organization,
  payloadbay.usage_fact,payloadbay.managed_operation,payloadbay.delivery_attempt,
- payloadbay.dispatch,payloadbay.replay_key TO payloadbay_retention;
+ payloadbay.dispatch,payloadbay.replay_key,payloadbay.organization_policy TO payloadbay_retention;
 GRANT DELETE ON payloadbay.event,payloadbay.receipt,payloadbay.execution,
  payloadbay.managed_operation,payloadbay.delivery_attempt,payloadbay.dispatch,
  payloadbay.replay_key TO payloadbay_retention;
@@ -236,21 +236,39 @@ $$;
 REVOKE ALL ON FUNCTION payloadbay.retention_event_eligible(uuid,timestamptz) FROM PUBLIC,payloadbay_app,payloadbay_worker;
 GRANT EXECUTE ON FUNCTION payloadbay.retention_event_eligible(uuid,timestamptz) TO payloadbay_retention;
 
+-- The retention of an organization's plan decides for its events; without one the instance cutoff does.
+CREATE OR REPLACE FUNCTION payloadbay.retention_cutoff(candidate_endpoint uuid,cutoff timestamptz)
+ RETURNS timestamptz LANGUAGE sql STABLE SET search_path=pg_catalog AS $$
+ SELECT coalesce((
+  SELECT statement_timestamp()-(policy.plan->>'retentionDays')::int*interval '24 hours'
+  FROM payloadbay.endpoint ep
+  JOIN payloadbay.project p ON p.id=ep.project_id
+  JOIN payloadbay.workspace w ON w.id=p.workspace_id
+  JOIN payloadbay.organization_policy policy ON policy.organization_id=w.organization_id
+  WHERE ep.id=candidate_endpoint AND jsonb_typeof(policy.plan->'retentionDays')='number'
+ ),cutoff);
+$$;
+REVOKE ALL ON FUNCTION payloadbay.retention_cutoff(uuid,timestamptz) FROM PUBLIC,payloadbay_app,payloadbay_worker;
+GRANT EXECUTE ON FUNCTION payloadbay.retention_cutoff(uuid,timestamptz) TO payloadbay_retention;
+
+-- A null cutoff keeps every event whose organization has no retention of its own.
 CREATE OR REPLACE FUNCTION payloadbay.prune_expired_events(cutoff timestamptz,batch_size integer)
  RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
-DECLARE selected uuid[]; affected_projects uuid[]; removed integer;
+DECLARE selected uuid[]; affected_projects uuid[]; removed integer; newest timestamptz;
 BEGIN
  IF current_setting('transaction_isolation')<>'read committed' THEN
   RAISE EXCEPTION 'retention requires read committed isolation';
  END IF;
- IF cutoff IS NULL OR NOT isfinite(cutoff)
-    OR cutoff>statement_timestamp()-interval '24 hours'
+ IF (cutoff IS NOT NULL AND (NOT isfinite(cutoff) OR cutoff>statement_timestamp()-interval '24 hours'))
     OR batch_size IS NULL OR batch_size<1 OR batch_size>200 THEN
   RAISE EXCEPTION 'invalid retention bounds';
  END IF;
+ SELECT greatest(cutoff,max(statement_timestamp()-(plan->>'retentionDays')::int*interval '24 hours')) INTO newest
+ FROM payloadbay.organization_policy WHERE jsonb_typeof(plan->'retentionDays')='number';
+ IF newest IS NULL THEN RETURN 0; END IF;
  SELECT coalesce(array_agg(candidate.id),ARRAY[]::uuid[]) INTO selected FROM (
   SELECT e.id FROM payloadbay.event e
-  WHERE e.received_at<=cutoff AND payloadbay.retention_event_eligible(e.id,cutoff)
+  WHERE e.received_at<=newest AND payloadbay.retention_event_eligible(e.id,payloadbay.retention_cutoff(e.endpoint_id,cutoff))
   ORDER BY e.received_at,e.id LIMIT batch_size FOR UPDATE OF e SKIP LOCKED
  ) candidate;
  IF cardinality(selected)=0 THEN RETURN 0; END IF;
@@ -259,7 +277,7 @@ BEGIN
  -- This separate statement sees that commit while locks prevent new replay work.
  SELECT coalesce(array_agg(e.id),ARRAY[]::uuid[]) INTO selected
  FROM payloadbay.event e
- WHERE e.id=ANY(selected) AND payloadbay.retention_event_eligible(e.id,cutoff);
+ WHERE e.id=ANY(selected) AND payloadbay.retention_event_eligible(e.id,payloadbay.retention_cutoff(e.endpoint_id,cutoff));
  IF cardinality(selected)=0 THEN RETURN 0; END IF;
 
  SELECT array_agg(DISTINCT ep.project_id) INTO affected_projects

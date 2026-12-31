@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { organizationPlan, planMonth } from "../../contracts/src/plans.ts";
 import { organizationLimits, organizationPolicyInput, type OrganizationPolicy } from "../../contracts/src/organization-policy.ts";
 import { transaction } from "./db.ts";
 import { requirePermission } from "./membership.ts";
@@ -8,11 +9,12 @@ import { AppError } from "../../contracts/src/errors.ts";
 
 /** Local policy is independent of payment/license services and user permission grants. */
 export async function resolveOrganizationPolicy(db: Pool | PoolClient, organizationId: string): Promise<OrganizationPolicy> {
-	const row = (await db.query("SELECT o.id,i.deployment_mode,p.version,p.limits,p.processing_concurrency FROM payloadbay.organization o JOIN payloadbay.installation i ON i.id=o.installation_id LEFT JOIN payloadbay.organization_policy p ON p.organization_id=o.id WHERE o.id=$1", [organizationId])).rows[0];
+	const row = (await db.query("SELECT o.id,i.deployment_mode,p.version,p.limits,p.processing_concurrency,p.plan FROM payloadbay.organization o JOIN payloadbay.installation i ON i.id=o.installation_id LEFT JOIN payloadbay.organization_policy p ON p.organization_id=o.id WHERE o.id=$1", [organizationId])).rows[0];
 	if (!row) throw new AppError("not_found", 404, "Organization unavailable");
 	if (!row.version && row.deployment_mode === "hosted") throw new AppError("organization_policy_required", 503, "An operator must configure this organization's policy");
 	const parsed = organizationLimits.safeParse(row.version ? row.limits : { workspaces: null, projects: null, admission: null });
-	if (!parsed.success || !["self_hosted", "hosted"].includes(row.deployment_mode)) throw new AppError("organization_policy_invalid", 503, "Organization policy requires operator attention");
+	const plan = organizationPlan.nullable().safeParse(row.plan ?? null);
+	if (!parsed.success || !plan.success || !["self_hosted", "hosted"].includes(row.deployment_mode)) throw new AppError("organization_policy_invalid", 503, "Organization policy requires operator attention");
 
 	return {
 		organizationId,
@@ -20,6 +22,7 @@ export async function resolveOrganizationPolicy(db: Pool | PoolClient, organizat
 		version: row.version ?? 0,
 		limits: parsed.data,
 		processingConcurrency: row.processing_concurrency ?? 4,
+		plan: plan.data,
 	};
 }
 
@@ -32,14 +35,22 @@ export async function setOrganizationPolicy(pool: Pool, actor: Actor, input: z.i
 		const organization = (await db.query("SELECT installation_id FROM payloadbay.organization WHERE id=$1 FOR UPDATE", [value.organizationId])).rows[0];
 		if (!organization) throw new AppError("not_found", 404, "Organization unavailable");
 		await requirePermission(db, actor, { type: "instance", id: organization.installation_id }, "settings.manage");
-		const prior = (await db.query("SELECT version FROM payloadbay.organization_policy WHERE organization_id=$1", [value.organizationId])).rows[0];
+		const prior = (await db.query("SELECT version,plan FROM payloadbay.organization_policy WHERE organization_id=$1", [value.organizationId])).rows[0];
 		if ((prior?.version ?? 0) !== value.expectedVersion) throw new AppError("version_conflict", 409, "Policy changed; reload before saving");
 		if (value.limits.admission) await ensureAdmissionWindow(db, value.organizationId, value.limits.admission);
 		const version = value.expectedVersion + 1;
-		await db.query("INSERT INTO payloadbay.organization_policy(organization_id,version,limits,processing_concurrency,updated_by) VALUES($1,$2,$3,$4,$5) ON CONFLICT(organization_id) DO UPDATE SET version=EXCLUDED.version,limits=EXCLUDED.limits,processing_concurrency=EXCLUDED.processing_concurrency,updated_by=EXCLUDED.updated_by,updated_at=clock_timestamp()", [value.organizationId, version, JSON.stringify(value.limits), value.processingConcurrency, actor.userId]);
+		const plan = value.plan === undefined ? (prior?.plan ?? null) : value.plan;
+		await db.query("INSERT INTO payloadbay.organization_policy(organization_id,version,limits,processing_concurrency,updated_by,plan) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(organization_id) DO UPDATE SET version=EXCLUDED.version,limits=EXCLUDED.limits,processing_concurrency=EXCLUDED.processing_concurrency,updated_by=EXCLUDED.updated_by,plan=EXCLUDED.plan,updated_at=clock_timestamp()", [
+			value.organizationId,
+			version,
+			JSON.stringify(value.limits),
+			value.processingConcurrency,
+			actor.userId,
+			plan ? JSON.stringify(plan) : null,
+		]);
 		const policy = await resolveOrganizationPolicy(db, value.organizationId);
 		await db.query("INSERT INTO payloadbay.organization_policy_revision(organization_id,version,snapshot,created_by) VALUES($1,$2,$3,$4)", [value.organizationId, version, JSON.stringify(policy), actor.userId]);
-		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'organization',$2::uuid,'organization.policy.updated',($2::uuid)::text,$3)", [actor.userId, value.organizationId, JSON.stringify({ version })]);
+		await db.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'organization',$2::uuid,'organization.policy.updated',($2::uuid)::text,$3)", [actor.userId, value.organizationId, JSON.stringify({ version, plan: plan?.id ?? null })]);
 
 		return policy;
 	});
@@ -66,18 +77,38 @@ async function ensureAdmissionWindow(db: PoolClient, organizationId: string, win
 	);
 }
 
-/** A configured window never resets implicitly or invents a billing period. */
-export async function mayAcceptIngress(db: PoolClient, organizationId: string) {
+/** Adding up the facts is only needed for the first request of a window; after that the counter is kept with every fact. */
+async function admittedInWindow(db: PoolClient, organizationId: string, window: { from: string; to: string }) {
+	const read = async () => (await db.query("SELECT quantity::text FROM payloadbay.admission_window_counter WHERE organization_id=$1 AND window_start=$2 AND window_end=$3", [organizationId, window.from, window.to])).rows[0]?.quantity as string | undefined;
+
+	const known = await read();
+	if (known !== undefined) return BigInt(known);
+	await ensureAdmissionWindow(db, organizationId, window);
+
+	return BigInt((await read())!);
+}
+
+export type AdmissionRefusal = "organization_admission_limit" | "organization_plan_limit";
+
+/**
+ * Null when one more event fits, otherwise the limit that is used up. A configured window never resets implicitly; the
+ * events of a plan start again with every UTC calendar month.
+ */
+export async function admissionRefusal(db: PoolClient, organizationId: string): Promise<AdmissionRefusal | null> {
 	await db.query("SELECT id FROM payloadbay.organization WHERE id=$1 FOR UPDATE", [organizationId]);
 	const policy = await resolveOrganizationPolicy(db, organizationId);
 	const window = policy.limits.admission;
-	if (!window) return true;
+	const monthlyEvents = policy.plan?.monthlyEvents ?? null;
+	if (!window && monthlyEvents === null) return null;
 	const now = (await db.query("SELECT clock_timestamp() AS now")).rows[0].now as Date;
-	if (now.getTime() < Date.parse(window.from) || now.getTime() >= Date.parse(window.to)) return false;
-	await ensureAdmissionWindow(db, organizationId, window);
-	const row = (await db.query("SELECT quantity::text FROM payloadbay.admission_window_counter WHERE organization_id=$1 AND window_start=$2 AND window_end=$3", [organizationId, window.from, window.to])).rows[0];
+	if (window) {
+		if (now.getTime() < Date.parse(window.from) || now.getTime() >= Date.parse(window.to)) return "organization_admission_limit";
+		if ((await admittedInWindow(db, organizationId, window)) >= BigInt(window.limit)) return "organization_admission_limit";
+	}
 
-	return BigInt(row.quantity) < BigInt(window.limit);
+	if (monthlyEvents !== null && (await admittedInWindow(db, organizationId, planMonth(now))) >= BigInt(monthlyEvents)) return "organization_plan_limit";
+
+	return null;
 }
 
 /** Customer-visible operational policy; commercial writes remain instance-operator only. */

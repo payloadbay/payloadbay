@@ -1,3 +1,4 @@
+import { planUsageMessage } from "../../../../packages/domain/src/plan-notices.ts";
 import type { Pool } from "pg";
 import { cleanupTask } from "./cleanup.ts";
 import { platformJobPriority } from "@payloadbay/domain/platform-jobs";
@@ -53,11 +54,12 @@ async function resolveMessage(pool: Pool, job: PlatformJob, data: MailPayload, c
 	let message: EmailContent;
 	let kind: NotificationInput["kind"];
 	if (job.kind === "notification_mail") {
-		const current = await notificationMessage(pool, job.id, config, snapshot.revisionId);
+		const failure = await notificationMessage(pool, job.id, config, snapshot.revisionId);
+		const current = failure ?? (await planUsageMessage(pool, job.id, config.publicUrl));
 		if (!current) return null;
 		email = current.email;
 		message = current.message;
-		kind = "delivery.failure-threshold";
+		kind = failure ? "delivery.failure-threshold" : "organization.plan-usage";
 	} else if (job.kind === "otp_mail") {
 		const allowed = (await pool.query('SELECT value,"expiresAt">clock_timestamp() AS live FROM auth.verification WHERE identifier=$1 ORDER BY "createdAt" DESC LIMIT 1', [data.identifier])).rows[0];
 		if (!data.email || !data.otp || !data.expiresAt || !data.verificationHash || new Date(data.expiresAt).getTime() <= Date.now() || !allowed?.live || !allowed.value.startsWith(data.verificationHash + ":")) return null;

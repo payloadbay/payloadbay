@@ -39,6 +39,15 @@ export function useDashboard() {
 	return state;
 }
 
+/** The edition that counts at a place: its organization's plan, or the license of the instance. */
+export function useEdition(scope: { type: string; id: string }) {
+	const { me, organizations, workspaces, projects } = useDashboard();
+
+	const place = scope.type === "organization" ? organizations.find((item) => item.id === scope.id) : scope.type === "workspace" ? workspaces.find((item) => item.id === scope.id) : scope.type === "project" ? projects.find((item) => item.id === scope.id) : undefined;
+
+	return { edition: place?.edition ?? me.edition, basis: place?.plan ? ("plan" as const) : ("license" as const) };
+}
+
 async function fetchData() {
 	const [me, organizations, workspaces, projects] = await Promise.all([api<MeProfile>("/me"), api<OrganizationSummary[]>("/organizations"), api<WorkspaceSummary[]>("/workspaces"), api<ProjectSummary[]>("/projects")]);
 

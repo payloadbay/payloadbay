@@ -451,3 +451,31 @@ test("UX84 a running retention producer adopts database enablement without resta
 		}
 	});
 });
+
+test("RT12 the retention of a plan decides for its organization, also when the instance keeps everything", async () => {
+	const { queueEventRetention, runEventRetention } = await import("../../packages/domain/src/retention.ts");
+	await authFixture(async ({ db, pool, ...fixture }) => {
+		const scope = await seedScope(db);
+		await db.query("UPDATE payloadbay.installation SET bootstrap_state='complete'");
+		for (const days of [2, 5, 40]) await db.query("INSERT INTO payloadbay.event(endpoint_id,publication_id,received_at,original_body,accepted_body,headers,content_type,ingress_outcome) VALUES($1,$2,statement_timestamp()-$4*interval '1 day',$3,$3,'{}','text/plain','reject')", [scope.endpoint, scope.publication, Buffer.from("synthetic request"), days]);
+
+		const plan = (retentionDays: number | null) => db.query("INSERT INTO payloadbay.organization_policy(organization_id,limits,plan,updated_by) VALUES($1,$2,$3,'fixture-owner') ON CONFLICT(organization_id) DO UPDATE SET plan=EXCLUDED.plan", [scope.organization, JSON.stringify({ workspaces: null, projects: null, admission: null }), JSON.stringify({ id: "free", monthlyEvents: null, retentionDays })]);
+
+		const prune = async (eventRetentionDays: number) => {
+			const config = { ...fixtureConfig(fixture), eventRetentionDays };
+			const job = (await db.query("INSERT INTO payloadbay.platform_job(kind,state,lease_owner,lease_expiry,attempt_number,encrypted_payload,job_key) VALUES('event_retention','running','fixture-worker',clock_timestamp()+interval '30 seconds',1,$1,$2) RETURNING id,generation", [encryptPrivate({}, config.encryptionKey), "plan-retention:" + randomUUID()])).rows[0];
+			await runEventRetention(pool, config, job);
+
+			return (await db.query("SELECT count(*)::int AS n FROM payloadbay.event")).rows[0].n;
+		};
+
+		await plan(null);
+		assert.ok(!(await queueEventRetention(pool, fixtureConfig(fixture))), "Nothing to do while everything is kept");
+		assert.equal(await prune(0), 3);
+		await plan(30);
+		assert.ok(await queueEventRetention(pool, fixtureConfig(fixture)));
+		assert.equal(await prune(3), 2, "30 days in the plan win over 3 days on the instance");
+		await plan(3);
+		assert.equal(await prune(0), 1);
+	});
+});

@@ -3,7 +3,7 @@ import { checkIngressPolicy, type ProtectionBlock } from "./ingress-policy.ts";
 import { assertExecutionDependencies } from "./execution-dependencies.ts";
 import { validateProviderResponse } from "../../contracts/src/provider-response.ts";
 import { executePipeline } from "./pipeline.ts";
-import { mayAcceptIngress } from "./organization-policy.ts";
+import { admissionRefusal, type AdmissionRefusal } from "./organization-policy.ts";
 import { recordEndpointUsage } from "./usage.ts";
 import { computeMeter, recordComputeUsage } from "./compute-usage.ts";
 import { appendChange } from "./changes.ts";
@@ -145,14 +145,12 @@ export async function receiveIngress(pool: Pool, input: IngressInput, options: I
 	}
 
 	const accepted = decision.kind === "accept" ? Buffer.from(decision.event.body) : Buffer.alloc(0);
-	let admissionRejected = false;
+	let refusal: AdmissionRefusal | null = null;
 	await transaction(pool, async (db) => {
-		if (decision.kind === "accept" && !(await mayAcceptIngress(db, route.organization_id))) {
-			admissionRejected = true;
-			decision = { kind: "reject", response: { status: 429, body: "Event acceptance is temporarily unavailable for this organization", headers: { "content-type": "text/plain" } } };
-		}
+		if (decision.kind === "accept") refusal = await admissionRefusal(db, route.organization_id);
+		if (refusal) decision = { kind: "reject", response: { status: 429, body: "Event acceptance is temporarily unavailable for this organization", headers: { "content-type": "text/plain" } } };
 
-		const metadata = decision.kind === "accept" ? (decision.event.metadata ?? {}) : admissionRejected ? { platform: { reason: "organization_admission_limit" } } : protectionReason ? { platform: { protection: protectionReason } } : {};
+		const metadata = decision.kind === "accept" ? (decision.event.metadata ?? {}) : refusal ? { platform: { reason: refusal } } : protectionReason ? { platform: { protection: protectionReason } } : {};
 		if (decision.kind !== "accept" && !(await reserveIngressDiagnostic(db, route.organization_id, input.body.byteLength, headers, metadata))) return recordComputeUsage(db, { source: "ingress", endpointId: route.id }, meter.total());
 		// A forwarding route decides once, here, where the event goes; the decision is stored with the event.
 		// The script may name the targets itself; otherwise the group's rules decide, always on the request as received.

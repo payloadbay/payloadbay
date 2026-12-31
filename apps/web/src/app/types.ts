@@ -1,3 +1,4 @@
+import type { PlanId } from "@contracts/plans";
 import type { ReactNode } from "react";
 import type { Edition } from "@contracts/editions";
 import type { Permission } from "@contracts/permissions";
@@ -17,7 +18,10 @@ export type MeProfile = {
 	scripts?: "enabled" | "disabled";
 };
 
-export type OrganizationSummary = {
+/** What the organization of a place can use; a plan replaces the license of the instance as the reason. */
+export type PlaceEdition = { edition?: Edition; plan?: PlanId | null };
+
+export type OrganizationSummary = PlaceEdition & {
 	id: string;
 	name: string;
 	slug: string;
@@ -25,7 +29,7 @@ export type OrganizationSummary = {
 	permissions: Permission[];
 };
 
-export type WorkspaceSummary = {
+export type WorkspaceSummary = PlaceEdition & {
 	organization_id: string;
 	id: string;
 	name: string;
@@ -34,7 +38,7 @@ export type WorkspaceSummary = {
 	permissions: Permission[];
 };
 
-export type ProjectSummary = {
+export type ProjectSummary = PlaceEdition & {
 	id: string;
 	name: string;
 	slug: string;
