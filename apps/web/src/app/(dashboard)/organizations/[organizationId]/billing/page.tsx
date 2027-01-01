@@ -1,11 +1,11 @@
 "use client";
 
-import { use, useEffect, useRef, useState } from "react";
-import { Button, Card, Chip, Link } from "@heroui/react";
-import { IconCheck, IconFileInvoice, IconX } from "@tabler/icons-react";
+import { use, useEffect, useRef, useState, type FormEvent } from "react";
+import { Button, Card, Chip, Description, FieldError, Form, Label, Link, Modal, TextField } from "@heroui/react";
+import { IconCheck, IconFileInvoice, IconGauge, IconX } from "@tabler/icons-react";
 import { useRouter, useSearchParams } from "next/navigation";
 
-import { liveSubscriptionStatuses, paidPlanIds, type BillingCommand, type BillingPrice, type BillingState, type BillingSubscription, type PaidPlanId } from "@contracts/billing";
+import { extraEventsUnit, liveSubscriptionStatuses, paidPlanIds, type BillingCommand, type BillingPrice, type BillingState, type BillingSubscription, type PaidPlanId } from "@contracts/billing";
 import { planNames, planPresets, type OrganizationPlan, type PlanId } from "@contracts/plans";
 import { api } from "@lib/api-client";
 import { notify } from "@lib/feedback";
@@ -14,8 +14,10 @@ import { useApiResource } from "@lib/use-api-resource";
 import { useDashboard } from "@components/shell/dashboard-context";
 import { BentoGrid } from "@components/ui/bento-grid";
 import { ConfirmDialog } from "@components/ui/confirm-dialog";
+import { DialogFooter } from "@components/ui/dialog-form";
 import { Page } from "@components/ui/page-header";
 import { ErrorState, LoadingState, NoAccessState, NotFoundState } from "@components/ui/page-state";
+import { PlainInput } from "@components/ui/plain-input";
 import { ProblemAlert } from "@components/ui/problem-alert";
 import { RefreshHint } from "@components/ui/refresh-hint";
 import { RowMenu } from "@components/ui/row-menu";
@@ -54,6 +56,7 @@ export default function OrganizationBillingPage({ params }: { params: Promise<{ 
 
 	const [busy, setBusy] = useState<string | null>(null);
 	const [pending, setPending] = useState<Pending | null>(null);
+	const [limiting, setLimiting] = useState<BillingSubscription | null>(null);
 
 	// Back from the checkout: ask for the new subscription instead of waiting for the provider's own notice.
 	useEffect(() => {
@@ -134,7 +137,7 @@ export default function OrganizationBillingPage({ params }: { params: Promise<{ 
 				<>
 					<Alerts state={state} name={name} onPortal={openPortal} onResume={resume} onKeep={keep} />
 					{state.subscriptions.map((subscription) => (
-						<SubscriptionCard key={subscription.id} subscription={subscription} price={state.prices[subscription.plan]} busy={busy !== null} onPortal={() => openPortal(subscription)} onCancel={() => setPending({ kind: "cancel", subscription })} />
+						<SubscriptionCard key={subscription.id} subscription={subscription} price={state.prices[subscription.plan]} busy={busy !== null} onPortal={() => openPortal(subscription)} onLimit={() => setLimiting(subscription)} onCancel={() => setPending({ kind: "cancel", subscription })} />
 					))}
 					{state.plan?.id === "enterprise" ? (
 						<Card className='gap-1 p-5'>
@@ -158,6 +161,7 @@ export default function OrganizationBillingPage({ params }: { params: Promise<{ 
 					</p>
 				</>
 			)}
+			{limiting && <ExtraEventsLimitDialog current={limiting.extraEvents?.limit ?? null} onClose={() => setLimiting(null)} onSave={(limit) => run({ action: "limit_extra_events", subscriptionId: limiting.id, limit }, "Couldn't save the limit")} />}
 			{state && pending && (
 				<ConfirmDialog
 					isOpen
@@ -182,10 +186,19 @@ function periodEnd(subscription: BillingSubscription) {
 	return subscription.currentPeriodEnd ? formatDate(subscription.currentPeriodEnd) : "the end of the paid period";
 }
 
-function formatPrice({ amount, currency, taxIncluded }: BillingPrice) {
+function formatMoney(amount: number, currency: string) {
 	const format = new Intl.NumberFormat(APP_LOCALE, { style: "currency", currency, trailingZeroDisplay: "stripIfInteger" });
 
-	return { amount: format.format(amount / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2)), note: taxIncluded ? "a month, tax included" : "a month plus tax" };
+	return format.format(amount / 10 ** (format.resolvedOptions().maximumFractionDigits ?? 2));
+}
+
+/** "€3 per 100,000", or null when extra events aren't sold or their price isn't known right now. */
+function extraPrice(price: BillingPrice | null) {
+	return price && price.extraEvent !== null ? `${formatMoney(price.extraEvent * extraEventsUnit, price.currency)} per ${formatNumber(extraEventsUnit)}` : null;
+}
+
+function formatPrice({ amount, currency, taxIncluded }: BillingPrice) {
+	return { amount: formatMoney(amount, currency), note: taxIncluded ? "a month, tax included" : "a month plus tax" };
 }
 
 function volume(plan: OrganizationPlan) {
@@ -199,10 +212,12 @@ function consequence(pending: Pending, state: BillingState) {
 	const target = pending.kind === "cancel" ? "free" : pending.plan;
 	const price = target === "free" ? null : state.prices[target];
 	const cost = price ? ` for ${formatPrice(price).amount} ${formatPrice(price).note}` : "";
-	if (isUpgrade(subscription.plan, target)) return `You pay the difference for the time until ${until} now. After that, ${planNames[target]} renews${cost}.`;
+	const extra = target === "free" ? null : extraPrice(state.prices[target]);
+	const extraCost = extra ? ` Extra events cost ${extra} plus tax from now on.` : "";
+	if (isUpgrade(subscription.plan, target)) return `You pay the difference for the time until ${until} now. After that, ${planNames[target]} renews${cost}.${extraCost}`;
 	const { monthlyEvents, retentionDays } = planPresets[target];
 
-	return `${planNames[subscription.kept?.plan ?? subscription.plan]} stays until ${until}. Then ${planNames[target]} starts${cost}, with ${formatNumber(monthlyEvents ?? 0)} events a month. Completed events older than ${pluralize(retentionDays ?? 0, "day")} are deleted.`;
+	return `${planNames[subscription.kept?.plan ?? subscription.plan]} stays until ${until}. Then ${planNames[target]} starts${cost}, with ${formatNumber(monthlyEvents ?? 0)} events a month. Completed events older than ${pluralize(retentionDays ?? 0, "day")} are deleted.${extraCost}`;
 }
 
 type AlertsProps = {
@@ -235,10 +250,12 @@ type SubscriptionCardProps = {
 	price: BillingPrice | null;
 	busy: boolean;
 	onPortal: () => void;
+	onLimit: () => void;
 	onCancel: () => void;
 };
 
-function SubscriptionCard({ subscription, price, busy, onPortal, onCancel }: SubscriptionCardProps) {
+function SubscriptionCard({ subscription, price, busy, onPortal, onLimit, onCancel }: SubscriptionCardProps) {
+	const { extraEvents } = subscription;
 	const ends = subscription.status === "scheduled_cancel";
 	const plan = planNames[subscription.plan];
 	const formatted = price && formatPrice(price);
@@ -252,6 +269,7 @@ function SubscriptionCard({ subscription, price, busy, onPortal, onCancel }: Sub
 					<StatusChip domain='subscription' status={subscription.status satisfies (typeof liveSubscriptionStatuses)[number]} />
 				</div>
 				<p className='text-muted mt-1 text-sm'>{renewal}</p>
+				{extraEvents && <p className='text-muted mt-1 text-sm'>{extraEventsText(extraEvents, price, periodEnd(subscription))}</p>}
 			</div>
 			<RowMenu
 				label={`Actions for the ${plan} subscription`}
@@ -264,6 +282,17 @@ function SubscriptionCard({ subscription, price, busy, onPortal, onCancel }: Sub
 						onAction: onPortal,
 						isDisabled: busy,
 					},
+					...(extraEvents
+						? [
+								{
+									id: "limit",
+									label: "Limit extra events",
+									icon: <IconGauge />,
+									onAction: onLimit,
+									isDisabled: busy,
+								},
+							]
+						: []),
 					...(ends
 						? []
 						: [
@@ -282,6 +311,84 @@ function SubscriptionCard({ subscription, price, busy, onPortal, onCancel }: Sub
 	);
 }
 
+/** What the extra events of this paid period cost so far, and when that is charged. */
+function extraEventsText({ used, since, limit }: NonNullable<BillingSubscription["extraEvents"]>, price: BillingPrice | null, until: string) {
+	const cost = used && price && price.extraEvent !== null ? `, ${formatMoney(Math.round(used * price.extraEvent), price.currency)} plus tax` : "";
+	const counted = used ? `${formatNumber(used)} extra ${used === 1 ? "event" : "events"}${since ? ` since ${formatDate(since)}` : ""}${cost}. Charged a few days after ${until}.` : `No extra events${since ? ` since ${formatDate(since)}` : ""}.`;
+	const allowed = limit === null ? "" : limit === 0 ? " Extra events are turned off." : ` Limit: ${formatNumber(limit)} a month.`;
+
+	return counted + allowed;
+}
+
+type ExtraEventsLimitDialogProps = {
+	current: number | null;
+	onClose: () => void;
+	/** Resolve to close; throw to keep it open, after telling the user. */
+	onSave: (limit: number | null) => Promise<void>;
+};
+
+const maxExtraEvents = 1_000_000_000;
+
+function ExtraEventsLimitDialog({ current, onClose, onSave }: ExtraEventsLimitDialogProps) {
+	const [value, setValue] = useState(current === null ? "" : String(current));
+	const [error, setError] = useState("");
+	const [busy, setBusy] = useState(false);
+
+	async function submit(event: FormEvent<HTMLFormElement>) {
+		event.preventDefault();
+		const digits = value.replace(/[\s.,]/g, "");
+		if (!/^\d*$/.test(digits) || Number(digits) > maxExtraEvents) {
+			setError(`Enter a whole number up to ${formatNumber(maxExtraEvents)}, or leave it empty.`);
+
+			return;
+		}
+
+		setBusy(true);
+		try {
+			await onSave(digits ? Number(digits) : null);
+			onClose();
+		} catch {
+			// The page reports the failure; the dialog keeps what was entered.
+		} finally {
+			setBusy(false);
+		}
+	}
+
+	return (
+		<Modal isOpen onOpenChange={(next) => !next && !busy && onClose()}>
+			<Modal.Backdrop>
+				<Modal.Container placement='auto'>
+					<Modal.Dialog className='w-full max-w-md'>
+						<Modal.CloseTrigger />
+						<Modal.Header>
+							<Modal.Heading>Limit extra events</Modal.Heading>
+						</Modal.Header>
+						<Modal.Body>
+							<Form id='extra-events-limit' autoComplete='off' onSubmit={submit}>
+								<TextField
+									autoFocus
+									value={value}
+									isInvalid={Boolean(error)}
+									onChange={(next) => {
+										setValue(next);
+										setError("");
+									}}
+								>
+									<Label>Extra events a month at most</Label>
+									<PlainInput inputMode='numeric' placeholder='No limit' />
+									<Description>Beyond it, new requests are rejected until the next month. Leave it empty for no limit, or enter 0 to turn extra events off.</Description>
+									<FieldError>{error}</FieldError>
+								</TextField>
+							</Form>
+						</Modal.Body>
+						<DialogFooter form='extra-events-limit' busy={busy} submitLabel='Save limit' onCancel={onClose} />
+					</Modal.Dialog>
+				</Modal.Container>
+			</Modal.Backdrop>
+		</Modal>
+	);
+}
+
 type PlanCardProps = {
 	plan: (typeof shownPlans)[number];
 	state: BillingState;
@@ -294,8 +401,9 @@ function PlanCard({ plan, state, busy, onChoose }: PlanCardProps) {
 	const subscription = state.subscriptions[0];
 	const price = plan === "free" ? null : state.prices[plan];
 	const formatted = price && formatPrice(price);
+	const extra = extraPrice(price);
 	// The stored numbers can differ from the preset when an operator adjusted them.
-	const features = [...volume(current && state.plan ? state.plan : planPresets[plan]), ...included[plan]];
+	const features = [...volume(current && state.plan ? state.plan : planPresets[plan]), ...(extra ? [`Extra events for ${extra} plus tax`] : []), ...included[plan]];
 	const next = subscription && (subscription.status === "scheduled_cancel" ? "free" : subscription.plan);
 	const settled = subscription && ["past_due", "scheduled_cancel"].includes(subscription.status);
 	const available = !current && !settled && next !== plan && (plan !== "free" || Boolean(subscription));

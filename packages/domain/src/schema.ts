@@ -121,14 +121,42 @@ export const organizationSubscription = domain.table(
 		customerId: text("customer_id").notNull(),
 		plan: text("plan").notNull(),
 		status: text("status").notNull(),
+		currentPeriodStart: time("current_period_start"),
 		currentPeriodEnd: time("current_period_end"),
+		/** Whether the product has a price for events beyond the plan. Without one they are refused. */
+		chargesExtraEvents: boolean("charges_extra_events").notNull().default(false),
+		/** The most extra events a month the customer wants to pay for; null is no limit. */
+		extraEventsLimit: bigint("extra_events_limit", { mode: "bigint" }),
 		/** A higher plan that is paid until `keptUntil`, after the customer chose a smaller one. */
 		keptPlan: text("kept_plan"),
 		keptUntil: time("kept_until"),
 		remoteUpdatedAt: time("remote_updated_at").notNull(),
 		syncedAt: time("synced_at").notNull().defaultNow(),
 	},
-	(t) => [index("organization_subscription_organization").on(t.organizationId), check("organization_subscription_kept", sql`(${t.keptPlan} IS NULL) = (${t.keptUntil} IS NULL)`)],
+	(t) => [index("organization_subscription_organization").on(t.organizationId), check("organization_subscription_kept", sql`(${t.keptPlan} IS NULL) = (${t.keptUntil} IS NULL)`), check("organization_subscription_extra_limit", sql`${t.extraEventsLimit} >= 0`)],
+);
+
+/** Events accepted beyond a plan, by hour. Each row is reported to the payment provider once, under its own id. */
+export const organizationExtraUsage = domain.table(
+	"organization_extra_usage",
+	{
+		id: id(),
+		subscriptionId: text("subscription_id")
+			.notNull()
+			.references(() => organizationSubscription.subscriptionId),
+		windowStart: time("window_start").notNull(),
+		/** The first of these events, so the hour counts for the paid period it began in. */
+		firstAt: time("first_at").notNull(),
+		quantity: bigint("quantity", { mode: "bigint" }).notNull(),
+		reportedAt: time("reported_at"),
+	},
+	(t) => [
+		unique("organization_extra_usage_hour").on(t.subscriptionId, t.windowStart),
+		index("organization_extra_usage_open")
+			.on(t.windowStart)
+			.where(sql`${t.reportedAt} IS NULL`),
+		check("organization_extra_usage_positive", sql`${t.quantity} > 0`),
+	],
 );
 
 export const workspace = domain.table(

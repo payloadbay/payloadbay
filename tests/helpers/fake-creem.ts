@@ -9,9 +9,19 @@ type Remote = {
 	product: { id: string };
 	customer: { id: string; email: string };
 	status: string;
+	current_period_start_date: string;
 	current_period_end_date: string;
 	updated_at: string;
 	metadata: Record<string, string>;
+};
+
+type UsageEvent = {
+	name: string;
+	event_id: string;
+	customer_id: string;
+	subscription_id: string;
+	timestamp: string;
+	properties: { count: number };
 };
 
 type License = {
@@ -32,6 +42,12 @@ export async function fakeCreem(
 		licenses: Map<string, License>;
 		addLicense: (key: string, product: string, change?: Partial<License>) => License;
 		calls: { path: string; body: Record<string, unknown> }[];
+		/** For one event beyond the plan, by product; empty it to sell none. */
+		extraEventPrices: Map<string, number>;
+		/** Counted usage by event id, as the provider keeps it. */
+		usage: Map<string, UsageEvent>;
+		/** Customers whose usage the provider refuses. */
+		refusedCustomers: Set<string>;
 		add: (
 			id: string,
 			input: {
@@ -50,6 +66,12 @@ export async function fakeCreem(
 	const licenses = new Map<string, License>();
 	const calls: { path: string; body: Record<string, unknown> }[] = [];
 	const products = { starter: "prod_starter", business: "prod_business" };
+	const extraEventPrices = new Map([
+		[products.starter, 0.003],
+		[products.business, 0.002],
+	]);
+	const usage = new Map<string, UsageEvent>();
+	const refusedCustomers = new Set<string>();
 	let clock = Date.parse("2026-01-01T00:00:00Z");
 	let unreachable = false;
 	let instances = 0;
@@ -100,7 +122,26 @@ export async function fakeCreem(
 		}
 
 		if (request.headers["x-api-key"] !== "creem_test_fixture") return reply(403, {});
-		if (url.pathname.startsWith("/v1/products/")) return reply(200, { price: url.pathname.endsWith("starter") ? 1900 : 7900, currency: "EUR", tax_mode: "exclusive" });
+		if (url.pathname.startsWith("/v1/products/")) {
+			const product = url.pathname.split("/").at(-1)!;
+			const extra = extraEventPrices.get(product);
+
+			return reply(200, {
+				price: product === products.starter ? 1900 : 7900,
+				currency: "EUR",
+				tax_mode: "exclusive",
+				usage_prices: extra === undefined ? [] : [{ unit_price: extra, free_allowance: 0, settlement_mode: "postpaid" }],
+			});
+		}
+
+		if (url.pathname === "/v1/events/ingest") {
+			const events = body.events as UsageEvent[];
+			if (events.some((event) => refusedCustomers.has(event.customer_id))) return reply(422, {});
+			for (const event of events) if (!usage.has(event.event_id)) usage.set(event.event_id, event);
+
+			return reply(202, { accepted: events.length, warnings: events.every((event) => event.name === "extra_events") && extraEventPrices.size ? [] : [{ code: "no_matching_meter" }] });
+		}
+
 		if (url.pathname === "/v1/checkouts") return reply(200, { id: "ch_1", checkout_url: "https://checkout.creem.test/ch_1" });
 		if (url.pathname === "/v1/customers/billing") return reply(200, { customer_portal_link: "https://portal.creem.test/" + body.customer_id });
 		const [, id, action] = url.pathname.match(/^\/v1\/subscriptions\/([^/]+)\/(\w+)$/) ?? [];
@@ -128,6 +169,9 @@ export async function fakeCreem(
 			subscriptions,
 			licenses,
 			calls,
+			extraEventPrices,
+			usage,
+			refusedCustomers,
 			touch,
 			down: (value) => {
 				unreachable = value;
@@ -152,6 +196,7 @@ export async function fakeCreem(
 					product: { id: plan in products ? products[plan as keyof typeof products] : plan },
 					customer: { id: "cust_" + id, email },
 					status: "active",
+					current_period_start_date: new Date(periodEnd.getTime() - 30 * 86400000).toISOString(),
 					current_period_end_date: periodEnd.toISOString(),
 					updated_at: new Date((clock += 1000)).toISOString(),
 					metadata: organizationId ? { organizationId } : {},

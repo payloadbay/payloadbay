@@ -19,6 +19,8 @@ export type BillingSubscription = {
 	currentPeriodEnd: string | null;
 	/** The higher plan that was already paid for and stays until `until`. */
 	kept: { plan: PaidPlanId; until: string } | null;
+	/** Events beyond the plan: how many since `since`, and the most the customer wants in a month. Null when they are refused. */
+	extraEvents: { used: number; since: string | null; limit: number | null } | null;
 };
 
 export type BillingPrice = {
@@ -26,6 +28,8 @@ export type BillingPrice = {
 	amount: number;
 	currency: string;
 	taxIncluded: boolean;
+	/** For one event beyond the plan, in the same unit and always without tax; null when they aren't sold. */
+	extraEvent: number | null;
 };
 
 export type BillingState = {
@@ -37,6 +41,9 @@ export type BillingState = {
 	supportEmail: string;
 };
 
+/** Extra events are charged one by one; their price is shown for this many. */
+export const extraEventsUnit = 100_000;
+
 const subscriptionId = z.string().regex(/^[A-Za-z0-9_-]{1,100}$/);
 
 export const billingCommand = z.discriminatedUnion("action", [
@@ -44,6 +51,7 @@ export const billingCommand = z.discriminatedUnion("action", [
 	z.object({ action: z.literal("change"), subscriptionId, plan: z.enum(paidPlanIds) }).strict(),
 	z.object({ action: z.literal("cancel"), subscriptionId }).strict(),
 	z.object({ action: z.literal("resume"), subscriptionId }).strict(),
+	z.object({ action: z.literal("limit_extra_events"), subscriptionId, limit: z.number().int().min(0).max(1_000_000_000).nullable() }).strict(),
 	z.object({ action: z.literal("portal"), subscriptionId }).strict(),
 	z.object({ action: z.literal("refresh"), subscriptionId }).strict(),
 ]);

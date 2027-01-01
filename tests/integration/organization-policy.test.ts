@@ -318,3 +318,45 @@ test("FT09j owners are warned by mail once at 80 % and once when the events are 
 		assert.equal((await db.query("SELECT state FROM payloadbay.platform_job WHERE id=$1", [waiting.id])).rows[0].state, "expired");
 	});
 });
+
+test("FT09k with paid extra events the notice says they are charged, and is critical only at the customer's own limit", async () => {
+	await authFixture(async ({ pool, db }) => {
+		await identity(db, "operator");
+		const { organizationId } = await bootstrapOwner(pool, { userId: "operator", providedSecret: setupSecret, expectedSecret: setupSecret });
+		const { setOrganizationPolicy } = await import("../../packages/domain/src/organization-policy.ts");
+		const { reconcilePlanUsage } = await import("../../packages/domain/src/plan-notices.ts");
+		const { planMonth } = await import("../../packages/contracts/src/plans.ts");
+		await setOrganizationPolicy(
+			pool,
+			{ userId: "operator" },
+			{
+				organizationId,
+				limits: { workspaces: null, projects: null, admission: null },
+				processingConcurrency: 4,
+				expectedVersion: 0,
+				plan: { id: "starter", monthlyEvents: 10, retentionDays: 7 },
+			},
+		);
+		await db.query("INSERT INTO payloadbay.organization_subscription(subscription_id,organization_id,customer_id,plan,status,remote_updated_at,charges_extra_events) VALUES('sub_1',$1,'cust_1','starter','active',clock_timestamp(),true)", [organizationId]);
+
+		const notice = async (used: number, limit: number | null) => {
+			const month = planMonth(new Date());
+			await db.query("UPDATE payloadbay.organization_subscription SET extra_events_limit=$1", [limit]);
+			await db.query("INSERT INTO payloadbay.admission_window_counter(organization_id,window_start,window_end,quantity) VALUES($1,$2,$3,$4) ON CONFLICT(organization_id,window_start,window_end) DO UPDATE SET quantity=EXCLUDED.quantity", [organizationId, month.from, month.to, used]);
+			await reconcilePlanUsage(pool);
+			const rows = (await db.query("SELECT severity,subject,redacted_data->>'message' AS message FROM payloadbay.notification_incident WHERE status='active' AND kind='organization.plan-usage'")).rows;
+			assert.equal(rows.length, 1);
+
+			return rows[0] as { severity: string; subject: string; message: string };
+		};
+
+		assert.match((await notice(8, null)).message, /each extra event is charged/);
+		assert.match((await notice(8, 0)).message, /new requests are rejected/);
+		const charged = await notice(12, null);
+		assert.deepEqual([charged.severity, charged.subject], ["warning", "Included events used up"]);
+		assert.match(charged.message, /New requests are still accepted/);
+		const stopped = await notice(15, 5);
+		assert.deepEqual([stopped.severity, stopped.subject], ["critical", "Monthly events used up"]);
+		assert.match(stopped.message, /the 5 extra events you allowed are used\. New requests are rejected with status 429/);
+	});
+});

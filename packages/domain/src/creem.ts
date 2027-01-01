@@ -12,6 +12,7 @@ const remoteSubscription = z
 		product: reference,
 		customer: reference,
 		status: z.string(),
+		current_period_start_date: z.coerce.date().nullish(),
 		current_period_end_date: z.coerce.date().nullish(),
 		updated_at: z.coerce.date(),
 		metadata: z.record(z.string(), z.unknown()).nullish(),
@@ -22,6 +23,7 @@ const remoteSubscription = z
 		customerId: value.customer.id,
 		customerEmail: "email" in value.customer && typeof value.customer.email === "string" ? value.customer.email : null,
 		status: value.status,
+		currentPeriodStart: value.current_period_start_date ?? null,
 		currentPeriodEnd: value.current_period_end_date ?? null,
 		updatedAt: value.updated_at,
 		organizationId: z.uuid().safeParse(value.metadata?.organizationId).data ?? null,
@@ -29,7 +31,12 @@ const remoteSubscription = z
 
 export type CreemSubscription = z.infer<typeof remoteSubscription>;
 
-const remoteProduct = z.object({ price: z.number(), currency: z.string().length(3), tax_mode: z.string().nullish() });
+const remoteProduct = z.object({
+	price: z.number(),
+	currency: z.string().length(3),
+	tax_mode: z.string().nullish(),
+	usage_prices: z.array(z.object({ unit_price: z.number(), settlement_mode: z.string() })).nullish(),
+});
 
 function unavailable() {
 	return new AppError("billing_unavailable", 503, "Payments can't be reached right now. Try again in a few minutes.");
@@ -120,8 +127,42 @@ export async function readPrice(billing: BillingConfig, plan: PaidPlanId): Promi
 	if (known && known.until > Date.now()) return known.price;
 	const product = await request(billing, remoteProduct, "/v1/products/" + encodeURIComponent(billing.products[plan])).catch(() => null);
 	if (!product) return null;
-	const price = { amount: product.price, currency: product.currency, taxIncluded: product.tax_mode === "inclusive" };
+	const price = {
+		amount: product.price,
+		currency: product.currency,
+		taxIncluded: product.tax_mode === "inclusive",
+		extraEvent: product.usage_prices?.find((item) => item.settlement_mode === "postpaid")?.unit_price ?? null,
+	};
 	prices.set(key, { price, until: Date.now() + priceLifetimeMs });
 
 	return price;
+}
+
+/** The name the provider's meter listens to. It adds up `count`. */
+const extraEventsName = "extra_events";
+
+/** False when the provider stored the report but no meter counts it. */
+export async function reportUsage(
+	billing: BillingConfig,
+	usage: {
+		id: string;
+		customerId: string;
+		subscriptionId: string;
+		at: Date;
+		count: number;
+	}[],
+) {
+	const answer = await request(billing, z.looseObject({ warnings: z.array(z.unknown()).nullish() }), "/v1/events/ingest", {
+		events: usage.map((item) => ({
+			name: extraEventsName,
+			event_id: item.id,
+			customer_id: item.customerId,
+			subscription_id: item.subscriptionId,
+			timestamp: item.at.toISOString(),
+			properties: { count: item.count },
+		})),
+	});
+	if (!answer) throw unavailable();
+
+	return !answer.warnings?.length;
 }

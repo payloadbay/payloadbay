@@ -7,8 +7,10 @@ import { readBilling, receiveBillingEvent, reconcileBilling, runBillingCommand }
 import { bootstrapOwner } from "../../packages/domain/src/bootstrap.ts";
 import { readBillingConfig } from "../../packages/domain/src/config.ts";
 import { provisionCustomerOrganization } from "../../packages/domain/src/onboarding.ts";
-import { resolveOrganizationPolicy, setOrganizationPolicy } from "../../packages/domain/src/organization-policy.ts";
+import { admissionRefusal, admissionUsedUp, resolveOrganizationPolicy, setOrganizationPolicy } from "../../packages/domain/src/organization-policy.ts";
 import { archiveResource, createResource } from "../../packages/domain/src/resources.ts";
+import { transaction } from "../../packages/domain/src/db.ts";
+import { readOrganizationUsage, recordUsage } from "../../packages/domain/src/usage.ts";
 import { startBillingProducer } from "../../apps/worker/src/billing.ts";
 import { authFixture, identity, setupSecret } from "../helpers/auth-fixtures.ts";
 import { fakeCreem } from "../helpers/fake-creem.ts";
@@ -142,7 +144,12 @@ test("BI04 only an owner in the dashboard can buy, and an organization never get
 		await assert.rejects(command(buy), { code: "subscription_exists" });
 
 		const state = await readBilling(pool, creem.billing, owner, organizationId);
-		assert.deepEqual(state.prices.business, { amount: 7900, currency: "EUR", taxIncluded: false });
+		assert.deepEqual(state.prices.business, {
+			amount: 7900,
+			currency: "EUR",
+			taxIncluded: false,
+			extraEvent: 0.002,
+		});
 		assert.equal(state.subscriptions[0].status, "active");
 		assert.equal(state.supportEmail, "support@example.test");
 	});
@@ -344,5 +351,141 @@ test("BI12 an upgrade counts once its payment went through", async () => {
 		await deliver(pool, creem, "sub_1", "subscription.active");
 		assert.equal(await plan(), "business");
 		assert.equal((await db.query("SELECT plan FROM payloadbay.organization_subscription")).rows[0].plan, "business");
+	});
+});
+
+/** Sends one event the way a request does: refused, or stored and counted in one transaction. */
+function sender({ pool, organizationId }: Shop) {
+	let sent = 0;
+
+	return () =>
+		transaction(pool, async (client) => {
+			const refusal = await admissionRefusal(client, organizationId);
+			if (!refusal) await recordUsage(client, { organizationId, metric: "ingress.accepted", sourceKey: `event-${sent++}` });
+
+			return refusal;
+		});
+}
+
+const includeEvents = (db: PoolClient, count: number) => db.query("UPDATE payloadbay.organization_policy SET plan=jsonb_set(plan,'{monthlyEvents}',to_jsonb($1::int))", [count]);
+
+const endHour = (db: PoolClient) => db.query("UPDATE payloadbay.organization_extra_usage SET window_start=window_start-interval '2 hours',first_at=first_at-interval '2 hours' WHERE reported_at IS NULL");
+
+test("BI13 events beyond a paid plan are accepted, counted once and reported once the hour is over", async () => {
+	await shop(async (f) => {
+		const { pool, db, creem, organizationId } = f;
+		const remote = creem.add("sub_1", { organizationId });
+		await deliver(pool, creem, "sub_1");
+		await includeEvents(db, 2);
+		const send = sender(f);
+
+		const billed = async () => (await readBilling(pool, creem.billing, owner, organizationId)).subscriptions[0].extraEvents;
+
+		for (let index = 0; index < 2; index++) assert.equal(await send(), null);
+		assert.deepEqual(await billed(), { used: 0, since: remote.current_period_start_date, limit: null }, "the plan covers its own events");
+		for (let index = 0; index < 3; index++) assert.equal(await send(), null);
+		assert.equal(await admissionUsedUp(pool, organizationId), null);
+		assert.equal((await billed())?.used, 3);
+		assert.equal((await readBilling(pool, creem.billing, owner, organizationId)).prices.business?.extraEvent, 0.002);
+
+		await reconcileBilling(pool, creem.billing);
+		assert.equal(creem.usage.size, 0, "the hour isn't over");
+		await endHour(db);
+		creem.down(true);
+		await reconcileBilling(pool, creem.billing);
+		creem.down(false);
+		await reconcileBilling(pool, creem.billing);
+		await reconcileBilling(pool, creem.billing);
+		const reports = creem.calls.filter((call) => call.path === "/v1/events/ingest");
+		assert.equal(reports.length, 1, "a failed report is repeated, a good one isn't");
+		const counted = [...creem.usage.values()];
+		assert.equal(
+			counted.reduce((sum, event) => sum + event.properties.count, 0),
+			3,
+		);
+		assert.ok(counted.every((event) => event.name === "extra_events" && event.customer_id === "cust_sub_1" && event.subscription_id === "sub_1"));
+		assert.equal((await billed())?.used, 3, "what was reported still shows until the paid period ends");
+
+		creem.touch(remote, { current_period_start_date: new Date().toISOString() });
+		await deliver(pool, creem, "sub_1");
+		assert.equal((await billed())?.used, 0, "a new paid period starts at zero");
+	});
+});
+
+test("BI14 a customer can limit extra events or turn them off, and an unpaid bill doesn't grow", async () => {
+	await shop(async (f) => {
+		const { pool, db, creem, organizationId, command } = f;
+		const remote = creem.add("sub_1", { organizationId });
+		await deliver(pool, creem, "sub_1");
+		await includeEvents(db, 1);
+		const send = sender(f);
+
+		const limit = (value: number | null) => command({ action: "limit_extra_events", subscriptionId: "sub_1", limit: value });
+
+		const allowed = async () => {
+			const now = new Date();
+
+			return (await readOrganizationUsage(pool, owner, organizationId, { from: new Date(now.getTime() - 1000).toISOString(), to: now.toISOString() })).currentMonth.extra;
+		};
+
+		await limit(1);
+		assert.deepEqual(await allowed(), { limit: "1" });
+		for (const expected of [null, null, "organization_plan_limit"]) assert.equal(await send(), expected);
+		assert.equal(await admissionUsedUp(pool, organizationId), "organization_plan_limit");
+		await deliver(pool, creem, "sub_1");
+		assert.deepEqual(await allowed(), { limit: "1" }, "news from the provider keeps the customer's limit");
+		await limit(null);
+		assert.equal(await send(), null);
+		await limit(0);
+		assert.equal(await send(), "organization_plan_limit");
+		await limit(null);
+		creem.touch(remote, { status: "past_due" });
+		await deliver(pool, creem, "sub_1", "subscription.past_due");
+		assert.equal(await allowed(), null);
+		assert.equal(await send(), "organization_plan_limit");
+		assert.equal((await db.query("SELECT count(*)::int AS n FROM payloadbay.audit WHERE operation='billing.extra_events.limited'")).rows[0].n, 4);
+		assert.equal(billingCommand.safeParse({ action: "limit_extra_events", subscriptionId: "sub_1", limit: -1 }).success, false);
+	});
+});
+
+test("BI15 without a price for them extra events are refused", async () => {
+	await shop(async (f) => {
+		const { pool, db, creem, organizationId } = f;
+		creem.extraEventPrices.clear();
+		creem.add("sub_1", { organizationId });
+		await deliver(pool, creem, "sub_1");
+		await includeEvents(db, 1);
+		const send = sender(f);
+		assert.equal(await send(), null);
+		assert.equal(await send(), "organization_plan_limit");
+		const state = await readBilling(pool, creem.billing, owner, organizationId);
+		assert.equal(state.subscriptions[0].extraEvents, null);
+		assert.equal(state.prices.starter?.extraEvent, null);
+	});
+});
+
+test("BI16 a refused report doesn't hold back other customers, and usage nobody charges is noticed", async (t) => {
+	await shop(async ({ pool, db, creem, organizationId }) => {
+		for (const id of ["sub_1", "sub_2"]) {
+			creem.add(id, { organizationId });
+			await deliver(pool, creem, id);
+			await db.query("INSERT INTO payloadbay.organization_extra_usage(subscription_id,window_start,first_at,quantity) VALUES($1,clock_timestamp()-interval '3 hours',clock_timestamp()-interval '3 hours',7)", [id]);
+		}
+
+		const logged = t.mock.method(console, "error", () => undefined);
+		creem.refusedCustomers.add("cust_sub_1");
+		await reconcileBilling(pool, creem.billing);
+		assert.deepEqual(
+			[...creem.usage.values()].map((event) => event.subscription_id),
+			["sub_2"],
+		);
+		creem.refusedCustomers.clear();
+		creem.extraEventPrices.clear();
+		await reconcileBilling(pool, creem.billing);
+		assert.equal(creem.usage.size, 2);
+		assert.deepEqual(
+			logged.mock.calls.map((call) => call.arguments[0]),
+			["Extra events could not be reported to the payment provider", "The payment provider stored extra events but may not charge them. Check the meter and the prices of the products"],
+		);
 	});
 });
