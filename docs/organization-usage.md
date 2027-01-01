@@ -26,6 +26,8 @@ checked against. `admission` is `null` without a configured acceptance window;
 otherwise it repeats the window's `from` and `to` and gives `used`, a decimal
 string with the accepted requests counted in that window. `currentMonth` has the same
 shape and always counts the accepted requests of the current calendar month in UTC.
+Its `extra` is `null` unless requests beyond the plan are accepted and charged; then
+`extra.limit` is the most of them in a month as a decimal string, or `null` without a limit.
 
 | Metric                       | Meaning                                                                           |
 | ---------------------------- | --------------------------------------------------------------------------------- |
@@ -47,7 +49,8 @@ backfilled into a verified usage ledger.
 On the **Usage and limits** page, every finite limit (workspaces, projects and
 the acceptance window, and the monthly events of a plan) is shown as a meter with "used of limit". The meter turns
 to a warning colour from 80% and to an error colour once the limit is reached;
-the text states the same, so colour is never the only signal. A limit that is
+the text states the same, so colour is never the only signal. A plan whose extra events
+are charged stays in the warning colour, because requests are still accepted. A limit that is
 unlimited stays plain text without a meter.
 
 ## Script compute
@@ -133,6 +136,10 @@ The count starts again on the first day of every month. Once it is used up, new
 requests are answered with status 429 and stay visible with the reason
 `organization_plan_limit`; events that were already accepted are still delivered. A
 bigger plan takes effect with the next request.
+
+Where a paid plan has a [price for extra events](deployment/billing.md#charge-extra-events),
+requests beyond it are accepted and charged instead. Only a limit the owners set
+themselves, or a failed payment, leads to status 429 then.
 
 At 80% and again at 100% the organization gets a notification in the inbox, and every
 owner of the organization gets an email.

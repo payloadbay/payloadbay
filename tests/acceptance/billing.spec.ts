@@ -10,7 +10,20 @@ test.beforeEach(resetBrowserData);
 const free: BillingState = {
 	plan: planPresets.free,
 	subscriptions: [],
-	prices: { starter: { amount: 1900, currency: "EUR", taxIncluded: false }, business: { amount: 7900, currency: "EUR", taxIncluded: false } },
+	prices: {
+		starter: {
+			amount: 1900,
+			currency: "EUR",
+			taxIncluded: false,
+			extraEvent: 0.003,
+		},
+		business: {
+			amount: 7900,
+			currency: "EUR",
+			taxIncluded: false,
+			extraEvent: 0.002,
+		},
+	},
 	supportEmail: "support@example.test",
 };
 
@@ -24,6 +37,7 @@ const starter: BillingState = {
 			status: "active",
 			currentPeriodEnd: "2027-02-03T12:00:00.000Z",
 			kept: null,
+			extraEvents: { used: 0, since: "2027-01-03T12:00:00.000Z", limit: null },
 		},
 	],
 };
@@ -119,7 +133,7 @@ test("BI21 an owner confirms what a change costs, and a refused payment changes 
 
 	await page.getByRole("button", { name: "Switch to Business" }).click();
 	const dialog = page.locator("[data-slot=alert-dialog-dialog]");
-	await expect(dialog.getByText(/You pay the difference for the time until .* now\. After that, Business renews for €79 a month plus tax\./)).toBeVisible();
+	await expect(dialog.getByText(/You pay the difference for the time until .* now\. After that, Business renews for €79 a month plus tax\. Extra events cost €2 per 100,000 plus tax from now on\./)).toBeVisible();
 	await picture(page, "billing-upgrade");
 	await dialog.getByRole("button", { name: "Pay and switch" }).click();
 	await expect(page.getByText("The payment wasn't accepted. Check the payment method and try again.")).toBeVisible();
@@ -213,4 +227,54 @@ test("BI23 an owner opens invoices, keeps a canceled subscription, and sees cont
 	await page.getByRole("button", { name: /retry|try again/i }).click();
 	await expect(page.getByText("Your limits come from your contract.")).toBeVisible();
 	await expect(page.getByRole("button", { name: /^Buy/ })).toHaveCount(0);
+});
+
+test("BI24 an owner sees what extra events cost and limits them", async ({ page }) => {
+	await ensureBrowserOwner(page);
+	const organization = await browserOrganization(page);
+	const [subscription] = starter.subscriptions;
+
+	const extra = (used: number, limit: number | null): BillingState => ({ ...starter, subscriptions: [{ ...subscription, extraEvents: { used, since: "2027-01-03T12:00:00.000Z", limit } }] });
+
+	let accepts = false;
+	const commands = await sell(page, organization, extra(1_234_567, null), (command) => (accepts && command.action === "limit_extra_events" ? extra(1, command.limit) : undefined));
+	await page.goto(`/organizations/${organization}/billing`);
+	await expect(page.getByText("1,234,567 extra events since Jan 3, 2027, €37.04 plus tax. Charged a few days after Feb 3, 2027.")).toBeVisible();
+	await expect(page.getByText("Extra events for €3 per 100,000 plus tax")).toBeVisible();
+	await picture(page, "billing-extra-events");
+
+	const open = async () => {
+		await page.getByRole("button", { name: "Actions for the Starter subscription" }).click();
+		await page.getByRole("menuitem", { name: "Limit extra events" }).click();
+	};
+
+	await open();
+	const dialog = page.getByRole("dialog", { name: "Limit extra events" });
+	const field = dialog.getByRole("textbox", { name: "Extra events a month at most" });
+	await field.fill("many");
+	await dialog.getByRole("button", { name: "Save limit" }).click();
+	await expect(dialog.getByText(/^Enter a whole number up to/)).toBeVisible();
+	await picture(page, "billing-extra-limit");
+	await field.fill("50,000");
+	await dialog.getByRole("button", { name: "Save limit" }).click();
+	await expect(page.getByText("Couldn't save the limit")).toBeVisible();
+	await expect(field).toHaveValue("50,000");
+	accepts = true;
+	await dialog.getByRole("button", { name: "Save limit" }).click();
+	await expect(dialog).toBeHidden();
+	await expect(page.getByText(/^1 extra event since .* Limit: 50,000 a month\.$/)).toBeVisible();
+
+	await open();
+	await expect(field).toHaveValue("50000");
+	await field.fill("0");
+	await dialog.getByRole("button", { name: "Save limit" }).click();
+	await expect(page.getByText(/Extra events are turned off\.$/)).toBeVisible();
+	await open();
+	await field.fill("");
+	await dialog.getByRole("button", { name: "Save limit" }).click();
+	await expect(dialog).toBeHidden();
+	await open();
+	await dialog.getByRole("button", { name: "Cancel" }).click();
+	await expect(dialog).toBeHidden();
+	expect(commands.map((command) => command.action === "limit_extra_events" && command.limit)).toEqual([50_000, 50_000, 0, null]);
 });

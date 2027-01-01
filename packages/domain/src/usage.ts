@@ -5,6 +5,7 @@ import { planMonth } from "../../contracts/src/plans.ts";
 import type { Actor } from "./authorization.ts";
 import { requirePermission } from "./membership.ts";
 import { AppError } from "../../contracts/src/errors.ts";
+import { extraEventTerms } from "./extra-events.ts";
 import { resolveOrganizationPolicy } from "./organization-policy.ts";
 
 export type UsageFactInput = {
@@ -123,6 +124,7 @@ export async function readOrganizationUsage(db: Pool, actor: Actor, organization
 				)
 			).rows[0].used
 		: null;
+	const terms = await extraEventTerms(db, organizationId);
 	const month = planMonth(new Date());
 	const monthUsed = (await db.query("SELECT COALESCE(sum(quantity),0)::text AS used FROM payloadbay.usage_hour WHERE organization_id=$1 AND metric='ingress.accepted' AND window_start>=$2 AND window_start<$3", [organizationId, month.from, month.to])).rows[0].used as string;
 
@@ -135,6 +137,6 @@ export async function readOrganizationUsage(db: Pool, actor: Actor, organization
 		months: await readMonths(db, organizationId),
 		resources: counts,
 		admission: admissionLimit ? { from: admissionLimit.from, to: admissionLimit.to, used: admissionUsed as string } : null,
-		currentMonth: { ...month, used: monthUsed },
+		currentMonth: { ...month, used: monthUsed, extra: terms && { limit: terms.limit?.toString() ?? null } },
 	};
 }

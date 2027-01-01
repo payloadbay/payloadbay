@@ -2,6 +2,7 @@ import type { Pool, PoolClient } from "pg";
 import { organizationPlan, planMonth, planPresets, type OrganizationPlan, type PlanId } from "../../contracts/src/plans.ts";
 import { organizationLimits, organizationPolicyInput, type OrganizationLimits, type OrganizationPolicy } from "../../contracts/src/organization-policy.ts";
 import { transaction } from "./db.ts";
+import { countExtraEvent, extraEventTerms } from "./extra-events.ts";
 import { requirePermission } from "./membership.ts";
 import type { Actor } from "./authorization.ts";
 import type { z } from "zod";
@@ -184,12 +185,21 @@ export async function admissionUsedUp(db: Pool, organizationId: string): Promise
 	const { from, to } = planMonth(new Date());
 	const used = (await db.query("SELECT quantity::text FROM payloadbay.admission_window_counter WHERE organization_id=$1 AND window_start=$2 AND window_end=$3", [organizationId, from, to])).rows[0]?.quantity ?? "0";
 
-	return BigInt(used) >= BigInt(monthlyEvents) ? "organization_plan_limit" : null;
+	return (await beyondPlan(db, organizationId, BigInt(used), BigInt(monthlyEvents))) === "refused" ? "organization_plan_limit" : null;
+}
+
+/** Null while the plan still covers the next event, otherwise the subscription that pays for it or that nobody does. */
+async function beyondPlan(db: Pool | PoolClient, organizationId: string, used: bigint, monthlyEvents: bigint) {
+	if (used < monthlyEvents) return null;
+	const terms = await extraEventTerms(db, organizationId);
+
+	return terms && (terms.limit === null || used < monthlyEvents + terms.limit) ? terms : "refused";
 }
 
 /**
  * Null when one more event fits, otherwise the limit that is used up. A configured window never resets implicitly; the
- * events of a plan start again with every UTC calendar month.
+ * events of a plan start again with every UTC calendar month. An event that fits only because it is paid for extra is
+ * counted here, in the transaction that stores it.
  */
 export async function admissionRefusal(db: PoolClient, organizationId: string, incomingBytes = 0): Promise<AdmissionRefusal | null> {
 	await db.query("SELECT id FROM payloadbay.organization WHERE id=$1 FOR UPDATE", [organizationId]);
@@ -204,8 +214,10 @@ export async function admissionRefusal(db: PoolClient, organizationId: string, i
 	}
 
 	if (monthlyEvents !== null) {
-		if ((await admittedInWindow(db, organizationId, planMonth(now))) >= BigInt(monthlyEvents)) return "organization_plan_limit";
+		const extra = await beyondPlan(db, organizationId, await admittedInWindow(db, organizationId, planMonth(now)), BigInt(monthlyEvents));
+		if (extra === "refused") return "organization_plan_limit";
 		if (storageUsedUp(organizationId, monthlyEvents, incomingBytes)) return "organization_storage_limit";
+		if (extra) await countExtraEvent(db, extra.subscriptionId);
 	}
 
 	return null;

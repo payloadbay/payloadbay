@@ -28,16 +28,18 @@ type LimitMeterProps = {
 	limit: number;
 	/** What is counted, for the spoken value ("3 of 5 workspaces"). */
 	unit: string;
+	/** More than the limit is accepted and charged, so reaching it is no failure. */
+	isCharged?: boolean;
 };
 
 /** Used of limit for a finite limit. Warning from 80% and danger at the limit; the text says the same, so colour is never the only signal. */
-function LimitMeter({ label, used, limit, unit }: LimitMeterProps) {
+function LimitMeter({ label, used, limit, unit, isCharged = false }: LimitMeterProps) {
 	const ratio = limit > 0 ? used / limit : used > 0 ? 1 : 0;
-	const color = ratio >= 1 ? "danger" : ratio >= 0.8 ? "warning" : "accent";
+	const color = ratio >= 1 && !isCharged ? "danger" : ratio >= 0.8 ? "warning" : "accent";
 	const text = `${formatNumber(used)} of ${formatNumber(limit)}`;
 
 	return (
-		<Meter aria-label={label} className='w-full' color={color} maxValue={Math.max(limit, 1)} minValue={0} value={Math.min(used, Math.max(limit, 1))} valueLabel={`${text} ${unit}${ratio >= 1 ? ", limit reached" : ratio >= 0.8 ? ", close to the limit" : ""}`}>
+		<Meter aria-label={label} className='w-full' color={color} maxValue={Math.max(limit, 1)} minValue={0} value={Math.min(used, Math.max(limit, 1))} valueLabel={`${text} ${unit}${ratio >= 1 ? (isCharged ? ", all included events used" : ", limit reached") : ratio >= 0.8 ? ", close to the limit" : ""}`}>
 			<Label className='text-sm'>{label}</Label>
 			<Meter.Output className='text-sm tabular-nums'>{text}</Meter.Output>
 			<Meter.Track>
@@ -218,8 +220,11 @@ function UsageView({ usage, policy }: { usage: UsageReport; policy: Organization
 						{policy.plan &&
 							(policy.plan.monthlyEvents !== null ? (
 								<div className='flex min-w-0 flex-col gap-1'>
-									<LimitMeter label='Events this month' used={Number(usage.currentMonth.used)} limit={policy.plan.monthlyEvents} unit='events' />
-									<p className='text-muted text-xs'>Starts again on {resetDay(usage.currentMonth.to)} (UTC)</p>
+									<LimitMeter label='Events this month' used={Number(usage.currentMonth.used)} limit={policy.plan.monthlyEvents} unit='events' isCharged={acceptsExtra(usage.currentMonth, policy.plan.monthlyEvents)} />
+									<p className='text-muted text-xs'>
+										Starts again on {resetDay(usage.currentMonth.to)} (UTC)
+										{usage.currentMonth.extra && extraEventsNote(Number(usage.currentMonth.used) - policy.plan.monthlyEvents, usage.currentMonth.extra.limit)}
+									</p>
 								</div>
 							) : (
 								<UnlimitedRow label='Events this month' used={Number(usage.currentMonth.used)} />
@@ -289,6 +294,20 @@ function computeRows(compute: ComputeTotals) {
 		{ label: "Memory time", value: formatMemoryTime(Number(compute.memoryMibMs)) },
 		{ label: "Script runtime", value: formatElapsed(Number(compute.wallMs)) },
 	];
+}
+
+/** Whether the next request beyond the plan is still accepted and charged. */
+function acceptsExtra({ used, extra }: UsageReport["currentMonth"], included: number) {
+	return extra !== null && (extra.limit === null || Number(used) < included + Number(extra.limit));
+}
+
+/** What happens beyond the plan when extra events are charged. */
+function extraEventsNote(extra: number, limit: string | null) {
+	const allowed = limit === null ? "" : ` of ${formatNumber(Number(limit))} allowed`;
+	if (extra > 0) return ` · ${formatNumber(extra)}${allowed} extra events, charged on top of the plan`;
+	if (limit === "0") return " · extra events are turned off";
+
+	return ` · after that, ${limit === null ? "" : `up to ${formatNumber(Number(limit))} `}extra events are charged on top of the plan`;
 }
 
 function resetDay(at: string) {

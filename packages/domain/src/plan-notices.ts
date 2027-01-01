@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
 import { planMonth, planWarningPercent } from "../../contracts/src/plans.ts";
 import { transaction } from "./db.ts";
+import { extraEventTerms } from "./extra-events.ts";
 import { snapshotNotificationChannel } from "./email-settings.ts";
 import { reconcileCondition } from "./notifications.ts";
 import { encryptPrivate } from "./private-crypto.ts";
@@ -16,6 +17,35 @@ type Usage = {
 	used: string;
 	revision: string | null;
 };
+
+/** What the organization is told. With `extra`, events beyond the plan are paid for, up to its own limit if it set one. */
+function planUsageNotice(used: bigint, limit: bigint, resets: string, extra: { limit: bigint | null } | null) {
+	const number = (value: bigint) => value.toLocaleString("en-US");
+
+	if (used * 100n < limit * BigInt(planWarningPercent)) return null;
+	if (used < limit)
+		return {
+			level: String(planWarningPercent),
+			subject: `${planWarningPercent}% of the monthly events used`,
+			severity: "warning" as const,
+			message: `More than ${planWarningPercent}% of the ${number(limit)} events of this month are used. ${extra && extra.limit !== 0n ? `When they run out, new requests are still accepted and each extra event is charged, until the month starts again on ${resets} (UTC).` : `When they run out, new requests are rejected until ${resets} (UTC) or until the plan changes.`}`,
+		};
+	if (extra && (extra.limit === null || used < limit + extra.limit))
+		return {
+			level: "100",
+			subject: "Included events used up",
+			severity: "warning" as const,
+			message: `All ${number(limit)} events your plan includes this month are used. New requests are still accepted, and each extra event is charged until the month starts again on ${resets} (UTC). You can set a limit under Plan and billing.`,
+		};
+	const all = extra?.limit ? `All ${number(limit)} events of this month and the ${number(extra.limit)} extra events you allowed are used.` : `All ${number(limit)} events of this month are used.`;
+
+	return {
+		level: "100",
+		subject: "Monthly events used up",
+		severity: "critical" as const,
+		message: `${all} New requests are rejected with status 429 until ${resets} (UTC)${extra ? ", until you raise the limit for extra events" : ""} or until the plan changes. Events already accepted are still delivered.`,
+	};
+}
 
 /**
  * Warns an organization once at 80 % and once at 100 % of its monthly events, and takes the notice back when a new
@@ -40,22 +70,18 @@ export async function reconcilePlanUsage(pool: Pool): Promise<string[]> {
 	const active: string[] = [];
 	for (const row of rows) {
 		const limit = row.limit === null ? null : BigInt(row.limit);
-		const used = BigInt(row.used);
-		const level = limit === null || used * 100n < limit * BigInt(planWarningPercent) ? null : used >= limit ? 100 : planWarningPercent;
-		const revision = `${month.from.slice(0, 7)}:${level}`;
+		const extra = await extraEventTerms(pool, row.id);
 		const resets = new Date(month.to).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" });
+		const notice = limit === null ? null : planUsageNotice(BigInt(row.used), limit, resets, extra);
 		const incident = await reconcileCondition(pool, {
 			key: conditionKey,
-			revision,
+			revision: `${month.from.slice(0, 7)}:${notice ? notice.level + (extra ? ":" + notice.severity : "") : null}`,
 			kind: planUsageKind,
 			scope: { type: "organization", id: row.id },
-			subject: level === 100 ? "Monthly events used up" : `${planWarningPercent}% of the monthly events used`,
-			severity: level === 100 ? "critical" : "warning",
-			active: level !== null,
-			data:
-				level === null
-					? {}
-					: { limit: String(limit), resetsAt: month.to, message: level === 100 ? `All ${limit!.toLocaleString("en-US")} events of this month are used. New requests are rejected with status 429 until ${resets} (UTC) or until the plan changes. Events already accepted are still delivered.` : `More than ${planWarningPercent}% of the ${limit!.toLocaleString("en-US")} events of this month are used. When they run out, new requests are rejected until ${resets} (UTC) or until the plan changes.` },
+			subject: notice?.subject ?? "",
+			severity: notice?.severity ?? "warning",
+			active: notice !== null,
+			data: notice ? { limit: String(limit), resetsAt: month.to, message: notice.message } : {},
 		});
 		if (incident) active.push(incident.id);
 	}

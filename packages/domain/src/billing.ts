@@ -6,6 +6,7 @@ import type { Actor } from "./authorization.ts";
 import type { BillingConfig } from "./config.ts";
 import { cancelAtPeriodEnd, changeProduct, createCheckout, customerPortal, readPrice, readSubscription, resumeSubscription, type CreemSubscription } from "./creem.ts";
 import { transaction } from "./db.ts";
+import { extraEventsSince, reportExtraEvents } from "./extra-events.ts";
 import { requirePermission } from "./membership.ts";
 import { assignPlan, resolveOrganizationPolicy } from "./organization-policy.ts";
 
@@ -14,7 +15,10 @@ type Row = {
 	customer_id: string;
 	plan: PaidPlanId;
 	status: string;
+	current_period_start: Date | null;
 	current_period_end: Date | null;
+	charges_extra_events: boolean;
+	extra_events_limit: string | null;
 	kept_plan: PaidPlanId | null;
 	kept_until: Date | null;
 };
@@ -24,7 +28,7 @@ const rank = (plan: PaidPlanId) => paidPlanIds.indexOf(plan);
 const isLive = (status: string): status is LiveSubscriptionStatus => (liveSubscriptionStatuses as readonly string[]).includes(status);
 
 async function subscriptions(db: Pool | PoolClient, organizationId: string) {
-	return (await db.query<Row>("SELECT subscription_id,customer_id,plan,status,current_period_end,kept_plan,kept_until FROM payloadbay.organization_subscription WHERE organization_id=$1 ORDER BY current_period_end DESC NULLS LAST,subscription_id", [organizationId])).rows;
+	return (await db.query<Row>("SELECT subscription_id,customer_id,plan,status,current_period_start,current_period_end,charges_extra_events,extra_events_limit,kept_plan,kept_until FROM payloadbay.organization_subscription WHERE organization_id=$1 ORDER BY current_period_end DESC NULLS LAST,subscription_id", [organizationId])).rows;
 }
 
 /** The higher plan someone already paid for, for as long as it was paid. */
@@ -44,20 +48,25 @@ async function settlePlan(db: PoolClient, organizationId: string) {
 
 /** Stores what the provider says. False when it isn't one of our hosted subscriptions, such as a self-hosted license. */
 async function store(pool: Pool, billing: BillingConfig, remote: CreemSubscription) {
+	const product = paidPlanIds.find((id) => billing.products[id] === remote.productId);
+	const price = product && (await readPrice(billing, product));
+	// Unknown while the provider can't be asked for the product; then the last answer stays.
+	const chargesExtra = price ? price.extraEvent !== null : null;
+
 	return transaction(pool, async (db) => {
 		const known = (await db.query<{ organization_id: string; plan: PaidPlanId }>("SELECT organization_id,plan FROM payloadbay.organization_subscription WHERE subscription_id=$1", [remote.id])).rows[0];
 		const organizationId = known?.organization_id ?? remote.organizationId;
-		const reported = paidPlanIds.find((id) => billing.products[id] === remote.productId) ?? known?.plan;
+		const reported = product ?? known?.plan;
 		if (!organizationId || !reported) return false;
 		// An upgrade counts once it is paid. While its payment is open, the smaller plan that was paid for stays.
 		const plan = remote.status === "past_due" && known && rank(reported) > rank(known.plan) ? known.plan : reported;
 		if (!(await db.query("SELECT id FROM payloadbay.organization WHERE id=$1 FOR UPDATE", [organizationId])).rowCount) return false;
 		// Two answers can arrive in the wrong order; the older one must not win.
 		await db.query(
-			`INSERT INTO payloadbay.organization_subscription AS s(subscription_id,organization_id,customer_id,plan,status,current_period_end,remote_updated_at) VALUES($1,$2,$3,$4,$5,$6,$7)
- ON CONFLICT(subscription_id) DO UPDATE SET customer_id=EXCLUDED.customer_id,plan=EXCLUDED.plan,status=EXCLUDED.status,current_period_end=EXCLUDED.current_period_end,remote_updated_at=EXCLUDED.remote_updated_at,synced_at=clock_timestamp()
+			`INSERT INTO payloadbay.organization_subscription AS s(subscription_id,organization_id,customer_id,plan,status,current_period_end,remote_updated_at,current_period_start,charges_extra_events) VALUES($1,$2,$3,$4,$5,$6,$7,$8,COALESCE($9,false))
+ ON CONFLICT(subscription_id) DO UPDATE SET customer_id=EXCLUDED.customer_id,plan=EXCLUDED.plan,status=EXCLUDED.status,current_period_end=EXCLUDED.current_period_end,remote_updated_at=EXCLUDED.remote_updated_at,current_period_start=EXCLUDED.current_period_start,charges_extra_events=COALESCE($9,s.charges_extra_events),synced_at=clock_timestamp()
  WHERE s.remote_updated_at<=EXCLUDED.remote_updated_at`,
-			[remote.id, organizationId, remote.customerId, plan, remote.status, remote.currentPeriodEnd, remote.updatedAt],
+			[remote.id, organizationId, remote.customerId, plan, remote.status, remote.currentPeriodEnd, remote.updatedAt, remote.currentPeriodStart, chargesExtra],
 		);
 		await settlePlan(db, organizationId);
 
@@ -115,20 +124,25 @@ export async function readBilling(pool: Pool, config: BillingConfig | undefined,
 	await requireOwner(pool, actor, organizationId);
 	const [rows, policy, starter, business] = await Promise.all([subscriptions(pool, organizationId), resolveOrganizationPolicy(pool, organizationId), readPrice(billing, "starter"), readPrice(billing, "business")]);
 
+	const live = rows.flatMap((row) => (isLive(row.status) ? [{ ...row, status: row.status }] : []));
+
 	return {
 		plan: policy.plan,
-		subscriptions: rows.flatMap((row): BillingSubscription[] =>
-			isLive(row.status)
-				? [
-						{
-							id: row.subscription_id,
-							plan: row.plan,
-							status: row.status,
-							currentPeriodEnd: row.current_period_end?.toISOString() ?? null,
-							kept: keptPlan(row),
-						},
-					]
-				: [],
+		subscriptions: await Promise.all(
+			live.map(async (row): Promise<BillingSubscription> => ({
+				id: row.subscription_id,
+				plan: row.plan,
+				status: row.status,
+				currentPeriodEnd: row.current_period_end?.toISOString() ?? null,
+				kept: keptPlan(row),
+				extraEvents: row.charges_extra_events
+					? {
+							used: await extraEventsSince(pool, row.subscription_id, row.current_period_start),
+							since: row.current_period_start?.toISOString() ?? null,
+							limit: row.extra_events_limit === null ? null : Number(row.extra_events_limit),
+						}
+					: null,
+			})),
 		),
 		prices: { starter, business },
 		supportEmail: billing.supportEmail,
@@ -155,8 +169,8 @@ async function exclusively<T>(pool: Pool, organizationId: string, run: () => Pro
 	}
 }
 
-async function record(pool: Pool, actor: Actor, organizationId: string, operation: string, plan?: PaidPlanId) {
-	await pool.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'organization',$2::uuid,$3,($2::uuid)::text,$4)", [actor.userId, organizationId, operation, JSON.stringify(plan ? { plan } : {})]);
+async function record(pool: Pool, actor: Actor, organizationId: string, operation: string, details: Record<string, unknown> = {}) {
+	await pool.query("INSERT INTO payloadbay.audit(actor,scope_type,scope_id,operation,resource_id,redacted_diff) VALUES($1,'organization',$2::uuid,$3,($2::uuid)::text,$4)", [actor.userId, organizationId, operation, JSON.stringify(details)]);
 }
 
 async function changePlan(pool: Pool, billing: BillingConfig, row: Row, plan: PaidPlanId) {
@@ -192,7 +206,7 @@ export async function runBillingCommand(pool: Pool, config: BillingConfig | unde
 				email: await emailOf(pool, actor),
 				successUrl: `${publicUrl}/organizations/${organizationId}/billing`,
 			});
-			await record(pool, actor, organizationId, "billing.checkout.started", command.plan);
+			await record(pool, actor, organizationId, "billing.checkout.started", { plan: command.plan });
 
 			return { url };
 		}
@@ -210,11 +224,18 @@ export async function runBillingCommand(pool: Pool, config: BillingConfig | unde
 		}
 
 		if (!isLive(row.status)) throw new AppError("subscription_ended", 409, "This subscription has ended");
+		if (command.action === "limit_extra_events") {
+			await pool.query("UPDATE payloadbay.organization_subscription SET extra_events_limit=$2 WHERE subscription_id=$1", [row.subscription_id, command.limit]);
+			await record(pool, actor, organizationId, "billing.extra_events.limited", { limit: command.limit });
+
+			return {};
+		}
+
 		if (command.action === "change") await changePlan(pool, billing, row, command.plan);
 		else if (command.action === "cancel") {
 			if (row.status !== "scheduled_cancel") await cancelAtPeriodEnd(billing, row.subscription_id);
 		} else if (row.status === "scheduled_cancel") await resumeSubscription(billing, row.subscription_id);
-		await record(pool, actor, organizationId, { change: "billing.plan.changed", cancel: "billing.cancellation.scheduled", resume: "billing.cancellation.withdrawn" }[command.action], command.action === "change" ? command.plan : undefined);
+		await record(pool, actor, organizationId, { change: "billing.plan.changed", cancel: "billing.cancellation.scheduled", resume: "billing.cancellation.withdrawn" }[command.action], command.action === "change" ? { plan: command.plan } : {});
 		await syncSubscription(pool, billing, row.subscription_id).catch((error) => {
 			// The change itself went through; the provider's notification or the worker brings the new state.
 			if (!(error instanceof AppError)) throw error;
@@ -237,6 +258,8 @@ export async function reconcileBilling(pool: Pool, billing: BillingConfig) {
 			await db.query("UPDATE payloadbay.organization_subscription SET kept_plan=NULL,kept_until=NULL WHERE organization_id=$1 AND kept_until<=clock_timestamp()", [organizationId]);
 			await settlePlan(db, organizationId);
 		});
+
+	await reportExtraEvents(pool, billing);
 
 	const due = (await pool.query<{ subscription_id: string }>("SELECT subscription_id FROM payloadbay.organization_subscription WHERE status=ANY($1) AND synced_at<clock_timestamp()-CASE WHEN current_period_end<clock_timestamp() THEN interval '1 hour' ELSE interval '1 day' END ORDER BY synced_at LIMIT 20", [[...liveSubscriptionStatuses]])).rows;
 	for (const { subscription_id: subscriptionId } of due) {

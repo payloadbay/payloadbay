@@ -58,10 +58,12 @@ type UsageRowProps = {
 	/** Null when there is no limit. */
 	limit: number | null;
 	unit: string;
+	/** More than the limit is accepted and charged, so reaching it is no failure. */
+	isCharged?: boolean;
 };
 
 /** One usage line: a meter against a finite limit, or just the count when there is none. */
-function UsageRow({ label, used, limit, unit }: UsageRowProps) {
+function UsageRow({ label, used, limit, unit, isCharged = false }: UsageRowProps) {
 	if (limit === null)
 		return (
 			<div className='flex min-w-0 items-baseline justify-between gap-3 text-sm'>
@@ -74,7 +76,7 @@ function UsageRow({ label, used, limit, unit }: UsageRowProps) {
 	const text = `${formatNumber(used)} of ${formatNumber(limit)}`;
 
 	return (
-		<Meter aria-label={label} className='w-full' color={ratio >= 1 ? "danger" : ratio >= 0.8 ? "warning" : "accent"} maxValue={Math.max(limit, 1)} minValue={0} value={Math.min(used, Math.max(limit, 1))} valueLabel={`${text} ${unit}`}>
+		<Meter aria-label={label} className='w-full' color={ratio >= 1 && !isCharged ? "danger" : ratio >= 0.8 ? "warning" : "accent"} maxValue={Math.max(limit, 1)} minValue={0} value={Math.min(used, Math.max(limit, 1))} valueLabel={`${text} ${unit}`}>
 			<Label className='text-sm font-normal'>{label}</Label>
 			<Meter.Output className='text-muted text-sm tabular-nums'>{text}</Meter.Output>
 			<Meter.Track>
@@ -202,7 +204,7 @@ export default function OrganizationPage({ params }: { params: Promise<{ organiz
 					<BentoGrid.Item span={showRecent ? 5 : 12}>
 						<WidgetCard title='Usage this month' link={{ href: `/organizations/${organizationId}/usage`, label: "Usage and limits" }}>
 							<div className='flex min-w-0 flex-col gap-4'>
-								<UsageRow label='Accepted requests' used={Number(monthUsage.usage.currentMonth.used)} limit={monthUsage.policy.plan?.monthlyEvents ?? null} unit='accepted requests' />
+								<UsageRow label='Accepted requests' used={Number(monthUsage.usage.currentMonth.used)} limit={monthUsage.policy.plan?.monthlyEvents ?? null} unit='accepted requests' isCharged={Boolean(monthUsage.usage.currentMonth.extra)} />
 								<UsageRow label='Projects' used={monthUsage.usage.resources.projects} limit={monthUsage.policy.limits.projects} unit='projects' />
 								<UsageRow label='Workspaces' used={monthUsage.usage.resources.workspaces} limit={monthUsage.policy.limits.workspaces} unit='workspaces' />
 							</div>

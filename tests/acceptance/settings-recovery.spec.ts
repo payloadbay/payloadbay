@@ -819,6 +819,7 @@ test("UX93 usage shows used of limit for finite limits only, warns near the limi
 		memoryMibMs: "0",
 	};
 	const window = { from: "2026-01-01T00:00:00.000Z", to: "2026-02-01T00:00:00.000Z" };
+	let month: { used: string; extra: { limit: string | null } | null } = { used: "8500", extra: null };
 	let plan: OrganizationPlan | null = null;
 	let limits: { workspaces: number | null; projects: number | null; admission: unknown } = { workspaces: 5, projects: 2, admission: { limit: 100, ...window } };
 	await page.route("**/api/v1/organizations/" + id + "/usage?*", async (route) => {
@@ -833,7 +834,7 @@ test("UX93 usage shows used of limit for finite limits only, warns near the limi
 				months: [],
 				resources: { workspaces: 4, projects: 2 },
 				admission: { ...window, used: "10" },
-				currentMonth: { ...window, used: "8500" },
+				currentMonth: { ...window, ...month },
 			}),
 		});
 	});
@@ -870,11 +871,23 @@ test("UX93 usage shows used of limit for finite limits only, warns near the limi
 	plan = planPresets.free;
 	await page.reload();
 	await expect(page.getByText("Free plan", { exact: true })).toBeVisible();
-	const month = page.getByRole("meter", { name: "Events this month" });
-	await expect(month).toHaveAttribute("aria-valuetext", "8,500 of 10,000 events, close to the limit");
-	await expect(month).toHaveClass(/meter--warning/);
+	const events = page.getByRole("meter", { name: "Events this month" });
+	await expect(events).toHaveAttribute("aria-valuetext", "8,500 of 10,000 events, close to the limit");
+	await expect(events).toHaveClass(/meter--warning/);
 	await expect(page.getByText("Starts again on February 1 (UTC)", { exact: true })).toBeVisible();
 	await expect(page.getByText("3 days", { exact: true })).toBeVisible();
+	for (const [next, note, color] of [
+		[{ used: "8500", extra: { limit: null } }, "after that, extra events are charged on top of the plan", "warning"],
+		[{ used: "8500", extra: { limit: "5000" } }, "after that, up to 5,000 extra events are charged on top of the plan", "warning"],
+		[{ used: "8500", extra: { limit: "0" } }, "extra events are turned off", "warning"],
+		[{ used: "12000", extra: { limit: null } }, "2,000 extra events, charged on top of the plan", "warning"],
+		[{ used: "15000", extra: { limit: "5000" } }, "5,000 of 5,000 allowed extra events, charged on top of the plan", "danger"],
+	] as const) {
+		month = next;
+		await page.reload();
+		await expect(page.getByText(`Starts again on February 1 (UTC) · ${note}`, { exact: true })).toBeVisible();
+		await expect(events).toHaveClass(new RegExp(`meter--${color}`));
+	}
 });
 
 test("UX94 table loading shows a labelled placeholder that stays still for reduced motion", async ({ page }) => {
