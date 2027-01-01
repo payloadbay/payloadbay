@@ -27,7 +27,14 @@ brew install payloadbay/tap/crane
 crane --version
 ```
 
-With Docker, use the pinned image `ghcr.io/payloadbay/crane:0.1.0`; no install step is needed. Windows and other ways to install are in the [Crane README](https://github.com/payloadbay/crane#install).
+On Windows with winget. Open a new terminal afterwards, so it finds `crane`:
+
+```powershell
+winget install PayloadBay.Crane
+crane --version
+```
+
+With Docker, use the pinned image `ghcr.io/payloadbay/crane:0.1.0`; no install step is needed. Other ways to install are in the [Crane README](https://github.com/payloadbay/crane#install).
 
 If `crane --version` prints something other than a Crane version, another program called `crane` comes first on your `PATH` (for example the container registry tool of the same name). Run the Payload Bay one by its full path, for example `$(brew --prefix)/bin/crane`.
 
@@ -47,6 +54,14 @@ The dashboard shows the exact command with your token and this instance's URL fi
 ```sh
 export PAYLOADBAY_URL=https://payloadbay.example.com
 export PAYLOADBAY_CRANE_TOKEN=pabc_...
+crane
+```
+
+In PowerShell on Windows:
+
+```powershell
+$env:PAYLOADBAY_URL = 'https://payloadbay.example.com'
+$env:PAYLOADBAY_CRANE_TOKEN = 'pabc_...'
 crane
 ```
 
