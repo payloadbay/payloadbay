@@ -27,6 +27,8 @@ test("start commands carry the server and token, and a placeholder when the toke
 	expect(compose.extra?.code).toBe("PAYLOADBAY_CRANE_TOKEN=pabc_abc");
 
 	const windows = craneCommands("windows", { server: "https://payloadbay.example.com", token: "pabc_abc", fallbackTarget: "http://127.0.0.1:3000/webhooks" });
+	expect(windows.install?.code.split("\n")[0]).toBe("winget install --exact --id PayloadBay.Crane");
+	expect(windows.run.code).toEndWith("\ncrane");
 	expect(windows.run.code).toContain("$env:PAYLOADBAY_CRANE_TARGET = 'http://127.0.0.1:3000/webhooks'");
 });
 

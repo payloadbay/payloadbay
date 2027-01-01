@@ -128,10 +128,11 @@ export function craneCommands(platform: CranePlatform, { server, token, fallback
 
 		return {
 			install: {
-				code: [`$Version = 'v${craneVersion}'`, 'Invoke-WebRequest -UseBasicParsing -OutFile install.ps1 "https://github.com/payloadbay/crane/releases/download/$Version/install.ps1"', "powershell -NoProfile -ExecutionPolicy Bypass -File .\\install.ps1 -Version $Version"].join("\n"),
+				// winget changes PATH only for new windows; the second line makes `crane` work in this one.
+				code: ["winget install --exact --id PayloadBay.Crane", "$env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User')"].join("\n"),
 				language: "text",
 			},
-			run: { code: [...env, '& "$env:LOCALAPPDATA\\crane\\crane.exe"'].join("\n"), language: "text" },
+			run: { code: [...env, "crane"].join("\n"), language: "text" },
 		};
 	}
 
