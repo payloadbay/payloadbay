@@ -19,10 +19,11 @@ type UsageEvent = {
 	name: string;
 	event_id: string;
 	customer_id: string;
-	subscription_id: string;
 	timestamp: string;
-	properties: { count: number };
+	properties: { count: number; subscription_id: string };
 };
+
+const usageEventFields = ["name", "event_id", "customer_id", "timestamp", "properties"];
 
 type License = {
 	id: string;
@@ -136,7 +137,8 @@ export async function fakeCreem(
 
 		if (url.pathname === "/v1/events/ingest") {
 			const events = body.events as UsageEvent[];
-			if (events.some((event) => refusedCustomers.has(event.customer_id))) return reply(422, {});
+			// Like the provider, one bad event or one unknown field refuses the whole report.
+			if (events.some((event) => refusedCustomers.has(event.customer_id) || Object.keys(event).some((field) => !usageEventFields.includes(field)))) return reply(422, {});
 			for (const event of events) if (!usage.has(event.event_id)) usage.set(event.event_id, event);
 
 			return reply(202, { accepted: events.length, warnings: events.every((event) => event.name === "extra_events") && extraEventPrices.size ? [] : [{ code: "no_matching_meter" }] });

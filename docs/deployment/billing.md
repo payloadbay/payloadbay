@@ -41,8 +41,8 @@ Nothing needs to be set in Payload Bay: it finds the price on the product. Runni
 Create the meter and the prices before customers can use extra events, because Creem doesn't charge what no meter counts.
 
 Extra events are reported after every full hour. If Creem can't be reached, they are reported later and never counted
-twice. Creem adds them up for the paid period of the subscription and charges them a few days after it ends, with tax on
-top.
+twice. Each report names its subscription, so two organizations paid by the same customer are billed separately. Creem
+adds them up for the paid period of the subscription and charges them a few days after it ends, with tax on top.
 
 Owners see the extra events of the current paid period and what they cost on **Plan and billing**. There they can also
 limit them or turn them off. While a payment has failed, no extra events are accepted.

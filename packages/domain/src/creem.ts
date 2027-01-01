@@ -157,9 +157,9 @@ export async function reportUsage(
 			name: extraEventsName,
 			event_id: item.id,
 			customer_id: item.customerId,
-			subscription_id: item.subscriptionId,
 			timestamp: item.at.toISOString(),
-			properties: { count: item.count },
+			// One customer can pay for several organizations; this keeps their usage apart.
+			properties: { count: item.count, subscription_id: item.subscriptionId },
 		})),
 	});
 	if (!answer) throw unavailable();

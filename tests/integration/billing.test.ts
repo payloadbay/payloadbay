@@ -403,7 +403,7 @@ test("BI13 events beyond a paid plan are accepted, counted once and reported onc
 			counted.reduce((sum, event) => sum + event.properties.count, 0),
 			3,
 		);
-		assert.ok(counted.every((event) => event.name === "extra_events" && event.customer_id === "cust_sub_1" && event.subscription_id === "sub_1"));
+		assert.ok(counted.every((event) => event.name === "extra_events" && event.customer_id === "cust_sub_1" && event.properties.subscription_id === "sub_1"));
 		assert.equal((await billed())?.used, 3, "what was reported still shows until the paid period ends");
 
 		creem.touch(remote, { current_period_start_date: new Date().toISOString() });
@@ -476,7 +476,7 @@ test("BI16 a refused report doesn't hold back other customers, and usage nobody 
 		creem.refusedCustomers.add("cust_sub_1");
 		await reconcileBilling(pool, creem.billing);
 		assert.deepEqual(
-			[...creem.usage.values()].map((event) => event.subscription_id),
+			[...creem.usage.values()].map((event) => event.properties.subscription_id),
 			["sub_2"],
 		);
 		creem.refusedCustomers.clear();
