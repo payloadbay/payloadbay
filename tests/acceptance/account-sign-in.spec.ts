@@ -1,6 +1,6 @@
 import { test, expect } from "../helpers/browser-test.ts";
 import { resetBrowserData } from "../helpers/browser-data.ts";
-import { ensureBrowserOwner } from "../helpers/browser-auth.ts";
+import { ensureBrowserInstallation, ensureBrowserOwner } from "../helpers/browser-auth.ts";
 
 test.beforeEach(resetBrowserData);
 
@@ -53,4 +53,15 @@ test("customers manage connected sign-in methods and restart authentication on d
 	await page.getByRole("button", { name: "Sign in again to connect Google", exact: true }).click();
 	await expect(page).toHaveURL(/\/login\?returnTo=\/account$/);
 	await expect(page.getByLabel("Email address")).toBeVisible();
+});
+
+test("the sign-in form keeps the address out of the URL before its script has loaded", async ({ page }) => {
+	await ensureBrowserInstallation(page);
+	await page.route("**/_next/static/**/*.js", (route) => route.abort());
+	await page.goto("/login");
+	await page.getByLabel("Email address").fill("early@example.test");
+	const [submitted] = await Promise.all([page.waitForRequest((request) => request.isNavigationRequest()), page.getByRole("button", { name: "Send sign-in code", exact: true }).click()]);
+	expect(submitted.method()).toBe("POST");
+	await expect(page.getByRole("heading", { name: "Sign in to Payload Bay", exact: true })).toBeVisible();
+	expect(page.url()).not.toContain("early");
 });

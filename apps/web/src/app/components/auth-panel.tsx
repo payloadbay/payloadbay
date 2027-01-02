@@ -273,7 +273,8 @@ export function AuthPanel({ returnTo = "/", loginHint, lockedEmail, intro, intro
 		<>
 			{intro ?? <AuthHeader title='Sign in to Payload Bay' />}
 			<Card.Content>
-				<Form validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submit}>
+				{/* POST, so that a submit before the page's script has loaded doesn't put the address into the URL. */}
+				<Form method='post' validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submit}>
 					{hint && !intro && (
 						<Alert status='accent' role='note' aria-label='Sign-in information'>
 							<Alert.Indicator>

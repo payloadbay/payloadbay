@@ -219,7 +219,7 @@ export function SetupPanel() {
 			<>
 				<AuthHeader lead={<StepMeter step={2} total={STEP_COUNT} label='Owner account' />} title='Create your owner account' />
 				<Card.Content>
-					<Form validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submitOwner}>
+					<Form method='post' validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submitOwner}>
 						<TextField
 							name='name'
 							value={name}
@@ -272,7 +272,7 @@ export function SetupPanel() {
 		<>
 			<AuthHeader lead={<StepMeter step={1} total={STEP_COUNT} label='Setup secret' />} title='Set up Payload Bay' />
 			<Card.Content>
-				<Form validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submitSecret}>
+				<Form method='post' validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submitSecret}>
 					<TextField
 						name='setup-secret'
 						type={secretVisible ? "text" : "password"}

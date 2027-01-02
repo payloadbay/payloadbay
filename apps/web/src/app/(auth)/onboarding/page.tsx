@@ -147,7 +147,7 @@ export default function OnboardingPage() {
 		<>
 			<AuthHeader title='Create your organization' description='Usually your company or team name.' />
 			<Card.Content>
-				<Form validationBehavior='aria' autoComplete='off' className='flex w-full flex-col items-stretch gap-4' onSubmit={submit}>
+				<Form method='post' validationBehavior='aria' autoComplete='off' className='flex w-full flex-col items-stretch gap-4' onSubmit={submit}>
 					<div className={editingSlug ? "flex flex-col gap-4" : "flex flex-col gap-1.5"}>
 						<TextField
 							name='organization'
