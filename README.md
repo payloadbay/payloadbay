@@ -23,6 +23,10 @@
   <a href="https://github.com/orgs/payloadbay/discussions"><strong>Discussions</strong></a>
 </p>
 
+<p align="center">
+  <a href="https://donate.payloadbay.dev/top/payload-bay/visit"><img src="https://donate.payloadbay.dev/readme/top.svg?project=payload-bay" alt="The top place in this README: put your logo here"></a>
+</p>
+
 # Payload Bay
 
 **Receive webhooks without losing them, even if your app is offline or only reachable at home.**
@@ -75,19 +79,18 @@ Prefer not to run it yourself? The hosted app at [app.payloadbay.dev](https://ap
 
 Receiving, delivering and replaying events is free, without limits on events, projects or users, and never depends on a license.
 
-| Edition        | For                                                                                                     |
-| -------------- | ------------------------------------------------------------------------------------------------------- |
-| **Free**       | Everyone who trusts the people on their instance with full access                                       |
-| **Registered** | Free as well, plus the last 7 days of the audit log and required passkeys, for your email address       |
-| **Business**   | Companies that need graded roles and the whole audit log                                                |
-| **Enterprise** | Companies that need custom permissions. Company sign-in and own branding are planned, but not built yet |
+- **Free:** for everyone who trusts the people on their instance with full access.
+- **Registered:** free as well, in return for your email address. Adds the last 7 days of the audit log and required passkeys.
+- **Business:** for companies that need graded roles and the whole audit log.
+- **Enterprise:** for companies that need custom permissions. Company sign-in and own branding are planned, but not built yet.
 
 Paid licenses help finance development. [Editions](docs/editions.md) has the full comparison.
 
 ## Project status
 
 <p align="center">
-  <a href="https://github.com/payloadbay/payloadbay"><picture><source media="(prefers-color-scheme: dark)" srcset="https://widgetbee.dev/repo/payloadbay/payloadbay?layout=card&amp;stars=hide&amp;forks=hide&amp;issues=hide&amp;pulls=hide&amp;accent=156fde&amp;text=ffffff&amp;background=0d1b2e&amp;border=24364f"><img src="https://widgetbee.dev/repo/payloadbay/payloadbay?layout=card&amp;stars=hide&amp;forks=hide&amp;issues=hide&amp;pulls=hide&amp;accent=156fde&amp;text=09182b&amp;background=ffffff&amp;border=d3e0f0" alt="Activity of the payloadbay repository: newest release and commits of the last year" width="460"></picture></a>
+  <a href="https://github.com/payloadbay/payloadbay"><picture><source media="(prefers-color-scheme: dark)" srcset="https://widgetbee.dev/repo/payloadbay/payloadbay?layout=card&amp;width=460&amp;height=212&amp;zeros=hide&amp;accent=156fde&amp;text=ffffff&amp;background=0d1b2e&amp;border=24364f"><img src="https://widgetbee.dev/repo/payloadbay/payloadbay?layout=card&amp;width=460&amp;height=212&amp;zeros=hide&amp;accent=156fde&amp;text=09182b&amp;background=ffffff&amp;border=d3e0f0" alt="Activity of the payloadbay repository: newest release and commits of the last year" width="49%" align="top"></picture></a>
+  <a href="https://github.com/payloadbay/payloadbay/releases"><picture><source media="(prefers-color-scheme: dark)" srcset="https://widgetbee.dev/releases/payloadbay/payloadbay?count=5&amp;width=460&amp;height=212&amp;accent=156fde&amp;text=ffffff&amp;background=0d1b2e&amp;border=24364f"><img src="https://widgetbee.dev/releases/payloadbay/payloadbay?count=5&amp;width=460&amp;height=212&amp;accent=156fde&amp;text=09182b&amp;background=ffffff&amp;border=d3e0f0" alt="The five newest releases of Payload Bay with their dates" width="49%" align="top"></picture></a>
 </p>
 
 Payload Bay is in public beta. Patch releases such as 0.1.1 do not break anything. APIs, configuration and the database can still change in a release such as 0.2.0, so read the release notes and take a backup before upgrading. See [Support and deprecation](docs/releases/support.md).
@@ -125,8 +128,14 @@ Read the [contribution guidelines](https://github.com/payloadbay/.github/blob/ma
 
 ## Sponsors
 
+What you give goes back into the development of Payload Bay. In return, you get a place right here: your picture from €3 a month, your logo with a link from €10 a month.
+
 <p align="center">
-  <a href="https://donate.payloadbay.dev/#sponsors"><img src="https://donate.payloadbay.dev/readme/wall.svg?who=sponsors" alt="Sponsors"></a>
+  <a href="https://donate.payloadbay.dev/#sponsors"><img src="https://donate.payloadbay.dev/readme/wall.svg?who=sponsors" alt="Sponsors and backers of Payload Bay"></a>
+</p>
+
+<p align="center">
+  <a href="https://donate.payloadbay.dev"><img src="https://img.shields.io/badge/Get_your_place_in_this_README-156FDE?style=for-the-badge" alt="Get your place in this README"></a>
 </p>
 
 ## License
