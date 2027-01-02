@@ -2355,7 +2355,7 @@ test("unknown addresses show the not found page in the dashboard, while API and 
 		expect(response?.status()).toBe(404);
 		// The dashboard frame arrives around the message, with the project's own navigation.
 		await expect(page.getByRole("link", { name: "Back to overview", exact: true })).toBeVisible();
-		await expect(page.getByRole("heading", { name: "Page not found", exact: true })).toBeVisible();
+		await expect(page.getByRole("heading", { name: "This bay is empty", exact: true })).toBeVisible();
 		await expect(page.getByRole("navigation", { name: "Breadcrumbs", exact: true })).toContainText("Unknown project");
 		if (width === 1440) await expect(page.getByRole("link", { name: "Destinations", exact: true })).toBeVisible();
 		await page.screenshot({ path: test.info().outputPath("not-found-" + width + ".png"), animations: "disabled" });
