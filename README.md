@@ -2,7 +2,7 @@
   <a href="https://payloadbay.dev">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/payloadbay/.github/master/profile/assets/hero-dark.svg">
-      <img src="https://raw.githubusercontent.com/payloadbay/.github/master/profile/assets/hero-light.svg" alt="Payload Bay, a safe landing place for every event. Webhooks are received, verified, stored and routed, then delivered to an HTTP target or through Crane to a private network." width="100%">
+      <img src="https://raw.githubusercontent.com/payloadbay/.github/master/profile/assets/hero-light.svg" alt="Payload Bay, a safe landing place for every event. Webhooks are received, verified and stored. When your app goes offline the events wait in Payload Bay, and when it is back they are delivered. Crane brings events to a private network." width="100%">
     </picture>
   </a>
 </p>
@@ -25,7 +25,13 @@
 
 # Payload Bay
 
+**Receive webhooks without losing them, even if your app is offline or only reachable at home.**
+
 Payload Bay is an open-source webhook gateway that you can run on your own server. It receives webhooks at a stable address, stores the original request before it answers the sender, and then delivers it to your application. If your application is down, the event waits and is delivered later.
+
+<p align="center">
+  <img src="https://raw.githubusercontent.com/payloadbay/.github/master/profile/assets/dashboard-events.png" alt="The Events page of the Payload Bay dashboard with example data: most events are delivered, one is waiting because its target is offline." width="100%">
+</p>
 
 ## What it does
 
@@ -40,12 +46,12 @@ Signature checks, filters and transformations run as scripts and need the [setup
 
 ## Quick start
 
-You need Docker with Compose and an email service for sign-in codes. This starts the version without scripts; the current version is on the [releases page](https://github.com/payloadbay/payloadbay/releases).
+You need Docker with Compose and an email service for sign-in codes. This starts the newest [release](https://github.com/payloadbay/payloadbay/releases), without scripts.
 
 1. Download the Compose file and the settings:
 
    ```sh
-   VERSION=0.2.0
+   VERSION=$(curl -fsSL https://api.github.com/repos/payloadbay/payloadbay/releases/latest | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
    curl -fsSLO "https://raw.githubusercontent.com/payloadbay/payloadbay/v$VERSION/deploy/compose.single.image.yml"
    curl -fsSL "https://raw.githubusercontent.com/payloadbay/payloadbay/v$VERSION/.env.example" -o payloadbay.env
    ```
@@ -79,6 +85,10 @@ Receiving, delivering and replaying events is free, without limits on events, pr
 Paid licenses help finance development. [Editions](docs/editions.md) has the full comparison.
 
 ## Project status
+
+<p align="center">
+  <a href="https://github.com/payloadbay/payloadbay"><picture><source media="(prefers-color-scheme: dark)" srcset="https://widgetbee.dev/repo/payloadbay/payloadbay?layout=card&amp;stars=hide&amp;forks=hide&amp;issues=hide&amp;pulls=hide&amp;accent=156fde&amp;text=ffffff&amp;background=0d1b2e&amp;border=24364f"><img src="https://widgetbee.dev/repo/payloadbay/payloadbay?layout=card&amp;stars=hide&amp;forks=hide&amp;issues=hide&amp;pulls=hide&amp;accent=156fde&amp;text=09182b&amp;background=ffffff&amp;border=d3e0f0" alt="Activity of the payloadbay repository: newest release and commits of the last year" width="460"></picture></a>
+</p>
 
 Payload Bay is in public beta. Patch releases such as 0.1.1 do not break anything. APIs, configuration and the database can still change in a release such as 0.2.0, so read the release notes and take a backup before upgrading. See [Support and deprecation](docs/releases/support.md).
 
