@@ -29,6 +29,9 @@ are retained. Cleanup writes an aggregate instance audit record without request
 bodies. It does not erase backups, SMTP messages or externally delivered data.
 Take and test backups before enabling irreversible deletion.
 
+A flow can also [delete its own events](../flows.md#deleting-events) as soon as it has
+handled them, independent of the retention window.
+
 The database deletion capability belongs to a dedicated NOLOGIN role. Application
 roles cannot use it; the trusted worker can invoke only the bounded function.
 Ordinary immutable-history guards remain active. Replay locks the event before

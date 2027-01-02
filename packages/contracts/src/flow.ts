@@ -110,11 +110,16 @@ export const statusShape = "Write the status as a number, or as one {{ }} expres
 
 export const defaultResponse: FlowResponse = { status: 200, body: "ok", contentType: "text/plain" };
 
-export const verifyProviders = ["stripe", "twitch", "hmac"] as const;
+export const verifyProviders = ["stripe", "twitch", "github", "hmac"] as const;
 
 export type VerifyProvider = (typeof verifyProviders)[number];
 
-export const verifyProviderNames: Record<VerifyProvider, string> = { stripe: "Stripe", twitch: "Twitch EventSub", hmac: "HMAC SHA-256 header" };
+export const verifyProviderNames: Record<VerifyProvider, string> = {
+	stripe: "Stripe",
+	twitch: "Twitch EventSub",
+	github: "GitHub",
+	hmac: "HMAC SHA-256 header",
+};
 
 export const messageChannels = ["discord", "slack", "teams"] as const;
 
@@ -151,7 +156,7 @@ export const flowNode = z.discriminatedUnion("type", [
 			type: z.literal("verify"),
 			provider: z.enum(verifyProviders).optional(),
 			secret: orEmpty(identifier),
-			/** HMAC only: the header carrying the hexadecimal signature. */
+			/** HMAC only: the header carrying the hexadecimal signature, with or without `sha256=` in front. */
 			header: headerName.optional(),
 			/** Only in flows saved before Respond nodes answered failed signatures: `upgradeFlow` turns it into one. */
 			failure: z
@@ -215,7 +220,10 @@ export const flowNode = z.discriminatedUnion("type", [
 			text: template(),
 		})
 		.strict(),
+	/** Ends without sending; the event is kept. Shown as "Stop". */
 	base.extend({ type: z.literal("drop"), reason }).strict(),
+	/** Ends without sending and deletes the stored event, so nothing of it is kept. */
+	base.extend({ type: z.literal("delete") }).strict(),
 	base.extend({ type: z.literal("retry"), reason, delayMs: z.number().int().min(0).max(3600000).optional() }).strict(),
 	/** A whole stage script, from a route written before flows. It can't be added; the stage it replaces has no other nodes. */
 	base.extend({ type: z.literal("script"), stage: z.enum(flowStages), body: z.string().min(1).max(flowLimits.maxScriptLength) }).strict(),
@@ -314,8 +322,15 @@ export const flowNodeCatalog: Record<FlowNodeType, FlowNodeInfo> = {
 		addable: true,
 	},
 	drop: {
-		title: "Drop",
-		description: "End without sending",
+		title: "Stop",
+		description: "Keep the event, send nothing",
+		group: "output",
+		zones: ["after"],
+		addable: true,
+	},
+	delete: {
+		title: "Delete event",
+		description: "Send nothing and keep nothing",
 		group: "output",
 		zones: ["after"],
 		addable: true,
