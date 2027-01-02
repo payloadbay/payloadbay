@@ -8,10 +8,6 @@
 </p>
 
 <p align="center">
-  <a href="https://donate.payloadbay.dev/top/payload-bay/visit"><img src="https://donate.payloadbay.dev/readme/top.svg?project=payload-bay" alt="The top place in this README: put your logo here"></a>
-</p>
-
-<p align="center">
   <a href="https://github.com/payloadbay/payloadbay/releases"><img src="https://img.shields.io/github/v/release/payloadbay/payloadbay?style=flat-square&label=release&labelColor=09182B&color=156FDE" alt="Latest release"></a>
   <a href="https://github.com/payloadbay/payloadbay/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/payloadbay/payloadbay/ci.yml?branch=master&style=flat-square&label=tests&labelColor=09182B" alt="Tests on master"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-156FDE?style=flat-square&labelColor=09182B" alt="License: AGPL-3.0"></a>
@@ -25,6 +21,10 @@
   <a href="#quick-start"><strong>Quick start</strong></a>
   &nbsp;·&nbsp;
   <a href="https://github.com/orgs/payloadbay/discussions"><strong>Discussions</strong></a>
+</p>
+
+<p align="center">
+  <a href="https://donate.payloadbay.dev/top/payload-bay/visit"><img src="https://donate.payloadbay.dev/readme/top.svg?project=payload-bay" alt="The top place in this README: put your logo here"></a>
 </p>
 
 # Payload Bay
