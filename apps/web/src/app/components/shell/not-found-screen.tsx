@@ -21,7 +21,7 @@ export function NotFoundScreen({ preview = false }: { preview?: boolean }) {
 
 	const plain = (
 		<div className='flex min-h-dvh w-full items-center justify-center'>
-			<NotFoundState title='Page not found' description='The link may be old or mistyped.' backHref='/' backLabel='Go to Payload Bay' focusTitle />
+			<NotFoundState scene title='This bay is empty' description="There's no page here. The link may be old or mistyped." backHref='/' backLabel='Go to Payload Bay' focusTitle />
 		</div>
 	);
 
@@ -31,7 +31,7 @@ export function NotFoundScreen({ preview = false }: { preview?: boolean }) {
 		<Suspense fallback={plain}>
 			<DashboardProvider signedOut={plain}>
 				<DashboardShell preview={preview}>
-					<NotFoundState title='Page not found' description='The link may be old or mistyped.' backHref='/' backLabel='Back to overview' focusTitle />
+					<NotFoundState scene title='This bay is empty' description="There's no page here. The link may be old or mistyped." backHref='/' backLabel='Back to overview' focusTitle />
 				</DashboardShell>
 			</DashboardProvider>
 		</Suspense>
