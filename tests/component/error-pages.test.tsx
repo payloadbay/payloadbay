@@ -18,7 +18,7 @@ test("route error page shows a focused title and retries through reset", async (
 	let resets = 0;
 	const { container } = await render(<RouteError error={new Error("boom")} reset={() => resets++} />);
 	const heading = container.querySelector("h3");
-	assert.equal(heading?.textContent, "Something went wrong");
+	assert.equal(heading?.textContent, "We dropped this page");
 	assert.equal(document.activeElement, heading);
 	assert.match(container.textContent ?? "", /If it keeps happening/);
 	assert.equal([...container.querySelectorAll("a")].find((link) => link.textContent === "Go to Overview")?.getAttribute("href"), "/");
@@ -51,7 +51,7 @@ test("global error page renders its own document shell with a retry", async () =
 test("not-found page shows a focused title and a link back", async () => {
 	const { container } = await render(<NotFound />);
 	const heading = container.querySelector("h3");
-	assert.equal(heading?.textContent, "Page not found");
+	assert.equal(heading?.textContent, "This bay is empty");
 	assert.equal(document.activeElement, heading);
 	const back = [...container.querySelectorAll("a")].find((link) => link.textContent === "Go to Payload Bay");
 	assert.equal(back?.getAttribute("href"), "/");
@@ -95,7 +95,7 @@ async function notFoundAt(pathname: string, status: number) {
 test("the not-found page stays plain when signed out or when the dashboard can't load", async () => {
 	for (const status of [401, 500]) {
 		const { container, requested } = await notFoundAt("/nowhere", status);
-		assert.equal(container.querySelector("h3")?.textContent, "Page not found");
+		assert.equal(container.querySelector("h3")?.textContent, "This bay is empty");
 		assert.equal(container.querySelector("nav"), null);
 		assert.ok(requested.length);
 		await cleanup();
@@ -105,7 +105,7 @@ test("the not-found page stays plain when signed out or when the dashboard can't
 test("the not-found page loads nothing for API and ingress addresses", async () => {
 	for (const pathname of ["/api", "/api/unknown", "/ingress", "/ingress/a/b"]) {
 		const { container, requested } = await notFoundAt(pathname, 200);
-		assert.equal(container.querySelector("h3")?.textContent, "Page not found");
+		assert.equal(container.querySelector("h3")?.textContent, "This bay is empty");
 		assert.deepEqual(requested, []);
 		await cleanup();
 	}

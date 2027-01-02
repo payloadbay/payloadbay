@@ -12,8 +12,9 @@ export function AppErrorScreen({ digest, reset }: { digest?: string; reset: () =
 	return (
 		<div className='flex min-h-dvh w-full flex-col items-center justify-center gap-3 px-4'>
 			<ErrorState
-				title='Something went wrong'
-				description={digest ? "Try again. If it keeps happening, share the reference below with your admin." : "Try again. If it keeps happening, tell your admin what you were doing."}
+				scene
+				title='We dropped this page'
+				description={digest ? "Something went wrong while loading it. Try again. If it keeps happening, share the reference below with your admin." : "Something went wrong while loading it. Try again. If it keeps happening, tell your admin what you were doing."}
 				onRetry={reset}
 				secondaryAction={
 					<Link href='/' className='button button--tertiary'>

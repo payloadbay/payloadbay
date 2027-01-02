@@ -2,8 +2,9 @@
 
 import type { ComponentProps, CSSProperties, ReactNode } from "react";
 import { Button, Skeleton, Spinner } from "@heroui/react";
-import { IconAlertTriangle, IconLock, IconMapPinOff } from "@tabler/icons-react";
+import { IconAlertTriangle, IconLock, IconPackageOff } from "@tabler/icons-react";
 import Link from "next/link";
+import { DroppedCrateScene, EmptyBayScene } from "@components/ui/bay-scene";
 import { Loader } from "@components/ui/loader";
 import { ResourceEmptyState } from "@components/ui/resource-empty-state";
 import { usePrefersReducedMotion } from "@lib/use-prefers-reduced-motion";
@@ -131,19 +132,22 @@ export type ErrorStateProps = {
 	size?: PageStateSize;
 	/** Focus the title on mount (full-page states). */
 	focusTitle?: boolean;
+	/** The drawing of a page of its own, instead of the icon. */
+	scene?: boolean;
 };
 
 /**
  * Failed load with a recovery action. The failure is explained once, here; callers must not
  * also raise a toast for the same load error.
  */
-export function ErrorState({ title, description, onRetry, retryLabel = "Try again", secondaryAction, size = "panel", focusTitle }: ErrorStateProps) {
+export function ErrorState({ title, description, onRetry, retryLabel = "Try again", secondaryAction, size = "panel", focusTitle, scene = false }: ErrorStateProps) {
 	return (
 		<div role='alert' className={`flex w-full items-center justify-center ${heights[size]}`}>
 			<ResourceEmptyState
 				title={title}
 				description={description}
 				focusTitle={focusTitle}
+				scene={scene && <DroppedCrateScene />}
 				icon={<IconAlertTriangle aria-hidden='true' className='text-danger' />}
 				action={
 					(onRetry || secondaryAction) && (
@@ -186,17 +190,20 @@ export type NotFoundStateProps = {
 	backLabel: string;
 	description?: ReactNode;
 	focusTitle?: boolean;
+	/** The drawing of a page of its own, instead of the icon. */
+	scene?: boolean;
 };
 
 /** An unknown resource, URL or section. Never a blank page, and no retry: retrying can't help. */
-export function NotFoundState({ title, backHref, backLabel, description, focusTitle }: NotFoundStateProps) {
+export function NotFoundState({ title, backHref, backLabel, description, focusTitle, scene = false }: NotFoundStateProps) {
 	return (
 		<div className='flex min-h-[50dvh] w-full items-center justify-center'>
 			<ResourceEmptyState
 				title={title}
 				description={description}
 				focusTitle={focusTitle}
-				icon={<IconMapPinOff aria-hidden='true' />}
+				scene={scene && <EmptyBayScene />}
+				icon={<IconPackageOff aria-hidden='true' />}
 				action={
 					<Link href={backHref} className='button button--secondary'>
 						{backLabel}
