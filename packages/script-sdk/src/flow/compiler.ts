@@ -180,7 +180,8 @@ function nodeCase(node: FlowNode, context: Context) {
 
 			lines.push(`const __secret = __ctx.secrets[${quote(node.secret)}];`);
 			lines.push(`if (!__secret) {`, trace(node.id, quote("missing_secret")), reject(503, "Signing secret is not configured"), `}`);
-			lines.push(`const __signature = await __${helper}(__ctx.request, __secret${node.provider === "hmac" ? "" : context.trace ? ", Date.parse(__ctx.receivedAt)" : ", Date.now()"}${node.provider === "hmac" ? ", " + quote(node.header ?? "x-payloadbay-signature") : ""});`);
+			const argument = node.provider === "github" ? quote("x-hub-signature-256") : node.provider === "hmac" ? quote(node.header ?? "x-payloadbay-signature") : context.trace ? "Date.parse(__ctx.receivedAt)" : "Date.now()";
+			lines.push(`const __signature = await __${helper}(__ctx.request, __secret, ${argument});`);
 			lines.push(trace(node.id, "__signature.kind"));
 			lines.push(`if (__signature.kind === "respond") return __ctx.respondOnly(__signature.response);`);
 			lines.push(`if (__signature.kind === "verified") {`, go("verified"), `}`);
@@ -238,7 +239,10 @@ function nodeCase(node: FlowNode, context: Context) {
 			lines.push(`return Object.assign(__ctx.complete({ event: { body: ${messageBody(node, helpers)}, contentType: "application/json" } }), { connection: ${quote(node.connection ?? "")} });`);
 			break;
 		case "drop":
-			lines.push(trace(node.id, quote("drop")), `return __ctx.fail({ reason: ${quote(node.reason || "Dropped by the flow")} });`);
+			lines.push(trace(node.id, quote("drop")), `return __ctx.fail({ reason: ${quote(node.reason || "Stopped by the flow")} });`);
+			break;
+		case "delete":
+			lines.push(trace(node.id, quote("delete")), `return { kind: "discard" };`);
 			break;
 		case "retry":
 			lines.push(trace(node.id, quote("retry")), `return __ctx.retry({ reason: ${quote(node.reason || "Retry later")}${node.delayMs === undefined ? "" : `, delayMs: ${node.delayMs}`} });`);

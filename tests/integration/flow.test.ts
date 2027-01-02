@@ -470,6 +470,102 @@ test("FI6 a message goes out through its connection without the request's header
 	});
 });
 
+test("FI12 Delete event deletes the event: nothing of it is kept, it still counts, and an open run is waited for", async () => {
+	const { saveFlow } = await import("../../packages/domain/src/flow.ts");
+	const { publish } = await import("../../packages/domain/src/publication.ts");
+	const { receiveIngress } = await import("../../packages/domain/src/ingress.ts");
+	const { compile } = await import("../../apps/executor/src/compiler.ts");
+	const { execute } = await import("../../apps/executor/src/supervisor.ts");
+	const { processEventTask } = await import("../../apps/worker/src/tasks/process-event.ts");
+	await flowFixture(async ({ pool, db, scope, receiver }) => {
+		await db.query("INSERT INTO payloadbay.draft(endpoint_id,stage,body) VALUES($1,'ingress',''),($1,'processing','')", [scope.endpoint]);
+		// Only test events are deleted; everything else is delivered.
+		const flow = defaultFlow();
+		flow.nodes.push(
+			{
+				id: "if",
+				type: "condition",
+				value: "{{ body.test }}",
+				operator: "exists",
+			},
+			{
+				id: "delete",
+				type: "delete",
+			},
+		);
+		flow.edges = [
+			{ from: "webhook", port: "next", to: "if" },
+			{ from: "if", port: "yes", to: "delete" },
+			{ from: "if", port: "no", to: "send" },
+		];
+		const saved = await saveFlow(pool, owner, { endpointId: scope.endpoint, definition: flow, expectedVersion: 0 });
+		assert.deepEqual(saved.problems, []);
+		await publish(pool, owner, {
+			endpointId: scope.endpoint,
+			expectedVersion: 1,
+			draftVersions: { ingress: saved.drafts.ingress.version, processing: saved.drafts.processing.version },
+			compile,
+		});
+		const key = (await db.query("SELECT ingress_key FROM payloadbay.endpoint WHERE id=$1", [scope.endpoint])).rows[0].ingress_key;
+		const task = processEventTask(pool, { encryptionKey: "fixture-key", processingDeadlineMs: 10000 } as never, execute);
+
+		const send = async (body: string) => {
+			const { status } = await receiveIngress(
+				pool,
+				{
+					key,
+					body: new TextEncoder().encode(body),
+					headers: { "content-type": "application/json" },
+					method: "POST",
+					url: "https://fixture.test/i/" + key,
+				},
+				{ encryptionKey: "fixture-key", run: execute, deadlineMs: 10000 },
+			);
+			assert.equal(status, 200);
+
+			return (await db.query("SELECT id,event_id FROM payloadbay.execution WHERE endpoint_id=$1 ORDER BY created_at DESC LIMIT 1", [scope.endpoint])).rows[0] as { id: string; event_id: string };
+		};
+
+		const process = async (id: string) => {
+			await db.query("UPDATE payloadbay.execution SET due_at=clock_timestamp() WHERE id=$1", [id]);
+			const { dispatch_generation: generation } = (await db.query("SELECT dispatch_generation FROM payloadbay.execution WHERE id=$1", [id])).rows[0];
+			await task({ executionId: id, endpointId: scope.endpoint, generation });
+		};
+
+		const count = async (sql: string, id: string) => (await db.query(`SELECT count(*)::int AS n FROM ${sql}=$1`, [id])).rows[0].n;
+
+		const dropped = await send('{"test":true}');
+		// Only the worker that holds the run may delete its event.
+		const ask = "SELECT payloadbay.discard_event($1,1,'someone-else') AS deleted";
+		await db.query("SET ROLE payloadbay_worker");
+		assert.equal((await db.query(ask, [dropped.id])).rows[0].deleted, false);
+		await db.query("SET ROLE payloadbay_app");
+		await assert.rejects(db.query(ask, [dropped.id]), /permission denied/);
+		await db.query("RESET ROLE");
+		await process(dropped.id);
+		for (const table of ["payloadbay.event WHERE id", "payloadbay.execution WHERE event_id", "payloadbay.receipt WHERE event_id"]) assert.equal(await count(table, dropped.event_id), 0, table);
+		for (const table of ["payloadbay.processing_attempt WHERE execution_id", "payloadbay.dispatch WHERE execution_id"]) assert.equal(await count(table, dropped.id), 0, table);
+		assert.equal(await count("payloadbay.usage_fact WHERE metric='ingress.accepted' AND source_key", dropped.event_id), 1, "a deleted event counts like any other");
+		assert.equal(await count("payloadbay.usage_fact WHERE metric='execution.succeeded' AND source_key", dropped.id), 1);
+		assert.equal(receiver.received(), 0);
+
+		const kept = await send('{"order":1}');
+		await process(kept.id);
+		assert.equal(await count("payloadbay.event WHERE id", kept.event_id), 1);
+		assert.equal(receiver.received(), 1);
+
+		// Another run of the same event is still open: the event stays until that one has ended.
+		const shared = await send('{"test":true}');
+		const other = (await db.query("INSERT INTO payloadbay.execution(event_id,endpoint_id,publication_id,replay_of_id) SELECT event_id,endpoint_id,publication_id,id FROM payloadbay.execution WHERE id=$1 RETURNING id", [shared.id])).rows[0].id as string;
+		await process(shared.id);
+		assert.equal(await count("payloadbay.event WHERE id", shared.event_id), 1);
+		assert.deepEqual((await db.query("SELECT state,attempt_number FROM payloadbay.execution WHERE id=$1", [shared.id])).rows[0], { state: "retry_wait", attempt_number: 0 });
+		await db.query("UPDATE payloadbay.execution SET state='succeeded' WHERE id=$1", [other]);
+		await process(shared.id);
+		assert.equal(await count("payloadbay.event WHERE id", shared.event_id), 0);
+	});
+});
+
 test("FI7 a test runs the flow on a stored request without delivering, and reports the path", async () => {
 	const { testFlowRun } = await import("../../packages/domain/src/flow-testing.ts");
 	const { compile } = await import("../../apps/executor/src/compiler.ts");

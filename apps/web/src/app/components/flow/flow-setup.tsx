@@ -369,7 +369,7 @@ function NodeFields({ node, env, onPage, onAddField }: NodeSetupProps) {
 
 		case "verify": {
 			const headers = env.request?.payload?.headers ?? {};
-			const detected: VerifyProvider | undefined = "stripe-signature" in headers ? "stripe" : "twitch-eventsub-message-signature" in headers ? "twitch" : undefined;
+			const detected: VerifyProvider | undefined = "stripe-signature" in headers ? "stripe" : "twitch-eventsub-message-signature" in headers ? "twitch" : "x-hub-signature-256" in headers ? "github" : undefined;
 			const secrets = env.resources.secrets ?? [];
 			const canCreate = !readOnly && env.can.secrets;
 
@@ -535,12 +535,9 @@ function NodeFields({ node, env, onPage, onAddField }: NodeSetupProps) {
 			);
 
 		case "drop":
-			return (
-				<>
-					<ReasonField value={node.reason} readOnly={readOnly} onChange={(reason) => set<FlowNodeOf<"drop">>((current) => ({ ...current, reason }))} />
-				</>
-			);
-
+			return <ReasonField value={node.reason} readOnly={readOnly} onChange={(reason) => set<FlowNodeOf<"drop">>((current) => ({ ...current, reason }))} />;
+		case "delete":
+			return <p className='text-muted text-sm'>The event is deleted when it gets here. It disappears from your events and can&apos;t be replayed.</p>;
 		default:
 			return <p className='text-muted text-sm'>Code written before this route was a flow. It runs as it is.</p>;
 	}

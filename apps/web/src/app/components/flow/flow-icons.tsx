@@ -1,4 +1,4 @@
-import { IconArrowBackUp, IconArrowsSplit2, IconBan, IconBrandDiscord, IconBrandSlack, IconBrandTeams, IconClockPause, IconCode, IconFileCode, IconForms, IconSend, IconShieldCheck, IconWebhook } from "@tabler/icons-react";
+import { IconArrowBackUp, IconArrowsSplit2, IconBan, IconBrandDiscord, IconBrandSlack, IconBrandTeams, IconClockPause, IconCode, IconFileCode, IconForms, IconSend, IconShieldCheck, IconTrash, IconWebhook } from "@tabler/icons-react";
 import type { FlowNode, FlowNodeType, MessageChannel } from "@contracts/flow";
 import { cn } from "@lib/cn";
 import { isChannel, type AddableKind } from "./flow-model";
@@ -14,13 +14,14 @@ const typeIcons: Record<Exclude<FlowNodeType, "message">, IconComponent> = {
 	respond: IconArrowBackUp,
 	send: IconSend,
 	drop: IconBan,
+	delete: IconTrash,
 	retry: IconClockPause,
 	script: IconFileCode,
 };
 
 const channelIcons: Record<MessageChannel, IconComponent> = { discord: IconBrandDiscord, slack: IconBrandSlack, teams: IconBrandTeams };
 
-/** The request path, the answer and delivery are blue; decisions violet; nodes that shape data teal. */
+/** The request path, the answer and delivery are blue; decisions violet; nodes that shape data teal; deleting is red. */
 const tones: Record<Exclude<FlowNodeType, "message">, string> = {
 	webhook: "text-accent-soft-foreground",
 	respond: "text-accent-soft-foreground",
@@ -29,6 +30,7 @@ const tones: Record<Exclude<FlowNodeType, "message">, string> = {
 	condition: "text-[color-mix(in_oklab,oklch(0.6_0.19_300)_80%,var(--foreground))]",
 	retry: "text-[color-mix(in_oklab,oklch(0.6_0.19_300)_80%,var(--foreground))]",
 	drop: "text-[color-mix(in_oklab,oklch(0.6_0.19_300)_80%,var(--foreground))]",
+	delete: "text-danger-soft-foreground",
 	set: "text-[color-mix(in_oklab,oklch(0.62_0.11_205)_80%,var(--foreground))]",
 	code: "text-[color-mix(in_oklab,oklch(0.62_0.11_205)_80%,var(--foreground))]",
 	script: "text-muted",

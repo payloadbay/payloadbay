@@ -46,7 +46,7 @@ export const ingressDecision = z.discriminatedUnion("kind", [
 /** What a processing script hands to delivery instead of the stored event. */
 const deliveredEvent = z.object({ body: bytes, contentType: z.string().min(1).max(255) }).strict();
 
-export const processingDecision = z.discriminatedUnion("kind", [
+const handledDecision = z.discriminatedUnion("kind", [
 	z
 		.object({
 			kind: z.literal("complete"),
@@ -59,7 +59,10 @@ export const processingDecision = z.discriminatedUnion("kind", [
 	z.object({ kind: z.literal("fail"), reason: z.string().max(256) }).strict(),
 ]);
 
-export const notificationDecision = z.union([z.object({ kind: z.literal("email"), message: emailContent }).strict(), processingDecision]);
+/** What becomes of a stored event. `discard` delivers nothing and deletes the event. */
+export const processingDecision = z.union([handledDecision, z.object({ kind: z.literal("discard") }).strict()]);
+
+export const notificationDecision = z.union([z.object({ kind: z.literal("email"), message: emailContent }).strict(), handledDecision]);
 
 const middlewareHeaders = z
 	.record(

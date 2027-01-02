@@ -302,9 +302,39 @@ BEGIN
  RETURN removed;
 END $$;
 ALTER FUNCTION payloadbay.prune_expired_events(timestamptz,integer) OWNER TO payloadbay_retention;
+-- A flow may delete the event it handles. Only the worker that runs the event can ask for it, and only while it holds
+-- that run and no other run of the event is open. The caller has locked the event and the run.
+CREATE OR REPLACE FUNCTION payloadbay.discard_event(running_execution uuid,generation integer,owner text)
+ RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE target uuid;
+BEGIN
+ SELECT x.event_id INTO target FROM payloadbay.execution x
+ WHERE x.id=running_execution AND x.state='running' AND x.dispatch_generation=generation
+  AND x.lease_owner=owner AND x.lease_expiry>clock_timestamp();
+ IF target IS NULL OR EXISTS(
+  SELECT 1 FROM payloadbay.execution x WHERE x.event_id=target AND x.id<>running_execution
+   AND x.state NOT IN ('succeeded','failed_terminal')
+ ) THEN RETURN false; END IF;
+ UPDATE payloadbay.managed_operation SET successful_attempt_id=NULL
+ WHERE execution_id IN(SELECT id FROM payloadbay.execution WHERE event_id=target);
+ DELETE FROM payloadbay.delivery_attempt
+ WHERE execution_id IN(SELECT id FROM payloadbay.execution WHERE event_id=target);
+ DELETE FROM payloadbay.managed_operation
+ WHERE execution_id IN(SELECT id FROM payloadbay.execution WHERE event_id=target);
+ DELETE FROM payloadbay.dispatch
+ WHERE execution_id IN(SELECT id FROM payloadbay.execution WHERE event_id=target);
+ DELETE FROM payloadbay.replay_key WHERE event_id=target;
+ DELETE FROM payloadbay.execution WHERE event_id=target;
+ DELETE FROM payloadbay.receipt WHERE event_id=target;
+ DELETE FROM payloadbay.event WHERE id=target;
+ RETURN true;
+END $$;
+ALTER FUNCTION payloadbay.discard_event(uuid,integer,text) OWNER TO payloadbay_retention;
 REVOKE CREATE ON SCHEMA payloadbay FROM payloadbay_retention;
 REVOKE ALL ON FUNCTION payloadbay.prune_expired_events(timestamptz,integer) FROM PUBLIC,payloadbay_app;
 GRANT EXECUTE ON FUNCTION payloadbay.prune_expired_events(timestamptz,integer) TO payloadbay_worker;
+REVOKE ALL ON FUNCTION payloadbay.discard_event(uuid,integer,text) FROM PUBLIC,payloadbay_app;
+GRANT EXECUTE ON FUNCTION payloadbay.discard_event(uuid,integer,text) TO payloadbay_worker;
 
 GRANT DELETE ON payloadbay.endpoint,payloadbay.draft,payloadbay.publication TO payloadbay_app;
 

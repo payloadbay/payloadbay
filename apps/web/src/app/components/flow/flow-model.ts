@@ -76,6 +76,8 @@ function newNode(kind: AddableKind, id: string): FlowNode {
 			return { id, type: kind, body: "event" };
 		case "drop":
 			return { id, type: kind, reason: "" };
+		case "delete":
+			return { id, type: kind };
 		case "retry":
 			return {
 				id,

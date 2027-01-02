@@ -314,8 +314,8 @@ Its [flow](flows.md) can check each request before anything is delivered: verify
 signature, answer a provider's challenge, or refuse it with a Respond node. Only
 what the flow accepts is delivered to the group. Nodes after the answer run once
 per execution after the event is stored; a **Send to destination** node delivers
-the event as received or with a body you write, and **Drop** and **Retry later**
-deliver nothing. Delivery retries and failover reuse that result and do not run
+the event as received or with a body you write, and **Stop**, **Delete event**
+and **Retry later** deliver nothing. Delivery retries and failover reuse that result and do not run
 the flow again; a replay runs it again.
 
 By default the group's routing rules decide where an accepted event goes, evaluated

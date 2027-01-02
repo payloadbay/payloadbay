@@ -25,7 +25,9 @@ export type ProcessingDecision =
 			connection?: string;
 	  }
 	| { kind: "retry"; reason: string; delayMs?: number }
-	| { kind: "fail"; reason: string };
+	| { kind: "fail"; reason: string }
+	/** Deliver nothing and delete the stored event. */
+	| { kind: "discard" };
 
 export type Log = { info(message: string, data?: Record<string, unknown>): void; warn(message: string, data?: Record<string, unknown>): void; error(message: string, data?: Record<string, unknown>): void };
 

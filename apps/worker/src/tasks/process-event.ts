@@ -5,7 +5,7 @@ import type { Pool } from "pg";
 import { randomUUID } from "node:crypto";
 import { executionReference as reference } from "../../../../packages/contracts/src/executor.ts";
 import type { ServerConfig } from "../../../../packages/domain/src/config.ts";
-import { assertAuthority, claimExecution, deferExecution, finishExecution, FenceError, type Authority } from "../../../../packages/domain/src/execution-lease.ts";
+import { assertAuthority, claimExecution, deferExecution, discardEvent, finishExecution, FenceError, type Authority } from "../../../../packages/domain/src/execution-lease.ts";
 import { projectConnections } from "../../../../packages/domain/src/flow-connections.ts";
 import { resolvePinnedSecrets } from "../../../../packages/domain/src/secrets.ts";
 import { executeSource } from "../../../../packages/domain/src/executor-client.ts";
@@ -100,6 +100,12 @@ export function processEventTask(pool: Pool, config: ServerConfig, run?: (option
 			// Later delivery attempts reuse the stored result instead of running the script again.
 			if (route.processing_sdk !== "native" && !route.processed_at) {
 				const decision = await runProcessing(execution, authority, abort.signal);
+				if (decision.kind === "discard") {
+					await discardEvent(pool, authority);
+
+					return;
+				}
+
 				if (decision.kind !== "complete") {
 					await finishExecution(pool, authority, decision, { maxAttempts: execution.max_attempts });
 

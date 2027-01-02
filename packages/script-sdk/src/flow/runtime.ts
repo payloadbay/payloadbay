@@ -86,7 +86,7 @@ export const flowRuntime = {
 	return { kind: "verified" };
 }`,
 	verifyHmac: `async function __verifyHmac(request: { headers: Record<string, string>; body: Uint8Array }, secret: string, header: string): Promise<__Signature> {
-	return (await __hmac(secret, request.body, __header(request.headers, header) ?? "")) ? { kind: "verified" } : { kind: "failed" };
+	return (await __hmac(secret, request.body, (__header(request.headers, header) ?? "").replace(/^sha256=/i, ""))) ? { kind: "verified" } : { kind: "failed" };
 }`,
 	scopeIngress: `function __scopeIngress(ctx: IngressContext, data: Record<string, unknown>): Record<string, unknown> {
 	const body = __json(ctx.request.body) ?? new TextDecoder().decode(ctx.request.body);
@@ -122,7 +122,7 @@ export const flowRuntime = {
 	code: `function __codeResult(node: string, result: unknown): Record<string, unknown> {
 	if (result === undefined || result === null) return {};
 	if (typeof result !== "object" || Array.isArray(result)) throw new Error(node + " must return an object of fields, or nothing");
-	if (typeof (result as { kind?: unknown }).kind === "string" && ["accept", "reject", "respondOnly", "complete", "retry", "fail", "continue"].includes((result as { kind: string }).kind)) throw new Error(node + " can't answer or deliver; add a node after it");
+	if (typeof (result as { kind?: unknown }).kind === "string" && ["accept", "reject", "respondOnly", "complete", "retry", "fail", "discard", "continue"].includes((result as { kind: string }).kind)) throw new Error(node + " can't answer or deliver; add a node after it");
 
 	return result as Record<string, unknown>;
 }`,
