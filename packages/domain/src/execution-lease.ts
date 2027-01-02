@@ -102,6 +102,25 @@ export async function finishExecution(pool: Pool, authority: Authority, decision
 }
 
 /**
+ * Delete the event of a running execution because its flow said so, with every run and delivery recorded for it. Usage
+ * stays counted. While another run of the event is still open nothing is deleted: this one waits and asks again.
+ */
+export async function discardEvent(pool: Pool, authority: Authority) {
+	const deleted = await transaction(pool, async (client) => {
+		// The event first, so no replay can start on it; retention locks in the same order.
+		await client.query("SELECT e.id FROM payloadbay.event e JOIN payloadbay.execution x ON x.event_id=e.id WHERE x.id=$1 FOR UPDATE OF e", [authority.executionId]);
+		const execution = await assertAuthority(client, authority, true);
+		if (!(await client.query("SELECT payloadbay.discard_event($1,$2,$3) AS deleted", [authority.executionId, authority.generation, authority.owner])).rows[0].deleted) return false;
+		await recordEndpointUsage(client, execution.endpoint_id, "execution.succeeded", execution.id);
+		const scope = (await client.query("SELECT project_id FROM payloadbay.endpoint WHERE id=$1", [execution.endpoint_id])).rows[0];
+		await appendChange(client, { scope: { type: "project", id: scope.project_id }, kind: "events.pruned", resourceId: scope.project_id });
+
+		return true;
+	});
+	if (!deleted) await deferExecution(pool, authority, 5000);
+}
+
+/**
  * Put a claimed execution back in the queue without spending an attempt. Forwarding uses this while no
  * target is healthy: waiting is bounded by the group's time limit, not by the attempt limit. The in-flight
  * attempt row is removed so the next claim can reuse the same attempt number.

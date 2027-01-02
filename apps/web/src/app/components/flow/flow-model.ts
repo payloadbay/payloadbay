@@ -257,7 +257,7 @@ export function summaryOf(node: FlowNode, resources: FlowResources): string {
 		case "retry":
 			return node.delayMs === undefined ? "After a pause" : `After ${formatDelay(node.delayMs)}`;
 		case "drop":
-			return node.reason;
+			return node.deleteEvent ? "Deletes the event" : node.reason;
 		default:
 			return "";
 	}
@@ -286,6 +286,7 @@ const settingNames: Record<string, string> = {
 	connection: "Connection",
 	text: "Message",
 	reason: "Reason",
+	deleteEvent: "Delete the event",
 	delayMs: "Wait",
 };
 

@@ -746,6 +746,27 @@ test("retry and drop nodes keep a delay and a reason, and count the reason's len
 	assert.equal(drop.last<Extract<FlowNode, { type: "drop" }>>().reason, "Test events");
 });
 
+test("a drop node can delete the event, which then needs no reason", async () => {
+	const { last } = await renderSetup({ id: "drop", type: "drop", reason: "" });
+
+	const toggle = () => document.querySelector<HTMLInputElement>("input[role=switch]")!;
+
+	await act(async () => toggle().click());
+	assert.equal(last<Extract<FlowNode, { type: "drop" }>>().deleteEvent, true);
+	assert.doesNotMatch(text(), /Reason/);
+	await act(async () => toggle().click());
+	assert.equal(last<Extract<FlowNode, { type: "drop" }>>().deleteEvent, undefined);
+	assert.match(text(), /Reason/);
+});
+
+test("a signature check recognises a GitHub request", async () => {
+	const request = { ...example, payload: { ...example.payload!, headers: { ...example.payload!.headers, "x-hub-signature-256": "sha256=abc" } } };
+	const { last } = await renderSetup({ id: "verify", type: "verify", secret: "" }, { request });
+	await press(button("Use GitHub"));
+	const node = last<Extract<FlowNode, { type: "verify" }>>();
+	assert.deepEqual([node.provider, node.header], ["github", undefined]);
+});
+
 test("a code node points out a secret it reads that isn't set", async () => {
 	const { recorded } = await renderSetup({ id: "code", type: "code", body: "return { key: secrets.API_KEY };" }, { resources: { connections: [], secrets: [], destination: null } });
 	assert.match(text(), /which isn't set\./);

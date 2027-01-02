@@ -20,14 +20,14 @@ A node that can't run where it is shows a warning on the node, for example a Sen
 | Node                             | Where             | What it does                                                                                                                                                                                                                                                                                         |
 | -------------------------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Webhook                          | Start             | The address requests arrive at. Choose the HTTP methods it answers (other methods get 405), whether it answers right away or a Respond node answers, and its own answer.                                                                                                                             |
-| Verify signature                 | Before the answer | Checks the provider's signature over the raw body with a secret: Stripe, Twitch EventSub (challenges are answered) or HMAC-SHA256 in a header you name. Paths: Verified and Failed. A new Verify comes with a Respond 401 on Failed while a Respond node answers; change or remove it like any node. |
+| Verify signature                 | Before the answer | Checks the provider's signature over the raw body with a secret: Stripe, Twitch EventSub (challenges are answered), GitHub, or HMAC-SHA256 in a header you name (with or without `sha256=` in front). Paths: Verified and Failed. A new Verify comes with a Respond 401 on Failed while a Respond node answers; change or remove it like any node. |
 | If                               | Both              | Compares a value with another and takes the Yes or the No path.                                                                                                                                                                                                                                      |
 | Set fields                       | Both              | Picks, renames or adds values for the nodes after it.                                                                                                                                                                                                                                                |
 | Code                             | Both              | A few lines of TypeScript that return fields for the nodes after it. See [Code](#code).                                                                                                                                                                                                              |
 | Respond                          | The answer        | Sets the status, content type, body and headers the sender gets. It stores the event and the flow goes on, or it only answers and the flow ends.                                                                                                                                                     |
 | Send to destination              | After the answer  | Delivers the event to the route's destination, as received or with a body you write, to every target or to the ones you name.                                                                                                                                                                        |
 | Discord, Slack and Teams message | After the answer  | Posts a text to a channel through a connection of the project.                                                                                                                                                                                                                                       |
-| Drop                             | After the answer  | Ends without sending, with an optional reason that shows in the event.                                                                                                                                                                                                                               |
+| Drop                             | After the answer  | Ends without sending, with an optional reason that shows in the event. With **Delete the event** the event is deleted instead of kept. See [Deleting events](#deleting-events).                                                                                                                                                                                                                               |
 | Retry later                      | After the answer  | Runs the part after the answer again, with back-off or after a fixed pause.                                                                                                                                                                                                                          |
 
 Add a node with the **+** at an open end, or with the **+** that appears on a connection (on a phone the **+** on a connection always shows). Nodes arrange themselves. Drag the canvas to move around and zoom with the buttons at the bottom left; on a phone, pan with one finger and pinch with two. Sending nodes end a path, so an event goes to one place per path.
@@ -58,6 +58,16 @@ return {
 ```
 
 It can use `body`, `headers`, `data` and `secrets`, plus `method` before the answer and `metadata` after it. It can't answer the sender or deliver anything; the nodes after it do that. Request data has no types, so callbacks don't need type annotations. **Run code** runs it with the picked request and names the line when it stops.
+
+## Deleting events
+
+Some senders need an address that checks the signature and answers, and nothing more. Let the path end in a Drop node with **Delete the event** switched on: the sender gets the answer, then the event is deleted with its body, headers and runs as soon as it reaches the node. Put an If in front to delete only some events, such as test events.
+
+- A deleted event isn't in the event list, can't be replayed and can't be picked as a test request.
+- It is stored for the moment between the answer and the Drop node.
+- It counts as an accepted event in the organization's usage, like any other.
+- Replaying an older event through a flow that ends this way deletes that event too.
+- While another run of the same event is still open, the event stays until that run has ended.
 
 ## Connections and secrets
 

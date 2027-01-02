@@ -369,7 +369,7 @@ function NodeFields({ node, env, onPage, onAddField }: NodeSetupProps) {
 
 		case "verify": {
 			const headers = env.request?.payload?.headers ?? {};
-			const detected: VerifyProvider | undefined = "stripe-signature" in headers ? "stripe" : "twitch-eventsub-message-signature" in headers ? "twitch" : undefined;
+			const detected: VerifyProvider | undefined = "stripe-signature" in headers ? "stripe" : "twitch-eventsub-message-signature" in headers ? "twitch" : "x-hub-signature-256" in headers ? "github" : undefined;
 			const secrets = env.resources.secrets ?? [];
 			const canCreate = !readOnly && env.can.secrets;
 
@@ -537,7 +537,20 @@ function NodeFields({ node, env, onPage, onAddField }: NodeSetupProps) {
 		case "drop":
 			return (
 				<>
-					<ReasonField value={node.reason} readOnly={readOnly} onChange={(reason) => set<FlowNodeOf<"drop">>((current) => ({ ...current, reason }))} />
+					<Field>
+						<Switch isSelected={node.deleteEvent === true} isDisabled={readOnly} onChange={(deleteEvent) => set<FlowNodeOf<"drop">>((current) => ({ ...current, deleteEvent: deleteEvent || undefined }))}>
+							<Switch.Content className='items-start'>
+								<Switch.Control className='mt-0.5'>
+									<Switch.Thumb />
+								</Switch.Control>
+								<span className='flex flex-col'>
+									<Label>Delete the event</Label>
+									<span className='text-muted text-xs'>It disappears from your events and can&apos;t be replayed.</span>
+								</span>
+							</Switch.Content>
+						</Switch>
+					</Field>
+					{!node.deleteEvent && <ReasonField value={node.reason} readOnly={readOnly} onChange={(reason) => set<FlowNodeOf<"drop">>((current) => ({ ...current, reason }))} />}
 				</>
 			);
 

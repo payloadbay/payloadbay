@@ -384,7 +384,7 @@ export function resultLine(flow: FlowDefinition, run: FlowRun): { text: string; 
 	if (run.order.some((id) => run.runs[id].state === "refused")) return { text: `Refused. Sender gets ${status}.`, tone: "default" };
 	// A node added since the test has no result, so what happens from there on isn't known.
 	if (flow.edges.some((edge) => edge.from === last.id && edge.port === state.port)) return { text: status ? `Sender gets ${status}.` : "No result for this flow yet.", tone: "default" };
-	const sends = last.type === "message" ? "1 message not sent in this test." : last.type === "send" ? "1 delivery not sent in this test." : last.type === "retry" ? "It would be retried later." : "Nothing is sent on this path.";
+	const sends = last.type === "message" ? "1 message not sent in this test." : last.type === "send" ? "1 delivery not sent in this test." : last.type === "retry" ? "It would be retried later." : last.type === "drop" && last.deleteEvent ? "The event would be deleted." : "Nothing is sent on this path.";
 
 	return { text: `Sender gets ${status ?? "no answer"}. ${sends}`, tone: "default" };
 }
@@ -417,7 +417,7 @@ export function runLine(node: FlowNode, state: NodeRun): string {
 		case "message":
 			return "Mocked message";
 		case "drop":
-			return "Dropped";
+			return node.deleteEvent ? "Event deleted" : "Dropped";
 		case "retry":
 			return "Would retry later";
 		default:

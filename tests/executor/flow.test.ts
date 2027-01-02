@@ -308,3 +308,53 @@ test("FE9 {{ }} expressions run as JavaScript, and a status that isn't one fails
 	await assert.rejects(run(answer("{{ body.total ? 0 : 200 }}", "ok"), "ingress", request(body)), /execution_error/);
 	await assert.rejects(run(answer("{{ 200 }}", "{{ body.missing.deeper + 1 }}"), "ingress", request(body)), /execution_error/);
 });
+
+test("FE10 a GitHub signature is checked, and a generic HMAC signature may start with sha256=", async () => {
+	const body = { action: "purchased" };
+	const signature = createHmac("sha256", secret).update(JSON.stringify(body)).digest("hex");
+
+	const outcome = async (settings: Partial<FlowNode>, headers: Record<string, string>) => {
+		const flow = chain(
+			[
+				webhook,
+				{
+					id: "verify",
+					type: "verify",
+					provider: "github",
+					secret: "STRIPE",
+					...settings,
+				} as FlowNode,
+				respond,
+			],
+			[...verified.edges.slice(0, 2)],
+		);
+
+		return (await run(flow, "ingress", request(body, headers))).decision.kind;
+	};
+
+	assert.equal(await outcome({}, { "X-Hub-Signature-256": "sha256=" + signature }), "accept");
+	assert.equal(await outcome({}, { "x-hub-signature-256": "sha256=" + "0".repeat(64) }), "reject");
+	assert.equal(await outcome({}, {}), "reject");
+	assert.equal(await outcome({ provider: "hmac", header: "x-signature" }, { "x-signature": "sha256=" + signature }), "accept");
+	assert.equal(await outcome({ provider: "hmac", header: "x-signature" }, { "x-signature": signature }), "accept");
+	assert.equal(await outcome({ provider: "hmac", header: "x-signature" }, { "x-signature": "sha1=" + signature }), "reject");
+});
+
+test("FE11 a Drop that deletes the event says so to the worker", async () => {
+	const { decision } = await run(
+		background(
+			[
+				{
+					id: "drop",
+					type: "drop",
+					reason: "",
+					deleteEvent: true,
+				},
+			],
+			[],
+		),
+		"processing",
+		event({}),
+	);
+	assert.deepEqual(decision, { kind: "discard" });
+});
