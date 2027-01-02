@@ -11,12 +11,12 @@ import { isChannel, kindInfo, nodeById, pickerTitle, type AddableKind } from "./
 import { KindIcon } from "./flow-icons";
 import { requestTitle, type FlowRequest } from "./flow-run";
 
-const endKinds = new Set<AddableKind>(["send", "discord", "slack", "teams", "drop", "retry"]);
+const endKinds = new Set<AddableKind>(["send", "discord", "slack", "teams", "drop", "delete", "retry"]);
 
 /** Every node, in groups. Nodes that end a path only go at an open end, since nothing can follow them. */
 export function pickerGroups(_flow: FlowDefinition, _from: string, _port: string, between: boolean): { title: string; kinds: AddableKind[] }[] {
 	const groups: { title: string; kinds: AddableKind[] }[] = [
-		{ title: "Flow", kinds: ["verify", "condition", "respond", "drop", "retry"] },
+		{ title: "Flow", kinds: ["verify", "condition", "respond", "retry", "drop", "delete"] },
 		{ title: "Data", kinds: ["set", "code"] },
 		{ title: "Send", kinds: ["send", "discord", "slack", "teams"] },
 	];

@@ -535,25 +535,9 @@ function NodeFields({ node, env, onPage, onAddField }: NodeSetupProps) {
 			);
 
 		case "drop":
-			return (
-				<>
-					<Field>
-						<Switch isSelected={node.deleteEvent === true} isDisabled={readOnly} onChange={(deleteEvent) => set<FlowNodeOf<"drop">>((current) => ({ ...current, deleteEvent: deleteEvent || undefined }))}>
-							<Switch.Content className='items-start'>
-								<Switch.Control className='mt-0.5'>
-									<Switch.Thumb />
-								</Switch.Control>
-								<span className='flex flex-col'>
-									<Label>Delete the event</Label>
-									<span className='text-muted text-xs'>It disappears from your events and can&apos;t be replayed.</span>
-								</span>
-							</Switch.Content>
-						</Switch>
-					</Field>
-					{!node.deleteEvent && <ReasonField value={node.reason} readOnly={readOnly} onChange={(reason) => set<FlowNodeOf<"drop">>((current) => ({ ...current, reason }))} />}
-				</>
-			);
-
+			return <ReasonField value={node.reason} readOnly={readOnly} onChange={(reason) => set<FlowNodeOf<"drop">>((current) => ({ ...current, reason }))} />;
+		case "delete":
+			return <p className='text-muted text-sm'>The event is deleted when it gets here. It disappears from your events and can&apos;t be replayed.</p>;
 		default:
 			return <p className='text-muted text-sm'>Code written before this route was a flow. It runs as it is.</p>;
 	}

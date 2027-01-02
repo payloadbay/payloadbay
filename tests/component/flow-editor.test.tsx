@@ -559,7 +559,7 @@ test("deleting a node offers Undo, and deleting a branch asks first and names wh
 	node("condition").focus();
 	await key(node("condition"), { key: "Delete" });
 	assert.match(text(), /Delete Is it paid\?/);
-	assert.match(text(), /This also deletes the other path: Drop\./);
+	assert.match(text(), /This also deletes the other path: Stop\./);
 	await press("Cancel");
 	assert.ok(node("condition"), "Cancel keeps it");
 

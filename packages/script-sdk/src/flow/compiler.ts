@@ -239,7 +239,10 @@ function nodeCase(node: FlowNode, context: Context) {
 			lines.push(`return Object.assign(__ctx.complete({ event: { body: ${messageBody(node, helpers)}, contentType: "application/json" } }), { connection: ${quote(node.connection ?? "")} });`);
 			break;
 		case "drop":
-			lines.push(trace(node.id, quote("drop")), node.deleteEvent ? `return { kind: "discard" };` : `return __ctx.fail({ reason: ${quote(node.reason || "Dropped by the flow")} });`);
+			lines.push(trace(node.id, quote("drop")), `return __ctx.fail({ reason: ${quote(node.reason || "Stopped by the flow")} });`);
+			break;
+		case "delete":
+			lines.push(trace(node.id, quote("delete")), `return { kind: "discard" };`);
 			break;
 		case "retry":
 			lines.push(trace(node.id, quote("retry")), `return __ctx.retry({ reason: ${quote(node.reason || "Retry later")}${node.delayMs === undefined ? "" : `, delayMs: ${node.delayMs}`} });`);

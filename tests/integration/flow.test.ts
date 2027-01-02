@@ -470,7 +470,7 @@ test("FI6 a message goes out through its connection without the request's header
 	});
 });
 
-test("FI12 a Drop can delete the event: nothing of it is kept, it still counts, and an open run is waited for", async () => {
+test("FI12 Delete event deletes the event: nothing of it is kept, it still counts, and an open run is waited for", async () => {
 	const { saveFlow } = await import("../../packages/domain/src/flow.ts");
 	const { publish } = await import("../../packages/domain/src/publication.ts");
 	const { receiveIngress } = await import("../../packages/domain/src/ingress.ts");
@@ -489,15 +489,13 @@ test("FI12 a Drop can delete the event: nothing of it is kept, it still counts, 
 				operator: "exists",
 			},
 			{
-				id: "drop",
-				type: "drop",
-				reason: "",
-				deleteEvent: true,
+				id: "delete",
+				type: "delete",
 			},
 		);
 		flow.edges = [
 			{ from: "webhook", port: "next", to: "if" },
-			{ from: "if", port: "yes", to: "drop" },
+			{ from: "if", port: "yes", to: "delete" },
 			{ from: "if", port: "no", to: "send" },
 		];
 		const saved = await saveFlow(pool, owner, { endpointId: scope.endpoint, definition: flow, expectedVersion: 0 });

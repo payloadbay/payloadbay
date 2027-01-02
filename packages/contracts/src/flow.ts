@@ -220,8 +220,10 @@ export const flowNode = z.discriminatedUnion("type", [
 			text: template(),
 		})
 		.strict(),
-	/** Ends without sending. With `deleteEvent` the stored event is deleted too, so nothing of it is kept. */
-	base.extend({ type: z.literal("drop"), reason, deleteEvent: z.boolean().optional() }).strict(),
+	/** Ends without sending; the event is kept. Shown as "Stop". */
+	base.extend({ type: z.literal("drop"), reason }).strict(),
+	/** Ends without sending and deletes the stored event, so nothing of it is kept. */
+	base.extend({ type: z.literal("delete") }).strict(),
 	base.extend({ type: z.literal("retry"), reason, delayMs: z.number().int().min(0).max(3600000).optional() }).strict(),
 	/** A whole stage script, from a route written before flows. It can't be added; the stage it replaces has no other nodes. */
 	base.extend({ type: z.literal("script"), stage: z.enum(flowStages), body: z.string().min(1).max(flowLimits.maxScriptLength) }).strict(),
@@ -320,8 +322,15 @@ export const flowNodeCatalog: Record<FlowNodeType, FlowNodeInfo> = {
 		addable: true,
 	},
 	drop: {
-		title: "Drop",
-		description: "End without sending",
+		title: "Stop",
+		description: "Keep the event, send nothing",
+		group: "output",
+		zones: ["after"],
+		addable: true,
+	},
+	delete: {
+		title: "Delete event",
+		description: "Send nothing and keep nothing",
 		group: "output",
 		zones: ["after"],
 		addable: true,

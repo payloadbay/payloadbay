@@ -340,15 +340,13 @@ test("FE10 a GitHub signature is checked, and a generic HMAC signature may start
 	assert.equal(await outcome({ provider: "hmac", header: "x-signature" }, { "x-signature": "sha1=" + signature }), "reject");
 });
 
-test("FE11 a Drop that deletes the event says so to the worker", async () => {
+test("FE11 Delete event says so to the worker", async () => {
 	const { decision } = await run(
 		background(
 			[
 				{
-					id: "drop",
-					type: "drop",
-					reason: "",
-					deleteEvent: true,
+					id: "delete",
+					type: "delete",
 				},
 			],
 			[],

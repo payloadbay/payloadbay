@@ -746,17 +746,10 @@ test("retry and drop nodes keep a delay and a reason, and count the reason's len
 	assert.equal(drop.last<Extract<FlowNode, { type: "drop" }>>().reason, "Test events");
 });
 
-test("a drop node can delete the event, which then needs no reason", async () => {
-	const { last } = await renderSetup({ id: "drop", type: "drop", reason: "" });
-
-	const toggle = () => document.querySelector<HTMLInputElement>("input[role=switch]")!;
-
-	await act(async () => toggle().click());
-	assert.equal(last<Extract<FlowNode, { type: "drop" }>>().deleteEvent, true);
-	assert.doesNotMatch(text(), /Reason/);
-	await act(async () => toggle().click());
-	assert.equal(last<Extract<FlowNode, { type: "drop" }>>().deleteEvent, undefined);
-	assert.match(text(), /Reason/);
+test("the delete node says what happens and has nothing to set", async () => {
+	await renderSetup({ id: "delete", type: "delete" });
+	assert.match(text(), /can't be replayed/);
+	assert.equal(document.querySelector("input, textarea, select"), null);
 });
 
 test("a signature check recognises a GitHub request", async () => {
