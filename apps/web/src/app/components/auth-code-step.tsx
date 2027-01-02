@@ -263,7 +263,7 @@ export function CodeStep({ email, sentAt, lead, label = "Sign-in code", submitLa
 		<>
 			<AuthHeader lead={lead} title='Check your email' description={description} />
 			<Card.Content>
-				<Form validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submit}>
+				<Form method='post' validationBehavior='aria' className='flex w-full flex-col items-stretch gap-4' onSubmit={submit}>
 					<IdentityRow
 						email={email}
 						icon={onChangeEmail ? undefined : <IconLock size={16} />}

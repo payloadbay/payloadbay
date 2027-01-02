@@ -1,6 +1,6 @@
 import { test, expect } from "../helpers/browser-test.ts";
 import { resetBrowserData } from "../helpers/browser-data.ts";
-import { ensureBrowserOwner } from "../helpers/browser-auth.ts";
+import { ensureBrowserInstallation, ensureBrowserOwner } from "../helpers/browser-auth.ts";
 
 test.beforeEach(resetBrowserData);
 
@@ -53,4 +53,20 @@ test("customers manage connected sign-in methods and restart authentication on d
 	await page.getByRole("button", { name: "Sign in again to connect Google", exact: true }).click();
 	await expect(page).toHaveURL(/\/login\?returnTo=\/account$/);
 	await expect(page.getByLabel("Email address")).toBeVisible();
+});
+
+test("the sign-in form keeps the address out of the URL before its script has loaded", async ({ page: setup, browser }) => {
+	await ensureBrowserInstallation(setup);
+	const visitor = await browser.newContext({ baseURL: String(test.info().project.use.baseURL), javaScriptEnabled: false });
+	try {
+		const page = await visitor.newPage();
+		await page.goto("/login");
+		await page.getByLabel("Email address").fill("early@example.test");
+		const [submitted] = await Promise.all([page.waitForRequest((request) => request.isNavigationRequest() && request.method() === "POST"), page.getByRole("button", { name: "Send sign-in code", exact: true }).click()]);
+		expect(submitted.url()).not.toContain("early");
+		await expect(page.getByRole("heading", { name: "Sign in to Payload Bay", exact: true })).toBeVisible();
+		expect(page.url()).not.toContain("early");
+	} finally {
+		await visitor.close();
+	}
 });
