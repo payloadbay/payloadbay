@@ -1,14 +1,14 @@
 <p align="center">
-  <a href="https://donate.payloadbay.dev/top/payload-bay/visit"><img src="https://donate.payloadbay.dev/readme/top.svg?project=payload-bay" alt="The top place in this README: put your logo here"></a>
-</p>
-
-<p align="center">
   <a href="https://payloadbay.dev">
     <picture>
       <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/payloadbay/.github/master/profile/assets/hero-dark.svg">
       <img src="https://raw.githubusercontent.com/payloadbay/.github/master/profile/assets/hero-light.svg" alt="Payload Bay, a safe landing place for every event. Webhooks are received, verified and stored. When your app goes offline the events wait in Payload Bay, and when it is back they are delivered. Crane brings events to a private network." width="100%">
     </picture>
   </a>
+</p>
+
+<p align="center">
+  <a href="https://donate.payloadbay.dev/top/payload-bay/visit"><img src="https://donate.payloadbay.dev/readme/top.svg?project=payload-bay" alt="The top place in this README: put your logo here"></a>
 </p>
 
 <p align="center">
